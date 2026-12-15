@@ -1,9 +1,14 @@
 //! Lowers ordered construction with ordinary HIR operations and proven fixed append.
 
+use super::aggregate::RuntimeTemplateAggregateAppend;
 use super::append_context::{
-    OrderedSlotOperand, RuntimeSlotSourceCapture, RuntimeTemplateAppendContext,
+    OrderedOutputPrefix, OrderedSlotOperand, RuntimeSlotSourceCapture, RuntimeSlotSourceLocals,
+    RuntimeTemplateAppendContext,
 };
-use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
+use super::slot_application::owned_runtime_template_node_guarantees_output;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    ExpressionOperationView, ExpressionView,
+};
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateNode,
@@ -48,9 +53,6 @@ impl HirBuilder<'_> {
                 let mut lowered = self.lower_const_store_expression(*value, span)?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
                 (lowered.value, OrderedContributionRole::SpliceElements)
-            }
-            OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty() => {
-                return Ok(OrderedSlotOperand::Members(HirValueRange::empty()));
             }
             OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
                 let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
@@ -298,6 +300,16 @@ impl HirBuilder<'_> {
         let anchor = context.anchor;
         match node {
             OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+                let mut context = context;
+                if context.ordered_whole
+                    && children
+                        .iter()
+                        .filter(|child| !matches!(child, OwnedRuntimeTemplateNode::Provenance(_)))
+                        .nth(1)
+                        .is_some()
+                {
+                    context.ordered_whole = false;
+                }
                 for child in children {
                     self.append_ordered_template_node(child, accumulator, context)?;
                     let current = self.current_block_id_or_error()?;
@@ -318,11 +330,13 @@ impl HirBuilder<'_> {
             } => {
                 let value =
                     self.lower_expression_value_to_current_block(anchor.bind(*expression)?)?;
+                self.begin_ordered_output(accumulator, context, span)?;
                 self.append_ordered_contribution(value, *role, accumulator, span)
             }
             OwnedRuntimeTemplateNode::OrderedConstant { value, span } => {
                 let mut lowered = self.lower_const_store_expression(*value, span)?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
+                self.begin_ordered_output(accumulator, context, span)?;
                 self.append_ordered_contribution(
                     lowered.value,
                     OrderedContributionRole::SpliceElements,
@@ -342,6 +356,7 @@ impl HirBuilder<'_> {
                     .source_capture(*source)
                     .ok_or_else(invalid_ordered_node)?;
                 let (value, role) = match capture {
+                    RuntimeSlotSourceCapture::NoOutput => return Ok(()),
                     RuntimeSlotSourceCapture::OrderedOperand(Some(OrderedSlotOperand::Value(
                         value,
                         role,
@@ -349,6 +364,7 @@ impl HirBuilder<'_> {
                     RuntimeSlotSourceCapture::OrderedOperand(Some(
                         OrderedSlotOperand::Members(members),
                     )) => {
+                        self.begin_ordered_output(accumulator, context, span)?;
                         return self.append_ordered_members(members, accumulator, span);
                     }
                     RuntimeSlotSourceCapture::InlineOrderedSource => {
@@ -373,16 +389,70 @@ impl HirBuilder<'_> {
                             span,
                             region,
                         )?;
+                        if let (Some(emitted_output), Some(_)) =
+                            (source.emitted_output, context.emitted_output())
+                        {
+                            return self.append_runtime_template_aggregate_when_emitted(
+                                RuntimeTemplateAggregateAppend {
+                                    aggregate: source.accumulator,
+                                    emitted_output,
+                                    append_context: context,
+                                },
+                                span,
+                                |builder, append, span| {
+                                    builder.begin_ordered_output(
+                                        accumulator,
+                                        append.append_context,
+                                        span,
+                                    )?;
+                                    builder.append_ordered_contribution(
+                                        value,
+                                        OrderedContributionRole::SpliceElements,
+                                        accumulator,
+                                        span,
+                                    )
+                                },
+                            );
+                        }
                         (value, OrderedContributionRole::SpliceElements)
                     }
                 };
+                self.begin_ordered_output(accumulator, context, span)?;
                 self.append_ordered_contribution(value, role, accumulator, span)
             }
             OwnedRuntimeTemplateNode::Slot { .. } => Ok(()),
             OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
+                // An inline ordered splice can append its members in place without
+                // constructing and then iterating a temporary collection.
+                if *role == OrderedContributionRole::SpliceElements
+                    && (context.emitted_output().is_some() || is_ordered_render(child))
+                {
+                    return self.append_ordered_template_node(child, accumulator, context);
+                }
                 let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
+                self.begin_ordered_output(accumulator, context, span)?;
                 self.append_ordered_contribution(lowered.value, *role, accumulator, span)
+            }
+            OwnedRuntimeTemplateNode::ConditionalWrapper {
+                child,
+                wrapper,
+                span,
+            } => self.append_ordered_child_wrapper(child, wrapper, accumulator, context, span),
+            OwnedRuntimeTemplateNode::AggregateOutput => {
+                self.begin_ordered_output(accumulator, context, &None)?;
+                match context.ordered_aggregate.ok_or_else(invalid_ordered_node)? {
+                    OrderedSlotOperand::Value(value, role) => {
+                        self.append_ordered_contribution(value, role, accumulator, &None)?;
+                    }
+                    OrderedSlotOperand::Members(members) => {
+                        self.append_ordered_members(members, accumulator, &None)?;
+                    }
+                }
+                Ok(())
+            }
+            OwnedRuntimeTemplateNode::Ordered { body, .. } => {
+                self.append_ordered_template_node(body, accumulator, context)
             }
             OwnedRuntimeTemplateNode::ChildTemplate { template, span } => {
                 if let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Ordered {
@@ -411,6 +481,35 @@ impl HirBuilder<'_> {
                 body,
                 span,
             } => self.lower_template_conditional(selector, anchor, span, |builder| {
+                // A selected, guaranteed body can emit both edges inside its
+                // branch. A skipped branch then needs no output-state join.
+                if context.ordered_whole
+                    && let Some(edges) = context.ordered_prefix
+                    && builder.ordered_guarantees_output(body, context)
+                {
+                    edges.control_owns_edges.set(true);
+                    builder.begin_ordered_output(accumulator, edges.parent, span)?;
+                    builder.append_streaming_ordered_edges(
+                        edges.nodes,
+                        accumulator,
+                        edges.parent,
+                    )?;
+                    builder.append_ordered_template_node(
+                        body,
+                        accumulator,
+                        context.without_output_tracking(),
+                    )?;
+                    if builder
+                        .block_has_explicit_terminator(builder.current_block_id_or_error()?)?
+                    {
+                        return Ok(());
+                    }
+                    return builder.append_streaming_ordered_edges(
+                        edges.suffix,
+                        accumulator,
+                        edges.parent,
+                    );
+                }
                 builder.append_ordered_template_node(body, accumulator, context)
             }),
             OwnedRuntimeTemplateNode::Loop {
@@ -418,16 +517,299 @@ impl HirBuilder<'_> {
                 body,
                 aggregate_wrapper: None,
                 span,
-            } => self.lower_template_loop(
-                header,
-                anchor,
-                span,
-                LoopBodyEmitter::repeating(|builder: &mut HirBuilder<'_>| {
-                    builder.append_ordered_template_node(body, accumulator, context)
-                }),
-            ),
+            } => {
+                let always = context.ordered_prefix.is_some()
+                    && self.ordered_guarantees_output(body, context);
+                let whole = context
+                    .ordered_prefix
+                    .filter(|_| always && context.ordered_whole);
+                let mut first = |builder: &mut HirBuilder<'_>| {
+                    if let Some(edges) = whole {
+                        builder.begin_ordered_output(accumulator, edges.parent, span)?;
+                        return builder.append_streaming_ordered_edges(
+                            edges.nodes,
+                            accumulator,
+                            edges.parent,
+                        );
+                    }
+                    builder.begin_ordered_output(accumulator, context, span)
+                };
+                let mut exit = |builder: &mut HirBuilder<'_>| {
+                    if let Some(edges) = whole {
+                        builder.append_streaming_ordered_edges(
+                            edges.suffix,
+                            accumulator,
+                            edges.parent,
+                        )?;
+                    }
+                    Ok(())
+                };
+                if let Some(edges) = whole {
+                    edges.control_owns_edges.set(true);
+                }
+                let body_context = if always {
+                    context.without_output_tracking()
+                } else {
+                    // An inner loop can run once per outer iteration. It may
+                    // trigger the prefix, but cannot close the outer group.
+                    let mut body_context = context;
+                    body_context.ordered_whole = false;
+                    body_context
+                };
+                self.lower_template_loop(
+                    header,
+                    anchor,
+                    span,
+                    LoopBodyEmitter {
+                        first_entry: always.then_some(&mut first),
+                        entered_exit: whole
+                            .is_some_and(|edges| !edges.suffix.is_empty())
+                            .then_some(&mut exit),
+                        body: |builder: &mut HirBuilder<'_>| {
+                            builder.append_ordered_template_node(body, accumulator, body_context)
+                        },
+                    },
+                )
+            }
             _ => Err(invalid_ordered_node()),
         }
+    }
+
+    fn append_ordered_child_wrapper(
+        &mut self,
+        child: &OwnedRuntimeTemplateNode,
+        wrapper: &OwnedRuntimeTemplateNode,
+        accumulator: OrderedAccumulator,
+        mut context: RuntimeTemplateAppendContext<'_>,
+        span: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let direct = match sole_ordered_contribution(child) {
+            OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } => match context
+                .source_capture(*source)
+                .ok_or_else(invalid_ordered_node)?
+            {
+                RuntimeSlotSourceCapture::NoOutput => return Ok(()),
+                RuntimeSlotSourceCapture::OrderedOperand(Some(operand)) => {
+                    context.ordered_aggregate = Some(operand);
+                    return self.append_ordered_template_node(wrapper, accumulator, context);
+                }
+                RuntimeSlotSourceCapture::Accumulator(locals) => {
+                    return self.append_ordered_wrapper_from_accumulator(
+                        wrapper,
+                        accumulator,
+                        locals,
+                        context,
+                        span,
+                    );
+                }
+                RuntimeSlotSourceCapture::InlineOrderedSource => {
+                    let source = context
+                        .slot_source(*source)
+                        .ok_or_else(invalid_ordered_node)?;
+                    return self.append_ordered_child_wrapper(
+                        &source.render_root,
+                        wrapper,
+                        accumulator,
+                        context,
+                        span,
+                    );
+                }
+                RuntimeSlotSourceCapture::OrderedOperand(None) => {
+                    return Err(invalid_ordered_node());
+                }
+            },
+            operand @ (OwnedRuntimeTemplateNode::OrderedExpression { .. }
+            | OwnedRuntimeTemplateNode::OrderedConstant { .. }
+            | OwnedRuntimeTemplateNode::OrderedChild {
+                role: OrderedContributionRole::StoreOne,
+                ..
+            }) => Some(operand),
+            _ => None,
+        };
+        // A single-use splice of an existing collection does not need a pinned
+        // alias when the static prefix cannot change what that reference sees.
+        let simple_splice = matches!(
+            direct,
+            Some(OwnedRuntimeTemplateNode::OrderedExpression {
+                expression, role: OrderedContributionRole::SpliceElements, ..
+            }) if context.anchor.bind(*expression).is_ok_and(|value|
+                matches!(value.operation(), ExpressionOperationView::Reference(_)))
+        );
+
+        let mut edges = Vec::new();
+        let mut insertion = None;
+        if (direct.is_none() || simple_splice)
+            && split_ordered_wrapper(wrapper, context.anchor, &mut edges, &mut insertion)
+            && let Some(insertion) = insertion
+        {
+            let (before, after) = edges.split_at(insertion);
+            if self.ordered_guarantees_output(child, context) {
+                self.begin_ordered_output(accumulator, context, span)?;
+                self.append_streaming_ordered_edges(before, accumulator, context)?;
+                self.append_ordered_template_node(
+                    child,
+                    accumulator,
+                    context.for_nested_value(accumulator.local),
+                )?;
+                if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+                    return Ok(());
+                }
+                return self.append_streaming_ordered_edges(after, accumulator, context);
+            }
+            let flag = self.initialize_runtime_template_emitted_flag(span)?;
+            let prefix = OrderedOutputPrefix {
+                nodes: before,
+                suffix: after,
+                control_owns_edges: std::cell::Cell::new(false),
+                parent: context,
+            };
+            let mut child_context = context.for_nested_value(accumulator.local);
+            child_context.emitted_output = Some(flag);
+            child_context.ordered_prefix = Some(&prefix);
+            child_context.ordered_whole = true;
+            self.append_ordered_template_node(child, accumulator, child_context)?;
+            if prefix.control_owns_edges.get()
+                || after.is_empty()
+                || self.block_has_explicit_terminator(self.current_block_id_or_error()?)?
+            {
+                return Ok(());
+            }
+            return self.with_runtime_template_output_state(flag, true, span, |builder| {
+                builder.append_streaming_ordered_edges(after, accumulator, context)
+            });
+        }
+
+        if let Some(operand) = direct {
+            // Keep the completed operand's identity and evaluate it before
+            // any edge that could observe its effects.
+            let operand = self.stage_ordered_slot_operand(operand, context)?;
+            context.ordered_aggregate = Some(operand);
+            return self.append_ordered_template_node(wrapper, accumulator, context);
+        }
+
+        // Prefixes that read dynamic state must still run after the child.
+        let scratch_type = self
+            .type_environment
+            .intern_collection(accumulator.element_type, None);
+        let aggregate = self.initialize_ordered_accumulator(scratch_type, None, span)?;
+        let emitted_output = if self.ordered_guarantees_output(child, context) {
+            None
+        } else {
+            Some(self.initialize_runtime_template_emitted_flag(span)?)
+        };
+        let scratch = OrderedAccumulator {
+            local: aggregate,
+            collection_type: scratch_type,
+            element_type: accumulator.element_type,
+        };
+        let mut capture_context = context.for_nested_value(aggregate);
+        capture_context.emitted_output = emitted_output;
+        self.append_ordered_template_node(child, scratch, capture_context)?;
+        if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+            return Ok(());
+        }
+        self.append_ordered_wrapper_from_accumulator(
+            wrapper,
+            accumulator,
+            RuntimeSlotSourceLocals {
+                accumulator: aggregate,
+                emitted_output,
+            },
+            context,
+            span,
+        )
+    }
+
+    fn append_ordered_wrapper_from_accumulator(
+        &mut self,
+        wrapper: &OwnedRuntimeTemplateNode,
+        accumulator: OrderedAccumulator,
+        source: RuntimeSlotSourceLocals,
+        context: RuntimeTemplateAppendContext<'_>,
+        span: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let append = |builder: &mut Self,
+                      mut context: RuntimeTemplateAppendContext<'_>,
+                      span: &Option<SourceSpan>| {
+            let value = builder.make_local_load_expression(
+                source.accumulator,
+                builder.local_type_id_or_error(source.accumulator)?,
+                span,
+                builder.current_region_or_error()?,
+            )?;
+            context.ordered_aggregate = Some(OrderedSlotOperand::Value(
+                value,
+                OrderedContributionRole::SpliceElements,
+            ));
+            builder.append_ordered_template_node(wrapper, accumulator, context)
+        };
+        if let Some(emitted_output) = source.emitted_output {
+            self.append_runtime_template_aggregate_when_emitted(
+                RuntimeTemplateAggregateAppend {
+                    aggregate: source.accumulator,
+                    emitted_output,
+                    append_context: context,
+                },
+                span,
+                |builder, aggregate, span| append(builder, aggregate.append_context, span),
+            )
+        } else {
+            append(self, context, span)
+        }
+    }
+
+    fn ordered_guarantees_output(
+        &self,
+        node: &OwnedRuntimeTemplateNode,
+        context: RuntimeTemplateAppendContext<'_>,
+    ) -> bool {
+        owned_runtime_template_node_guarantees_output(
+            node,
+            context.anchor,
+            &self.module_const_values,
+            self.string_table,
+            context.slot_sites,
+        )
+    }
+
+    fn append_streaming_ordered_edges(
+        &mut self,
+        edges: &[&OwnedRuntimeTemplateNode],
+        accumulator: OrderedAccumulator,
+        context: RuntimeTemplateAppendContext<'_>,
+    ) -> Result<(), HirConstructionFailure> {
+        // The first-emission gate already propagated the enclosing output.
+        let context = context.for_nested_value(accumulator.local);
+        for edge in edges {
+            self.append_ordered_template_node(edge, accumulator, context)?;
+            if self.block_has_explicit_terminator(self.current_block_id_or_error()?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn begin_ordered_output(
+        &mut self,
+        accumulator: OrderedAccumulator,
+        context: RuntimeTemplateAppendContext<'_>,
+        span: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        if let Some(flag) = context.emitted_output() {
+            if let Some(prefix) = context.ordered_prefix {
+                return self.with_runtime_template_output_state(flag, false, span, |builder| {
+                    builder.begin_ordered_output(accumulator, prefix.parent, span)?;
+                    builder.append_streaming_ordered_edges(
+                        prefix.nodes,
+                        accumulator,
+                        prefix.parent,
+                    )?;
+                    builder.mark_runtime_template_output_emitted(flag, span)
+                });
+            }
+            self.mark_runtime_template_output_emitted(flag, span)?;
+        }
+        Ok(())
     }
 
     fn lower_ordered_child(
@@ -532,11 +914,102 @@ impl HirBuilder<'_> {
     }
 }
 
+pub(super) fn is_ordered_render(node: &OwnedRuntimeTemplateNode) -> bool {
+    match node {
+        OwnedRuntimeTemplateNode::Ordered { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. } => true,
+        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
+            OwnedRuntimeTemplateBody::Render(node) => {
+                matches!(node, OwnedRuntimeTemplateNode::Ordered { .. })
+            }
+            OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
+                matches!(
+                    application.wrapper,
+                    OwnedRuntimeTemplateNode::Ordered { .. }
+                )
+            }
+        },
+        _ => false,
+    }
+}
+
+/// A prefix can move ahead of the rest of a streaming child only if it
+/// cannot observe the child's effects.
+fn split_ordered_wrapper<'a>(
+    node: &'a OwnedRuntimeTemplateNode,
+    anchor: ExpressionView<'_>,
+    edges: &mut Vec<&'a OwnedRuntimeTemplateNode>,
+    insertion: &mut Option<usize>,
+) -> bool {
+    match node {
+        OwnedRuntimeTemplateNode::Sequence { children, .. } => children
+            .iter()
+            .all(|child| split_ordered_wrapper(child, anchor, edges, insertion)),
+        OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild {
+            child: body,
+            role: OrderedContributionRole::SpliceElements,
+            ..
+        } => split_ordered_wrapper(body, anchor, edges, insertion),
+        OwnedRuntimeTemplateNode::ChildTemplate { template, .. }
+            if let OwnedRuntimeTemplateBody::Render(
+                node @ OwnedRuntimeTemplateNode::Ordered { .. },
+            ) = &template.body =>
+        {
+            split_ordered_wrapper(node, anchor, edges, insertion)
+        }
+        OwnedRuntimeTemplateNode::AggregateOutput => insertion.replace(edges.len()).is_none(),
+        leaf => {
+            if insertion.is_none()
+                && !match leaf {
+                    OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
+                        anchor.bind(*expression).is_ok_and(|expression| {
+                            matches!(expression.operation(), ExpressionOperationView::Constant(_))
+                        })
+                    }
+                    OwnedRuntimeTemplateNode::OrderedConstant { .. }
+                    | OwnedRuntimeTemplateNode::Provenance(_) => true,
+                    _ => false,
+                }
+            {
+                return false;
+            }
+            edges.push(leaf);
+            true
+        }
+    }
+}
+
 fn invalid_ordered_node() -> HirConstructionFailure {
     InfrastructureFailure::hir_transformation(
         "A text render operation reached the ordered construction accumulator.",
     )
     .into()
+}
+
+pub(super) fn sole_ordered_contribution(
+    mut node: &OwnedRuntimeTemplateNode,
+) -> &OwnedRuntimeTemplateNode {
+    loop {
+        node = match node {
+            OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+                let [child] = children.as_slice() else {
+                    return node;
+                };
+                child
+            }
+            OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
+                let OwnedRuntimeTemplateBody::Render(child) = &template.body else {
+                    return node;
+                };
+                child
+            }
+            OwnedRuntimeTemplateNode::Ordered { body, .. } => body,
+            _ => return node,
+        }
+    }
 }
 
 fn is_direct_member_sequence(

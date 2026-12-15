@@ -85,6 +85,34 @@ before_change {-> [I32]:
     return [capture_members:[$in state:[members]][$in effect:[change_members(~members)]]]
 }
 
+-- Slot order must not move the conditional effect past the later read.
+read_first #[I32] = [:[$slot observed][$slot effect]]
+bump {value ~I32 -> Bool:
+    ~value += 1
+    return true
+}
+read_after_effect {-> [I32]:
+    value ~= 1
+    return [read_first:[$in effect:[if bump(~value):[9]]][$in observed:[value]]]
+}
+
+change_then_splice {value ~I32 -> [I32]:
+    ~value += 1
+    return [9]
+}
+receiver_read {-> [I32]:
+    value ~I32 = 1
+    return [[:[value][$slot]], change_then_splice(~value):]
+}
+enable {flag ~Bool -> Bool:
+    ~flag = true
+    return true
+}
+receiver_selection {-> [I32]:
+    flag ~= false
+    return [[:[if flag:[2]][$slot]]:[if enable(~flag):[9]]]
+}
+
 mixed_rows #[[I32]] = [:[$slot row][$slot runtime]]
 stored_row #= [$in row:[if true:[[1]]]]
 mixed_runtime_rows {row [I32] -> [[I32]]:
@@ -273,6 +301,7 @@ from_declared_projection #[[I32]] = [declared_wrap:[declared_projection]]
 ~[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
 -- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
+~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
 ~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]]
 -- Loop and note contributions; nested inserts route beside the outer key.
 ~[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
@@ -289,3 +318,42 @@ from_declared_projection #[[I32]] = [declared_wrap:[declared_projection]]
 ~[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
 -- Notes are transparent; selected stored and projected guards keep wide members.
 ~[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]
+
+-- A typed decorator owns one direct group and never changes a row's rank.
+edge_tail #[I32] = [8, 9]
+edge_prefix #[I32] = [:[$slot edge = [7]]]
+edge_record #= (prefix = edge_prefix, tail = edge_tail)
+edge_wrap #[I32] = [$before edge_prefix, $after [..edge_tail]:[$slot]]
+edge_projected #[I32] = [$before edge_record.prefix, $after edge_record.tail:[$slot]]
+edge_empty #[I32] = []
+edge_folded #[I32] = [edge_wrap:
+    [1]
+    [loop 2 to 4 |i|:[i]]
+    [if false:[4]]
+    [edge_empty]
+    [$fresh, $before 5:[6]]
+]
+edge_run {flag Bool, limit I32, edge_payload [I32] -> [I32]:
+    return [edge_projected:
+        [$in edge:[0]]
+        [1]
+        [loop 2 to limit |i|:[i]]
+        [if flag:[4]]
+        [edge_payload]
+        [([$fresh, $before 5:[6]])]
+    ]
+}
+edge_scalar #[I32] = [$before 0:[1][2]]
+edge_rows #[[I32]] = [$before [0], $after [[9], [8]]:[[:[1][2]]][[:[3]]]]
+edge_frame #[I32] = [:[$slot]]
+edge_overlay #[I32] = [edge_frame, $after 9:[1][2]]
+edge_runtime_rows {n I32 -> [[I32]]:
+    return [$before [0], $after [[9], [8]]:[[:[n][2]]][[:[3]]]]
+}
+edge_runtime_overlay {n I32 -> [I32]: return [edge_frame, $after 9:[n][2]]}
+edge_words #[String] = [$before "left", $after "right":[$slot]]
+edge_words_folded #[String] = [edge_words:[if false:["skip"]][""]]
+edge_fixed #[11 I32] = [$before 7, $after [8, 9]:[if false:[1]][edge_empty][4][5]]
+~[:[loop edge_folded |n|:([n])]|[loop edge_run(false, 4, edge_empty) |n|:([n])]|[loop edge_scalar |n|:([n])]]
+~[:[loop edge_rows |r|:([loop r |n|:[n]])]|[loop edge_runtime_rows(4) |r|:([loop r |n|:[n]])]|[loop edge_overlay |n|:([n])]/[loop edge_runtime_overlay(4) |n|:([n])]]
+~[:[loop edge_words_folded |part|:([part])]|[loop edge_fixed |value|:([value])]]

@@ -442,14 +442,16 @@ pub(crate) fn reference_expression_from_declaration(
         && !context.is_local_const_initializer()
         && context.is_const_body()
         && context.is_body_local_declaration(reference_arg);
-    let resolve_constant = !live_local
-        && (context.kind.is_constant_context()
-            || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
-            || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
-                && stored_structure.is_some())
-            || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
-                && (stored_structure.is_some()
-                    || context.is_explicit_compile_time_constant(reference_arg))));
+    let resolve_constant = context.inlines_authored_constants()
+        && context.is_explicit_compile_time_constant(reference_arg)
+        || !live_local
+            && (context.kind.is_constant_context()
+                || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
+                || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
+                    && stored_structure.is_some())
+                || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && (stored_structure.is_some()
+                        || context.is_explicit_compile_time_constant(reference_arg))));
     // A settled named String reads its binding, not the syntax that produced it.
     let default = folded
         .filter(|&id| matches!(const_values.payload(id), Some(ConstValuePayload::String(_))))

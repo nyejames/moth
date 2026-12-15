@@ -17,8 +17,8 @@ use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_body_parser::{
-    NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
-    parse_template_body,
+    NestedBodyRole, NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
+    intake_nested_body_role, parse_template_body,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -27,6 +27,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
     ParsedTemplateHead, TemplateHeadParseRequest, finish_child_decorators, parse_template_head,
+    prepare_inferred_child_decorators, resolve_head_child_decorator_operands,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
@@ -85,6 +86,7 @@ pub(crate) struct PreparedTemplateConstruction {
     pub(crate) preparation: TemplatePreparation,
     pub(super) retained_slot_default:
         Option<Box<super::template_head_parser::core_directives::RetainedSlotDefault>>,
+    pub(super) parent_body_role: Option<NestedBodyRole>,
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
@@ -93,7 +95,6 @@ type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, T
 pub(super) struct TemplateFinish {
     pub(super) construction_context: TemplateConstructionContext,
     pub(super) build_state: TemplateBuildState,
-    pub(super) direct_child_wrappers: Vec<TemplateWrapperReference>,
     pub(super) construction_span: Option<SourceSpan>,
     pub(super) control_flow_validation: TemplateControlFlowValidationMode,
     pub(super) preparation_mode: TemplatePreparationMode,
@@ -103,6 +104,8 @@ pub(super) struct TemplateFinish {
 #[derive(Debug)]
 pub(crate) struct DeferredTemplateConstruction {
     pub(crate) shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
+    /// Authored occurrence fact, available before the deferred value exists.
+    pub(crate) skips_parent_child_wrappers: bool,
     replay: std::cell::RefCell<TemplateReplay>,
     pub(crate) typed_errors: (
         Option<crate::compiler_frontend::ast::numeric_construction::TypedErrorFact>,
@@ -160,8 +163,8 @@ pub(crate) struct TemplatePathTables<'a> {
 /// The parser cursor and scope services stay as direct parameters, while these values travel
 /// together from the ordinary and Moth-content entry points into the shared constructor.
 struct NestedTemplateConstruction<'a> {
-    direct_child_wrappers: Vec<TemplateWrapperReference>,
-    parse_options: NestedTemplateParseOptions,
+    direct_child_wrappers: &'a [TemplateWrapperReference],
+    parse_options: NestedTemplateParseOptions<'a>,
     tables: TemplatePathTables<'a>,
     entry: Option<MothContentTemplateEntry>,
 }
@@ -220,7 +223,7 @@ impl Template {
             type_interner,
             expression_builder,
             const_values,
-            direct_child_wrappers,
+            &direct_child_wrappers,
             NestedTemplateParseOptions {
                 default_style,
                 position,
@@ -267,7 +270,7 @@ impl Template {
             type_interner,
             expression_builder,
             const_values,
-            direct_child_wrappers,
+            &direct_child_wrappers,
             NestedTemplateParseOptions {
                 default_style,
                 position,
@@ -377,7 +380,7 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateConstruction {
-                direct_child_wrappers,
+                direct_child_wrappers: &direct_child_wrappers,
                 parse_options: NestedTemplateParseOptions::const_required(),
                 tables: TemplatePathTables {
                     string_table,
@@ -400,8 +403,8 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
-        parse_options: NestedTemplateParseOptions,
+        direct_child_wrappers: &[TemplateWrapperReference],
+        parse_options: NestedTemplateParseOptions<'_>,
         tables: TemplatePathTables<'_>,
     ) -> PreparedTemplateConstructionResult {
         Self::new_nested_template_with_entry(
@@ -446,6 +449,7 @@ impl Template {
             single_expression_child,
             position,
             receiving,
+            parent_body,
         } = parse_options;
         let receiving = TemplateReceivingEvidence {
             text_receiver: receiving.text_receiver || position.is_entry(),
@@ -650,13 +654,34 @@ impl Template {
                 .set_output(output.unbounded(type_interner.environment_mut_for_derived_types()));
         }
 
-        // Both decorator edges become one direct-child wrapper before the body
-        // parser hands wrappers to nested templates and slot declarations.
-        if !(build_state.unbound_named_insert
-            || construction_context.is_ordered()
-                && build_state.ordered_insert_has_restricted_directive())
-        {
-            finish_child_decorators(&mut build_state, &context.template_ir_store)?;
+        // Slot declarations and forwarding see the authored edge before the
+        // body is parsed. A receiverless edge gets its typed contract later.
+        if build_state.has_child_decorators() {
+            let mut services =
+                crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                };
+            resolve_head_child_decorator_operands(
+                token_stream,
+                &mut build_state,
+                &construction_context,
+                &mut services,
+            )?;
+            if !build_state.unbound_named_insert
+                && !(construction_context.is_ordered()
+                    && build_state.ordered_insert_has_restricted_directive())
+            {
+                if let Some(output) = construction_context.output() {
+                    finish_child_decorators(&mut build_state, output, &mut services)?;
+                } else {
+                    prepare_inferred_child_decorators(&mut build_state, &mut services)?;
+                }
+            }
         }
 
         if construction_context.output().is_none()
@@ -690,6 +715,39 @@ impl Template {
             )?;
         }
 
+        // Once the child has a committed receiver, body intake can settle its ordinary
+        // contribution role here. The slot author and the enclosing node share this decision;
+        // unresolved children complete at the enclosing body instead.
+        let (parent_body_role, lend_ordered_child_wrappers) = match build_state.kind {
+            // A named helper is transparent. The selected occurrence's path,
+            // not the helper's scratch type, decides whether outer edges pass through.
+            TemplateType::SlotInsert(_) => (
+                None,
+                named_argument
+                    .is_some_and(super::tir::RoutedSlotArgument::lends_outer_ordered_edges),
+            ),
+            TemplateType::Comment | TemplateType::SlotDefinition(_) => (None, false),
+            _ => {
+                let role = parent_body
+                    .filter(|_| !direct_child_wrappers.is_empty())
+                    .filter(|parent| parent.output().is_some())
+                    .zip(construction_context.output())
+                    .and_then(|(parent, child)| {
+                        intake_nested_body_role(
+                            parent,
+                            child,
+                            context,
+                            type_interner.environment(),
+                            construction_span,
+                        )
+                    });
+                let lend = role
+                    .as_ref()
+                    .is_some_and(NestedBodyRole::lends_ordered_wrappers);
+                (role, lend)
+            }
+        };
+
         // Stage 2: Parse the template body (strings, nested templates, slots)
         parse_template_body(
             token_stream,
@@ -702,7 +760,8 @@ impl Template {
                 expression_builder,
                 const_values,
                 body_mode: parsed_head.body_mode,
-                direct_child_wrappers: &direct_child_wrappers,
+                direct_child_wrappers,
+                lend_ordered_child_wrappers,
                 control_flow_validation,
                 string_table,
                 default_style: default_style.clone(),
@@ -715,7 +774,6 @@ impl Template {
         let mut finish = TemplateFinish {
             construction_context,
             build_state,
-            direct_child_wrappers,
             construction_span,
             control_flow_validation,
             preparation_mode,
@@ -840,6 +898,10 @@ impl Template {
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
+                    skips_parent_child_wrappers: finish
+                        .build_state
+                        .style
+                        .skip_parent_child_wrappers,
                     replay: std::cell::RefCell::new(TemplateReplay::Pending(Box::new(
                         TemplateReplayDraft {
                             finish,
@@ -851,7 +913,7 @@ impl Template {
                 },
             )));
         }
-        finish_template(
+        let mut prepared = finish_template(
             finish,
             crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
                 context,
@@ -861,7 +923,9 @@ impl Template {
                 string_table,
                 path_fork,
             },
-        )
+        )?;
+        prepared.parent_body_role = parent_body_role;
+        Ok(prepared)
     }
 }
 
@@ -1049,11 +1113,7 @@ fn prepare_template_finish(
     let construction = &finish.construction_context;
     if construction.is_ordered() && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_))
     {
-        reject_ordered_lane_restrictions(
-            &finish.build_state,
-            &finish.direct_child_wrappers,
-            finish.construction_span,
-        )?;
+        reject_ordered_lane_restrictions(&finish.build_state, finish.construction_span)?;
     }
     if construction.control_flow_node_id().is_some() {
         prepare_control_flow_render_units(
@@ -1084,20 +1144,26 @@ pub(super) fn finish_template(
 
 fn finish_prepared_template(
     finish: TemplateFinish,
-    services: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
+    mut services: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
         '_,
         '_,
     >,
 ) -> PreparedTemplateConstructionResult {
     let TemplateFinish {
-        construction_context,
+        mut construction_context,
         mut build_state,
-        direct_child_wrappers: _,
         construction_span,
         control_flow_validation,
         preparation_mode,
         complete_independent_body,
     } = finish;
+    if !build_state.unbound_named_insert
+        && !(construction_context.is_ordered()
+            && build_state.ordered_insert_has_restricted_directive())
+        && let Some(output) = construction_context.output()
+    {
+        finish_child_decorators(&mut build_state, output, &mut services)?;
+    }
     let crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
         context,
         type_interner,
@@ -1110,7 +1176,6 @@ fn finish_prepared_template(
     let is_insert_carrier = construction_context.carrier_insert.is_some();
     let skip_linear_formatting =
         construction_context.is_ordered() || build_state.unbound_named_insert;
-    let mut construction_context = construction_context;
     let head_receiver = construction_context.head_receiver.take();
 
     // Finish parser-emitted TIR with a provisional kind. The kind is
@@ -1383,6 +1448,7 @@ fn finish_prepared_template(
         template,
         preparation: template_preparation,
         retained_slot_default: build_state.retained_slot_default,
+        parent_body_role: None,
     })
 }
 
@@ -1460,22 +1526,16 @@ fn apply_default_style_if_needed(
 
 fn reject_ordered_lane_restrictions(
     build_state: &TemplateBuildState,
-    direct_child_wrappers: &[TemplateWrapperReference],
     span: Option<SourceSpan>,
 ) -> Result<(), TemplateError> {
-    if let Some((restriction, source)) = build_state.style.ordered_directive_restriction() {
+    if let Some(restriction) = build_state.style.ordered_output_restriction() {
+        let source = build_state
+            .style
+            .ordered_directive_site
+            .map(|(_, source)| source);
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::OrderedConstruction { restriction },
             source.or(span),
-        )
-        .into());
-    }
-    if !direct_child_wrappers.is_empty() {
-        return Err(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::OrderedConstruction {
-                restriction: OrderedConstructionRestriction::Wrapper,
-            },
-            span,
         )
         .into());
     }

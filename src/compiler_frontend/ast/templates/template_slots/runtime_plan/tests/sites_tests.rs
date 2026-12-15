@@ -951,16 +951,24 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
     let suffix = build_plain_text_wrapper(&mut store, &mut string_table, "</tr>");
     let composite = compose_child_decorator_wrapper(
         &mut store,
-        Some(TemplateWrapperReference::new(
-            prefix,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                prefix,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
-        Some(TemplateWrapperReference::new(
-            suffix,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                suffix,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
+        crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
+        None,
     )
     .expect("the decorator composite should build");
 

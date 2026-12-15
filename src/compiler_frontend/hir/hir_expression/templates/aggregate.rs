@@ -36,7 +36,18 @@ impl<'a> HirBuilder<'a> {
             &Option<SourceSpan>,
         ) -> Result<(), HirConstructionFailure>,
     ) -> Result<(), HirConstructionFailure> {
-        let flag = append.emitted_output;
+        self.with_runtime_template_output_state(append.emitted_output, true, span_ref, |builder| {
+            append_aggregate(builder, append, span_ref)
+        })
+    }
+
+    pub(super) fn with_runtime_template_output_state(
+        &mut self,
+        flag: LocalId,
+        emitted: bool,
+        span_ref: &Option<SourceSpan>,
+        append: impl FnOnce(&mut Self) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
         let condition_block = self.current_block_id_or_error()?;
         let parent_region = self.current_region_or_error()?;
         let selected_region = self.create_child_region(parent_region);
@@ -45,18 +56,23 @@ impl<'a> HirBuilder<'a> {
         let skipped_block = self.create_block(skipped_region, span_ref, "template-gate-skipped");
         let condition =
             self.make_local_load_expression(flag, builtin_type_ids::BOOL, span_ref, parent_region)?;
+        let (then_block, else_block) = if emitted {
+            (selected_block, skipped_block)
+        } else {
+            (skipped_block, selected_block)
+        };
 
         self.emit_terminator(
             condition_block,
             HirTerminator::If {
                 condition,
-                then_block: selected_block,
-                else_block: skipped_block,
+                then_block,
+                else_block,
             },
             span_ref,
         )?;
         self.set_current_block(selected_block)?;
-        append_aggregate(self, append, span_ref)?;
+        append(self)?;
 
         let selected_tail = self.current_block_id_or_error()?;
         if self.block_has_explicit_terminator(selected_tail)? {

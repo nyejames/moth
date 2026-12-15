@@ -24,7 +24,10 @@ mod head_parser;
 //  Public API
 // -------------------------
 
-pub(crate) use child_decorators::finish_child_decorators;
+pub(crate) use child_decorators::{
+    ChildDecoratorOperand, finish_child_decorators, prepare_inferred_child_decorators,
+    resolve_head_child_decorator_operands,
+};
 pub(crate) use head_expressions::{
     validate_head_spread, validate_text_head_element, with_spread_witness,
 };

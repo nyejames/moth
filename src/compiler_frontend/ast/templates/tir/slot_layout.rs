@@ -88,6 +88,7 @@ pub(crate) struct TirSlotReceivingType {
     pub(crate) output: ConstructionOutput,
     pub(crate) span: Option<SourceSpan>,
     consumes_value: bool,
+    behind_stored_member: bool,
 }
 
 impl TirSlotReceivingType {
@@ -131,6 +132,10 @@ impl RoutedSlotArgument {
 
     pub(super) fn consumes_value(self) -> bool {
         self.receiving.consumes_value
+    }
+
+    pub(crate) fn lends_outer_ordered_edges(self) -> bool {
+        self.output().is_ordered() && !self.receiving.behind_stored_member
     }
 
     pub(crate) fn literal_receiver(
@@ -303,11 +308,23 @@ impl TirSlotSchema {
         span: Option<SourceSpan>,
         consumes_value: bool,
     ) {
+        self.record_key_with_member_boundary(key, output, span, consumes_value, false);
+    }
+
+    fn record_key_with_member_boundary(
+        &mut self,
+        key: &SlotKey,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+        consumes_value: bool,
+        behind_stored_member: bool,
+    ) {
         use std::collections::hash_map::Entry;
         let occurrence = TirSlotReceivingType {
             output,
             span,
             consumes_value,
+            behind_stored_member,
         };
         match self.keys.entry(*key) {
             Entry::Occupied(mut entry) => {
@@ -325,6 +342,8 @@ impl TirSlotSchema {
                 } else if consumes_value && !first.consumes_value {
                     *first = occurrence;
                     self.guard_conflicts.remove(key);
+                } else if first.consumes_value == consumes_value {
+                    first.behind_stored_member |= behind_stored_member;
                 }
                 return;
             }
@@ -417,6 +436,7 @@ pub(crate) struct TirSlotLayout {
     pub(crate) placeholders: Vec<TirSlotPlaceholderRef>,
     collect_schema: bool,
     collect_placeholders: bool,
+    behind_stored_member: bool,
 }
 
 /// Whether a template carries a runtime slot plan that owns every occurrence.
@@ -640,7 +660,13 @@ fn collect_from_node(
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             if layout.collect_schema {
                 layout.schema.has_supplied_guards = true;
-                layout.schema.record_key(key, output, node.span, false);
+                layout.schema.record_key_with_member_boundary(
+                    key,
+                    output,
+                    node.span,
+                    false,
+                    layout.behind_stored_member,
+                );
             }
             collect_from_node(
                 store,
@@ -656,9 +682,13 @@ fn collect_from_node(
         TemplateIrNodeKind::Slot { placeholder } => {
             if !placeholder.closed {
                 if layout.collect_schema {
-                    layout
-                        .schema
-                        .record_key(&placeholder.key, output, node.span, true);
+                    layout.schema.record_key_with_member_boundary(
+                        &placeholder.key,
+                        output,
+                        node.span,
+                        true,
+                        layout.behind_stored_member,
+                    );
 
                     // A wrapper set applied at this placeholder is part of the slot's receiving
                     // interface. Its named slots are addressable by the enclosing application and
@@ -724,7 +754,10 @@ fn collect_from_node(
                     visited_wrappers,
                 )?;
             }
-            collect_from_child_template(
+            let enclosing_boundary = layout.behind_stored_member;
+            layout.behind_stored_member |= node.ordered_role
+                == Some(crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole::StoreOne);
+            let result = collect_from_child_template(
                 store,
                 reference.root,
                 child_template,
@@ -736,7 +769,9 @@ fn collect_from_node(
                 layout,
                 visiting_templates,
                 visited_wrappers,
-            )
+            );
+            layout.behind_stored_member = enclosing_boundary;
+            result
         }
 
         TemplateIrNodeKind::Conditional { body, .. } => collect_from_node(

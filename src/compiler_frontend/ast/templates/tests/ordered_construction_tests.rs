@@ -99,6 +99,193 @@ fn assert_i32_items(store: &ConstValueStore, items: &[ConstValueId], expected: &
 }
 
 #[test]
+fn inferred_ordered_child_decoration_uses_the_body_contract() {
+    let source =
+        "tail #[I32] = [8, 9]\nitems #= [$before 0, $after [..tail]:[1][2]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[0, 1, 8, 9, 0, 2, 8, 9],
+    );
+}
+
+#[test]
+fn inferred_text_child_decorators_preserve_canonical_values() {
+    for (source, expected) in [
+        ("value #= [$before []:[:x]]\nresult = value\n", "x"),
+        ("value #= [$before [cast 65]:[:x]]\nresult = value\n", "Ax"),
+        (
+            concat!(
+                "wrap #= [$before \"B\", $after \"b\":[$supplied key:G[$slot key]][:z]]\n",
+                "value #String = [wrap:[$in key:[\"5\"]]]\n",
+                "result = value\n",
+            ),
+            "BGB5bbBzb",
+        ),
+        (
+            concat!(
+                "pass #String = [:[$slot]]\n",
+                "wrap #= [$before \"{\", $after \"}\":[pass:[$slot]]]\n",
+                "value #String = [wrap:[\"v\"]]\n",
+                "result = value\n",
+            ),
+            "{{v}}",
+        ),
+    ] {
+        let (ast, _, strings) = parse_single_file_ast(source);
+        let ConstValuePayload::String(ConstStringValue::Text(value)) = folded_result(&ast) else {
+            panic!("expected canonical text: {source}");
+        };
+        assert_eq!(strings.resolve(*value), expected);
+    }
+}
+
+#[test]
+fn forwarded_text_decorators_preserve_canonical_values() {
+    for (slot, forwarded, argument, expected) in [
+        ("[$slot]", "[$slot]", "[\"x\"]", "BBxbb"),
+        (
+            "[$slot key]",
+            "[$in key:[$slot key]]",
+            "[$in key:[\"x\"]]",
+            "Bxb",
+        ),
+    ] {
+        let mut passes = format!("pass0 #String = [:{slot}]\n");
+        for depth in 0..3 {
+            for annotation in ["#=", "#String ="] {
+                let source = format!(
+                    "{passes}wrap {annotation} [$before \"B\", $after \"b\":[pass{depth}:{forwarded}]]\n\
+                     value #String = [wrap:{argument}]\nresult = value\n"
+                );
+                let (ast, _, strings) = parse_single_file_ast(&source);
+                let ConstValuePayload::String(ConstStringValue::Text(value)) = folded_result(&ast)
+                else {
+                    panic!("expected canonical text: {source}");
+                };
+                assert_eq!(strings.resolve(*value), expected, "{source}");
+            }
+            if depth < 2 {
+                use std::fmt::Write;
+                writeln!(
+                    passes,
+                    "pass{} #String = [:[pass{depth}:{forwarded}]]",
+                    depth + 1
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn inline_ordered_child_decorator_templates_require_an_annotated_receiver() {
+    let source = "items #[I32] = [$before [:[1]]:[2]]\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 2]);
+
+    for (edge, following) in [("[:[1]]", ""), ("([:[1]])", ""), ("[:[1]]", ", $after 3")] {
+        let source = format!("items #= [$before {edge}{following}:[2]]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.inferred_ordered_child_decorator_template"),
+        );
+    }
+}
+
+#[test]
+fn ordered_decorator_operands_are_compatible_constant_and_named_only() {
+    for (source, code, reason) in [
+        (
+            "items #[I32] = [$before true:[1]]\n",
+            "MOTH-TYPE-0001",
+            None,
+        ),
+        (
+            "run {n I32 -> [I32]: return [$before n:[1]]}\n",
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.invalid_child_decorator_value"),
+        ),
+        (
+            "items #[I32] = [$after 1 2:[3]]\n",
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.unexpected_arguments"),
+        ),
+        (
+            "items #[I32] = [$before [:[$slot]]:[1]]\n",
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.default_slot_in_child_decorator"),
+        ),
+        (
+            "items #[I32] = [$after [:[:[$slot 1]]]:[1]]\n",
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.positional_slot_in_child_decorator"),
+        ),
+        (
+            "items #[I32] = [$before [:[$supplied:[2]]]:[1]]\n",
+            "MOTH-RULE-0052",
+            Some("invalid_template_slot.unnamed_supplied_in_child_decorator"),
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, code, reason);
+    }
+}
+
+#[test]
+fn ordered_decoration_proves_the_parent_and_independent_edge_bounds() {
+    let declaration = "suffix #[2 I32] = [:[$slot key]]\n";
+    let wrapper = "[$before 0, $after suffix:[$slot]]";
+    let fill = "[$in key:[[2, 3]]][1]";
+    let fitting =
+        format!("{declaration}wrap #[4 I32] = {wrapper}\nitems #= [wrap:{fill}]\nresult = items\n");
+    let (ast, _, _) = parse_single_file_ast(&fitting);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &fitting),
+        &[0, 1, 2, 3],
+    );
+
+    for (source, capacity, bound) in [
+        (
+            format!("{declaration}wrap #[3 I32] = {wrapper}\nitems #= [wrap:{fill}]\n"),
+            3,
+            4,
+        ),
+        (
+            format!(
+                "{declaration}wrap #[I32] = {wrapper}\nitems #= [wrap:[$in key:[[2, 3, 4]]][1]]\n"
+            ),
+            2,
+            3,
+        ),
+        (
+            "run {n I32 -> [2 I32]: return [$before 7, $after 8:[n]]}\n".into(),
+            2,
+            3,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!(
+            (facts.capacity, facts.length),
+            (Some(capacity), Some(bound)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn typed_ordered_construction_folds_i32_children() {
     let source = "numbers #[I32] = [:[0][1][2]]\nresult = numbers\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -820,7 +1007,6 @@ fn ordered_restrictions_label_the_authored_directive() {
     let ordered = "invalid_template_structure.ordered_construction";
     for (source, directive, reason) in [
         ("items #[I32] = [$code \"moth\":[1]]\n", "$code", ordered),
-        ("items #[I32] = [$fresh:[0]]\n", "$fresh", ordered),
         (
             "items #[I32] = [$slot]\n",
             "$slot",
@@ -838,16 +1024,11 @@ fn ordered_restrictions_label_the_authored_directive() {
 
 #[test]
 fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
-    use OrderedConstructionRestriction::{
-        After, Before, Formatter, Fresh, RawFormatter, RawText, Wrapper,
-    };
+    use OrderedConstructionRestriction::{Formatter, RawFormatter, RawText, Wrapper};
 
     for (source, expected) in [
         ("numbers #[I32] = [:hello]\n", RawText),
         ("numbers #[I32] = [$md:[0]]\n", Formatter),
-        ("numbers #[I32] = [$before [:x]: [0]]\n", Before),
-        ("numbers #[I32] = [$after [:x]: [0]]\n", After),
-        ("numbers #[I32] = [$fresh: [0]]\n", Fresh),
         ("items #[I32] = [$raw:[0]]\n", RawFormatter),
         ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),
         (
@@ -935,6 +1116,10 @@ fn ordered_named_insert_rejects_its_own_child_decorators() {
                     &failure,
                     "MOTH-SYNTAX-0022",
                     Some("invalid_template_structure.ordered_construction"),
+                );
+                assert!(
+                    ast_first_error_rendered_message(&failure).contains("named insert (`$in`)"),
+                    "{source}"
                 );
                 let facts = diagnostic
                     .family_view::<InvalidTemplateStructureView>()
@@ -1239,6 +1424,21 @@ fn ordered_operand_errors_and_casts_use_value_bracket_rules() {
         ast_first_error_rendered_message(&ordered),
         ast_first_error_rendered_message(&ordinary)
     );
+}
+
+#[test]
+fn bracketed_ordered_decorator_operands_reject_runtime_bindings() {
+    for source in [
+        "run {source I32, value I64 -> [I64]: return [$before [cast source]:[value]]}\n",
+        "run {value I64 -> [I64]:\n source I32 = 65\n return [$before [cast source]:[value]]\n}\n",
+        "run {value I32 -> [I32]:\n source I32 = 65\n items = [$before [source]:[value]]\n return items\n}\n",
+    ] {
+        assert_ast_diagnostic(
+            &parse_single_file_ast_diagnostic(source),
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.invalid_child_decorator_value"),
+        );
+    }
 }
 
 #[test]

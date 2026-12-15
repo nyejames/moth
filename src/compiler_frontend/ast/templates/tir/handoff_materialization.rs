@@ -13,12 +13,12 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView,
+    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
-    OwnedRuntimeLoopHead, OwnedRuntimeLoopHeadReceiver, OwnedRuntimeSlotApplicationHandoff,
-    OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
-    OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
+    OrderedContributionRole, OwnedRuntimeLoopHead, OwnedRuntimeLoopHeadReceiver,
+    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
+    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateSegmentOrigin};
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
@@ -279,7 +279,14 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 if !self.ordered_captures.is_empty() {
                     self.stage_ordered_captures(view, id, active_slot_plan, injection)?;
                 }
-                self.materialize_node_with_injection(view, root, active_slot_plan, injection)
+                let body =
+                    self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
+                match conditional_child_wrapper_set {
+                    Some(set) => {
+                        self.apply_conditional_wrappers_from_set(view, set, body, active_slot_plan)
+                    }
+                    None => Ok(body),
+                }
             })();
             // Restore the enclosing scope before propagating a failed body.
             let captures = needs_capture_frame.then(|| {
@@ -530,6 +537,55 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         self.materialize_node_with_injection(view, id, active_slot_plan, None)
     }
 
+    fn materialize_inline_render(
+        &mut self,
+        view: &TirView<'_>,
+        mut expression: ExpressionView<'_>,
+        ordered: bool,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<OwnedRuntimeTemplateNode>, InfrastructureFailure> {
+        // Transparent interpolation and normalization must not seal an inline
+        // render into a completed value before its parent tests for output.
+        loop {
+            match expression.operation() {
+                ExpressionOperationView::Coerce { value, .. } if ordered => expression = value,
+                ExpressionOperationView::Template(template)
+                    if view
+                        .store()
+                        .stored_template_kind(template.tir_reference)
+                        .is_none() =>
+                {
+                    let reference = template.tir_reference;
+                    let child = self.materialize_child_template_node_with_view(
+                        reference.root,
+                        view.nested_template_value(reference)?,
+                        None,
+                        None,
+                        span,
+                    )?;
+                    return Ok(Some(child));
+                }
+                ExpressionOperationView::RuntimeTemplate(handoff) if ordered => {
+                    return Ok(Some(OwnedRuntimeTemplateNode::ChildTemplate {
+                        template: Box::new(handoff.clone()),
+                        span,
+                    }));
+                }
+                ExpressionOperationView::RuntimeSlotApplication(handoff) if ordered => {
+                    return Ok(Some(OwnedRuntimeTemplateNode::ChildTemplate {
+                        template: Box::new(OwnedRuntimeTemplateHandoff {
+                            body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
+                                handoff.clone(),
+                            )),
+                        }),
+                        span,
+                    }));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
     /// Materializes one TIR node through the canonical handoff walker, with an
     /// optional inherited child injected at matching slot placeholders.
     ///
@@ -642,13 +698,9 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
 
-                if let Some(role) = node.ordered_role {
-                    Ok(OwnedRuntimeTemplateNode::OrderedExpression {
-                        expression: effective_expression.id(),
-                        role,
-                        span: node.span,
-                    })
-                } else if view.store().is_skipped_inline_fold(*expression) {
+                if node.ordered_role != Some(OrderedContributionRole::StoreOne)
+                    && view.store().is_skipped_inline_fold(*expression)
+                {
                     if let Some(facts) = effective_expression.occurrence_facts()
                         && !facts.provenance.is_empty()
                     {
@@ -660,24 +712,28 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         children: Vec::new(),
                         span: node.span,
                     })
-                } else if let ExpressionOperationView::Template(template) =
-                    effective_expression.operation()
-                    && view
-                        .store()
-                        .stored_template_kind(template.tir_reference)
-                        .is_none()
-                {
-                    // A direct interpolation is a nested render value, not an ordinary String.
-                    // It keeps its own slot and expression view until decorators choose output.
-                    let reference = template.tir_reference;
-                    let child_view = view.nested_template_value(reference)?;
-                    self.materialize_child_template_node_with_view(
-                        reference.root,
-                        child_view,
-                        None,
-                        None,
+                } else if node.ordered_role != Some(OrderedContributionRole::StoreOne)
+                    && let Some(child) = self.materialize_inline_render(
+                        view,
+                        effective_expression,
+                        node.ordered_role.is_some(),
                         node.span,
-                    )
+                    )?
+                {
+                    Ok(match node.ordered_role {
+                        Some(role) => OwnedRuntimeTemplateNode::OrderedChild {
+                            child: Box::new(child),
+                            role,
+                            span: node.span,
+                        },
+                        None => child,
+                    })
+                } else if let Some(role) = node.ordered_role {
+                    Ok(OwnedRuntimeTemplateNode::OrderedExpression {
+                        expression: effective_expression.id(),
+                        role,
+                        span: node.span,
+                    })
                 } else if let ExpressionOperationView::Constant(id) =
                     effective_expression.operation()
                     && let Some(ConstValuePayload::String(value @ ConstStringValue::Pieces(_))) =
@@ -729,25 +785,23 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     child_handoff
                 };
 
-                let child = if let Some(context) = wrapper_context {
-                    self.apply_wrapper_context_overlay_to_child_handoff(
-                        view,
-                        context,
-                        child_handoff,
-                        active_slot_plan,
-                    )?
-                } else {
-                    child_handoff
-                };
-
-                Ok(match node.ordered_role {
+                let child = match node.ordered_role {
                     Some(role) => OwnedRuntimeTemplateNode::OrderedChild {
-                        child: Box::new(child),
+                        child: Box::new(child_handoff),
                         role,
                         span: node.span,
                     },
-                    None => child,
-                })
+                    None => child_handoff,
+                };
+                match wrapper_context {
+                    Some(context) => self.apply_wrapper_context_overlay_to_child_handoff(
+                        view,
+                        context,
+                        child,
+                        active_slot_plan,
+                    ),
+                    None => Ok(child),
+                }
             }
 
             TemplateIrNodeKind::Conditional {

@@ -4971,16 +4971,24 @@ fn child_decorator_composite_exposes_one_default_slot_and_resolves_named_content
 
     let composite = compose_child_decorator_wrapper(
         &mut store,
-        Some(TemplateWrapperReference::new(
-            before_template,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                before_template,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
-        Some(TemplateWrapperReference::new(
-            after_template,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                after_template,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
+        super::super::ConstructionOutput::Text,
+        None,
     )
     .expect("child decorator composite should build");
 

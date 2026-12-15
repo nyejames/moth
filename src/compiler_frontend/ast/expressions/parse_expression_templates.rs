@@ -241,6 +241,8 @@ pub(super) fn parse_template_expression(
                     TemplateConstValueKind::WrapperTemplate
                 )
             {
+                drop(store);
+                // Preserve the authored boundary if this render remains live.
                 return retain_template_expression(
                     expression_builder,
                     template,
@@ -250,6 +252,7 @@ pub(super) fn parse_template_expression(
                 );
             }
 
+            let fresh = view.root_template()?.style.skip_parent_child_wrappers;
             ast_log!("Template is foldable now. Folding...");
 
             let mut fold_result = {
@@ -272,6 +275,7 @@ pub(super) fn parse_template_expression(
             if fold_result.refusal.is_some() {
                 // The value still exists at runtime: structural text anchored to a resource or
                 // site root has no characters until the owning output boundary supplies them.
+                drop(store);
                 return retain_template_expression(
                     expression_builder,
                     template,
@@ -323,12 +327,15 @@ pub(super) fn parse_template_expression(
                 expression_builder.constant(value, type_id, template_span, *value_mode)?;
             let folded_expression = expression_builder
                 .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
-            if skipped {
+            if skipped || fresh {
                 drop(store);
-                template_context
-                    .template_ir_store
-                    .borrow_mut()
-                    .record_skipped_inline_fold(folded_expression.id());
+                let mut store = template_context.template_ir_store.borrow_mut();
+                if skipped {
+                    store.record_skipped_inline_fold(folded_expression.id());
+                }
+                if fresh {
+                    store.record_inline_template_root(folded_expression.id(), reference.root);
+                }
             }
             Ok(folded_expression)
         }
@@ -379,17 +386,32 @@ pub(crate) fn retain_template_expression(
     mode: ValueMode,
     context: &ScopeContext,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let root = template.tir_reference.root;
     let expression = builder.typed_template(template, type_id, mode)?;
-    let facts = pending_authored_expression_failure_facts(
-        builder.view_owned(expression)?,
-        &context.template_ir_store.borrow(),
-        &*builder,
-    )?;
-    if facts == Default::default() {
-        Ok(expression)
+    let (facts, fresh) = {
+        let store = context.template_ir_store.borrow();
+        let facts = pending_authored_expression_failure_facts(
+            builder.view_owned(expression)?,
+            &store,
+            &*builder,
+        )?;
+        let fresh = store
+            .get_template(root)
+            .is_some_and(|template| template.style.skip_parent_child_wrappers);
+        (facts, fresh)
+    };
+    let expression = if facts == Default::default() {
+        expression
     } else {
-        Ok(builder.with_failure_facts(expression, facts)?)
+        builder.with_failure_facts(expression, facts)?
+    };
+    if fresh {
+        context
+            .template_ir_store
+            .borrow_mut()
+            .record_inline_template_root(expression.id(), root);
     }
+    Ok(expression)
 }
 
 // Consume a trailing `)` when requested and one is present.

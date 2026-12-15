@@ -29,7 +29,7 @@ use super::estimate::{
 };
 use super::reducer::{
     FoldInsertion, FoldOutputState, FoldTraversalInput, FoldedConstTemplatePiece,
-    fold_tir_node_into_buffer, reject_slot_insert_template,
+    fold_tir_node_into_buffer, fold_tir_template_with_view, reject_slot_insert_template,
 };
 
 /// Applies the wrapper-context overlay for a child-template occurrence, if any.
@@ -199,6 +199,16 @@ pub(super) fn append_template_result_to_buffer(
             output_state.emitted_output = true;
             Ok(())
         }
+        TemplateEmission::Collection {
+            items,
+            emitted_output,
+            ..
+        } if output_state.is_ordered() => {
+            if emitted_output {
+                output_state.append_ordered_batch(items)?;
+            }
+            Ok(())
+        }
         TemplateEmission::Collection { .. } => Err(
             crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
                 crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
@@ -246,20 +256,45 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
         }
         TemplateEmission::Output(output) => output,
         TemplateEmission::Collection { .. } => {
-            if !wrapper_references.is_empty() {
-                return Err(
-                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
-                        "ordered collection fold cannot apply text wrappers",
+            let mut result =
+                TemplateFoldResult::with_projection(emission, provenance, projection_pieces);
+            add_ast_counter(
+                AstCounter::TemplateWrapperApplications,
+                wrapper_references.len(),
+            );
+            for reference in wrapper_references {
+                let TemplateEmission::Collection {
+                    ref items,
+                    emitted_output: true,
+                    ..
+                } = result.emission
+                else {
+                    break;
+                };
+                let routing = prepared_wrapper_slot_routing(
+                    fold_context,
+                    fold_input.view.store(),
+                    reference,
+                )?;
+                let key = routing.loose_fill_target_key.as_ref().ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "An ordered child decorator lost its implicit insertion point.",
                     )
-                    .into(),
-                );
+                })?;
+                let view = fold_input.view.wrapper(*reference)?;
+                let mut wrapped = fold_tir_template_with_view(
+                    fold_context,
+                    &fold_input.with_view(&view),
+                    Some(FoldInsertion::OrderedSlot { key, items }),
+                )?;
+                wrapped.provenance.merge(&result.provenance);
+                result = wrapped;
+                if result.refusal.is_some() {
+                    break;
+                }
             }
-            return Ok(TemplateFoldResult::with_projection(
-                emission,
-                provenance,
-                projection_pieces,
-            ));
+            return Ok(result);
         }
     };
 

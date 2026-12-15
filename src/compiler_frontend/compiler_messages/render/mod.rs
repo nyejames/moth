@@ -574,6 +574,9 @@ pub(crate) fn invalid_template_directive_message(
                 "`${name}` requires one bare compile-time `String` or constant template wrapper."
             ),
         },
+        InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
+            format!("`${name}` requires one compatible compile-time element or collection.")
+        }
         InvalidTemplateDirectiveReason::WrongContext => match name {
             "config" => {
                 "`$config` is a source modifier and cannot appear in a template head.".to_owned()

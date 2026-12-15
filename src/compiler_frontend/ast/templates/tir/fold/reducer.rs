@@ -115,11 +115,11 @@ pub(super) struct FoldTraversalInput<'view, 'store> {
 
 struct OrderedSlotFoldReplay<'a> {
     parent: Option<&'a Self>,
-    members: FxHashMap<TemplateIrNodeId, OrderedTemplateItems>,
+    members: FxHashMap<TemplateIrNodeId, (OrderedTemplateItems, bool)>,
 }
 
 impl OrderedSlotFoldReplay<'_> {
-    fn members(&self, node: TemplateIrNodeId) -> Option<&OrderedTemplateItems> {
+    fn members(&self, node: TemplateIrNodeId) -> Option<&(OrderedTemplateItems, bool)> {
         self.members
             .get(&node)
             .or_else(|| self.parent.and_then(|replay| replay.members(node)))
@@ -846,6 +846,10 @@ pub(super) enum FoldInsertion<'a> {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
     },
+    OrderedSlot {
+        key: &'a SlotKey,
+        items: &'a OrderedTemplateItems,
+    },
     Aggregate {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
@@ -1104,7 +1108,7 @@ fn fold_exact_view_with_projection(
 ///       loop headers) and slot resolutions.
 /// WHY: view-native overlay reads let folding apply expression, slot, and
 ///      wrapper-context overrides without mutating or cloning the store.
-fn fold_tir_template_with_view(
+pub(super) fn fold_tir_template_with_view(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     render_insertion: Option<FoldInsertion<'_>>,
@@ -1267,7 +1271,10 @@ fn fold_template_root_into_buffer(
         output.merge_provenance(&captured.provenance)?;
         replay.members.insert(
             identity,
-            captured.ordered.ok_or_else(ordered_lane_mismatch)?.items,
+            (
+                captured.ordered.ok_or_else(ordered_lane_mismatch)?.items,
+                captured.emitted_output,
+            ),
         );
     }
 
@@ -1397,11 +1404,14 @@ pub(super) fn fold_tir_node_into_buffer(
     let node = store
         .get_node(node_id)
         .ok_or_else(|| missing_node_diagnostic(node_id))?;
-    if let Some(items) = node.ordered_slot_capture.and_then(|(identity, _)| {
+    if let Some((items, emitted)) = node.ordered_slot_capture.and_then(|(identity, _)| {
         fold_input
             .ordered_slot_replay
             .and_then(|replay| replay.members(identity))
     }) {
+        if !emitted {
+            return Ok(());
+        }
         match items {
             OrderedTemplateItems::Folded(items) => {
                 output_state.append_ordered_items(&items.values)?
@@ -1476,7 +1486,7 @@ pub(super) fn fold_tir_node_into_buffer(
                     !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
                 });
             if node.ordered_role.is_none()
-                && (output_state.is_ordered()
+                && ((output_state.is_ordered() && !has_wrappers)
                     || (fixed_text_render && node.is_head_receiver_application && !has_wrappers))
             {
                 let child_view = fold_input.view.structural_child(*reference)?;
@@ -1495,7 +1505,15 @@ pub(super) fn fold_tir_node_into_buffer(
                     fold_context,
                     fold_input,
                 )?,
-                FoldInsertion::Slot { .. } | FoldInsertion::Aggregate { .. } => {
+                // The ordered insertion belongs to the surrounding wrapper. A
+                // StoreOne operand completes in its own view, including its
+                // own conditional wrappers on named slot contributions.
+                FoldInsertion::OrderedSlot { .. }
+                    if node.ordered_role == Some(OrderedContributionRole::StoreOne) =>
+                {
+                    fold_child_template_reference(reference, fold_context, fold_input)?
+                }
+                FoldInsertion::Slot { .. } | FoldInsertion::OrderedSlot { .. } | FoldInsertion::Aggregate { .. } => {
                     fold_child_template_with_insertion(
                         reference,
                         insertion,
@@ -1505,6 +1523,23 @@ pub(super) fn fold_tir_node_into_buffer(
                 }
             }};
             output_state.merge_provenance(&emission.provenance)?;
+
+            let mut role = node.ordered_role;
+            let emission = if role == Some(OrderedContributionRole::StoreOne)
+                && output_state.is_ordered()
+                && occurrence_context.as_ref().is_some_and(|context| {
+                    !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
+                })
+            {
+                let ordered = output_state.ordered.as_ref().ok_or_else(ordered_lane_mismatch)?;
+                let mut group = FoldOutputState::bounded(0, fold_context, fold_input);
+                group.enable_ordered_lane(ordered.collection_type, ordered.element_type, output_state.uses_live_members());
+                append_ordered_child(emission, OrderedContributionRole::StoreOne, &mut group, fold_context, node.span)?;
+                role = None;
+                build_emission_from_buffer(group, 0, fold_context)
+            } else {
+                emission
+            };
 
             let wrapped_emission = if insertion.is_aggregate() {
                 emission
@@ -1518,7 +1553,7 @@ pub(super) fn fold_tir_node_into_buffer(
             };
             output_state.merge_provenance(&wrapped_emission.provenance)?;
 
-            if let Some(role) = node.ordered_role {
+            if let Some(role) = role {
                 return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span)?);
             }
             Ok(append_template_result_to_buffer(wrapped_emission, output_state, fold_context)?)
@@ -1552,6 +1587,15 @@ pub(super) fn fold_tir_node_into_buffer(
             let occurrence_closed = placeholder.closed;
 
             if !occurrence_closed {
+                if let FoldInsertion::OrderedSlot { key, items } = insertion
+                    && key == &placeholder.key
+                {
+                    match items {
+                        OrderedTemplateItems::Folded(items) => output_state.append_ordered_items(&items.values)?,
+                        OrderedTemplateItems::Live(items) => output_state.live_ordered_members(items.len())?.extend_from_slice(items),
+                    }
+                    return Ok(());
+                }
                 if let FoldInsertion::Slot {
                     key,
                     output,
@@ -1722,7 +1766,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.emitted_output = true;
                 Ok(())
             }
-            FoldInsertion::None | FoldInsertion::Slot { .. } => Err(
+            FoldInsertion::None | FoldInsertion::Slot { .. } | FoldInsertion::OrderedSlot { .. } => Err(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction,
                     "TIR fold: AggregateOutput marker reached a fold site outside a loop aggregate wrapper.",
                 )
@@ -1771,6 +1815,36 @@ fn fold_tir_dynamic_expression(
     fold_input: &FoldTraversalInput<'_, '_>,
     ordered_role: Option<OrderedContributionRole>,
 ) -> FoldStep<()> {
+    let store = fold_input.view.store();
+    if ordered_role != Some(OrderedContributionRole::StoreOne)
+        && store.is_skipped_inline_fold(expression)
+    {
+        return Ok(
+            output_state.record_selected_provenance(expression_provenance(
+                fold_context.expression_builder.view(expression)?,
+            ))?,
+        );
+    }
+    if ordered_role == Some(OrderedContributionRole::SpliceElements)
+        && let Some(reference) = nested_template_reference(expression, fold_context)?
+        && store.stored_template_kind(reference).is_none()
+    {
+        reject_slot_insert_template(nested_template_kind(&reference, store)?)?;
+        output_state.record_selected_provenance(expression_provenance(
+            fold_context.expression_builder.view(expression)?,
+        ))?;
+        let result = fold_template_reference(
+            FoldTemplateReference::Nested(&reference),
+            fold_context,
+            fold_input,
+        )?;
+        output_state.merge_provenance(&result.provenance)?;
+        return Ok(append_template_result_to_buffer(
+            result,
+            output_state,
+            fold_context,
+        )?);
+    }
     if let Some(role) = ordered_role
         && output_state.uses_live_members()
     {
@@ -1780,14 +1854,6 @@ fn fold_tir_dynamic_expression(
             output_state,
             fold_context,
             expression_span,
-        );
-    }
-    let store = fold_input.view.store();
-    if ordered_role.is_none() && store.is_skipped_inline_fold(expression) {
-        return Ok(
-            output_state.record_selected_provenance(expression_provenance(
-                fold_context.expression_builder.view(expression)?,
-            ))?,
         );
     }
     // An authored inline render retains structural output selection. In
@@ -2284,8 +2350,18 @@ fn append_ordered_child(
                 output.append_ordered_value(live)
             }
         },
-        (OrderedContributionRole::SpliceElements, TemplateEmission::Collection { items, .. }) => {
-            output.append_ordered_batch(items)
+        (
+            OrderedContributionRole::SpliceElements,
+            TemplateEmission::Collection {
+                items,
+                emitted_output,
+                ..
+            },
+        ) => {
+            if emitted_output {
+                output.append_ordered_batch(items)?;
+            }
+            Ok(())
         }
         (OrderedContributionRole::StoreOne, TemplateEmission::NoOutput) => {
             let empty = context.string_table.intern("");
@@ -2442,6 +2518,9 @@ fn fold_child_template_with_insertion(
 
     let child_view = fold_input.view.structural_child(*reference)?;
     let child_fold_input = fold_input.with_view(&child_view);
+    if child_template.output.is_ordered() {
+        return fold_tir_template_with_view(fold_context, &child_fold_input, Some(insertion));
+    }
     fold_tir_node(
         child_template.root,
         fold_context,

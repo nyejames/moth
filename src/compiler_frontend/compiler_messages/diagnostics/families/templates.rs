@@ -101,6 +101,7 @@ unit_code! {
         MissingDecoratorBodyContent = 27,
         MissingEntryFormatterBody = 28,
         InvalidTypedSlotDefault = 29,
+        InvalidOrderedChildDecoratorValue = 30,
     }
 }
 
@@ -169,6 +170,9 @@ impl InvalidTemplateDirectiveCode {
             InvalidTemplateDirectiveReason::InvalidChildDecoratorValue => {
                 (Self::InvalidChildDecoratorValue, None)
             }
+            InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
+                (Self::InvalidOrderedChildDecoratorValue, None)
+            }
             InvalidTemplateDirectiveReason::WrongContext => (Self::WrongContext, None),
             InvalidTemplateDirectiveReason::DuplicateModifier => (Self::DuplicateModifier, None),
             InvalidTemplateDirectiveReason::DanglingModifier => (Self::DanglingModifier, None),
@@ -231,6 +235,9 @@ impl InvalidTemplateDirectiveCode {
             Self::InvalidInsertTarget => InvalidTemplateDirectiveReason::InvalidInsertTarget,
             Self::InvalidChildDecoratorValue => {
                 InvalidTemplateDirectiveReason::InvalidChildDecoratorValue
+            }
+            Self::InvalidOrderedChildDecoratorValue => {
+                InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue
             }
             Self::WrongContext => InvalidTemplateDirectiveReason::WrongContext,
             Self::DuplicateModifier => InvalidTemplateDirectiveReason::DuplicateModifier,
@@ -495,6 +502,7 @@ unit_code! {
         SpreadRequiresCompletedValue = 50,
         SecondHeadReceiver = 51,
         OpenHeadWrapperRequiresBody = 52,
+        InferredOrderedChildDecoratorTemplate = 53,
     }
 }
 
@@ -684,6 +692,11 @@ impl InvalidTemplateStructureCode {
                 None,
                 Some(ordered_construction_restriction_code(restriction)),
             ),
+            InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate { type_id } => (
+                Self::InferredOrderedChildDecoratorTemplate,
+                Some(type_id),
+                None,
+            ),
         }
     }
 
@@ -830,6 +843,11 @@ impl InvalidTemplateStructureCode {
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },
+            Self::InferredOrderedChildDecoratorTemplate => {
+                InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate {
+                    type_id: type_id?,
+                }
+            }
         })
     }
 }

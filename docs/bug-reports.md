@@ -6,16 +6,23 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Timer tests can report `CollectorBusy` under the parallel gate
+
+- `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
+- Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
+
 ### Imported inserts only fill character-text slots
 
 - In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
 - The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Typed payload publication in **4E.8** owns this work. Keep those facts in the published schema without evaluating inactive operands.
 
-### Named insert intake needs a receiver-owned operand draft
+### Receiver-dependent template operands need an operand draft
 
+- In a function returning `[I32]`, `value ~= 1` followed by `return [[:[value][$slot]], change(~value):]` reports `MOTH-SYNTAX-0022` for a redundant colon. Here `change` increments its mutable `I32` argument and returns `[9]`. With `value ~I32 = 1` the result is `[2, 9]`. Check inline receiver recognition before numeric completion; the cause is unverified.
 - The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
 - The numeric replay used for template operands does not cover every receiver-dependent literal. Without an expected collection type, `[]` produces `BracketLiteral::Incomplete`, with no pending numeric expression to replay. Nonnumeric entries such as `[""]` materialize an inferred collection eagerly; they do not produce deferred entry fragments. A row receiver can need the literal's shape to decide whether to store one row or splice several.
 - A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
+- Inline child decorator templates have the same need. `items #[I32] = [$before [:[1]]:[2]]` types the edge against the declared receiver. `items #= [$before [:[1]]:[2]]` parses the edge as text before the body infers `[I32]` and asks for the annotation. An inline structural edge must not contribute output evidence. A draft should let a complete edge receive the settled contract without changing text outcomes such as `wrapper #= [$before [:[1]]:[some_string]]` for a `String` body.
 
 ### Fixed character slots count insert decorators differently through records
 
@@ -31,6 +38,12 @@ actual #[1 Char] = [wrap:[alias.inner.part]]
 ```
 
 Replace the `actual` definition with `[wrap:[$in key, $before "{":[:["x"]]]]` (direct) or `[wrap:[fill]]` (stored). `$after "}"` shows the same split. Investigate character decorator application and fixed-capacity accounting together so equivalent fills render and prove the same bound.
+
+### Named insert decorators and `$fresh` are not preserved consistently
+
+On `cec3d0272`, `recv #String = [$before "{", $after "}":[$slot key]]` renders `{a}{b}`, `{a}` and `{ ab}` for `[$in key:[a][b]]`, `[$in key:[a]]` and `[$in key:[: [a][b]]]` respectively (with `a` and `b` bound to `"a"` and `"b"` and no layout before the first child). A 24-case oracle found the same output for inline and stored fills, with or without `$fresh` and with or without the insert's own `$before "<", $after ">"`. Routing preserves the receiver's direct-child boundaries but silently drops the named helper's opt-out and its own edges. Evidence: `s18-2-fresh-oracle.log`.
+
+Record projection is different, even without Markdown. With `recv #String = [:[$slot key]]` and `part #String = [$in key, $before "{", $after "}":["x"]]`, direct and stored fills render `x`. A const-record projection renders `{x}`. Adding `$md` gives `<p>x</p>` and `<p>{x}</p>` respectively in both HTML-JS profiles. This is the same spelling inconsistency described by the fixed-character report above, not a special Markdown rule. Evidence: `s18-2-projection-oracle.log`. Decide whether a named helper's directives affect its routed children before changing any lane. Ordered named fills still reject these directives.
 
 ### Unmatched integration filters have different list and run exit statuses
 

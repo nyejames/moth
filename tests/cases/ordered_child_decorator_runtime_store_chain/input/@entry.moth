@@ -1,0 +1,30 @@
+before_outer #[[[[String]]]] = [[[["b0"]]]]
+after_outer #[[[[String]]]] = [[[["a0"]]]]
+before_cube #[[[String]]] = [[["b1"]]]
+after_cube #[[[String]]] = [[["a1"]]]
+before_matrix #[[String]] = [["b2"]]
+after_matrix #[[String]] = [["a2"]]
+before_row #[String] = ["b3"]
+after_row #[String] = ["a3"]
+before_leaf #String = "b4"
+after_leaf #String = "a4"
+supplied_row #[[[[String]]]] = [[[["guard"]]]]
+
+leaf #[String] = [$before before_leaf, $after after_leaf:[$slot]]
+rows #[[String]] = [$before before_row, $after after_row:[leaf:[$slot]]]
+matrices #[[[String]]] = [$before before_matrix, $after after_matrix:[rows:[$slot]]]
+cubes #[[[[String]]]] = [$before before_cube, $after after_cube:[matrices:[$slot]]]
+frame #[[[[[String]]]]] = [$before before_outer, $after after_outer:
+    [$supplied:[supplied_row]][cubes:[$slot]]
+]
+
+show_words {items [String] -> String: return [:[loop items |item|:([item])]]}
+show_rows {items [[String]] -> String: return [:[loop items |item|:<[show_words(item)]>]]}
+show_matrices {items [[[String]]] -> String: return [:[loop items |item|:{[show_rows(item)]}]]}
+show_cubes {items [[[[String]]]] -> String: return [:[loop items |item|:![show_matrices(item)]?]]}
+show_frame {items [[[[[String]]]]] -> String: return [:[loop items |item|:=[show_cubes(item)];]]}
+
+render {value String -> [[[[[String]]]]]: return [frame:[value]]}
+input String = "x"
+result = render(input)
+~[:[show_frame(result)]]

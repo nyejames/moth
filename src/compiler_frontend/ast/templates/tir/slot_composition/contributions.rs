@@ -474,12 +474,15 @@ impl RoutedPayloadTyping<'_> {
             }
             _ => return Ok(id),
         };
-        let role =
-            argument.contribution_role(contributed, self.environment, self.scope, node.span)?;
-        if role == node.ordered_role {
+        let (span, original_role) = (node.span, node.ordered_role);
+        let role = match self.store.take_routed_child_role(id, argument) {
+            Some(intake) => intake?,
+            None => argument.contribution_role(contributed, self.environment, self.scope, span)?,
+        };
+        if role == original_role {
             return Ok(id);
         }
-        let mut typed = node.clone();
+        let mut typed = self.node(id)?.clone();
         typed.ordered_role = role;
         Ok(self.store.push_node(typed))
     }

@@ -13,11 +13,13 @@
 //! Keeping set composition, wrapper-reference normalization, and overlay
 //! construction in one module makes that boundary explicit without leaking
 //! store internals into the template construction orchestrator.
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, TemplateIrNodeId, TemplateWrapperSetId,
+    ChildTemplateOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr, TemplateIrNode,
@@ -44,9 +46,8 @@ use std::rc::Rc;
 /// Returns true when two wrapper template ref vectors are equivalent.
 ///
 /// WHAT: compares the two vectors element-wise using `TemplateWrapperReference`
-/// equality. Because wrapper sets store effective refs (root + phase +
-/// context), two sets are equivalent exactly when all three fields match
-/// for every wrapper in the same order.
+/// equality. Two sets are equivalent exactly when the effective references and
+/// their pending text-only conditions match in the same order.
 ///
 /// Empty wrapper vectors are always equivalent, so control-flow children that
 /// receive no inherited wrappers share one side-table entry.
@@ -203,20 +204,25 @@ pub(crate) fn wrapper_reference_for_template(
 /// dimensions from `Composed` onwards. Labeling it `Parsed` would understate
 /// the finished root and discard named-fill context added to the composite.
 ///
+/// Inferred owners may replace the provisional text root at its existing
+/// identity. Forwarded slots and wrapper sets keep their authored attachment.
+///
 /// Returns `Err` when a referenced template, node or summary is missing from
 /// the active store. Those are internal invariant failures.
 pub(crate) fn compose_child_decorator_wrapper(
     store: &mut TemplateIrStore,
-    before: Option<TemplateWrapperReference>,
-    after: Option<TemplateWrapperReference>,
+    before: Option<(TemplateWrapperReference, Option<OrderedContributionRole>)>,
+    after: Option<(TemplateWrapperReference, Option<OrderedContributionRole>)>,
+    output: ConstructionOutput,
+    provisional: Option<TemplateIrId>,
 ) -> Result<TemplateWrapperReference, InfrastructureFailure> {
-    let before_span = wrapper_reference_span(store, before)?;
-    let after_span = wrapper_reference_span(store, after)?;
+    let before_span = wrapper_reference_span(store, before.map(|(reference, _)| reference))?;
+    let after_span = wrapper_reference_span(store, after.map(|(reference, _)| reference))?;
     let composite_span = before_span.or(after_span);
 
     let mut children = Vec::with_capacity(3);
-    if let Some(before) = before {
-        children.push(push_wrapper_child_node(store, before, before_span));
+    if let Some((before, role)) = before {
+        children.push(push_wrapper_child_node(store, before, role, before_span));
     }
 
     let placeholder = TirSlotPlaceholder::with_wrapper_sets(
@@ -232,8 +238,8 @@ pub(crate) fn compose_child_decorator_wrapper(
         None,
     )));
 
-    if let Some(after) = after {
-        children.push(push_wrapper_child_node(store, after, after_span));
+    if let Some((after, role)) = after {
+        children.push(push_wrapper_child_node(store, after, role, after_span));
     }
 
     let root = store.push_node(TemplateIrNode::new(
@@ -241,13 +247,21 @@ pub(crate) fn compose_child_decorator_wrapper(
         composite_span,
     ));
     let summary = summarize_existing_root(store, root)?;
-    let template_id = store.push_template(TemplateIr::new(
+    let mut template = TemplateIr::new(
         root,
         Style::default(),
         TemplateType::String,
         summary,
         composite_span,
-    ));
+    );
+    template.output = output;
+    let template_id = if let Some(id) = provisional {
+        *store.template_mut(id)? = template;
+        store.settle_provisional_wrapper(id, output);
+        id
+    } else {
+        store.push_template(template)
+    };
 
     Ok(TemplateWrapperReference::new(
         template_id,
@@ -259,16 +273,19 @@ pub(crate) fn compose_child_decorator_wrapper(
 fn push_wrapper_child_node(
     store: &mut TemplateIrStore,
     reference: TemplateWrapperReference,
+    role: Option<OrderedContributionRole>,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
 ) -> TemplateIrNodeId {
     let occurrence_id = store.next_child_template_occurrence_id();
-    store.push_node(TemplateIrNode::new(
+    let mut node = TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: reference.into_structural_child_reference(),
             occurrence_id,
         },
         span,
-    ))
+    );
+    node.ordered_role = role;
+    store.push_node(node)
 }
 
 fn wrapper_reference_span(

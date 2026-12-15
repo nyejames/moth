@@ -694,6 +694,8 @@ pub struct ScopeContext {
     /// WHY: numeric resolution reads the active mode from the scope it is building; a fresh
     ///      function body starts empty, so a callee never inherits its caller's constraints.
     pub(crate) source_constraints: Cell<SourceConstraintSet>,
+    // Compile-time operands inline authored constants without changing lexical scope kind.
+    inline_authored_constants: Cell<bool>,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
 
@@ -755,6 +757,7 @@ impl Clone for ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -1022,6 +1025,23 @@ impl ScopeContext {
         self.shared.const_body
     }
 
+    pub(crate) fn inlines_authored_constants(&self) -> bool {
+        self.inline_authored_constants.get()
+    }
+
+    pub(crate) fn with_inlined_authored_constants<T>(
+        &self,
+        enable: bool,
+        parse: impl FnOnce() -> T,
+    ) -> T {
+        if !enable || self.inline_authored_constants.replace(true) {
+            return parse();
+        }
+        let result = parse();
+        self.inline_authored_constants.set(false);
+        result
+    }
+
     /// The const declaration that owns the currently validated body, when one exists.
     pub(crate) fn const_declaration_span(&self) -> Option<SourceSpan> {
         self.shared.const_declaration_span
@@ -1171,6 +1191,7 @@ impl ScopeContext {
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
             source_constraints: Cell::new(SourceConstraintSet::default()),
+            inline_authored_constants: Cell::new(false),
             const_initializer_scope: None,
             loop_depth: 0,
         }
@@ -1254,6 +1275,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             const_initializer_scope: self.const_initializer_scope,
             loop_depth,
         })
@@ -1293,6 +1315,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -1361,6 +1384,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
@@ -1409,6 +1433,7 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&parent.numeric_construction),
             numeric_body_root: false,
             source_constraints: std::cell::Cell::new(parent.source_constraints.get()),
+            inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
             const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,
         }

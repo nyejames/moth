@@ -55,7 +55,7 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
 };
 use crate::compiler_frontend::ast::templates::tir::ContributionPosition;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, InferredStructuralChild, TemplateConstructionContext,
+    ConstructionOutput, InferredStructuralChild, RoutedSlotArgument, TemplateConstructionContext,
     TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
     complete_structural_insert, construction_establishes_text, format_tir_body_root,
     is_layout_text,
@@ -127,6 +127,7 @@ pub(crate) fn parse_template_body(
         path_fork,
         end_policy,
         opening_span,
+        lend_ordered_child_wrappers,
     } = input;
     let outer_end_policy = end_policy;
 
@@ -142,7 +143,6 @@ pub(crate) fn parse_template_body(
         type_interner,
         expression_builder,
         const_values,
-        direct_child_wrappers,
         control_flow_validation,
         string_table,
         newline_id,
@@ -160,7 +160,8 @@ pub(crate) fn parse_template_body(
             let parse_input = BodyParseInput {
                 context,
                 build_state,
-                inherited_wrappers: InheritedChildWrapperPolicy::Apply,
+                inherited_child_wrappers: direct_child_wrappers,
+                lend_ordered_child_wrappers,
             };
             parser.parse_content(parse_input, construction_context, parser.end_policy)
         }
@@ -222,6 +223,7 @@ pub(crate) struct TemplateBodyParseRequest<'a, 'types> {
     pub(crate) const_values: &'a mut ConstValueStore,
     pub(crate) body_mode: TemplateBodyParseMode,
     pub(crate) direct_child_wrappers: &'a [TemplateWrapperReference],
+    pub(crate) lend_ordered_child_wrappers: bool,
     pub(crate) control_flow_validation: TemplateControlFlowValidationMode,
     pub(crate) string_table: &'a mut StringTable,
     /// Source-kind policy applied to child templates without an explicit formatter.
@@ -239,7 +241,7 @@ pub(crate) struct TemplateBodyParseRequest<'a, 'types> {
 /// WHY: nested template construction preserves source-kind defaults and the owning validation
 /// boundary without inheriting body-parser state.
 #[derive(Clone)]
-pub(crate) struct NestedTemplateParseOptions {
+pub(crate) struct NestedTemplateParseOptions<'a> {
     pub(crate) control_flow_validation: TemplateControlFlowValidationMode,
     /// Preparation mode for this template node only. Nested nodes stay in value mode so a
     /// const-required parent performs the single authoritative const traversal over its complete
@@ -249,9 +251,10 @@ pub(crate) struct NestedTemplateParseOptions {
     pub(crate) single_expression_child: bool,
     pub(crate) position: TemplatePosition,
     pub(crate) receiving: TemplateReceivingEvidence,
+    pub(crate) parent_body: Option<&'a TemplateConstructionContext>,
 }
 
-impl NestedTemplateParseOptions {
+impl NestedTemplateParseOptions<'_> {
     pub(crate) fn runtime_capable() -> Self {
         Self {
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
@@ -260,6 +263,7 @@ impl NestedTemplateParseOptions {
             single_expression_child: false,
             position: TemplatePosition::Value,
             receiving: TemplateReceivingEvidence::infer(),
+            parent_body: None,
         }
     }
 
@@ -271,6 +275,7 @@ impl NestedTemplateParseOptions {
             single_expression_child: false,
             position: TemplatePosition::Value,
             receiving: TemplateReceivingEvidence::infer(),
+            parent_body: None,
         }
     }
 }
@@ -279,7 +284,50 @@ impl NestedTemplateParseOptions {
 struct BodyParseInput<'context, 'build> {
     context: &'context ScopeContext,
     build_state: &'build TemplateBuildState,
-    inherited_wrappers: InheritedChildWrapperPolicy,
+    inherited_child_wrappers: &'build [TemplateWrapperReference],
+    lend_ordered_child_wrappers: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct NestedBodyRole {
+    argument: Option<RoutedSlotArgument>,
+    result: BodyParseResult<Option<OrderedContributionRole>>,
+}
+
+impl NestedBodyRole {
+    pub(super) fn lends_ordered_wrappers(&self) -> bool {
+        matches!(
+            self.result,
+            Ok(Some(OrderedContributionRole::SpliceElements))
+        ) && self
+            .argument
+            .is_none_or(RoutedSlotArgument::lends_outer_ordered_edges)
+    }
+}
+
+pub(super) fn intake_nested_body_role(
+    parent: &TemplateConstructionContext,
+    child: ConstructionOutput,
+    scope: &ScopeContext,
+    environment: &TypeEnvironment,
+    span: Option<SourceSpan>,
+) -> Option<NestedBodyRole> {
+    let type_id = child.result_type();
+    if parent.head_receiver.is_some() {
+        // The intake cursor already owns the contract for this separate body
+        // operand. The router publishes this same role after the key binds.
+        let argument = parent
+            .slot_argument(super::tir::SlotContributionPart::Separate)
+            .filter(|argument| argument.output().is_ordered())?;
+        return Some(NestedBodyRole {
+            argument: Some(argument),
+            result: argument.contribution_role(type_id, environment, scope, span),
+        });
+    }
+    Some(NestedBodyRole {
+        argument: None,
+        result: body_payload_role(parent, type_id, environment, scope, span),
+    })
 }
 
 struct TemplateBodyParser<'a, 'cursor, 'types> {
@@ -287,7 +335,6 @@ struct TemplateBodyParser<'a, 'cursor, 'types> {
     type_interner: &'a mut AstTypeInterner<'types>,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
-    direct_child_wrappers: &'a [TemplateWrapperReference],
     control_flow_validation: TemplateControlFlowValidationMode,
     string_table: &'a mut StringTable,
     // Cached interned IDs for common single-character literals that appear on
@@ -317,6 +364,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         construction_context: &mut TemplateConstructionContext,
         end_policy: TemplateBodyEndPolicy,
     ) -> BodyParseResult<()> {
+        construction_context.decorate_interpolations = construction_context.head_receiver.is_none()
+            && input.build_state.has_child_decorators()
+            && !input.build_state.unbound_named_insert;
         // The tokenizer only allows for strings, templates or slots inside the template body.
         let mut last_known_span = Some(self.token_stream.current_span());
         while self.token_stream.position() < self.token_stream.length() {
@@ -486,15 +536,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let parse_input = BodyParseInput {
             context: &input.then_context,
             build_state,
-            inherited_wrappers: InheritedChildWrapperPolicy::Skip,
+            inherited_child_wrappers: &[],
+            lend_ordered_child_wrappers: false,
         };
         self.parse_content(parse_input, &mut body_construction_context, self.end_policy)?;
         let body_node_id = body_construction_context.take_control_body();
-        if !body_construction_context.output_is_committed() {
-            construction_context
-                .inferred_control_bodies
-                .push(body_node_id);
-        }
         merge_control_evidence(construction_context, &mut body_construction_context);
         match input.selector {
             TemplateBranchSelectorDraft::Concrete(selector) => {
@@ -540,7 +586,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let parse_input = BodyParseInput {
             context: &input.body_context,
             build_state,
-            inherited_wrappers: InheritedChildWrapperPolicy::Skip,
+            inherited_child_wrappers: &[],
+            lend_ordered_child_wrappers: false,
         };
 
         self.parse_content(
@@ -549,11 +596,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             TemplateBodyEndPolicy::RequireClose,
         )?;
         let body_node_id = body_construction_context.take_control_body();
-        if !body_construction_context.output_is_committed() {
-            construction_context
-                .inferred_control_bodies
-                .push(body_node_id);
-        }
         merge_control_evidence(construction_context, &mut body_construction_context);
 
         match input.header {
@@ -720,11 +762,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             .map(|slot| slot.output())
             .or(construction_context.inherited_slot_output)
             .or(receiving_output);
-        if construction_context.output().is_none()
-            && self.default_style.is_none()
-            && self.direct_child_wrappers.is_empty()
-            && input.build_state.child_wrappers.is_empty()
-        {
+        if construction_context.output().is_none() && self.default_style.is_none() {
             let shares_receiver = if let Some(control) = head.control_body {
                 crate::compiler_frontend::ast::templates::tir::control_shares_receiver(
                     self.token_stream, self.token_stream.position(), control, self.string_table,
@@ -736,7 +774,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             if head.body_child_form == TemplateBodyChildForm::Supplied && head.body_start.is_some()
                 || shares_receiver
             {
-                return self.parse_unresolved_structural_child(input.context, construction_context);
+                return self.parse_unresolved_structural_child(input, construction_context);
             }
         }
         let establishes_own_receiver = if !structural_control
@@ -745,6 +783,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         {
             crate::compiler_frontend::ast::templates::tir::head_opens_own_receiver(
                 self.token_stream,
+                self.token_stream.position(),
                 body_start - 1,
                 self.string_table,
                 crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork, environment: self.type_interner.environment() },
@@ -761,7 +800,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork, environment: self.type_interner.environment() },
             )?;
 
-        let nested_direct_child_wrappers = input.build_state.child_wrappers.to_owned();
         let retained_role = input
             .context
             .generic_construction
@@ -784,6 +822,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 text_body_interpolation: single_expression_child && head.closing_position.is_some(),
                 retain_body_operand,
             },
+            parent_body: (!structural_control && !input.build_state.unbound_named_insert)
+                .then_some(&*construction_context),
             receiving: TemplateReceivingEvidence {
                 classified_head: Some(classified_head),
                 enclosing_output: slot_output,
@@ -825,7 +865,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             self.type_interner,
             self.expression_builder,
             self.const_values,
-            nested_direct_child_wrappers,
+            &input.build_state.child_wrappers,
             parse_options,
             TemplatePathTables {
                 string_table: self.string_table,
@@ -921,17 +961,33 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     let parent_output = construction_context.output();
                     if parent_output.is_none() {
                         construction_context.record_contribution(node, ContributionPosition::Body, child_template.span, crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(child_type));
-                    } else if !structural_control
-                        && !input.build_state.unbound_named_insert
-                        && let Some(role) = body_payload_role(
-                            construction_context,
-                            child_type,
-                            environment,
-                            input.context,
-                            child_template.span,
-                        )?
-                    {
-                        construction_context.set_ordered_role(node, role)?;
+                    } else if !structural_control && !input.build_state.unbound_named_insert {
+                        let role = match child_construction.parent_body_role {
+                            Some(NestedBodyRole {
+                                argument: Some(argument),
+                                result,
+                            }) => {
+                                construction_context
+                                    .store_handle()
+                                    .borrow_mut()
+                                    .record_routed_child_role(node, argument, result);
+                                None
+                            }
+                            Some(NestedBodyRole {
+                                argument: None,
+                                result,
+                            }) => result?,
+                            None => body_payload_role(
+                                construction_context,
+                                child_type,
+                                environment,
+                                input.context,
+                                child_template.span,
+                            )?,
+                        };
+                        if let Some(role) = role {
+                            construction_context.set_ordered_role(node, role)?;
+                        }
                     }
                 }
             }
@@ -957,14 +1013,29 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
 
             TemplateType::SlotDefinition(slot_declaration) => {
                 let declaration_span = child_template.span;
-                let inherited_direct_child_wrappers = match input.inherited_wrappers {
-                    InheritedChildWrapperPolicy::Apply => self.direct_child_wrappers.to_owned(),
-                    InheritedChildWrapperPolicy::Skip => Vec::new(),
-                };
 
+                let applied = if input.lend_ordered_child_wrappers
+                    || input.inherited_child_wrappers.is_empty()
+                {
+                    input.inherited_child_wrappers.to_owned()
+                } else {
+                    let store = construction_context.store();
+                    input
+                        .inherited_child_wrappers
+                        .iter()
+                        .copied()
+                        .filter(|wrapper| {
+                            store
+                                .get_template(wrapper.root)
+                                .expect("an inherited wrapper belongs to the construction store")
+                                .output
+                                .is_text()
+                        })
+                        .collect()
+                };
                 let slot_placeholder = SlotPlaceholder::with_wrappers(
                     slot_declaration.to_owned(),
-                    inherited_direct_child_wrappers,
+                    applied,
                     input.build_state.child_wrappers.to_owned(),
                     input.build_state.style.skip_parent_child_wrappers,
                     declaration_span,
@@ -991,9 +1062,10 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     /// earlier weak literal must not default before a later sibling is seen.
     fn parse_unresolved_structural_child(
         &mut self,
-        scope: &ScopeContext,
+        parent_input: BodyParseInput<'_, '_>,
         parent: &mut TemplateConstructionContext,
     ) -> BodyParseResult<()> {
+        let scope = parent_input.context;
         let span = Some(self.token_stream.current_span());
         let mut child = tir_only_body_construction_context(span, scope);
         let mut build_state = TemplateBuildState::new();
@@ -1051,7 +1123,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     BodyParseInput {
                         context: scope,
                         build_state: &build_state,
-                        inherited_wrappers: InheritedChildWrapperPolicy::Apply,
+                        inherited_child_wrappers: &parent_input.build_state.child_wrappers,
+                        lend_ordered_child_wrappers: true,
                     },
                     &mut child,
                     TemplateBodyEndPolicy::RequireClose,
@@ -1090,7 +1163,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 super::create_template_node::TemplateFinish {
                     construction_context: child,
                     build_state,
-                    direct_child_wrappers: Vec::new(),
                     construction_span: span,
                     control_flow_validation: self.control_flow_validation,
                     preparation_mode: TemplatePreparationMode::Value,
@@ -1119,7 +1191,14 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             );
         } else {
             merge_control_evidence(parent, &mut child);
-            parent.append_inferred_structural_child(guard, child, authored_empty);
+            parent.append_inferred_structural_child(
+                guard,
+                child,
+                authored_empty,
+                (parent_input.build_state.has_child_decorators()
+                    || !parent_input.inherited_child_wrappers.is_empty())
+                .then_some(build_state.style),
+            );
         }
         Ok(())
     }
@@ -1136,11 +1215,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         )>,
     ) -> BodyParseResult<()> {
         let span = Some(self.token_stream.current_span());
-        let retain_child = matches!(
+        let output = construction.output();
+        let retain_fixed_child = matches!(
             routed.map(|slot| slot.output()),
             Some(ConstructionOutput::FixedText(_))
         );
-        let output = construction.output();
         let awaiting_route = input.build_state.unbound_named_insert
             || construction.is_ordered()
                 && input.build_state.ordered_insert_has_restricted_directive();
@@ -1280,7 +1359,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     None,
                     routed,
                 )?;
-                let node = if retain_child {
+                let node = if retain_fixed_child {
                     construction.retain_interpolation_child(node, span)?
                 } else {
                     node
@@ -1336,7 +1415,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let environment = self.type_interner.environment();
         let role = if awaiting_route {
             None
-        } else if let Some(argument) = routed.filter(|_| retain_child) {
+        } else if let Some(argument) = routed.filter(|_| retain_fixed_child) {
             // The retained boundary renders text, but the slot accepts or
             // rejects the selected operand, even if it only tests presence.
             argument.contribution_role(
@@ -1361,7 +1440,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             contribution_span,
             false,
         );
-        let node = if retain_child {
+        let node = if retain_fixed_child {
             construction.retain_interpolation_child(node, span)?
         } else {
             node
@@ -1380,7 +1459,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     }
 }
 
-fn body_payload_role(
+pub(super) fn body_payload_role(
     construction: &TemplateConstructionContext,
     type_id: TypeId,
     environment: &TypeEnvironment,
@@ -1734,14 +1813,19 @@ pub(super) fn finish_inferred_structural_children(
         string_table,
         ..
     } = services;
-    if output.is_ordered() && !construction.inferred_control_bodies.is_empty() {
-        construction.discard_control_body_layout()?;
+    if output.is_ordered()
+        && (construction.decorate_interpolations || !construction.pending_control_bodies.is_empty())
+    {
+        construction.finish_ordered_bodies(
+            output.unbounded(type_interner.environment_mut_for_derived_types()),
+        )?;
     }
     for InferredStructuralChild {
         root,
         mut child,
         authored_empty,
         is_guard,
+        boundary_style,
     } in std::mem::take(&mut construction.inferred_structural_children)
     {
         child.set_output(output);
@@ -1778,6 +1862,9 @@ pub(super) fn finish_inferred_structural_children(
                 string_table,
             )?;
             construction.install_formatted_inferred_body(root, formatted)?;
+        }
+        if let Some(style) = boundary_style {
+            construction.retain_inferred_control_boundary(root, output, is_guard, style)?;
         }
     }
     Ok(())
@@ -1827,14 +1914,6 @@ fn record_parser_tir_insert_contribution(
         child_template.span,
     );
 }
-#[derive(Clone, Copy)]
-enum InheritedChildWrapperPolicy {
-    // Normal template bodies apply wrappers inherited from their parent.
-    Apply,
-    // Control-flow branch bodies must not consume parent wrappers directly; the
-    // composition pass attaches those wrappers to the control-flow child as a whole.
-    Skip,
-}
 
 fn tir_only_body_construction_context(
     span: Option<SourceSpan>,
@@ -1870,8 +1949,8 @@ fn merge_control_evidence(
         .inferred_structural_children
         .append(&mut body.inferred_structural_children);
     parent
-        .inferred_control_bodies
-        .append(&mut body.inferred_control_bodies);
+        .pending_control_bodies
+        .append(&mut body.pending_control_bodies);
 }
 
 pub(super) fn contribution_element_type(
@@ -2086,7 +2165,7 @@ fn consume_balanced_brackets_as_literal_text(
 // -------------------------
 //  Internal Helpers
 
-fn nested_child_receiving(
+pub(super) fn nested_child_receiving(
     parent_output: Option<ConstructionOutput>,
     structural_control: bool,
     child_establishes_text: bool,

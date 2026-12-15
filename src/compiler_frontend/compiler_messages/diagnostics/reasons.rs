@@ -936,6 +936,8 @@ pub enum InvalidTemplateDirectiveReason {
     /// `$before` or `$after` received a value that is not a compile-time
     /// `String` or constant template wrapper.
     InvalidChildDecoratorValue,
+    /// The ordered edge requires one compatible, compile-time operand.
+    InvalidOrderedChildDecoratorValue,
     /// A known directive appeared in a context its definition does not allow.
     WrongContext,
     /// The same source modifier was attached twice to one item.
@@ -1175,6 +1177,10 @@ pub enum InvalidTemplateStructureReason {
     OpenHeadWrapperRequiresBody,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
+    },
+    /// An inline edge template parsed without the later inferred ordered receiver.
+    InferredOrderedChildDecoratorTemplate {
+        type_id: TypeId,
     },
 }
 

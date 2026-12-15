@@ -26,6 +26,7 @@ mod store_support;
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotPlaceholder, StoredTemplateKind, TemplateType,
@@ -52,12 +53,13 @@ use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
 };
 use crate::compiler_frontend::ast::templates::tir::wrapper_sets::wrapper_sets_are_equivalent;
+use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, RoutedSlotArgument};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub(crate) use control_flow::ControlFlowBodyKind;
@@ -82,11 +84,29 @@ pub(crate) struct TemplateWrapperSet {
     pub(crate) wrappers: Vec<TemplateWrapperReference>,
 }
 
+#[derive(Debug)]
+struct RoutedChildRole {
+    argument: RoutedSlotArgument,
+    result: Result<Option<OrderedContributionRole>, TemplateError>,
+}
+
+#[derive(Debug, Default)]
+struct ProvisionalWrapperUses {
+    sets: Vec<TemplateWrapperSetId>,
+    derived_roots: Vec<TemplateIrId>,
+}
+
 /// Half-open range of one template's entries in `presence_only_payload_nodes`.
 #[derive(Clone, Copy, Debug)]
 struct PresenceOnlyPayloadRange {
     start: usize,
     end: usize,
+}
+
+#[derive(Debug, Default)]
+struct InlineTemplateOccurrence {
+    skipped_fold: bool,
+    root: Option<TemplateIrId>,
 }
 
 // -------------------------
@@ -116,6 +136,10 @@ pub(crate) struct TemplateIrStore {
     >,
     nodes: Vec<TemplateIrNode>,
     wrapper_sets: Vec<TemplateWrapperSet>,
+    // Only sets containing a provisional edge lent through a StoreOne boundary
+    // need adjustment when that edge's authored construction settles.
+    provisional_wrapper_uses: FxHashMap<TemplateIrId, ProvisionalWrapperUses>,
+    provisional_wrapper_origins: FxHashMap<TemplateIrId, TemplateIrId>,
     slot_plans: Vec<SlotPlanSlot>,
     expression_overlays: Vec<TirExpressionOverlay>,
     slot_resolution_overlays: Vec<TirSlotResolutionOverlay>,
@@ -145,9 +169,9 @@ pub(crate) struct TemplateIrStore {
     rebuilt_const_template_roots: FxHashMap<ConstValueId, TemplateIrId>,
     /// Only structural values need an entry, keyed by their exact prepared view.
     stored_template_kinds: FxHashMap<TemplateTirReference, StoredTemplateKind>,
-    /// Authored inline folds that produced a value without selecting render output.
-    /// A use of a bound value has its own expression identity and never inherits this fact.
-    skipped_inline_folds: FxHashSet<ExprId>,
+    /// Facts tied to the authored use. A binding read or function result has
+    /// its own expression identity and does not inherit an inline boundary.
+    inline_template_occurrences: FxHashMap<ExprId, InlineTemplateOccurrence>,
     /// Authored name of an `$in` contribution that came from a named constant.
     ///
     /// WHAT: maps one `InsertContribution` node to the source-visible name the author wrote.
@@ -177,6 +201,9 @@ pub(crate) struct TemplateIrStore {
     // Ordered contributions retain authored source order even when the composed
     // tree repeats or reorders their occurrences.
     ordered_slot_fold_sources: FxHashMap<TemplateIrId, Rc<[TemplateIrNodeId]>>,
+    // Only decorated children that need to lend edges before their head
+    // application routes keep an intake result here.
+    routed_child_roles: FxHashMap<TemplateIrNodeId, RoutedChildRole>,
 }
 
 impl TemplateIrStore {
@@ -190,6 +217,8 @@ impl TemplateIrStore {
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
             wrapper_sets: Vec::new(),
+            provisional_wrapper_uses: FxHashMap::default(),
+            provisional_wrapper_origins: FxHashMap::default(),
             slot_plans: Vec::new(),
             expression_overlays: Vec::new(),
             slot_resolution_overlays: Vec::new(),
@@ -201,12 +230,13 @@ impl TemplateIrStore {
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
             stored_template_kinds: FxHashMap::default(),
-            skipped_inline_folds: FxHashSet::default(),
+            inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
+            routed_child_roles: FxHashMap::default(),
         }
     }
 
@@ -227,6 +257,8 @@ impl TemplateIrStore {
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
             wrapper_sets: Vec::with_capacity(side_capacity),
+            provisional_wrapper_uses: FxHashMap::default(),
+            provisional_wrapper_origins: FxHashMap::default(),
             slot_plans: Vec::with_capacity(side_capacity),
             expression_overlays: Vec::with_capacity(side_capacity),
             slot_resolution_overlays: Vec::with_capacity(side_capacity),
@@ -238,21 +270,39 @@ impl TemplateIrStore {
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
             stored_template_kinds: FxHashMap::default(),
-            skipped_inline_folds: FxHashSet::default(),
+            inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
+            routed_child_roles: FxHashMap::default(),
         }
     }
 
     pub(crate) fn record_skipped_inline_fold(&mut self, expression: ExprId) {
-        self.skipped_inline_folds.insert(expression);
+        self.inline_template_occurrences
+            .entry(expression)
+            .or_default()
+            .skipped_fold = true;
     }
 
     pub(crate) fn is_skipped_inline_fold(&self, expression: ExprId) -> bool {
-        self.skipped_inline_folds.contains(&expression)
+        self.inline_template_occurrences
+            .get(&expression)
+            .is_some_and(|facts| facts.skipped_fold)
+    }
+
+    pub(crate) fn record_inline_template_root(&mut self, expression: ExprId, root: TemplateIrId) {
+        self.inline_template_occurrences
+            .entry(expression)
+            .or_default()
+            .root = Some(root);
+    }
+
+    pub(super) fn inline_template_root(&self, expression: ExprId) -> Option<&TemplateIr> {
+        let root = self.inline_template_occurrences.get(&expression)?.root?;
+        self.get_template(root)
     }
 
     pub(crate) fn completed_slot_schema(
@@ -733,11 +783,103 @@ impl TemplateIrStore {
         }
     }
 
+    pub(in crate::compiler_frontend::ast::templates) fn record_routed_child_role(
+        &mut self,
+        node: TemplateIrNodeId,
+        argument: RoutedSlotArgument,
+        result: Result<Option<OrderedContributionRole>, TemplateError>,
+    ) {
+        self.routed_child_roles
+            .insert(node, RoutedChildRole { argument, result });
+    }
+
+    pub(super) fn take_routed_child_role(
+        &mut self,
+        node: TemplateIrNodeId,
+        selected: RoutedSlotArgument,
+    ) -> Option<Result<Option<OrderedContributionRole>, TemplateError>> {
+        let intake = self.routed_child_roles.remove(&node)?;
+        (intake.argument.key == selected.key && intake.argument.output() == selected.output())
+            .then_some(intake.result)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn register_provisional_wrapper(
+        &mut self,
+        root: TemplateIrId,
+    ) {
+        self.provisional_wrapper_uses.entry(root).or_default();
+    }
+
+    fn provisional_wrapper_origin(&self, root: TemplateIrId) -> TemplateIrId {
+        self.provisional_wrapper_origins
+            .get(&root)
+            .copied()
+            .unwrap_or(root)
+    }
+
+    pub(super) fn is_provisional_wrapper(&self, root: TemplateIrId) -> bool {
+        self.provisional_wrapper_uses
+            .contains_key(&self.provisional_wrapper_origin(root))
+    }
+
+    pub(super) fn inherit_provisional_wrapper_origin(
+        &mut self,
+        source: TemplateIrId,
+        derived: TemplateIrId,
+    ) {
+        let origin = self.provisional_wrapper_origin(source);
+        if let Some(uses) = self.provisional_wrapper_uses.get_mut(&origin) {
+            uses.derived_roots.push(derived);
+            self.provisional_wrapper_origins.insert(derived, origin);
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn settle_provisional_wrapper(
+        &mut self,
+        root: TemplateIrId,
+        output: ConstructionOutput,
+    ) {
+        let Some(uses) = self.provisional_wrapper_uses.remove(&root) else {
+            return;
+        };
+        let origins = &self.provisional_wrapper_origins;
+        for id in uses.sets {
+            self.wrapper_sets[id.index()]
+                .wrappers
+                .retain_mut(|reference| {
+                    if !reference.text_only_until_settled
+                        || origins
+                            .get(&reference.root)
+                            .copied()
+                            .unwrap_or(reference.root)
+                            != root
+                    {
+                        return true;
+                    }
+                    reference.text_only_until_settled = false;
+                    output.is_text()
+                });
+        }
+        for derived in uses.derived_roots {
+            self.provisional_wrapper_origins.remove(&derived);
+        }
+    }
+
     pub(crate) fn push_wrapper_set(
         &mut self,
         wrapper_set: TemplateWrapperSet,
     ) -> TemplateWrapperSetId {
         let id = TemplateWrapperSetId::new(self.wrapper_sets.len());
+        for reference in &wrapper_set.wrappers {
+            if reference.text_only_until_settled {
+                let origin = self.provisional_wrapper_origin(reference.root);
+                if let Some(uses) = self.provisional_wrapper_uses.get_mut(&origin)
+                    && uses.sets.last() != Some(&id)
+                {
+                    uses.sets.push(id);
+                }
+            }
+        }
         self.wrapper_sets.push(wrapper_set);
         id
     }

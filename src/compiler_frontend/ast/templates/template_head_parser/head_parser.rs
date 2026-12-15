@@ -2115,7 +2115,11 @@ pub fn parse_template_head(
                         )
                         .into());
                     }
-                    if let Some(restriction) = restriction {
+                    if let Some(
+                        restriction @ (OrderedConstructionRestriction::Formatter
+                        | OrderedConstructionRestriction::RawFormatter),
+                    ) = restriction
+                    {
                         return Err(templates::invalid_template_structure(
                             InvalidTemplateStructureReason::OrderedConstruction { restriction },
                             Some(directive_span),
@@ -2141,12 +2145,8 @@ pub fn parse_template_head(
                     build_state,
                     string_table,
                     path_fork,
-                    (
-                        construction_context
-                            .enclosing_output
-                            .or(construction_context.output()),
-                        closing_position,
-                    ),
+                    construction_context,
+                    closing_position,
                 )?;
 
                 if handled_structural_helper {
@@ -2527,6 +2527,21 @@ pub(super) fn parse_directive_operand_expression_with_resources(
     resources: ExpressionParseResources<'_, '_, '_>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     parse_structural_directive_operand(resources, StoredTemplateUse::ORDINARY)
+}
+
+pub(super) fn parse_decorator_operand(
+    resources: ExpressionParseResources<'_, '_, '_>,
+    receiver: Option<OrderedLiteralReceiver>,
+    retain_numeric_literals: bool,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    parse_head_expression_with_resources_and_boundary(
+        resources,
+        StoredTemplateUse::TEMPLATE_HEAD,
+        true,
+        retain_numeric_literals,
+        receiver,
+        None,
+    )
 }
 
 /// Parses the single operand of a structural directive from prepared resources.

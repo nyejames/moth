@@ -1,4 +1,4 @@
-//! `$before ..` and `$after ..` directive parsing and wrapper normalization.
+//! `$before` and `$after` operand intake and validation.
 //!
 //! WHAT:
 //! - Parses the single bare operand, validates compile-time values and rejects
@@ -13,51 +13,98 @@
 //!   machinery unchanged.
 
 use super::directive_args::{reject_attached_call_parenthesis, reject_extra_directive_operand};
-use super::head_parser::parse_directive_operand_expression;
+use super::head_parser::{complete_head_operand, parse_decorator_operand};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
+use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
+use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
-use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::{
+    ExpressionParseResources, OrderedLiteralReceiver,
+};
 use crate::compiler_frontend::ast::field_access::{
     constant_reference_expression_from_declaration, materialize_constant_template_expression,
     project_explicit_const_record_field,
 };
+use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredExpressionServices, DeferredExpressionSuffix, item_is_literal_recipe_shape,
+};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, Template, TemplateType};
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::template::{
+    SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
+};
+use crate::compiler_frontend::ast::templates::template_body_parser::nested_child_receiving;
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, TemplateConstructionContext, TemplateIrId, TemplateIrNodeId,
-    TemplateIrNodeKind, TemplateIrStore, TemplateTirPhase, TemplateWrapperReference,
-    compose_child_decorator_wrapper, wrapper_reference_for_template,
+    ConstructionOutput, ContributionPosition, TemplateConstructionContext, TemplateIrId,
+    TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateTirPhase,
+    TemplateWrapperReference, compose_child_decorator_wrapper, head_opens_own_receiver,
+    wrapper_reference_for_template,
 };
-use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, InvalidTemplateDirectiveReason, InvalidTemplateSlotReason,
+    InvalidTemplateStructureReason, TypeMismatchContext,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id,
+};
+use crate::compiler_frontend::utilities::token_scan::{NestingDepth, classify_ast_bracket_at};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashSet;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 /// One optional direct-child decorator edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChildDecoratorEdge {
     Before,
     After,
+}
+
+/// A checked const operand retained until the enclosing construction settles.
+#[derive(Debug)]
+pub(crate) struct ChildDecoratorOperand {
+    name: StringId,
+    value: ChildDecoratorIntake,
+    receiverless_structural: bool,
+    span: Option<SourceSpan>,
+}
+
+#[derive(Debug)]
+enum ChildDecoratorIntake {
+    Ready {
+        value: ChildDecoratorValue,
+        type_id: TypeId,
+    },
+    Numeric(Box<NumericDeferral>),
+    HeadOperand {
+        start: usize,
+        opening: Option<usize>,
+        separator: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ChildDecoratorValue {
+    Template(TemplateWrapperReference),
+    Expression {
+        id: ExprId,
+        string: Option<Option<StringId>>,
+    },
 }
 
 /// Typed result for the connected child-decorator directive family.
@@ -68,22 +115,15 @@ type ChildDecoratorResult<T> = Result<T, TemplateError>;
 /// The caller leaves the cursor on the directive token. A successful return
 /// leaves it after the operand expression so the head parser continues with
 /// the separator or body boundary, like a slot declaration.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the directive name and edge are extra inputs beside the usual parser borrows"
-)]
 pub(super) fn parse_child_decorator_directive(
     directive_name: StringId,
     edge: ChildDecoratorEdge,
     token_stream: &mut AstCursor<'_>,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
     build_state: &mut TemplateBuildState,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    output: Option<ConstructionOutput>,
+    services: DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
+    let ordered = output.is_some_and(ConstructionOutput::is_ordered);
     // The directive owns its token: the head parser only advances after a
     // directive that did not consume trailing tokens itself.
     token_stream.advance();
@@ -98,6 +138,7 @@ pub(super) fn parse_child_decorator_directive(
         return Err(invalid_child_decorator_value(
             directive_name,
             Some(token_stream.current_span()),
+            ordered,
         ));
     }
 
@@ -105,41 +146,212 @@ pub(super) fn parse_child_decorator_directive(
         return Err(invalid_child_decorator_value(
             directive_name,
             Some(token_stream.current_span()),
+            ordered,
         ));
     }
 
-    let assignment_span = Some(token_stream.current_span());
-    // The decorator owns one operand, so its value parse stops before a second operand and this
-    // boundary reports the extra value with the directive name and span.
-    // The operand's contract does not establish the enclosing template's output.
-    // Inline decorator templates are still parsed as character constructions.
-    let expected = if token_stream.current_tag() == TokenTag::TEMPLATE_HEAD {
-        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Known(
-            type_interner.environment().builtins().string,
-        )
-    } else {
-        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer
-    };
-    let expression = match parse_directive_operand_expression(
-        token_stream,
+    let start = token_stream.position();
+    let bracket_operand = complete_head_operand(token_stream, start)
+        .map(|(operand, end)| (*operand.start(), end))
+        .filter(|&(opening, _)| {
+            token_stream
+                .token_ref_at(opening)
+                .is_some_and(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
+        });
+    // The receiver may follow a bracket or a target-dependent cast. Keep
+    // its operand window until head completion; parse the expression once.
+    let opening = bracket_operand.map(|(opening, _)| opening);
+    if output.is_none()
+        && let Some(separator) = bracket_operand
+            .map(|(_, end)| token_stream.after_newlines(end + 1))
+            .or_else(|| cast_operand_separator(token_stream, start))
+        && token_stream
+            .token_ref_at(separator)
+            .is_some_and(|token| token.tag() == TokenTag::COMMA)
+    {
+        let span = Some(token_stream.current_span());
+        token_stream.set_position(separator)?;
+        install_edge(
+            build_state,
+            edge,
+            ChildDecoratorOperand {
+                name: directive_name,
+                value: ChildDecoratorIntake::HeadOperand {
+                    start,
+                    opening,
+                    separator,
+                },
+                receiverless_structural: false,
+                span,
+            },
+        );
+        return Ok(());
+    }
+    let operand =
+        parse_child_decorator_operand(directive_name, token_stream, output, opening, services)?;
+    install_edge(build_state, edge, operand);
+    Ok(())
+}
+
+fn cast_operand_separator(cursor: &AstCursor<'_>, start: usize) -> Option<usize> {
+    let mut position = start;
+    while cursor.token_ref_at(position)?.tag() == TokenTag::OPEN_PARENTHESIS {
+        position = cursor.after_newlines(position + 1);
+    }
+    if cursor.token_ref_at(position)?.tag() != TokenTag::CAST {
+        return None;
+    }
+    let mut depth = NestingDepth::default();
+    for index in start.. {
+        let tag = cursor.token_ref_at(index)?.tag();
+        if depth.is_top_level() && child_decorator_value_ends_at(tag) {
+            return Some(index);
+        }
+        depth.step_tag(tag);
+    }
+    None
+}
+
+fn parse_child_decorator_operand(
+    directive_name: StringId,
+    token_stream: &mut AstCursor<'_>,
+    output: Option<ConstructionOutput>,
+    opening: Option<usize>,
+    services: DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<ChildDecoratorOperand> {
+    let DeferredExpressionServices {
         context,
         type_interner,
         expression_builder,
         const_values,
-        &ValueMode::ImmutableOwned,
         string_table,
         path_fork,
-        StoredTemplateUse::TEMPLATE_HEAD,
-        expected,
-    ) {
+    } = services;
+    let ordered = output.is_some_and(ConstructionOutput::is_ordered);
+    let assignment_span = Some(token_stream.current_span());
+    let bracket = opening.map(|opening| classify_ast_bracket_at(token_stream, opening));
+    let structural = bracket.as_ref().is_some_and(|head| head.is_structural());
+    let owns_receiver = if ordered
+        && structural
+        && let Some(opening) = opening
+        && let Some(body_start) = bracket.as_ref().and_then(|head| head.body_start)
+    {
+        head_opens_own_receiver(
+            token_stream,
+            opening,
+            body_start - 1,
+            string_table,
+            super::TemplateHeadLookup {
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+                environment: type_interner.environment(),
+            },
+        )?
+    } else {
+        false
+    };
+    let receiver =
+        if !owns_receiver && let Some(output @ ConstructionOutput::Ordered { .. }) = output {
+            let output = output.unbounded(type_interner.environment_mut_for_derived_types());
+            let ConstructionOutput::Ordered {
+                collection_type,
+                element_type,
+            } = output
+            else {
+                unreachable!("unbounding an ordered construction preserves its lane");
+            };
+            Some(OrderedLiteralReceiver {
+                store: element_type,
+                splice: collection_type,
+                named_slot: false,
+            })
+        } else {
+            None
+        };
+    let mut expected = if owns_receiver {
+        ExpectedType::Infer
+    } else if ordered && structural {
+        let receiving = nested_child_receiving(
+            output,
+            bracket
+                .as_ref()
+                .is_some_and(|head| head.control_body.is_some()),
+            false,
+            None,
+            type_interner.environment_mut_for_derived_types(),
+        );
+        if receiving.text_receiver {
+            ExpectedType::Known(type_interner.environment().builtins().string)
+        } else {
+            receiving.expected
+        }
+    } else if let Some(output @ ConstructionOutput::Ordered { .. }) = output {
+        output.interpolation_expected_type(type_interner.environment())
+    } else if structural
+        || bracket.as_ref().is_some_and(|head| head.is_empty)
+        || token_stream.current_tag() == TokenTag::TEMPLATE_HEAD
+            && (output.is_some()
+                // A bare text bracket can give a cast its Char target without
+                // contributing any evidence to the surrounding construction.
+                || token_stream
+                    .token_ref_at(token_stream.after_newlines(token_stream.position() + 1))
+                    .is_some_and(|token| token.tag() == TokenTag::CAST))
+    {
+        ExpectedType::Known(type_interner.environment().builtins().string)
+    } else {
+        ExpectedType::Infer
+    };
+    let mut cast_target = receiver.map_or(CastTargetContext::None, |receiver| {
+        cast_target_context_for_type_id(
+            receiver.store,
+            type_interner.environment(),
+            string_table,
+            path_fork,
+        )
+    });
+    let inline_authored_constants = ordered
+        || (output.is_none() && opening.is_some() && matches!(expected, ExpectedType::Infer));
+    let parsed = context.with_inlined_authored_constants(inline_authored_constants, || {
+        parse_decorator_operand(
+            ExpressionParseResources {
+                token_stream,
+                scope_context: context,
+                type_interner,
+                expression_builder,
+                const_values,
+                value_mode: &ValueMode::ImmutableOwned,
+                expected_type: &mut expected,
+                cast_target_context: &mut cast_target,
+                string_table,
+                path_fork,
+            },
+            receiver,
+            output.is_none(),
+        )
+    });
+    let expression = match parsed {
         Ok(expression) => expression.id(),
-        // A decorator value must be known at this boundary, so a retained
-        // numeric fragment is an invalid value rather than pending body work.
         Err(ExpressionParseError::NumericDeferral(deferral)) => {
-            return Err(invalid_child_decorator_value(
-                directive_name,
-                Some(deferral.span.unwrap_or_else(|| token_stream.current_span())),
-            ));
+            let span = deferral.span.or(assignment_span);
+            let literal_recipe = output.is_none()
+                && matches!(deferral.suffix, DeferredExpressionSuffix::None)
+                && deferral.items.iter().all(item_is_literal_recipe_shape)
+                && deferral
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ExpressionRpnItem::PendingNumericLiteral { .. }));
+            if !literal_recipe {
+                return Err(invalid_child_decorator_value(directive_name, span, ordered));
+            }
+            reject_extra_directive_operand(directive_name, token_stream)?;
+            return Ok(ChildDecoratorOperand {
+                name: directive_name,
+                value: ChildDecoratorIntake::Numeric(deferral),
+                receiverless_structural: false,
+                span,
+            });
         }
         Err(error) => return Err(error.into()),
     };
@@ -174,42 +386,174 @@ pub(super) fn parse_child_decorator_directive(
         },
     )?;
 
-    let wrapper_reference = match decorator_value(expression_view, value_kind, const_values) {
+    let value = match decorator_value(expression_view, value_kind, const_values) {
         Some(DecoratorValue::Template(template)) => {
-            validate_named_only_slots(
-                &context.template_ir_store.borrow(),
-                template.tir_reference.root,
-            )?;
             let store = context.template_ir_store.borrow();
-            wrapper_reference_for_template(template, &store)?
+            validate_named_only_slots(&store, template.tir_reference.root)?;
+            ChildDecoratorValue::Template(wrapper_reference_for_template(template, &store)?)
         }
-
-        Some(DecoratorValue::String { plain_text }) => {
-            string_decorator_wrapper(expression, plain_text, value_span, context, string_table)?
+        string
+            if matches!(
+                value_kind,
+                ConstValueKind::Literal
+                    | ConstValueKind::Composite
+                    | ConstValueKind::RenderableTemplate
+            ) =>
+        {
+            ChildDecoratorValue::Expression {
+                id: expression,
+                string: match string {
+                    Some(DecoratorValue::String { plain_text }) => Some(plain_text),
+                    _ => None,
+                },
+            }
         }
-
-        None => {
-            return Err(invalid_child_decorator_value(directive_name, value_span));
+        _ => {
+            return Err(invalid_child_decorator_value(
+                directive_name,
+                value_span,
+                ordered,
+            ));
         }
     };
+    Ok(ChildDecoratorOperand {
+        name: directive_name,
+        value: ChildDecoratorIntake::Ready {
+            value,
+            type_id: expression_view.value_type_id()?,
+        },
+        receiverless_structural: output.is_none() && structural,
+        span: value_span,
+    })
+}
 
+fn install_edge(
+    build_state: &mut TemplateBuildState,
+    edge: ChildDecoratorEdge,
+    operand: ChildDecoratorOperand,
+) {
     match edge {
-        ChildDecoratorEdge::Before => build_state.child_wrapper_before = Some(wrapper_reference),
-        ChildDecoratorEdge::After => build_state.child_wrapper_after = Some(wrapper_reference),
+        ChildDecoratorEdge::Before => build_state.child_wrapper_before = Some(operand),
+        ChildDecoratorEdge::After => build_state.child_wrapper_after = Some(operand),
     }
+}
 
+/// Complete receiver-dependent operands before the body can supply type evidence.
+pub(crate) fn resolve_head_child_decorator_operands(
+    token_stream: &AstCursor<'_>,
+    build_state: &mut TemplateBuildState,
+    construction: &TemplateConstructionContext,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<()> {
+    let output = construction
+        .head_receiver
+        .as_ref()
+        .map(|receiver| receiver.output)
+        .filter(|output| output.is_ordered() && !construction.is_slot_insert_head);
+    let mut edges = [
+        &mut build_state.child_wrapper_before,
+        &mut build_state.child_wrapper_after,
+    ];
+    edges.sort_by_key(|edge| match edge.as_ref().map(|operand| &operand.value) {
+        Some(ChildDecoratorIntake::HeadOperand { start, .. }) => *start,
+        _ => usize::MAX,
+    });
+    for operand in edges.into_iter().flatten() {
+        if let ChildDecoratorIntake::HeadOperand {
+            start,
+            opening,
+            separator,
+        } = operand.value
+        {
+            let mut cursor = token_stream.subcursor_window(start, separator + 1)?;
+            *operand = parse_child_decorator_operand(
+                operand.name,
+                &mut cursor,
+                output,
+                opening,
+                DeferredExpressionServices {
+                    context: services.context,
+                    type_interner: services.type_interner,
+                    expression_builder: services.expression_builder,
+                    const_values: services.const_values,
+                    string_table: services.string_table,
+                    path_fork: services.path_fork,
+                },
+            )?;
+        }
+    }
     Ok(())
 }
 
-/// Composes the authored decorator edges into one direct-child wrapper.
-///
-/// The composite is a `Sequence` of the original prefix and suffix template
-/// references around one compiler-created default-slot placeholder. Building
-/// it once per owning template keeps later direct-child and runtime
-/// applications on the established wrapper-set path.
+/// Wire the receiving decorator into slots before they forward or compose. The
+/// provisional reference belongs to this construction, not to its type evidence.
+pub(crate) fn prepare_inferred_child_decorators(
+    build_state: &mut TemplateBuildState,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<()> {
+    if !build_state.has_child_decorators() {
+        return Ok(());
+    }
+    let output = ConstructionOutput::Text;
+    let mut ready = true;
+    let mut bind = |operand: &ChildDecoratorOperand| -> ChildDecoratorResult<_> {
+        let bound = bind_text_edge(operand, services)?;
+        ready &= bound.is_some();
+        Ok(bound)
+    };
+    let before = build_state
+        .child_wrapper_before
+        .as_ref()
+        .map(&mut bind)
+        .transpose()?
+        .flatten();
+    let after = build_state
+        .child_wrapper_after
+        .as_ref()
+        .map(bind)
+        .transpose()?
+        .flatten();
+    build_state.provisional_text_decorators = ready;
+    let mut store = services.context.template_ir_store.borrow_mut();
+    let reference = compose_child_decorator_wrapper(&mut store, before, after, output, None)?;
+    store.register_provisional_wrapper(reference.root);
+    build_state.child_wrappers.push(reference);
+    Ok(())
+}
+
+type BoundChildDecorator = (TemplateWrapperReference, Option<OrderedContributionRole>);
+
+fn bind_text_edge(
+    operand: &ChildDecoratorOperand,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<Option<BoundChildDecorator>> {
+    let ChildDecoratorIntake::Ready { value, .. } = operand.value else {
+        return Ok(None);
+    };
+    let reference = match value {
+        ChildDecoratorValue::Template(reference) => reference,
+        ChildDecoratorValue::Expression {
+            id,
+            string: Some(text),
+        } => decorator_expression_wrapper(
+            id,
+            text,
+            operand.span,
+            ConstructionOutput::Text,
+            None,
+            services.context,
+            services.string_table,
+        )?,
+        ChildDecoratorValue::Expression { string: None, .. } => return Ok(None),
+    };
+    Ok(Some((reference, None)))
+}
+
+/// Binds both edge roles to the settled receiving body, never the other way round.
 pub(crate) fn finish_child_decorators(
     build_state: &mut TemplateBuildState,
-    store_handle: &Rc<RefCell<TemplateIrStore>>,
+    output: ConstructionOutput,
+    services: &mut DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
     let before = build_state.child_wrapper_before.take();
     let after = build_state.child_wrapper_after.take();
@@ -217,9 +561,107 @@ pub(crate) fn finish_child_decorators(
         return Ok(());
     }
 
-    let reference = compose_child_decorator_wrapper(&mut store_handle.borrow_mut(), before, after)?;
-    build_state.child_wrappers.push(reference);
-
+    let output = output.unbounded(services.type_interner.environment_mut_for_derived_types());
+    if output.is_text() && build_state.provisional_text_decorators {
+        services
+            .context
+            .template_ir_store
+            .borrow_mut()
+            .settle_provisional_wrapper(build_state.child_wrappers[0].root, output);
+        return Ok(());
+    }
+    let type_id = output.result_type();
+    let mut bind = |operand: ChildDecoratorOperand| {
+        if output.is_text() {
+            return bind_text_edge(&operand, services)?
+                .ok_or_else(|| invalid_child_decorator_value(operand.name, operand.span, false));
+        }
+        let ChildDecoratorOperand {
+            value,
+            receiverless_structural,
+            span,
+            ..
+        } = operand;
+        if receiverless_structural {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate { type_id },
+                span,
+            )
+            .into());
+        }
+        let (value, type_id) = match value {
+            ChildDecoratorIntake::Ready { value, type_id } => (value, type_id),
+            ChildDecoratorIntake::HeadOperand { .. } => {
+                unreachable!("head decorator operands resolve before the body is parsed")
+            }
+            ChildDecoratorIntake::Numeric(deferral) => {
+                let mut expected =
+                    output.interpolation_expected_type(services.type_interner.environment());
+                let expression = evaluate_expression(
+                    services.context,
+                    deferral.items,
+                    services.type_interner,
+                    services.expression_builder,
+                    services.const_values,
+                    &mut expected,
+                    TypeMismatchContext::General,
+                    &deferral.value_mode,
+                    services.string_table,
+                    services.path_fork,
+                )
+                .map_err(ExpressionParseError::from)?;
+                let type_id = services
+                    .expression_builder
+                    .view_owned(expression)?
+                    .value_type_id()?;
+                (
+                    ChildDecoratorValue::Expression {
+                        id: expression.id(),
+                        string: None,
+                    },
+                    type_id,
+                )
+            }
+        };
+        let role = output.contribution_role(
+            type_id,
+            ContributionPosition::Body,
+            services.type_interner.environment(),
+            services.context,
+            span,
+        )?;
+        match value {
+            ChildDecoratorValue::Template(reference) => Ok((reference, Some(role))),
+            ChildDecoratorValue::Expression { id, .. } => Ok((
+                decorator_expression_wrapper(
+                    id,
+                    None,
+                    span,
+                    output,
+                    Some(role),
+                    services.context,
+                    services.string_table,
+                )?,
+                Some(OrderedContributionRole::SpliceElements),
+            )),
+        }
+    };
+    let before = before.map(&mut bind).transpose()?;
+    let after = after.map(bind).transpose()?;
+    let provisional = build_state
+        .child_wrappers
+        .first()
+        .map(|wrapper| wrapper.root);
+    let reference = compose_child_decorator_wrapper(
+        &mut services.context.template_ir_store.borrow_mut(),
+        before,
+        after,
+        output,
+        provisional,
+    )?;
+    if provisional.is_none() {
+        build_state.child_wrappers.push(reference);
+    }
     Ok(())
 }
 
@@ -467,25 +909,34 @@ fn constant_string_payload(
     }
 }
 
-/// Builds a wrapper template around one compile-time `String` decorator value.
-fn string_decorator_wrapper(
+/// Builds a wrapper template around a completed compile-time operand.
+fn decorator_expression_wrapper(
     expression: ExprId,
     plain_text: Option<StringId>,
     span: Option<SourceSpan>,
+    output: ConstructionOutput,
+    role: Option<OrderedContributionRole>,
     context: &ScopeContext,
     string_table: &StringTable,
 ) -> ChildDecoratorResult<TemplateWrapperReference> {
     let mut construction_context =
         TemplateConstructionContext::new(context.template_ir_store.clone(), span)
             .with_source_constraints(context.source_constraints());
-    construction_context.set_output(ConstructionOutput::Text);
+    construction_context.set_output(output);
     match plain_text {
         Some(text) => {
             construction_context.record_text(text, string_table.resolve(text).len(), span);
         }
+        None if role.is_some() => {
+            construction_context.record_dynamic_expression(
+                expression,
+                TemplateSegmentOrigin::Head,
+                role,
+                span,
+                false,
+            );
+        }
         None => {
-            // Structural pieces and provenance-bearing strings must stay a
-            // dynamic expression so folding keeps resources and site roots.
             construction_context.record_head_dynamic_expression(expression, span);
         }
     }
@@ -671,10 +1122,15 @@ fn validate_named_only_slots_in_node(
 fn invalid_child_decorator_value(
     directive_name: StringId,
     span: Option<SourceSpan>,
+    ordered: bool,
 ) -> TemplateError {
     templates::invalid_template_directive(
         Some(directive_name),
-        InvalidTemplateDirectiveReason::InvalidChildDecoratorValue,
+        if ordered {
+            InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue
+        } else {
+            InvalidTemplateDirectiveReason::InvalidChildDecoratorValue
+        },
         span,
     )
     .into()

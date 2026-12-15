@@ -18,11 +18,13 @@ use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, LoopBindings, RangeEndKind, RangeLoopSpec,
 };
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ExpressionRpnItem, single_operand,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredArmPattern, DeferredExpressionSuffix, NumericBindingId, NumericConstructionDomainId,
-    NumericConstructionState, NumericRecipe,
+    DeferredArmPattern, DeferredExpression, DeferredExpressionSuffix, NumericBindingId,
+    NumericConstructionDomainId, NumericConstructionState, NumericRecipe,
 };
 use crate::compiler_frontend::ast::statements::loop_headers::{
     CompletedRangeOperands, range_loop_spec_from_completed_operands, validate_collection_step,
@@ -1063,6 +1065,29 @@ impl TemplateIrStore {
         }
 
         taken
+    }
+
+    /// Transparent grouping keeps the authored template occurrence even while
+    /// its expression and result type are pending numeric completion.
+    pub(super) fn expression_intake_skips_parent_child_wrappers(
+        &self,
+        node: TemplateIrNodeId,
+    ) -> bool {
+        let position = NumericTemplateIntakePosition::Expression(node);
+        self.numeric_intake_index
+            .nodes
+            .get(node.index())
+            .and_then(|row| row.sites[position.intake_slot()])
+            .map(|site| &self.numeric_template_intakes[site.index()])
+            .filter(|record| matches!(record.suffix, DeferredExpressionSuffix::None))
+            .and_then(|record| single_operand(&record.items))
+            .is_some_and(|item| match item {
+                ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
+                    matches!(expression.as_ref(), DeferredExpression::Template(template)
+                        if template.skips_parent_child_wrappers)
+                }
+                _ => false,
+            })
     }
 
     /// Resolve an expression site's receiving context. Literal-only recipes can

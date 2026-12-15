@@ -111,7 +111,11 @@ pub(crate) struct TemplateConstructionContext {
         Option<(TypeId, Option<SourceSpan>)>,
     pub(in crate::compiler_frontend::ast::templates) weak_numeric_family:
         Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
-    pub(in crate::compiler_frontend::ast::templates) inferred_control_bodies: Vec<TemplateIrNodeId>,
+    // Decorators belong to the sequence that authored the interpolations, even
+    // when its evidence is merged into an enclosing construction.
+    pub(in crate::compiler_frontend::ast::templates) decorate_interpolations: bool,
+    pub(in crate::compiler_frontend::ast::templates) pending_control_bodies:
+        Vec<(TemplateIrNodeId, bool)>,
     pub(in crate::compiler_frontend::ast::templates) inferred_structural_children:
         Vec<InferredStructuralChild>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
@@ -134,6 +138,7 @@ pub(in crate::compiler_frontend::ast::templates) struct InferredStructuralChild 
     pub(in crate::compiler_frontend::ast::templates) child: TemplateConstructionContext,
     pub(in crate::compiler_frontend::ast::templates) authored_empty: bool,
     pub(in crate::compiler_frontend::ast::templates) is_guard: bool,
+    pub(in crate::compiler_frontend::ast::templates) boundary_style: Option<Style>,
 }
 
 /// True when this node is (or will complete into) a control-flow owner root.
@@ -172,7 +177,8 @@ impl TemplateConstructionContext {
             inferred_element: None,
             pending_slot_defaults: Vec::new(),
             weak_numeric_family: None,
-            inferred_control_bodies: Vec::new(),
+            decorate_interpolations: false,
+            pending_control_bodies: Vec::new(),
             inferred_structural_children: Vec::new(),
             first_spread_witness: None,
             spread_hint: None,
@@ -218,12 +224,17 @@ impl TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) fn take_control_body(
         &mut self,
     ) -> TemplateIrNodeId {
-        self.store.borrow_mut().push_node(TemplateIrNode::new(
+        let root = self.store.borrow_mut().push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence {
                 children: std::mem::take(&mut self.children),
             },
             self.span,
-        ))
+        ));
+        if self.output.is_none() || self.is_ordered() && self.decorate_interpolations {
+            self.pending_control_bodies
+                .push((root, self.decorate_interpolations));
+        }
+        root
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn append_inferred_structural_child(
@@ -231,6 +242,7 @@ impl TemplateConstructionContext {
         guard: Option<SlotKey>,
         child: Self,
         authored_empty: bool,
+        boundary_style: Option<Style>,
     ) {
         let root = self.store.borrow_mut().push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence {
@@ -249,6 +261,7 @@ impl TemplateConstructionContext {
                 child,
                 authored_empty,
                 is_guard: guard.is_some(),
+                boundary_style,
             });
     }
 
@@ -262,6 +275,37 @@ impl TemplateConstructionContext {
             _ => std::mem::take(&mut self.children),
         };
         self.store.borrow_mut().node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
+        Ok(())
+    }
+
+    /// Retain the already-recorded occurrence when a shared structural body
+    /// also needs one output-conditioned decorator boundary.
+    pub(in crate::compiler_frontend::ast::templates) fn retain_inferred_control_boundary(
+        &self,
+        root: TemplateIrNodeId,
+        output: ConstructionOutput,
+        guard: bool,
+        style: Style,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        let node = store.node_mut(root)?;
+        let TemplateIrNodeKind::Sequence { children } = &mut node.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Inferred control lost its authored body.",
+            ));
+        };
+        let span = node.span;
+        let body = TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: std::mem::take(children),
+            },
+            span,
+        );
+        let body = store.push_node(body);
+        let mut wrapper = Self::interpolation_child(&mut store, body, output, span, style)?;
+        wrapper.inherits_slot_contract = guard;
+        *store.node_mut(root)? = wrapper;
         Ok(())
     }
 
@@ -286,11 +330,15 @@ impl TemplateConstructionContext {
         Ok(())
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn discard_control_body_layout(
+    pub(in crate::compiler_frontend::ast::templates) fn finish_ordered_bodies(
         &mut self,
+        output: ConstructionOutput,
     ) -> Result<(), InfrastructureFailure> {
         let mut store = self.store.borrow_mut();
-        for root in std::mem::take(&mut self.inferred_control_bodies) {
+        if self.decorate_interpolations {
+            Self::wrap_body_interpolations(&mut store, &mut self.children, output)?;
+        }
+        for (root, decorate) in std::mem::take(&mut self.pending_control_bodies) {
             let TemplateIrNodeKind::Sequence { children } = &mut store.node_mut(root)?.kind else {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -307,6 +355,9 @@ impl TemplateConstructionContext {
                     })
                 )
             });
+            if decorate {
+                Self::wrap_body_interpolations(&mut store, &mut children, output)?;
+            }
             store.node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
         }
         Ok(())
@@ -820,24 +871,69 @@ impl TemplateConstructionContext {
         Ok(node_id)
     }
 
-    /// Keep a routed fixed-text expression a child of the receiver so child
-    /// decorators apply without changing the expression's literal intake.
+    /// Keep an interpolation as one wrapped child, without changing its operand role.
     pub(crate) fn retain_interpolation_child(
         &mut self,
         expression: TemplateIrNodeId,
         span: Option<SourceSpan>,
     ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
-        let mut store = self.store.borrow_mut();
-        let summary = summarize_existing_root(&store, expression)?;
-        let root = store.push_template(TemplateIr::new(
+        let child = Self::push_interpolation_child(
+            &mut self.store.borrow_mut(),
             expression,
-            Style::default(),
-            TemplateType::String,
-            summary,
+            ConstructionOutput::Text,
             span,
-        ));
+        )?;
+        let last = self
+            .children
+            .last_mut()
+            .expect("interpolation just recorded");
+        debug_assert_eq!(*last, expression);
+        *last = child;
+        Ok(child)
+    }
+
+    /// After inference, only the completed sequence knows which children are
+    /// body interpolations. Layout and control-body moves can change indices.
+    fn wrap_body_interpolations(
+        store: &mut TemplateIrStore,
+        children: &mut [TemplateIrNodeId],
+        output: ConstructionOutput,
+    ) -> Result<(), InfrastructureFailure> {
+        for child in children {
+            if super::contribution_shape::is_ordered_body_interpolation(store.node_mut(*child)?)
+                && !super::contribution_shape::classify_tir_contribution_node(store, *child)?
+                    .skips_parent_child_wrappers()
+            {
+                let span = store.node_mut(*child)?.span;
+                *child = Self::push_interpolation_child(store, *child, output, span)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn push_interpolation_child(
+        store: &mut TemplateIrStore,
+        expression: TemplateIrNodeId,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
+        let child = Self::interpolation_child(store, expression, output, span, Style::default())?;
+        Ok(store.push_node(child))
+    }
+
+    fn interpolation_child(
+        store: &mut TemplateIrStore,
+        expression: TemplateIrNodeId,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+        style: Style,
+    ) -> Result<TemplateIrNode, InfrastructureFailure> {
+        let summary = summarize_existing_root(store, expression)?;
+        let mut template = TemplateIr::new(expression, style, TemplateType::String, summary, span);
+        template.output = output;
+        let root = store.push_template(template);
         let occurrence_id = store.next_child_template_occurrence_id();
-        let child = store.push_node(TemplateIrNode::new(
+        Ok(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
                     root,
@@ -847,14 +943,7 @@ impl TemplateConstructionContext {
                 occurrence_id,
             },
             span,
-        ));
-        let last = self
-            .children
-            .last_mut()
-            .expect("interpolation just recorded");
-        debug_assert_eq!(*last, expression);
-        *last = child;
-        Ok(child)
+        ))
     }
 
     // -------------------------

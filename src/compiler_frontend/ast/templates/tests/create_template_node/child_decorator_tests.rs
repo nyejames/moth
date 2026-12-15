@@ -110,10 +110,9 @@ fn fresh_marks_template_to_skip_parent_child_wrappers() {
         &mut path_fork,
     )
     .expect("inherited wrapper should parse");
-    let inherited_wrapper = {
-        let reference = &wrapper.tir_reference;
-        TemplateWrapperReference::new(reference.root, reference.phase, reference.context)
-    };
+    let inherited_wrapper =
+        wrapper_reference_for_template(&wrapper, &context.template_ir_store.borrow())
+            .expect("inherited wrapper belongs to the template's store");
 
     let file_tokens = template_tokens_from_source(
         "[$fresh, $md:\n# Hello\n]",
@@ -131,7 +130,6 @@ fn fresh_marks_template_to_skip_parent_child_wrappers() {
     token_stream
         .set_position(file_tokens.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let context = new_constant_context(source_path, &path_fork);
 
     let template = Template::new(
         &mut token_stream,

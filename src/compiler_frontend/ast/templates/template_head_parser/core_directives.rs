@@ -28,7 +28,9 @@ use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, SlotDeclaration, SlotKey, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
-use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::tir::{
+    ConstructionOutput, TemplateConstructionContext,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -72,7 +74,8 @@ pub(super) fn maybe_parse_structural_helper_directive(
     build_state: &mut TemplateBuildState,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    receiving: (Option<ConstructionOutput>, Option<usize>),
+    construction: &TemplateConstructionContext,
+    closing_position: Option<usize>,
 ) -> CoreDirectiveResult<bool> {
     if matches!(
         directive_kind,
@@ -89,7 +92,10 @@ pub(super) fn maybe_parse_structural_helper_directive(
             const_values,
             string_table,
             path_fork,
-            receiving,
+            (
+                construction.enclosing_output.or(construction.output()),
+                closing_position,
+            ),
         )?;
         build_state.kind = TemplateType::SlotDefinition(declaration);
         build_state.retained_slot_default = retained_default.map(Box::new);
@@ -133,13 +139,18 @@ pub(super) fn maybe_parse_structural_helper_directive(
         directive_name,
         decorator_edge,
         token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
         build_state,
-        string_table,
-        path_fork,
+        construction
+            .output()
+            .filter(|_| !construction.is_slot_insert_head),
+        DeferredExpressionServices {
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        },
     )?;
     Ok(true)
 }

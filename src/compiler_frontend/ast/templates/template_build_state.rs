@@ -4,6 +4,7 @@
 //! constructions keep these facts until they can prepare render units and
 //! publish a durable `Template` handle.
 
+use super::template_head_parser::ChildDecoratorOperand;
 use super::template_head_parser::core_directives::RetainedSlotDefault;
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -24,14 +25,16 @@ pub(crate) struct TemplateBuildState {
     pub(super) retained_slot_default: Option<Box<RetainedSlotDefault>>,
     pub(crate) style: Style,
     /// Authored `$before` wrapper value, awaiting composition with `$after`.
-    pub(crate) child_wrapper_before: Option<TemplateWrapperReference>,
+    pub(crate) child_wrapper_before: Option<ChildDecoratorOperand>,
     /// Authored `$after` wrapper value, awaiting composition with `$before`.
-    pub(crate) child_wrapper_after: Option<TemplateWrapperReference>,
+    pub(crate) child_wrapper_after: Option<ChildDecoratorOperand>,
     /// The single direct-child wrapper composed from `$before` and `$after`.
     ///
     /// At most one entry: both edges are one composite wrapper so downstream
     /// wrapper sets, folding and runtime handoff see the same nesting.
     pub(crate) child_wrappers: Vec<TemplateWrapperReference>,
+    /// The early wrapper already represents both edges if this owner settles to text.
+    pub(crate) provisional_text_decorators: bool,
     /// Authored `$note` or `$supplied` token span when this template carries one.
     ///
     /// WHAT: parser-local copy of the directive location; `Template` keeps it durable.
@@ -58,6 +61,7 @@ impl TemplateBuildState {
             kind: TemplateType::StringFunction,
             retained_slot_default: None,
             style: Style::default(),
+            provisional_text_decorators: false,
             child_wrapper_before: None,
             child_wrapper_after: None,
             child_wrappers: vec![],
@@ -65,6 +69,12 @@ impl TemplateBuildState {
             slot_insert_directive_span: None,
             unbound_named_insert: false,
         }
+    }
+
+    pub(super) fn has_child_decorators(&self) -> bool {
+        self.child_wrapper_before.is_some()
+            || self.child_wrapper_after.is_some()
+            || !self.child_wrappers.is_empty()
     }
 
     /// A known ordered insert must reach routing with its directive intact.

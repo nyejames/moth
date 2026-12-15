@@ -207,6 +207,7 @@ impl Default for PreparationFacts {
 struct PreparationTraversalRole {
     virtual_wrapper: bool,
     in_aggregate_wrapper: bool,
+    ordered_named_routing: bool,
     active_slot_plan: Option<TemplateSlotPlanId>,
 }
 
@@ -218,9 +219,10 @@ impl PreparationTraversalRole {
     ///      contribution markers, so clearing the plan here would report those markers as
     ///      appearing outside their owning plan. Ownership validation still applies: a
     ///      wrapper set reached with no active plan must not contain markers.
-    fn virtual_wrapper(role: PreparationTraversalRole) -> Self {
+    fn virtual_wrapper(role: PreparationTraversalRole, ordered: bool) -> Self {
         Self {
             virtual_wrapper: true,
+            ordered_named_routing: role.ordered_named_routing || ordered,
             ..role
         }
     }
@@ -745,6 +747,7 @@ impl PreparationWalk<'_> {
                         *role,
                     )?;
                     if node.ordered_role.is_some()
+                        && !role.ordered_named_routing
                         && !child_facts.has_unfilled_slots
                         && !child_view.root_template()?.output.is_ordered()
                     {
@@ -826,9 +829,13 @@ impl PreparationWalk<'_> {
                         }
                     }
                     let slot_resolution_overlay_absent = view.context().slot_resolution.is_none();
+                    // Ordered named holes are routing sites, including when a nested
+                    // decorator supplies edges for their eventual contribution.
                     if role.virtual_wrapper
                         && (role.in_aggregate_wrapper
-                            || slot_placeholder_has_wrapper_context(placeholder))
+                            || slot_placeholder_has_wrapper_context(placeholder)
+                                && !(role.ordered_named_routing
+                                    && matches!(placeholder.key, SlotKey::Named(_))))
                     {
                         self.record_role_runtime(
                             &mut facts,
@@ -1200,11 +1207,12 @@ impl PreparationWalk<'_> {
         };
         for wrapper in &wrapper_set.wrappers {
             let wrapper_view = view.wrapper(*wrapper)?;
+            let ordered = wrapper_view.root_template()?.output.is_ordered();
             let wrapper_facts = self.walk_template(
                 wrapper.root,
                 &wrapper_view,
                 &[],
-                PreparationTraversalRole::virtual_wrapper(role),
+                PreparationTraversalRole::virtual_wrapper(role, ordered),
             )?;
             facts.contains_slot_insert |= wrapper_facts.has_slot_insertions
                 || view

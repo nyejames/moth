@@ -452,13 +452,14 @@ pub(crate) fn control_shares_receiver(
 /// surrounding slot classifies that result as a store or splice.
 pub(crate) fn head_opens_own_receiver(
     cursor: &AstCursor<'_>,
+    opening: usize,
     body_colon: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
 ) -> Result<bool, InfrastructureFailure> {
     Ok(!head_items_share_receiver(
         cursor,
-        cursor.position() + 1,
+        opening + 1,
         body_colon,
         strings,
         lookup,

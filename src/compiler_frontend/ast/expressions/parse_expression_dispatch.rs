@@ -1000,6 +1000,7 @@ fn dispatch_non_group_expression_token(
             {
                 head_opens_own_receiver(
                     token_stream,
+                    token_stream.position(),
                     body_start - 1,
                     string_table,
                     TemplateHeadLookup {

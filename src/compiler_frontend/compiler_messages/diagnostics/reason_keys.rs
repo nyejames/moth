@@ -460,7 +460,8 @@ define_stable_reason_keys! {
         &InvalidTemplateDirectiveCode::MissingFormatterBody
         | &InvalidTemplateDirectiveCode::MissingEntryFormatterBody => "invalid_template_directive.missing_formatter_body",
         &InvalidTemplateDirectiveCode::InvalidInsertTarget => "invalid_template_directive.invalid_insert_target",
-        &InvalidTemplateDirectiveCode::InvalidChildDecoratorValue => "invalid_template_directive.invalid_child_decorator_value",
+        &InvalidTemplateDirectiveCode::InvalidChildDecoratorValue
+        | &InvalidTemplateDirectiveCode::InvalidOrderedChildDecoratorValue => "invalid_template_directive.invalid_child_decorator_value",
         &InvalidTemplateDirectiveCode::WrongContext => "invalid_template_directive.wrong_context",
         &InvalidTemplateDirectiveCode::DuplicateModifier => "invalid_template_directive.duplicate_modifier",
         &InvalidTemplateDirectiveCode::DanglingModifier => "invalid_template_directive.dangling_modifier",
@@ -554,6 +555,7 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::SecondHeadReceiver => "invalid_template_structure.second_head_receiver",
         &InvalidTemplateStructureCode::OpenHeadWrapperRequiresBody => "invalid_template_structure.open_head_wrapper_requires_body",
         &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
+        &InvalidTemplateStructureCode::InferredOrderedChildDecoratorTemplate => "invalid_template_structure.inferred_ordered_child_decorator_template",
     },
 
     InvalidSignatureMemberReason => {

@@ -1,0 +1,61 @@
+show {items [I32] -> String: return [loop items |item|:([item])]}
+frame #[I32] = [:[$slot]]
+forward_overlay #[I32] = [frame, $before 7:[:[$slot]]]
+forward_overlay_fold #[I32] = [forward_overlay:[1]]
+forward_overlay_run {v I32 -> [I32]: return [forward_overlay:[v]]}
+~[:[show(forward_overlay_fold)]|[show(forward_overlay_run(1))]]
+
+named_overlay_source #[I32] = [$before 4:[$slot key]]
+forward_named_overlay #[I32] = [named_overlay_source, $before 7:[$in key:[$slot key]]]
+forward_named_overlay_fold #[I32] = [forward_named_overlay:[$in key:[1]]]
+forward_named_overlay_run {v I32 -> [I32]: return [forward_named_overlay:[$in key:[v]]]}
+~[:[show(forward_named_overlay_fold)]|[show(forward_named_overlay_run(1))]]
+
+show_rows {items [[I32]] -> String: return [loop items |member|:([loop member |cell|:<[cell]>])]}
+member_row #[I32] = [$before 5, $after 6:[$slot]]
+relay_row0 #[[I32]] = [:[member_row:[$slot]]]
+relay_row1 #[[I32]] = [:[relay_row0:[$slot]]]
+relay_row2 #[[I32]] = [:[relay_row1:[$slot]]]
+row_overlay #[[I32]] = [relay_row2, $before [7]:[:[$slot]]]
+row_overlay_fold #[[I32]] = [row_overlay:[1]]
+row_overlay_run {v I32 -> [[I32]]: return [row_overlay:[v]]}
+~[:[show_rows(row_overlay_fold)]|[show_rows(row_overlay_run(1))]]
+
+decorated_text_edge #String = [$before "i":<[$slot key]>]
+outer_text_edge #[String] = [$before decorated_text_edge:[$slot]]
+text_edge_fold #[String] = [outer_text_edge:[$in key:["x"]]["y"]]
+text_edge_run {v String -> [String]: return [outer_text_edge:[$in key:[v]]["y"]]}
+~[:[loop text_edge_fold |v|:([v])]|[loop text_edge_run("x") |v|:([v])]]
+
+cast_source #I32 = 65
+run_bracket_cast {v I64 -> [I64]: return [$before [cast cast_source]:[v]]}
+run_cast_expression {v I64 -> [I64]: return [$after [cast (cast_source + 2)]:[v]]}
+cast_record #= (source = cast_source)
+run_projected_cast {v I64 -> [I64]: return [$before [cast cast_record.source]:[v]]}
+~[:[loop run_bracket_cast(2) |v|:([v])]|[loop run_cast_expression(2) |v|:([v])]|[loop run_projected_cast(3) |v|:([v])]]
+
+edge_first #= [$before [:[1]], frame:[2]]
+receiver_first #= [frame, $before [:[1]]:[2]]
+run_edge_first {v I32 -> [I32]:
+    values = [$after ([:[3]]), $before [:[1]], frame:[v]]
+    return values
+}
+~[:[show(edge_first)]|[show(receiver_first)]|[show(run_edge_first(2))]]
+
+run_inferred_edge {v I32 -> [I32]:
+    values = [$before [cast_source]:[v]]
+    return values
+}
+~[:[show(run_inferred_edge(2))]]
+
+wide_frame #[I64] = [:[$slot]]
+cast_first #= [$before cast cast_source, wide_frame:[2]]
+cast_last #= [wide_frame, $before cast cast_source:[2]]
+suffix_first #= [$after cast cast_source, wide_frame:[2]]
+suffix_last #= [wide_frame, $after cast cast_source:[2]]
+run_cast_order {v I64 -> [I64]:
+    values = [$before cast (cast_source + 1), $after cast cast_source, wide_frame:[v]]
+    return values
+}
+show_wide {items [I64] -> String: return [loop items |item|:([item])]}
+~[:[show_wide(cast_first)]|[show_wide(cast_last)]|[show_wide(suffix_first)]|[show_wide(suffix_last)]|[show_wide(run_cast_order(2))]]

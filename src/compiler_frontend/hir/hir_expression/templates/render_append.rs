@@ -663,6 +663,7 @@ impl<'a> HirBuilder<'a> {
                 .is_some_and(|capture| capture.sources.is_some());
         let emitter = LoopBodyEmitter {
             first_entry: needs_first_entry.then_some(&mut emit_first_entry as LoopFirstEntry<'_>),
+            entered_exit: None,
             body: |builder: &mut HirBuilder<'_>| {
                 let iteration_context = append_context
                     .with_target_accumulator(aggregate)

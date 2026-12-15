@@ -318,7 +318,7 @@ impl Style {
         }
     }
 
-    /// Keep the authored restriction in the same priority order as ordinary ordered validation.
+    /// Retain the authored span and precedence for ordered named-fill routing.
     pub(super) fn record_ordered_directive(
         &mut self,
         restriction: OrderedConstructionRestriction,

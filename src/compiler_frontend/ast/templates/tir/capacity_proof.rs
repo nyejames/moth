@@ -198,12 +198,18 @@ impl Proof<'_> {
                     return Ok(Bound::known(1, span));
                 }
                 if node.ordered_role == Some(OrderedContributionRole::SpliceElements) {
+                    if view.store().is_skipped_inline_fold(*expression) {
+                        return Ok(Bound::known(0, span));
+                    }
                     let bound = if let ExpressionOperationView::Template(template) =
                         value.operation()
                     {
                         self.template(&view.nested_template_value(template.tir_reference)?, input)?
                     } else {
-                        self.sequence(value)?
+                        Bound {
+                            can_emit: true,
+                            ..self.sequence(value)?
+                        }
                     };
                     Bound {
                         span: span.or(value.span()),
@@ -221,13 +227,14 @@ impl Proof<'_> {
             } => {
                 let child = view.structural_child(*reference)?;
                 let mut bound = self.template(&child, input)?;
+                let context = view.effective_wrapper_context(*occurrence_id)?;
                 if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
-                    return Ok(Bound::known(1, span));
+                    bound = Bound::known(1, span);
                 }
                 if node.is_head_receiver_application {
                     bound = bound.at(view.root_template()?.span.or(span));
                 }
-                match view.effective_wrapper_context(*occurrence_id)? {
+                match context {
                     Some(context) if bound.can_emit && !context.skip_parent_child_wrappers => {
                         match context.inherited_wrapper_set {
                             Some(set) => self.wrappers(

@@ -8184,6 +8184,27 @@ contract = "language.templates.ordered_named_slot_replay"
 role = "primary"
 
 [[case]]
+id = "ordered_child_decorator_grouping"
+path = "ordered_child_decorator_grouping"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
+id = "ordered_child_decorator_routing"
+path = "ordered_child_decorator_routing"
+tags = ["integration", "templates", "slots", "runtime"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
+id = "ordered_child_decorator_runtime_store_chain"
+path = "ordered_child_decorator_runtime_store_chain"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
 id = "typed_slot_grouped_applications"
 path = "typed_slot_grouped_applications"
 tags = ["integration", "templates", "slots", "runtime", "control-flow"]

@@ -11,6 +11,8 @@
 //! structural named composition reaches the same wrapper decisions as the
 //! authored contribution without a parallel marker side table.
 
+use super::node::RetainedNumericIntakeRole;
+use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
 };
@@ -78,6 +80,19 @@ pub(crate) fn classify_tir_contribution_node(
                 skips_parent_child_wrappers: referenced_template.style.skip_parent_child_wrappers,
             }
         }
+        TemplateIrNodeKind::DynamicExpression { expression, .. }
+            if is_ordered_body_interpolation(node) =>
+        {
+            ContributionShape::Child {
+                skips_parent_child_wrappers: store
+                    .inline_template_root(*expression)
+                    .is_some_and(|template| template.style.skip_parent_child_wrappers),
+            }
+        }
+        _ if is_ordered_body_interpolation(node) => ContributionShape::Child {
+            skips_parent_child_wrappers: store
+                .expression_intake_skips_parent_child_wrappers(node_id),
+        },
 
         // Runtime planning replaces the authored contribution with a marker so the
         // source is evaluated once. The marker carries the replaced shape because
@@ -89,6 +104,25 @@ pub(crate) fn classify_tir_contribution_node(
     };
 
     Ok(shape)
+}
+
+pub(super) fn is_ordered_body_interpolation(node: &super::node::TemplateIrNode) -> bool {
+    match &node.kind {
+        TemplateIrNodeKind::DynamicExpression {
+            origin: TemplateSegmentOrigin::Body,
+            ..
+        } => node.ordered_role.is_some(),
+        TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+            origin: TemplateSegmentOrigin::Body,
+            output,
+            routed_argument,
+            ..
+        }) => routed_argument
+            .map(|argument| argument.output())
+            .or(*output)
+            .is_some_and(|output| output.is_ordered()),
+        _ => false,
+    }
 }
 
 /// Returns whether a contribution root makes output conditional on template control flow.

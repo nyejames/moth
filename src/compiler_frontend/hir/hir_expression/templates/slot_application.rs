@@ -30,6 +30,7 @@ use super::append_context::{
     RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceCapture,
     RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
 };
+use super::ordered::{is_ordered_render, sole_ordered_contribution};
 use super::render_append::RuntimeTemplateEmission;
 
 impl<'a> HirBuilder<'a> {
@@ -113,7 +114,10 @@ impl<'a> HirBuilder<'a> {
         for source in &handoff.contribution_sources {
             if matches!(
                 sources.for_source(source.source),
-                Some(RuntimeSlotSourceCapture::InlineOrderedSource)
+                Some(
+                    RuntimeSlotSourceCapture::InlineOrderedSource
+                        | RuntimeSlotSourceCapture::NoOutput
+                )
             ) {
                 continue;
             }
@@ -235,6 +239,12 @@ impl<'a> HirBuilder<'a> {
             for source in &capture.receiver.application.contribution_sources
                 [..capture.receiver.capture_source_count]
             {
+                if matches!(
+                    sources.for_source(source.source),
+                    Some(RuntimeSlotSourceCapture::NoOutput)
+                ) {
+                    continue;
+                }
                 let source_locals = require_slot_source_locals(sources, source)?;
                 self.append_runtime_slot_contribution_content(
                     source,
@@ -275,8 +285,14 @@ impl<'a> HirBuilder<'a> {
                 element_type, body, ..
             } = &source.render_root
             {
+                if matches!(body.as_ref(), OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty())
+                {
+                    // A normalized skipped inline render is an empty tree, not
+                    // a selected collection with zero members.
+                    context.insert(source.source, RuntimeSlotSourceCapture::NoOutput);
+                    continue;
+                }
                 let direct_operand = match body.as_ref() {
-                    OwnedRuntimeTemplateNode::Sequence { children, .. } => children.is_empty(),
                     OwnedRuntimeTemplateNode::OrderedConstant { .. } => true,
                     OwnedRuntimeTemplateNode::OrderedExpression {
                         expression, role, ..
@@ -295,23 +311,18 @@ impl<'a> HirBuilder<'a> {
                     }
                     _ => false,
                 };
-                let can_replay_splice = matches!(
-                    body.as_ref(),
-                    OwnedRuntimeTemplateNode::OrderedExpression { .. }
-                        | OwnedRuntimeTemplateNode::OrderedChild { .. }
-                ) && can_delay_splice
-                    && last_effectful_source.is_none_or(|last| last <= position);
-                if direct_operand || can_replay_splice {
+                if direct_operand {
                     context.insert(
                         source.source,
                         RuntimeSlotSourceCapture::OrderedOperand(None),
                     );
                     continue;
                 }
-                // Trailing pure stages do not block direct emission. A later
-                // source that consumes this source still needs the staged value.
-                if (position + 1 == handoff.contribution_sources.len()
-                    || last_effectful_source == Some(position))
+                // A read-only suffix can stream across reads. An effectful
+                // final source can stream only across a static receiver: even
+                // a single slot may follow a read of the state it changes.
+                let read_only = last_effectful_source.is_none_or(|last| last < position);
+                if (read_only || position + 1 == handoff.contribution_sources.len())
                     && can_delay_splice
                     && handoff.contribution_sources[position + 1..]
                         .iter()
@@ -321,6 +332,7 @@ impl<'a> HirBuilder<'a> {
                                 source.source,
                                 &handoff.slot_sites,
                                 anchor,
+                                true,
                             ) == Some(0)
                         })
                     && unconditional_source_occurrences(
@@ -328,9 +340,22 @@ impl<'a> HirBuilder<'a> {
                         source.source,
                         &handoff.slot_sites,
                         anchor,
+                        read_only,
                     ) == Some(1)
                 {
                     context.insert(source.source, RuntimeSlotSourceCapture::InlineOrderedSource);
+                    continue;
+                }
+                let can_replay_splice = matches!(
+                    body.as_ref(),
+                    OwnedRuntimeTemplateNode::OrderedExpression { .. }
+                ) && can_delay_splice
+                    && last_effectful_source.is_none_or(|last| last <= position);
+                if can_replay_splice {
+                    context.insert(
+                        source.source,
+                        RuntimeSlotSourceCapture::OrderedOperand(None),
+                    );
                     continue;
                 }
                 // A capture is temporary, independent of the wrapper's fixed output proof.
@@ -338,11 +363,22 @@ impl<'a> HirBuilder<'a> {
                 let scratch_type = self.type_environment.intern_collection(element_type, None);
                 let accumulator =
                     self.initialize_ordered_accumulator(scratch_type, None, span_ref)?;
+                let emitted_output = if owned_runtime_template_node_guarantees_output(
+                    body,
+                    anchor,
+                    &self.module_const_values,
+                    self.string_table,
+                    Some(&handoff.slot_sites),
+                ) {
+                    None
+                } else {
+                    Some(self.initialize_runtime_template_emitted_flag(span_ref)?)
+                };
                 context.insert(
                     source.source,
                     RuntimeSlotSourceCapture::Accumulator(RuntimeSlotSourceLocals {
                         accumulator,
-                        emitted_output: None,
+                        emitted_output,
                     }),
                 );
                 continue;
@@ -382,6 +418,12 @@ impl<'a> HirBuilder<'a> {
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         for source in &handoff.contribution_sources[head_source_count..] {
+            if matches!(
+                source_accumulators.for_source(source.source),
+                Some(RuntimeSlotSourceCapture::NoOutput)
+            ) {
+                continue;
+            }
             let source_locals = require_slot_source_locals(source_accumulators, source)?;
             self.append_runtime_slot_contribution_content(
                 source,
@@ -407,16 +449,16 @@ impl<'a> HirBuilder<'a> {
         aggregate_local: Option<LocalId>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        let append_context = match source_locals.emitted_output {
+            Some(emitted_output) => append_context.with_emitted_output(emitted_output),
+            None => append_context,
+        };
         if let OwnedRuntimeTemplateNode::Ordered {
             element_type, body, ..
         } = &source.render_root
         {
             return self.append_ordered_slot_body(body, *element_type, append_context);
         }
-        let append_context = match source_locals.emitted_output {
-            Some(emitted_output) => append_context.with_emitted_output(emitted_output),
-            None => append_context,
-        };
 
         self.append_owned_runtime_template_node_to_accumulator(
             &source.render_root,
@@ -491,6 +533,16 @@ fn ordered_source_has_no_effects(
         | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             ordered_source_has_no_effects(body, anchor)
         }
+        OwnedRuntimeTemplateNode::Conditional { selector, body, .. } => {
+            anchor
+                .bind(selector.condition_expression())
+                .is_ok_and(ordered_operand_has_no_effects)
+                && ordered_source_has_no_effects(body, anchor)
+        }
+        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
+            ordered_source_has_no_effects(child, anchor)
+                && ordered_source_has_no_effects(wrapper, anchor)
+        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
             matches!(&template.body, OwnedRuntimeTemplateBody::Render(node) if ordered_source_has_no_effects(node, anchor))
         }
@@ -501,7 +553,8 @@ fn ordered_source_has_no_effects(
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Slot { .. }
-        | OwnedRuntimeTemplateNode::Provenance(_) => true,
+        | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::AggregateOutput => true,
         _ => false,
     }
 }
@@ -521,34 +574,46 @@ fn unconditional_source_occurrences(
     sought: RuntimeSlotContributionSourceId,
     sites: &[OwnedRuntimeSlotSite],
     anchor: ExpressionView<'_>,
+    allow_reads: bool,
 ) -> Option<usize> {
+    let count = |child| unconditional_source_occurrences(child, sought, sites, anchor, allow_reads);
     match node {
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
-            children.iter().try_fold(0, |total, child| {
-                Some(total + unconditional_source_occurrences(child, sought, sites, anchor)?)
-            })
-        }
+        OwnedRuntimeTemplateNode::Sequence { children, .. } => children
+            .iter()
+            .try_fold(0, |total, child| Some(total + count(child)?)),
         OwnedRuntimeTemplateNode::Ordered { body, .. }
-        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
-            unconditional_source_occurrences(body, sought, sites, anchor)
-        }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => count(body),
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
             let OwnedRuntimeTemplateBody::Render(node) = &template.body else {
                 return None;
             };
-            unconditional_source_occurrences(node, sought, sites, anchor)
+            count(node)
+        }
+        OwnedRuntimeTemplateNode::Conditional { selector, body, .. } => (allow_reads
+            && anchor
+                .bind(selector.condition_expression())
+                .is_ok_and(ordered_operand_has_no_effects)
+            && count(body)? == 0)
+            .then_some(0),
+        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
+            (count(wrapper)? == 0).then_some(())?;
+            count(child)
         }
         OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
-            unconditional_source_occurrences(&sites.get(site.0)?.render_root, sought, sites, anchor)
+            count(&sites.get(site.0)?.render_root)
         }
         OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } => {
             Some(usize::from(*source == sought))
         }
+        OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } if !allow_reads => anchor
+            .bind(*expression)
+            .is_ok_and(|value| matches!(value.operation(), ExpressionOperationView::Constant(_)))
+            .then_some(0),
         leaf => ordered_source_has_no_effects(leaf, anchor).then_some(0),
     }
 }
 
-fn owned_runtime_template_node_guarantees_output(
+pub(super) fn owned_runtime_template_node_guarantees_output(
     node: &OwnedRuntimeTemplateNode,
     anchor: ExpressionView<'_>,
     const_values: &ConstValueStore,
@@ -596,6 +661,42 @@ fn owned_runtime_template_node_guarantees_output(
             )
         }
 
+        OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild {
+            role: OrderedContributionRole::StoreOne,
+            ..
+        } => true,
+
+        OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
+            owned_runtime_template_node_guarantees_output(
+                body,
+                anchor,
+                const_values,
+                string_table,
+                slot_sites,
+            )
+        }
+
+        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. }
+            if is_ordered_render(child) =>
+        {
+            owned_runtime_template_node_guarantees_output(
+                child,
+                anchor,
+                const_values,
+                string_table,
+                slot_sites,
+            ) && owned_runtime_template_node_guarantees_output(
+                wrapper,
+                anchor,
+                const_values,
+                string_table,
+                slot_sites,
+            )
+        }
+
         // Runtime template control flow can structurally produce no output
         // after HIR evaluates its condition or iterable. Even when the body
         // shape is otherwise const-renderable, the slot wrapper must stay
@@ -605,11 +706,7 @@ fn owned_runtime_template_node_guarantees_output(
         | OwnedRuntimeTemplateNode::Loop { .. }
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
-        | OwnedRuntimeTemplateNode::Ordered { .. }
         | OwnedRuntimeTemplateNode::FixedText { .. }
-        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
-        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
-        | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
 
         // A slot site answers for its resolved render root, not for the slot
@@ -684,8 +781,20 @@ fn runtime_template_handoff_guarantees_output(
             slot_sites,
         ),
         OwnedRuntimeTemplateBody::RuntimeSlotApplication(handoff) => {
+            // A transparent ordered relay emits exactly when its sole source
+            // does. Do not add a first-output branch at every forwarded edge.
+            let root = if let OwnedRuntimeTemplateNode::Ordered { body, .. } = &handoff.wrapper
+                && let OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } =
+                    sole_ordered_contribution(body)
+                && let [input] = handoff.contribution_sources.as_slice()
+                && input.source == *source
+            {
+                &input.render_root
+            } else {
+                &handoff.wrapper
+            };
             owned_runtime_template_node_guarantees_output(
-                &handoff.wrapper,
+                root,
                 anchor,
                 const_values,
                 string_table,
