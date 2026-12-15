@@ -577,6 +577,19 @@ pub(super) fn fold_tir_aggregate_wrapper(
     fold_input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
+    let insertion = FoldInsertion::Aggregate {
+        output: aggregate_output,
+        projection: aggregate_projection,
+    };
+    if output_state.is_ordered() {
+        return fold_tir_node_into_buffer(
+            wrapper_node_id,
+            output_state,
+            fold_context,
+            fold_input,
+            insertion,
+        );
+    }
     let aggregate_output_len =
         const_string_value_text_len(aggregate_output, fold_context.string_table);
     let estimated_bytes = bounded_output_estimate(
@@ -597,10 +610,7 @@ pub(super) fn fold_tir_aggregate_wrapper(
         &mut wrapper_state,
         fold_context,
         fold_input,
-        FoldInsertion::Aggregate {
-            output: aggregate_output,
-            projection: aggregate_projection,
-        },
+        insertion,
     )?;
     if let Some(reason) = wrapper_state.refusal.take() {
         output_state.refusal = Some(reason);

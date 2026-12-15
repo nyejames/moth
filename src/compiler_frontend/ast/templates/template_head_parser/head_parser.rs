@@ -1435,7 +1435,6 @@ pub fn parse_template_head(
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
                 )?;
-                reject_ordered_control_receiver(construction_context)?;
 
                 let body_mode = parse_if_suffix(
                     token_stream,
@@ -1470,7 +1469,6 @@ pub fn parse_template_head(
                     TemplateHeadItemName::ControlFlow,
                     token_stream.current_span(),
                 )?;
-                reject_ordered_control_receiver(construction_context)?;
 
                 let body_mode = parse_loop_suffix(
                     token_stream,
@@ -2463,24 +2461,6 @@ fn parse_head_expression(
         None,
         None,
     )
-}
-
-fn reject_ordered_control_receiver(
-    construction: &TemplateConstructionContext,
-) -> Result<(), TemplateError> {
-    if let Some(receiver) = &construction.head_receiver
-        && receiver.has_typed_contract()
-    {
-        return Err(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::OrderedConstruction {
-                restriction: OrderedConstructionRestriction::Wrapper,
-            },
-            receiver.span.anchor,
-        )
-        .with_local_primary_span_end(receiver.span.end)
-        .into());
-    }
-    Ok(())
 }
 
 /// Parses the single optional operand that follows a directive name.

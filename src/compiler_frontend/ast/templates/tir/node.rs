@@ -103,6 +103,10 @@ pub(crate) struct TemplateIr {
     /// construction before interpolation types are committed.
     pub(crate) output: ConstructionOutput,
 
+    /// Inline applications retain structural absence, including when a row
+    /// is stored. An ordinary construction instead materialises a value.
+    pub(crate) is_receiver_application: bool,
+
     /// Bound established for this completed fixed construction.
     pub(crate) capacity_bound: Option<usize>,
 }
@@ -142,6 +146,7 @@ impl TemplateIr {
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
             output: ConstructionOutput::Text,
+            is_receiver_application: false,
             capacity_bound: None,
         }
     }
@@ -166,9 +171,11 @@ pub(crate) struct TemplateIrNode {
     pub(crate) ordered_role: Option<OrderedContributionRole>,
     /// For direct head spreads the node's authored span is the spread operator.
     pub(crate) authored_spread: bool,
+    /// An ordinary head stores a completed member. Head arguments after
+    /// a receiver are routed contributions, like body interpolations.
+    pub(crate) ordinary_head_item: bool,
     /// A retained String operand whose ordinary text view is a head-text splice.
     pub(crate) is_head_text_operand: bool,
-    /// The composed child is the explicit receiver, not an ordinary prefix contribution.
     pub(crate) is_head_receiver_application: bool,
     /// A control or guard body owns its scratch, but its slots receive into the parent's output.
     pub(crate) inherits_slot_contract: bool,
@@ -184,6 +191,7 @@ impl TemplateIrNode {
             span,
             ordered_role: None,
             authored_spread: false,
+            ordinary_head_item: false,
             is_head_text_operand: false,
             is_head_receiver_application: false,
             inherits_slot_contract: false,
@@ -302,10 +310,8 @@ pub(crate) enum TemplateIrNodeKind {
 
     /// Loop with a body node and optional aggregate wrapper.
     ///
-    /// WHAT: the `aggregate_wrapper` subtree carries the text, child templates,
-    /// and dynamic expressions that surround the loop aggregate output. The
-    /// `AggregateOutput` marker node inside that subtree is replaced at fold
-    /// time with the already-folded aggregate string.
+    /// The wrapper consumes the completed text or ordered aggregate at each
+    /// `AggregateOutput` marker. A presence-only receiver needs no marker.
     /// WHY: representing wrapper contents directly in TIR lets folding reuse the existing
     ///      node walker rather than a separate fold path.
     Loop {

@@ -113,6 +113,8 @@ fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
     let declaration = "wrap #[I32] = [:[$supplied ready:[7]]]\n";
     for application in [
         "result #= [wrap:[$in ready:[true]]]\n",
+        "result #= [wrap:[$in ready:[loop 0 to 0:[true]]]]\n",
+        "run {bad Bool -> [I32]: return [wrap:[$in ready:[loop 0 to 1:[bad]]]]}\n",
         "result #= [wrap:[$in ready:[[true]]]]\n",
         "stored #= [$in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
         "run {bad Bool -> [I32]: return [wrap, [$in ready:[bad]]:]}\n",
@@ -320,6 +322,9 @@ fn routed_loop_mismatch_identifies_its_selected_slot() {
     for application in [
         "result #= [wrap, 1:[loop 0 to 2 |i|:[true]]]\n",
         "make {n I32 -> [I32]: return [wrap, 1:[loop 0 to n |i|:[true]]]}\n",
+        "result #= [wrap, 1, if false:[true]]\n",
+        "result #= [wrap, 1, loop 0 to 0:[true]]\n",
+        "make {n I32 -> [I32]: return [wrap, 1, loop 0 to n:[true]]}\n",
     ] {
         let source = format!("{definition}{application}");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -384,48 +389,6 @@ fn raw_routed_body_mismatch_identifies_the_selected_slot() {
             ast_error_label_spans(diagnostic),
             vec![Some(LayoutSite::nth("[", 3).span_in(&source))],
             "{body}"
-        );
-    }
-}
-
-#[test]
-fn text_receiver_forwarding_a_typed_slot_is_rejected_in_control_heads() {
-    let definition = "frame #[8 Char] = [:<[$slot]>]\nwrap #String = [frame:[$slot]]\n";
-    for application in [
-        "result #= [wrap, if true:ok]\n",
-        "make {n I32 -> String: return [wrap, loop 0 to n:ok]}\n",
-    ] {
-        let source = format!("{definition}{application}");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.ordered_construction"),
-        );
-        assert_eq!(
-            ast_error_primary_span(diagnostic),
-            Some(LayoutSite::nth("wrap", 1).span_in(&source)),
-        );
-    }
-}
-
-#[test]
-fn ordered_receivers_cannot_apply_in_control_heads() {
-    let definition = "wrap #[I32] = [:[$slot]]\n";
-    for application in [
-        "result #= [wrap, if true:[1]]\n",
-        "make {n I32 -> [I32]: return [wrap, loop 0 to n |i|:[i]]}\n",
-    ] {
-        let source = format!("{definition}{application}");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.ordered_construction"),
-        );
-        assert_eq!(
-            ast_error_primary_span(diagnostic),
-            Some(LayoutSite::nth("wrap", 1).span_in(&source))
         );
     }
 }

@@ -1695,6 +1695,7 @@ pub(crate) fn attach_conditional_wrapper_set(
 
         TemplateIrNodeKind::Conditional { .. }
         | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {
             let wrapper_count = required_wrapper_set_count(store, wrapper_set_id)?;
             let mut summary = summarize_existing_root(store, node_id)?;

@@ -252,7 +252,9 @@ pub(super) fn parse_template_expression(
                 );
             }
 
-            let fresh = view.root_template()?.style.skip_parent_child_wrappers;
+            let root = view.root_template()?;
+            let fresh = root.style.skip_parent_child_wrappers;
+            let application = root.is_receiver_application;
             ast_log!("Template is foldable now. Folding...");
 
             let mut fold_result = {
@@ -333,7 +335,7 @@ pub(super) fn parse_template_expression(
                 if skipped {
                     store.record_skipped_inline_fold(folded_expression.id());
                 }
-                if fresh {
+                if fresh || application {
                     store.record_inline_template_root(folded_expression.id(), reference.root);
                 }
             }
@@ -388,24 +390,24 @@ pub(crate) fn retain_template_expression(
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let root = template.tir_reference.root;
     let expression = builder.typed_template(template, type_id, mode)?;
-    let (facts, fresh) = {
+    let (facts, retain_root) = {
         let store = context.template_ir_store.borrow();
         let facts = pending_authored_expression_failure_facts(
             builder.view_owned(expression)?,
             &store,
             &*builder,
         )?;
-        let fresh = store
-            .get_template(root)
-            .is_some_and(|template| template.style.skip_parent_child_wrappers);
-        (facts, fresh)
+        let retain_root = store.get_template(root).is_some_and(|template| {
+            template.style.skip_parent_child_wrappers || template.is_receiver_application
+        });
+        (facts, retain_root)
     };
     let expression = if facts == Default::default() {
         expression
     } else {
         builder.with_failure_facts(expression, facts)?
     };
-    if fresh {
+    if retain_root {
         context
             .template_ir_store
             .borrow_mut()

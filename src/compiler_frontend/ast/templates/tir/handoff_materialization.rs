@@ -153,6 +153,7 @@ struct RuntimeHandoffMaterializer<'a> {
     next_capture_owner: usize,
     next_capture_source: usize,
     capture_execution_boundary: Option<usize>,
+    loop_markers: Vec<TemplateIrNodeId>,
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
     string_table: &'a StringTable,
@@ -173,6 +174,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             next_capture_owner: 0,
             next_capture_source: 0,
             capture_execution_boundary: None,
+            loop_markers: Vec::new(),
             expressions,
             const_values,
             string_table,
@@ -603,6 +605,16 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
         let node = view.effective_node(id)?;
+        if matches!(node.kind, TemplateIrNodeKind::AggregateOutput)
+            && let Some(depth) = self
+                .loop_markers
+                .iter()
+                .rev()
+                .position(|marker| *marker == id)
+        {
+            increment_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized);
+            return Ok(OwnedRuntimeTemplateNode::LoopAggregate(depth));
+        }
         if let Some((identity, output)) = node.ordered_slot_capture
             && let Some(owner) = self
                 .capture_owners
@@ -698,9 +710,8 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
 
-                if node.ordered_role != Some(OrderedContributionRole::StoreOne)
-                    && view.store().is_skipped_inline_fold(*expression)
-                {
+                let inline = view.store().renders_inline(node, *expression);
+                if inline && view.store().is_skipped_inline_fold(*expression) {
                     if let Some(facts) = effective_expression.occurrence_facts()
                         && !facts.provenance.is_empty()
                     {
@@ -712,7 +723,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         children: Vec::new(),
                         span: node.span,
                     })
-                } else if node.ordered_role != Some(OrderedContributionRole::StoreOne)
+                } else if inline
                     && let Some(child) = self.materialize_inline_render(
                         view,
                         effective_expression,
@@ -724,6 +735,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         Some(role) => OwnedRuntimeTemplateNode::OrderedChild {
                             child: Box::new(child),
                             role,
+                            requires_output: role == OrderedContributionRole::StoreOne,
                             span: node.span,
                         },
                         None => child,
@@ -789,6 +801,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     Some(role) => OwnedRuntimeTemplateNode::OrderedChild {
                         child: Box::new(child_handoff),
                         role,
+                        requires_output: role == OrderedContributionRole::StoreOne
+                            && self
+                                .get_template(view, reference.root)?
+                                .is_receiver_application,
                         span: node.span,
                     },
                     None => child_handoff,
@@ -1006,13 +1022,9 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         active_slot_plan: Option<TemplateSlotPlanId>,
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
-        // Composition installs the marked receiver after its preserved ordinary prefix.
-        if let TemplateIrNodeKind::Sequence { children } = &view.effective_node(root)?.kind
-            && let Some((&child, prefix_nodes)) = children.split_last()
-            && view.effective_node(child)?.is_head_receiver_application
-        {
-            let mut prefix = Vec::with_capacity(prefix_nodes.len());
-            for &node in prefix_nodes {
+        if let Some(head) = view.store().loop_head(root) {
+            let mut prefix = Vec::with_capacity(head.prefix.len());
+            for &node in head.prefix {
                 prefix.push(self.materialize_node_with_injection(
                     view,
                     node,
@@ -1020,11 +1032,20 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     injection,
                 )?);
             }
-            let (receiver, replay) =
-                self.materialize_loop_receiver(view, child, active_slot_plan, injection)?;
+            let (receiver, replay) = self.materialize_loop_receiver(
+                view,
+                head.receiver,
+                head.marker,
+                active_slot_plan,
+                injection,
+            )?;
             increment_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized);
             return Ok(OwnedRuntimeTemplateNode::LoopHead(Box::new(
                 OwnedRuntimeLoopHead {
+                    aggregate_element: match head.aggregate {
+                        ConstructionOutput::Ordered { element_type, .. } => Some(element_type),
+                        _ => None,
+                    },
                     prefix,
                     receiver,
                     replay,
@@ -1038,6 +1059,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         &mut self,
         view: &TirView<'_>,
         child: TemplateIrNodeId,
+        marker: TemplateIrNodeId,
         active_slot_plan: Option<TemplateSlotPlanId>,
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<
@@ -1061,19 +1083,19 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         let child_view = view.structural_child(*reference)?;
         let template = self.get_template(&child_view, reference.root)?;
         let Some(plan_id) = template.runtime_slot_plan else {
-            let replay =
-                self.materialize_node_with_injection(view, child, active_slot_plan, injection)?;
-            return Ok((None, replay));
+            self.loop_markers.push(marker);
+            let replay = self.materialize_control_body(view, child, active_slot_plan, injection);
+            self.loop_markers.pop();
+            return Ok((None, replay?));
         };
         let plan = self.get_slot_plan(&child_view, plan_id)?;
         // The authored route ends at the synthetic body fill (or has no such source
         // when the receiving target consumes presence only).
         let mut capture_source_count = 0;
+        let mut aggregate_source = None;
         for source in &plan.contribution_sources {
-            if matches!(
-                &child_view.effective_node(source.render_root)?.kind,
-                TemplateIrNodeKind::AggregateOutput
-            ) {
+            if source.render_root == marker {
+                aggregate_source = Some(source.source);
                 break;
             }
             capture_source_count += 1;
@@ -1106,6 +1128,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             Some(OwnedRuntimeLoopHeadReceiver {
                 application,
                 capture_source_count,
+                aggregate_source,
             }),
             replay,
         ))

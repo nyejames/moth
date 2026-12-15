@@ -240,6 +240,7 @@ pub(super) fn compose_wrapper_application(
     schema: &TirSlotSchema,
     mut routed: TirSlotContributions,
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
+    loop_head: Option<(TemplateIrNodeId, super::super::ConstructionOutput)>,
 ) -> SlotCompositionResult<TemplateTirChildReference> {
     // A wrapper applied around routed content replays the receiving application's named
     // contributions at the wrapper's own named slots. Only names the wrapper declares are
@@ -272,6 +273,7 @@ pub(super) fn compose_wrapper_application(
             inputs.const_values,
             inputs.external_package_registry,
         )?;
+    let mut head_source_count = 0;
     let (composed_template_id, composed_context) = if needs_runtime {
         let (runtime_template_id, rebased_context) = materialize_tir_native_runtime_slot_plan(
             store,
@@ -326,15 +328,21 @@ pub(super) fn compose_wrapper_application(
             let Some(receiving) = schema.receiving_type(key) else {
                 continue;
             };
-            if !receiving.output.is_ordered() {
+            // Runtime plans stage character arguments themselves. A const
+            // loop still has to evaluate them on entry, even without output.
+            if !receiving.output.is_ordered() && (loop_head.is_none() || inputs.allow_runtime_plans)
+            {
                 continue;
             }
             let Some(authored) = store.get_node(node) else {
                 continue;
             };
-            // A forwarded placeholder is not an authored value. Its later
-            // application captures the payload that actually supplies it.
-            if matches!(&authored.kind, TemplateIrNodeKind::Slot { .. }) {
+            // A forwarded placeholder is captured by its eventual application.
+            // A loop already captured its aggregate while executing its body.
+            if matches!(
+                &authored.kind,
+                TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput
+            ) {
                 continue;
             }
             let capture = &mut store.node_mut(node)?.ordered_slot_capture;
@@ -343,11 +351,15 @@ pub(super) fn compose_wrapper_application(
             }
             ordered_sources.push(node);
         }
+        head_source_count = ordered_sources.len();
         store.record_ordered_slot_fold_sources(composed_template_id, ordered_sources);
 
         (composed_template_id, composed_context)
     };
 
+    if let Some((marker, output)) = loop_head {
+        store.record_loop_head(composed_template_id, marker, output, head_source_count);
+    }
     if !presence_only_payloads.is_empty() {
         store.record_presence_only_payloads(composed_template_id, &presence_only_payloads);
     }

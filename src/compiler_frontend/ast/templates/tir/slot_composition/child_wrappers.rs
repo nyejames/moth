@@ -79,6 +79,7 @@ pub(crate) fn wrap_tir_node_in_wrappers_into(
                 &layout.schema,
                 routed,
                 named_fill,
+                None,
             )?;
 
             let occurrence_id = store.next_child_template_occurrence_id();

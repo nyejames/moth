@@ -48,10 +48,14 @@ use super::estimate::{
     record_tir_fold_output_intern,
 };
 use super::reducer::{
-    FoldInsertion, FoldOutputState, FoldTraversalInput, charge_template_iteration,
-    expression_provenance, fold_tir_node, fold_tir_node_into_buffer,
+    FoldInsertion, FoldOutputState, FoldTraversalInput, SlotFoldReplay, build_emission_from_buffer,
+    capture_slot_sources, charge_template_iteration, expression_provenance, fold_tir_node,
+    fold_tir_node_into_buffer, fold_tir_sequence,
 };
-use super::wrappers::{fold_tir_aggregate_wrapper, reject_guard_across_skipped_wrapper};
+use super::wrappers::{
+    append_template_result_to_buffer, fold_tir_aggregate_wrapper,
+    reject_guard_across_skipped_wrapper,
+};
 
 fn range_operand_provenance(
     range: &RangeLoopSpec,
@@ -389,14 +393,6 @@ pub(super) fn fold_tir_conditional_with_insertion(
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
 ) -> FoldStep<()> {
-    if insertion.is_aggregate() {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR fold: malformed aggregate wrapper subtree contains a conditional.",
-        )
-        .into());
-    }
-
     let effective_expression = fold_input
         .effective_expression_for_site(&*fold_context.expression_builder, selector_site_id)?
         .unwrap_or_else(|| selector.condition_expression());
@@ -481,12 +477,54 @@ pub(super) fn fold_tir_loop(
     insertion: FoldInsertion<'_>,
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
-    let body_estimate = estimate_tir_node_output_bytes(
-        store,
-        body_id,
-        fold_context.string_table,
-        FoldEstimateMode::Structural,
-    )?;
+    let stream = output_state.is_ordered() && aggregate_wrapper.is_none();
+    let head = aggregate_wrapper.and_then(|root| store.loop_head(root));
+    let aggregate_output = head.as_ref().map_or(
+        super::super::construction_output::ConstructionOutput::Text,
+        |head| head.aggregate,
+    );
+    let body_estimate = if stream || aggregate_output.is_ordered() {
+        0
+    } else {
+        estimate_tir_node_output_bytes(
+            store,
+            body_id,
+            fold_context.string_table,
+            FoldEstimateMode::Structural,
+        )?
+    };
+
+    // First entry, not first emission, owns the authored prefix and arguments.
+    // Keep inherited captures for replay: those can consume the completed aggregate.
+    let mut captured = None;
+    let mut enter = |context: &mut TirFoldContext<'_>,
+                     output: &mut FoldOutputState|
+     -> FoldStep<()> {
+        if let Some(head) = &head
+            && captured.is_none()
+            && (!head.prefix.is_empty() || !head.sources.is_empty())
+        {
+            let child = fold_input.view.structural_child(head.reference)?;
+            let mut prefix =
+                FoldOutputState::for_output(child.root_template()?.output, 0, context, fold_input);
+            fold_tir_sequence(head.prefix, &mut prefix, context, fold_input, insertion)?;
+            output.merge_provenance(&prefix.provenance)?;
+            if prefix.refusal.is_some() {
+                output.refusal = prefix.refusal;
+                return Ok(());
+            }
+            let mut replay = SlotFoldReplay::new(fold_input.slot_replay);
+            capture_slot_sources(
+                head.sources,
+                &mut replay,
+                output,
+                context,
+                &fold_input.with_view(&child),
+            )?;
+            captured = Some((build_emission_from_buffer(prefix, 0, context), replay));
+        }
+        Ok(())
+    };
 
     let (mut aggregate_state, estimated_aggregate) = match header {
         TemplateLoopHeader::Conditional { condition } => {
@@ -572,8 +610,12 @@ pub(super) fn fold_tir_loop(
                 estimate_loop_aggregate_bytes(body_estimate, estimated_iterations),
                 fold_context.template_output_limits.as_ref(),
             );
-            let mut aggregate_state =
-                FoldOutputState::bounded(estimated_aggregate, fold_context, fold_input);
+            let mut aggregate_state = FoldOutputState::for_output(
+                aggregate_output,
+                estimated_aggregate,
+                fold_context,
+                fold_input,
+            );
 
             let effective_range;
             let range_ref: &RangeLoopSpec = if has_override {
@@ -619,7 +661,7 @@ pub(super) fn fold_tir_loop(
             output_state.record_selected_provenance(&range_provenance)?;
 
             while let Some(counter) = cursor.next_counter()? {
-                let iteration_output = if output_state.is_ordered() {
+                let iteration_output = if stream {
                     &mut *output_state
                 } else {
                     &mut aggregate_state
@@ -633,6 +675,10 @@ pub(super) fn fold_tir_loop(
                     fold_context.expression_builder,
                     fold_context.const_values,
                 )?;
+                enter(fold_context, iteration_output)?;
+                if iteration_output.refusal.is_some() {
+                    break;
+                }
                 fold_tir_loop_iteration(
                     body_id,
                     iteration_bindings,
@@ -834,8 +880,12 @@ pub(super) fn fold_tir_loop(
                 estimate_loop_aggregate_bytes(body_estimate, estimated_iterations),
                 fold_context.template_output_limits.as_ref(),
             );
-            let mut aggregate_state =
-                FoldOutputState::bounded(estimated_aggregate, fold_context, fold_input);
+            let mut aggregate_state = FoldOutputState::for_output(
+                aggregate_output,
+                estimated_aggregate,
+                fold_context,
+                fold_input,
+            );
 
             while let Some(index) = cursor.next_index()? {
                 let item = match &mut source {
@@ -937,11 +987,15 @@ pub(super) fn fold_tir_loop(
                     fold_context.expression_builder,
                     fold_context.const_values,
                 )?;
-                let iteration_output = if output_state.is_ordered() {
+                let iteration_output = if stream {
                     &mut *output_state
                 } else {
                     &mut aggregate_state
                 };
+                enter(fold_context, iteration_output)?;
+                if iteration_output.refusal.is_some() {
+                    break;
+                }
                 fold_tir_loop_iteration(
                     body_id,
                     iteration_bindings,
@@ -966,7 +1020,7 @@ pub(super) fn fold_tir_loop(
         return Ok(());
     }
 
-    if output_state.is_ordered() {
+    if stream {
         return Ok(());
     }
 
@@ -990,6 +1044,33 @@ pub(super) fn fold_tir_loop(
             output_state.append_pieces(aggregate_state.projection_pieces.as_deref())?;
         }
         return Ok(());
+    }
+
+    if let Some(head) = head {
+        // A forwarded slot can contain an enclosing loop's marker. Bind the
+        // completed value by identity, not by whichever insertion is nearest.
+        let sources;
+        let parent = if let Some((prefix, replay)) = captured {
+            append_template_result_to_buffer(prefix, output_state, fold_context)?;
+            sources = replay;
+            Some(&sources)
+        } else {
+            fold_input.slot_replay
+        };
+        let aggregate =
+            build_emission_from_buffer(aggregate_state, estimated_aggregate, fold_context);
+        let mut replay = SlotFoldReplay::new(parent);
+        replay.aggregate = Some((head.marker, &aggregate));
+        return fold_tir_node_into_buffer(
+            head.receiver,
+            output_state,
+            fold_context,
+            &FoldTraversalInput {
+                slot_replay: Some(&replay),
+                ..*fold_input
+            },
+            insertion,
+        );
     }
 
     let actual_aggregate_len = aggregate_state.output_buffer.len();

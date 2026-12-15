@@ -793,6 +793,8 @@ impl TemplateConstructionContext {
             );
             node.ordered_role = ordered_role;
             node.authored_spread = authored_spread;
+            node.ordinary_head_item =
+                origin == TemplateSegmentOrigin::Head && self.slot_intake().is_none();
             store.push_node(node)
         };
 
@@ -850,6 +852,8 @@ impl TemplateConstructionContext {
                 spread_span.or(span),
             );
             node.authored_spread = spread_span.is_some();
+            node.ordinary_head_item =
+                origin == TemplateSegmentOrigin::Head && routed_argument.is_none();
             let node_id = store.push_node(node);
             store.register_pending_numeric_template_intake(
                 domain,
@@ -1591,6 +1595,7 @@ impl TemplateConstructionContext {
             control_flow_node_id,
             span,
             output,
+            head_receiver,
             ..
         } = self;
         let output = output.ok_or_else(|| {
@@ -1608,7 +1613,7 @@ impl TemplateConstructionContext {
         // unselected conditionals and zero-iteration loops still render the wrapper
         // shell.
         let root_children: Vec<TemplateIrNodeId> = if let Some(control_flow_node_id) =
-            control_flow_node_id.filter(|_| !output.is_ordered())
+            control_flow_node_id.filter(|_| !output.is_ordered() || head_receiver.is_some())
         {
             // The recorded control-flow child is the first control-flow node this context
             // recorded. Matching it by identity also finds a retained control-flow position,

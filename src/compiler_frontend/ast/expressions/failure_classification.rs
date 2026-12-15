@@ -2702,6 +2702,7 @@ fn classify_owned_runtime_node(
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

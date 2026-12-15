@@ -146,6 +146,7 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     OrderedChild {
         child: Box<OwnedRuntimeTemplateNode>,
         role: OrderedContributionRole,
+        requires_output: bool,
         span: Option<SourceSpan>,
     },
 
@@ -185,6 +186,8 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     /// Replays the selected receiver inside its decorations, using already captured sources.
     LoopHeadReceiver,
 
+    /// Distance to the lexical shared-head binding in the replay tree.
+    LoopAggregate(usize),
     AggregateOutput,
 
     RuntimeSlotSite {
@@ -236,6 +239,8 @@ pub(crate) struct OwnedRuntimeSlotSite {
 /// The selected receiver and its authored capture order, independent of the replay tree.
 #[derive(Clone, Debug)]
 pub(crate) struct OwnedRuntimeLoopHead {
+    /// None uses the character accumulator, even for a receiver producing rows of text.
+    pub(crate) aggregate_element: Option<TypeId>,
     pub(crate) prefix: Vec<OwnedRuntimeTemplateNode>,
     pub(crate) receiver: Option<OwnedRuntimeLoopHeadReceiver>,
     pub(crate) replay: OwnedRuntimeTemplateNode,
@@ -245,6 +250,7 @@ pub(crate) struct OwnedRuntimeLoopHead {
 pub(crate) struct OwnedRuntimeLoopHeadReceiver {
     pub(crate) application: OwnedRuntimeSlotApplicationHandoff,
     pub(crate) capture_source_count: usize,
+    pub(crate) aggregate_source: Option<RuntimeSlotContributionSourceId>,
 }
 
 impl OwnedRuntimeTemplateHandoff {
@@ -446,6 +452,7 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
@@ -559,6 +566,7 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }

@@ -53,6 +53,12 @@ pub(super) enum RuntimeTemplateEmission {
     Output,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum LoopDestination {
+    Text(Option<LocalId>),
+    Ordered(super::ordered::OrderedAccumulator),
+}
+
 impl<'a> HirBuilder<'a> {
     pub(super) fn initialize_runtime_template_accumulator(
         &mut self,
@@ -395,7 +401,7 @@ impl<'a> HirBuilder<'a> {
                 body,
                 aggregate_wrapper.as_deref(),
                 append_context,
-                aggregate_local,
+                LoopDestination::Text(aggregate_local),
                 span,
             ),
 
@@ -421,8 +427,15 @@ impl<'a> HirBuilder<'a> {
                 )?;
                 Ok(emission)
             }
-            OwnedRuntimeTemplateNode::AggregateOutput => {
-                let Some(aggregate) = aggregate_local else {
+            OwnedRuntimeTemplateNode::AggregateOutput
+            | OwnedRuntimeTemplateNode::LoopAggregate(_) => {
+                let aggregate = match node {
+                    OwnedRuntimeTemplateNode::LoopAggregate(depth) => {
+                        append_context.aggregate_at(*depth)
+                    }
+                    _ => aggregate_local,
+                };
+                let Some(aggregate) = aggregate else {
                     return Err(InfrastructureFailure::hir_transformation("Owned runtime template aggregate output appeared outside an aggregate wrapper context.").into());
                 };
 
@@ -586,16 +599,15 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
-    fn append_owned_runtime_template_loop(
+    pub(super) fn append_owned_runtime_template_loop(
         &mut self,
         header: &TemplateLoopHeader,
         body: &OwnedRuntimeTemplateNode,
         aggregate_wrapper: Option<&OwnedRuntimeTemplateNode>,
         append_context: RuntimeTemplateAppendContext<'_>,
-        aggregate_local: Option<LocalId>,
+        destination: LoopDestination,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let aggregate = self.initialize_runtime_template_accumulator(span_ref)?;
         let emitted_any_iteration = self.initialize_runtime_template_emitted_flag(span_ref)?;
         let (head, replay) = match aggregate_wrapper {
             Some(OwnedRuntimeTemplateNode::LoopHead(head)) => {
@@ -603,9 +615,32 @@ impl<'a> HirBuilder<'a> {
             }
             _ => (None, aggregate_wrapper),
         };
+        let aggregate_local = match destination {
+            LoopDestination::Text(local) => local,
+            LoopDestination::Ordered(_) => None,
+        };
+        let aggregate_element = head.and_then(|head| head.aggregate_element);
+        let aggregate = if let Some(element) = aggregate_element {
+            let element = self.lower_type_id(element)?;
+            let ty = self.type_environment.intern_collection(element, None);
+            self.initialize_ordered_accumulator(ty, None, span_ref)?
+        } else {
+            self.initialize_runtime_template_accumulator(span_ref)?
+        };
         let prefix_capture = if head.is_some_and(|head| !head.prefix.is_empty()) {
+            let accumulator = match destination {
+                LoopDestination::Text(_) => {
+                    self.initialize_runtime_template_accumulator(span_ref)?
+                }
+                LoopDestination::Ordered(output) => {
+                    let ty = self
+                        .type_environment
+                        .intern_collection(output.element_type, None);
+                    self.initialize_ordered_accumulator(ty, None, span_ref)?
+                }
+            };
             Some(RuntimeSlotSourceLocals {
-                accumulator: self.initialize_runtime_template_accumulator(span_ref)?,
+                accumulator,
                 emitted_output: Some(self.initialize_runtime_template_emitted_flag(span_ref)?),
             })
         } else {
@@ -632,15 +667,24 @@ impl<'a> HirBuilder<'a> {
             ) = (head, prefix_capture)
             {
                 let prefix_context = append_context
-                    .with_target_accumulator(accumulator)
+                    .for_nested_value(accumulator)
                     .with_emitted_output(emitted);
                 for node in &head.prefix {
-                    builder.append_owned_runtime_template_node_to_accumulator(
-                        node,
-                        prefix_context,
-                        aggregate_local,
-                        span_ref,
-                    )?;
+                    match destination {
+                        LoopDestination::Text(_) => {
+                            builder.append_owned_runtime_template_node_to_accumulator(
+                                node,
+                                prefix_context,
+                                aggregate_local,
+                                span_ref,
+                            )?;
+                        }
+                        LoopDestination::Ordered(output) => builder.append_ordered_body(
+                            node,
+                            output.element_type,
+                            prefix_context,
+                        )?,
+                    }
                     if builder
                         .block_has_explicit_terminator(builder.current_block_id_or_error()?)?
                     {
@@ -649,9 +693,11 @@ impl<'a> HirBuilder<'a> {
                 }
             }
             if let Some(capture) = &slot_capture {
-                builder.capture_runtime_loop_slot_sources(
-                    capture,
-                    append_context.anchor,
+                builder.append_runtime_slot_contributions(
+                    &capture.receiver.application,
+                    &capture.sources,
+                    append_context,
+                    0..capture.receiver.capture_source_count,
                     span_ref,
                 )?;
             }
@@ -660,14 +706,17 @@ impl<'a> HirBuilder<'a> {
         let needs_first_entry = prefix_capture.is_some()
             || slot_capture
                 .as_ref()
-                .is_some_and(|capture| capture.sources.is_some());
+                .is_some_and(|capture| capture.receiver.capture_source_count != 0);
         let emitter = LoopBodyEmitter {
             first_entry: needs_first_entry.then_some(&mut emit_first_entry as LoopFirstEntry<'_>),
             entered_exit: None,
             body: |builder: &mut HirBuilder<'_>| {
                 let iteration_context = append_context
-                    .with_target_accumulator(aggregate)
+                    .for_nested_value(aggregate)
                     .with_emitted_output(emitted_any_iteration);
+                if let Some(element) = aggregate_element {
+                    return builder.append_ordered_slot_body(body, element, iteration_context);
+                }
                 builder.append_owned_runtime_template_node_to_accumulator(
                     body,
                     iteration_context,
@@ -678,18 +727,71 @@ impl<'a> HirBuilder<'a> {
             },
         };
         self.lower_template_loop(header, append_context.anchor, span_ref, emitter)?;
-        let replay_context = match &slot_capture {
-            Some(capture) => append_context.with_loop_slot_capture(capture),
-            None => append_context,
+        let binding = super::append_context::LoopAggregate {
+            local: aggregate,
+            parent: append_context.loop_aggregate,
         };
-        self.append_owned_runtime_template_aggregate_wrapper_if_emitted(
-            replay,
-            prefix_capture,
-            aggregate,
-            emitted_any_iteration,
-            replay_context,
-            span_ref,
-        )?;
+        let mut replay_context = append_context;
+        if let Some(capture) = &slot_capture {
+            replay_context = replay_context.with_loop_slot_capture(capture);
+        } else if head.is_some() {
+            replay_context.loop_aggregate = Some(&binding);
+        }
+        if let Some(wrapper) = replay {
+            self.with_runtime_template_output_state(
+                emitted_any_iteration,
+                true,
+                span_ref,
+                |builder| {
+                    if let Some(prefix) = prefix_capture {
+                        match destination {
+                            LoopDestination::Text(_) => {
+                                builder.append_captured_runtime_template_source(
+                                    prefix,
+                                    replay_context,
+                                    span_ref,
+                                )?;
+                            }
+                            LoopDestination::Ordered(output) => {
+                                let emitted = prefix
+                                    .emitted_output
+                                    .expect("a loop prefix tracks structural output");
+                                builder.with_runtime_template_output_state(
+                                    emitted,
+                                    true,
+                                    span_ref,
+                                    |builder| {
+                                        builder.append_ordered_capture(
+                                            prefix.accumulator,
+                                            output,
+                                            replay_context,
+                                            span_ref,
+                                        )
+                                    },
+                                )?;
+                            }
+                        }
+                    }
+                    match destination {
+                        LoopDestination::Text(_) => {
+                            builder.append_owned_runtime_template_node_to_accumulator(
+                                wrapper,
+                                replay_context,
+                                Some(aggregate),
+                                span_ref,
+                            )?;
+                            Ok(())
+                        }
+                        LoopDestination::Ordered(output) => {
+                            let mut context = replay_context;
+                            context.ordered_whole &= prefix_capture.is_none();
+                            context.ordered_aggregate = None;
+                            builder.append_ordered_template_node(wrapper, output, context)
+                        }
+                    }
+                },
+            )?;
+        }
 
         // The loop's emitted flag is runtime data: zero-iteration collection
         // loops and false conditional loops must not mark the surrounding
@@ -735,45 +837,6 @@ impl<'a> HirBuilder<'a> {
                 emitter,
             ),
         }
-    }
-
-    fn append_owned_runtime_template_aggregate_wrapper_if_emitted(
-        &mut self,
-        aggregate_wrapper: Option<&OwnedRuntimeTemplateNode>,
-        prefix_capture: Option<RuntimeSlotSourceLocals>,
-        aggregate: LocalId,
-        emitted_output: LocalId,
-        append_context: RuntimeTemplateAppendContext<'_>,
-        span_ref: &Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
-        let Some(aggregate_wrapper) = aggregate_wrapper else {
-            return Ok(());
-        };
-
-        self.append_runtime_template_aggregate_when_emitted(
-            super::aggregate::RuntimeTemplateAggregateAppend {
-                aggregate,
-                emitted_output,
-                append_context,
-            },
-            span_ref,
-            |builder, append, span_ref| {
-                if let Some(prefix) = prefix_capture {
-                    builder.append_captured_runtime_template_source(
-                        prefix,
-                        append.append_context,
-                        span_ref,
-                    )?;
-                }
-                builder.append_owned_runtime_template_node_to_accumulator(
-                    aggregate_wrapper,
-                    append.append_context,
-                    Some(append.aggregate),
-                    span_ref,
-                )?;
-                Ok(())
-            },
-        )
     }
 
     fn append_runtime_template_expression_to_accumulator(

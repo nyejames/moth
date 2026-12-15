@@ -57,6 +57,10 @@ pub(crate) fn classify_tir_contribution_node(
     })?;
 
     let shape = match &node.kind {
+        // A shared receiver consumes one direct child, not the iterations.
+        TemplateIrNodeKind::AggregateOutput => ContributionShape::Child {
+            skips_parent_child_wrappers: false,
+        },
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let template = store.get_template(reference.root).ok_or_else(|| {
                 InfrastructureFailure::internal(CompilerStage::AstConstruction,

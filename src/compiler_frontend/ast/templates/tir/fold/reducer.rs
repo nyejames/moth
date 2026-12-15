@@ -110,16 +110,30 @@ pub(super) struct FoldTraversalInput<'view, 'store> {
     pub(super) view: &'view TirView<'store>,
     pub(super) projection_enabled: bool,
     pub(super) projection_allowed_slot_insert_root: Option<TemplateIrId>,
-    ordered_slot_replay: Option<&'view OrderedSlotFoldReplay<'view>>,
+    pub(super) slot_replay: Option<&'view SlotFoldReplay<'view>>,
 }
 
-struct OrderedSlotFoldReplay<'a> {
+pub(super) struct SlotFoldReplay<'a> {
     parent: Option<&'a Self>,
-    members: FxHashMap<TemplateIrNodeId, (OrderedTemplateItems, bool)>,
+    members: FxHashMap<TemplateIrNodeId, TemplateFoldResult>,
+    pub(super) aggregate: Option<(TemplateIrNodeId, &'a TemplateFoldResult)>,
 }
 
-impl OrderedSlotFoldReplay<'_> {
-    fn members(&self, node: TemplateIrNodeId) -> Option<&(OrderedTemplateItems, bool)> {
+impl<'a> SlotFoldReplay<'a> {
+    pub(super) fn new(parent: Option<&'a Self>) -> Self {
+        Self {
+            parent,
+            members: FxHashMap::default(),
+            aggregate: None,
+        }
+    }
+
+    fn members(&self, node: TemplateIrNodeId) -> Option<&TemplateFoldResult> {
+        if let Some((marker, result)) = self.aggregate
+            && marker == node
+        {
+            return Some(result);
+        }
         self.members
             .get(&node)
             .or_else(|| self.parent.and_then(|replay| replay.members(node)))
@@ -138,7 +152,7 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             view,
             projection_enabled: self.projection_enabled,
             projection_allowed_slot_insert_root: self.projection_allowed_slot_insert_root,
-            ordered_slot_replay: self.ordered_slot_replay,
+            slot_replay: self.slot_replay,
         }
     }
 
@@ -325,6 +339,45 @@ impl FoldOutputState {
             work: None,
             ordered: None,
         }
+    }
+
+    pub(super) fn for_output(
+        output: ConstructionOutput,
+        estimated_bytes: usize,
+        context: &mut TirFoldContext<'_>,
+        input: &FoldTraversalInput<'_, '_>,
+    ) -> Self {
+        let mut state = Self::bounded(
+            if output.is_ordered() {
+                0
+            } else {
+                estimated_bytes
+            },
+            context,
+            input,
+        );
+        if let ConstructionOutput::Ordered {
+            collection_type,
+            element_type,
+        } = output
+        {
+            state.enable_ordered_lane(
+                collection_type,
+                element_type,
+                context.ordered_site().is_some(),
+            );
+        }
+        state
+    }
+
+    fn replay_ordered_items(&mut self, items: &OrderedTemplateItems) -> Result<(), TemplateError> {
+        match items {
+            OrderedTemplateItems::Folded(items) => self.append_ordered_items(&items.values)?,
+            OrderedTemplateItems::Live(items) => self
+                .live_ordered_members(items.len())?
+                .extend_from_slice(items),
+        }
+        Ok(())
     }
 
     fn enable_ordered_lane(&mut self, collection_type: TypeId, element_type: TypeId, live: bool) {
@@ -836,8 +889,7 @@ impl FoldOutputState {
 /// Optional virtual output inserted while one shared reducer walks a TIR tree.
 ///
 /// Normal folding has no insertion. Wrapper folding injects the already-folded child at one slot
-/// key, while aggregate-wrapper folding replaces one `AggregateOutput` marker. Each insertion
-/// borrows the same module-local [`ConstStringValue`] shape emitted by the reducer.
+/// key, while aggregate-wrapper folding borrows the completed loop output at each marker.
 #[derive(Clone, Copy)]
 pub(super) enum FoldInsertion<'a> {
     None,
@@ -854,11 +906,6 @@ pub(super) enum FoldInsertion<'a> {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
     },
-}
-impl FoldInsertion<'_> {
-    pub(super) fn is_aggregate(self) -> bool {
-        matches!(self, Self::Aggregate { .. })
-    }
 }
 
 // -------------------------
@@ -1066,7 +1113,7 @@ fn fold_exact_view_with_projection(
     fold_context: &mut TirFoldContext<'_>,
     projection_enabled: bool,
     projection_allowed_slot_insert_root: Option<TemplateIrId>,
-    ordered_slot_replay: Option<&OrderedSlotFoldReplay<'_>>,
+    slot_replay: Option<&SlotFoldReplay<'_>>,
 ) -> FoldStep<TemplateFoldResult> {
     // Attribute one prepared view fold per store-backed view, across
     // finalization, doc-fragment, and HIR-handoff callers.
@@ -1094,7 +1141,7 @@ fn fold_exact_view_with_projection(
         view,
         projection_enabled,
         projection_allowed_slot_insert_root,
-        ordered_slot_replay,
+        slot_replay,
     };
     let result = fold_tir_template_with_view(fold_context, &fold_input, None)?;
 
@@ -1137,15 +1184,8 @@ pub(super) fn fold_tir_template_with_view(
         fold_context.template_output_limits.as_ref(),
     );
     let ordered_output = template.output;
-    let mut output_state = FoldOutputState::bounded(estimated_bytes, fold_context, fold_input);
-    if let ConstructionOutput::Ordered {
-        collection_type,
-        element_type,
-    } = ordered_output
-    {
-        let live = fold_context.ordered_site().is_some();
-        output_state.enable_ordered_lane(collection_type, element_type, live);
-    }
+    let mut output_state =
+        FoldOutputState::for_output(ordered_output, estimated_bytes, fold_context, fold_input);
     fold_template_root_into_buffer(
         template_id,
         template.root,
@@ -1228,33 +1268,36 @@ fn fold_template_root_into_buffer(
 
     // Fold authored sources before entering their receiving occurrences. Each
     // application execution owns a fresh capture, including applications in loops.
-    let mut replay = OrderedSlotFoldReplay {
-        parent: input.ordered_slot_replay,
-        members: FxHashMap::default(),
+    let mut replay = SlotFoldReplay::new(input.slot_replay);
+    capture_slot_sources(sources, &mut replay, output, context, input)?;
+    if output.refusal.is_some() {
+        return Ok(());
+    }
+    let input = FoldTraversalInput {
+        slot_replay: Some(&replay),
+        ..*input
     };
+    fold_tir_node_into_buffer(root, output, context, &input, insertion)
+}
+
+pub(super) fn capture_slot_sources(
+    sources: &[TemplateIrNodeId],
+    replay: &mut SlotFoldReplay<'_>,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<()> {
     for &node in sources {
         let source = input.view.effective_node(node)?;
         let Some((identity, receiving)) = source.ordered_slot_capture else {
             return Err(ordered_lane_mismatch().into());
         };
-        let ConstructionOutput::Ordered {
-            collection_type,
-            element_type,
-        } = receiving
-        else {
-            return Err(ordered_lane_mismatch().into());
-        };
         if replay.members(identity).is_some() {
             continue;
         }
-        let mut captured = FoldOutputState::bounded(0, context, input);
-        captured.enable_ordered_lane(
-            collection_type,
-            element_type,
-            context.ordered_site().is_some(),
-        );
+        let mut captured = FoldOutputState::for_output(receiving, 0, context, input);
         let source_input = FoldTraversalInput {
-            ordered_slot_replay: Some(&replay),
+            slot_replay: Some(replay),
             ..*input
         };
         fold_tir_node_into_buffer(
@@ -1266,23 +1309,15 @@ fn fold_template_root_into_buffer(
         )?;
         if captured.refusal.is_some() {
             output.refusal = captured.refusal;
-            return Ok(());
+            break;
         }
         output.merge_provenance(&captured.provenance)?;
-        replay.members.insert(
-            identity,
-            (
-                captured.ordered.ok_or_else(ordered_lane_mismatch)?.items,
-                captured.emitted_output,
-            ),
-        );
+        replay
+            .members
+            .insert(identity, build_emission_from_buffer(captured, 0, context));
     }
 
-    let input = FoldTraversalInput {
-        ordered_slot_replay: Some(&replay),
-        ..*input
-    };
-    fold_tir_node_into_buffer(root, output, context, &input, insertion)
+    Ok(())
 }
 
 fn fold_fixed_char_membership(
@@ -1404,21 +1439,25 @@ pub(super) fn fold_tir_node_into_buffer(
     let node = store
         .get_node(node_id)
         .ok_or_else(|| missing_node_diagnostic(node_id))?;
-    if let Some((items, emitted)) = node.ordered_slot_capture.and_then(|(identity, _)| {
-        fold_input
-            .ordered_slot_replay
-            .and_then(|replay| replay.members(identity))
-    }) {
-        if !emitted {
-            return Ok(());
+    if let Some(replay) = fold_input.slot_replay
+        && let Some(identity) = match node.kind {
+            TemplateIrNodeKind::AggregateOutput => Some(node_id),
+            _ => node.ordered_slot_capture.map(|(identity, _)| identity),
         }
-        match items {
-            OrderedTemplateItems::Folded(items) => {
-                output_state.append_ordered_items(&items.values)?
+        && let Some(result) = replay.members(identity)
+    {
+        match &result.emission {
+            TemplateEmission::Collection {
+                items,
+                emitted_output: true,
+                ..
+            } => output_state.replay_ordered_items(items)?,
+            TemplateEmission::Output(text) => {
+                output_state.append_emission_value(text, fold_context.string_table);
+                output_state.append_pieces(result.projection_pieces.as_deref())?;
+                output_state.emitted_output = true;
             }
-            OrderedTemplateItems::Live(items) => output_state
-                .live_ordered_members(items.len())?
-                .extend_from_slice(items),
+            _ => {}
         }
         return Ok(());
     }
@@ -1464,6 +1503,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 node.span,
                 fold_input,
                 node.ordered_role,
+                store.renders_inline(node, *expression),
             )
         }
 
@@ -1513,7 +1553,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 {
                     fold_child_template_reference(reference, fold_context, fold_input)?
                 }
-                FoldInsertion::Slot { .. } | FoldInsertion::OrderedSlot { .. } | FoldInsertion::Aggregate { .. } => {
+                _ => {
                     fold_child_template_with_insertion(
                         reference,
                         insertion,
@@ -1524,6 +1564,13 @@ pub(super) fn fold_tir_node_into_buffer(
             }};
             output_state.merge_provenance(&emission.provenance)?;
 
+            if child.is_receiver_application
+                && node.ordered_role == Some(OrderedContributionRole::StoreOne)
+                && !emission.emission.emitted_output()
+            {
+                output_state.refusal = emission.refusal;
+                return Ok(());
+            }
             let mut role = node.ordered_role;
             let emission = if role == Some(OrderedContributionRole::StoreOne)
                 && output_state.is_ordered()
@@ -1541,16 +1588,12 @@ pub(super) fn fold_tir_node_into_buffer(
                 emission
             };
 
-            let wrapped_emission = if insertion.is_aggregate() {
-                emission
-            } else {
-                apply_wrapper_context_overlay_to_child_emission(
-                    emission,
-                    fold_context,
-                    fold_input,
-                    occurrence_context.as_ref(),
-                )?
-            };
+            let wrapped_emission = apply_wrapper_context_overlay_to_child_emission(
+                emission,
+                fold_context,
+                fold_input,
+                occurrence_context.as_ref(),
+            )?;
             output_state.merge_provenance(&wrapped_emission.provenance)?;
 
             if let Some(role) = role {
@@ -1590,11 +1633,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 if let FoldInsertion::OrderedSlot { key, items } = insertion
                     && key == &placeholder.key
                 {
-                    match items {
-                        OrderedTemplateItems::Folded(items) => output_state.append_ordered_items(&items.values)?,
-                        OrderedTemplateItems::Live(items) => output_state.live_ordered_members(items.len())?.extend_from_slice(items),
-                    }
-                    return Ok(());
+                    return Ok(output_state.replay_ordered_items(items)?);
                 }
                 if let FoldInsertion::Slot {
                     key,
@@ -1609,13 +1648,6 @@ pub(super) fn fold_tir_node_into_buffer(
                     output_state.append_emission_value(output, fold_context.string_table);
                     output_state.emitted_output = true;
                     return Ok(());
-                }
-
-                if insertion.is_aggregate() {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                        "TIR fold: malformed aggregate wrapper subtree contains a slot.",
-                    )
-                    .into());
                 }
             }
 
@@ -1740,12 +1772,6 @@ pub(super) fn fold_tir_node_into_buffer(
             body,
             aggregate_wrapper,
         } => {
-            if insertion.is_aggregate() {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                    "TIR fold: malformed aggregate wrapper subtree contains a loop.",
-                )
-                .into());
-            }
             fold_tir_loop(
                 header,
                 *header_sites,
@@ -1792,7 +1818,7 @@ pub(super) fn fold_tir_node_into_buffer(
 }
 
 /// Folds a sequence node by folding each child in authored order.
-fn fold_tir_sequence(
+pub(super) fn fold_tir_sequence(
     children: &[TemplateIrNodeId],
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
@@ -1814,18 +1840,18 @@ fn fold_tir_dynamic_expression(
     expression_span: Option<SourceSpan>,
     fold_input: &FoldTraversalInput<'_, '_>,
     ordered_role: Option<OrderedContributionRole>,
+    inline: bool,
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
-    if ordered_role != Some(OrderedContributionRole::StoreOne)
-        && store.is_skipped_inline_fold(expression)
-    {
+    if inline && store.is_skipped_inline_fold(expression) {
         return Ok(
             output_state.record_selected_provenance(expression_provenance(
                 fold_context.expression_builder.view(expression)?,
             ))?,
         );
     }
-    if ordered_role == Some(OrderedContributionRole::SpliceElements)
+    if inline
+        && let Some(role) = ordered_role
         && let Some(reference) = nested_template_reference(expression, fold_context)?
         && store.stored_template_kind(reference).is_none()
     {
@@ -1839,10 +1865,16 @@ fn fold_tir_dynamic_expression(
             fold_input,
         )?;
         output_state.merge_provenance(&result.provenance)?;
-        return Ok(append_template_result_to_buffer(
+        if !result.emission.emitted_output() {
+            output_state.refusal = result.refusal;
+            return Ok(());
+        }
+        return Ok(append_ordered_child(
             result,
+            role,
             output_state,
             fold_context,
+            expression_span,
         )?);
     }
     if let Some(role) = ordered_role
@@ -2577,7 +2609,7 @@ fn fold_template_reference(
             fold_context,
             fold_input.projection_enabled,
             fold_input.projection_allowed_slot_insert_root,
-            fold_input.ordered_slot_replay,
+            fold_input.slot_replay,
         )
     } else {
         fold_tir_template_with_view(fold_context, &child_fold_input, None)
@@ -2598,7 +2630,7 @@ fn fold_resolved_slot_source(
             fold_context,
             fold_input.projection_enabled,
             fold_input.projection_allowed_slot_insert_root,
-            fold_input.ordered_slot_replay,
+            fold_input.slot_replay,
         )
     } else {
         fold_tir_template_with_view(fold_context, &source_fold_input, None)

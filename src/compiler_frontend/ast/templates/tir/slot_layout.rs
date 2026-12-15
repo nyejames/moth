@@ -792,7 +792,9 @@ fn collect_from_node(
             collect_from_node(
                 store,
                 *body,
-                output,
+                aggregate_wrapper
+                    .and_then(|root| store.loop_head(root))
+                    .map_or(output, |head| head.aggregate),
                 layout,
                 visiting_nodes,
                 visiting_templates,
@@ -1123,7 +1125,9 @@ fn collect_named_slots_from_node(
             collect_named_slots_from_node(
                 store,
                 *body,
-                output,
+                aggregate_wrapper
+                    .and_then(|root| store.loop_head(root))
+                    .map_or(output, |head| head.aggregate),
                 schema,
                 visiting_nodes,
                 visited_wrappers,

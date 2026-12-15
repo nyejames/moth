@@ -393,6 +393,7 @@ fn copy_tir_node_with_active_slot_plan(
             );
             node.ordered_role = source_node.ordered_role;
             node.authored_spread = source_node.authored_spread;
+            node.ordinary_head_item = source_node.ordinary_head_item;
             node.is_head_text_operand = source_node.is_head_text_operand;
             let node_id = store.push_node(node);
             store
@@ -675,13 +676,9 @@ fn copy_tir_node_with_active_slot_plan(
             Ok(node_id)
         }
 
-        TemplateIrNodeKind::AggregateOutput => {
-            let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::AggregateOutput,
-                span,
-            ));
-            Ok(node_id)
-        }
+        // The immutable marker identifies its owning loop through forwarding
+        // and scratch copies. It has no occurrence or expression site to remint.
+        TemplateIrNodeKind::AggregateOutput => Ok(source_node_id),
 
         // A copied retained position is its own document-order splice: the copy re-mints every
         // expression site the position owns, copies the subtree its role names, and registers its
@@ -832,6 +829,7 @@ fn copy_tir_node_with_active_slot_plan(
             let mut node =
                 TemplateIrNode::new(TemplateIrNodeKind::RetainedNumericIntake(copied_role), span);
             node.authored_spread = source_node.authored_spread;
+            node.ordinary_head_item = source_node.ordinary_head_item;
             let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)

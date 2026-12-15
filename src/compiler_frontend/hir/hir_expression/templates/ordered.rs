@@ -29,10 +29,10 @@ use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, 
 use crate::compiler_frontend::source::SourceSpan;
 
 #[derive(Clone, Copy)]
-struct OrderedAccumulator {
+pub(super) struct OrderedAccumulator {
     local: LocalId,
     collection_type: TypeId,
-    element_type: TypeId,
+    pub(super) element_type: TypeId,
 }
 
 impl HirBuilder<'_> {
@@ -54,8 +54,18 @@ impl HirBuilder<'_> {
                 self.flush_expression_prelude(&mut lowered.prelude)?;
                 (lowered.value, OrderedContributionRole::SpliceElements)
             }
-            OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
-                let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
+            OwnedRuntimeTemplateNode::OrderedChild {
+                child,
+                role,
+                span,
+                requires_output: false,
+            } => {
+                let mut lowered = self.lower_ordered_child(
+                    child,
+                    anchor,
+                    Some(context.for_nested_value(context.target_accumulator)),
+                    span,
+                )?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
                 (lowered.value, *role)
             }
@@ -126,11 +136,21 @@ impl HirBuilder<'_> {
         element_type: TypeId,
         context: RuntimeTemplateAppendContext<'_>,
     ) -> Result<(), HirConstructionFailure> {
+        let element_type = self.lower_type_id(element_type)?;
+        self.append_ordered_body(body, element_type, context)
+    }
+
+    pub(super) fn append_ordered_body(
+        &mut self,
+        body: &OwnedRuntimeTemplateNode,
+        element_type: TypeId,
+        context: RuntimeTemplateAppendContext<'_>,
+    ) -> Result<(), HirConstructionFailure> {
         let local = context.target_accumulator;
         let accumulator = OrderedAccumulator {
             local,
             collection_type: self.local_type_id_or_error(local)?,
-            element_type: self.lower_type_id(element_type)?,
+            element_type,
         };
         self.append_ordered_template_node(body, accumulator, context)
     }
@@ -207,7 +227,11 @@ impl HirBuilder<'_> {
         parent: Option<RuntimeTemplateAppendContext<'_>>,
         span: &Option<SourceSpan>,
     ) -> Result<Option<LoweredExpression>, HirConstructionFailure> {
-        if !is_direct_member_sequence(body, anchor)? {
+        // The direct value path has no emission bookkeeping. A stored inline
+        // application must report selection even when the result is empty.
+        if parent.is_some_and(|context| context.emitted_output.is_some())
+            || !is_direct_member_sequence(body, anchor)?
+        {
             return Ok(None);
         }
         let mut items = Vec::with_capacity(count);
@@ -259,12 +283,18 @@ impl HirBuilder<'_> {
             OwnedRuntimeTemplateNode::OrderedChild {
                 child,
                 role: OrderedContributionRole::StoreOne,
+                requires_output: false,
                 span,
             } => {
                 // A row is one member even when its own construction needs a loop.
                 // Flush earlier members before lowering the child, which can emit CFG.
                 self.flush_expression_prelude(prelude)?;
-                let mut lowered = self.lower_ordered_child(child, anchor, parent, span)?;
+                let mut lowered = self.lower_ordered_child(
+                    child,
+                    anchor,
+                    parent.map(|c| c.for_nested_value(c.target_accumulator)),
+                    span,
+                )?;
                 prelude.append(&mut lowered.prelude);
                 let (_, staged) = self.stage_operand_value(prelude, lowered.value, *span)?;
                 items.push(staged);
@@ -291,7 +321,7 @@ impl HirBuilder<'_> {
         Ok(())
     }
 
-    fn append_ordered_template_node(
+    pub(super) fn append_ordered_template_node(
         &mut self,
         node: &OwnedRuntimeTemplateNode,
         accumulator: OrderedAccumulator,
@@ -421,7 +451,12 @@ impl HirBuilder<'_> {
                 self.append_ordered_contribution(value, role, accumulator, span)
             }
             OwnedRuntimeTemplateNode::Slot { .. } => Ok(()),
-            OwnedRuntimeTemplateNode::OrderedChild { child, role, span } => {
+            OwnedRuntimeTemplateNode::OrderedChild {
+                child,
+                role,
+                span,
+                requires_output,
+            } => {
                 // An inline ordered splice can append its members in place without
                 // constructing and then iterating a temporary collection.
                 if *role == OrderedContributionRole::SpliceElements
@@ -429,16 +464,42 @@ impl HirBuilder<'_> {
                 {
                     return self.append_ordered_template_node(child, accumulator, context);
                 }
-                let mut lowered = self.lower_ordered_child(child, anchor, Some(context), span)?;
+                let mut nested = context.for_nested_value(context.target_accumulator);
+                // A guaranteed member needs no conditional append. Introducing
+                // a join here also obscures the fresh row's ownership.
+                if *requires_output && !self.ordered_guarantees_output(child, context) {
+                    nested.emitted_output =
+                        Some(self.initialize_runtime_template_emitted_flag(span)?);
+                }
+                let mut lowered = self.lower_ordered_child(child, anchor, Some(nested), span)?;
                 self.flush_expression_prelude(&mut lowered.prelude)?;
-                self.begin_ordered_output(accumulator, context, span)?;
-                self.append_ordered_contribution(lowered.value, *role, accumulator, span)
+                let append = |builder: &mut Self| {
+                    builder.begin_ordered_output(accumulator, context, span)?;
+                    builder.append_ordered_contribution(lowered.value, *role, accumulator, span)
+                };
+                match nested.emitted_output {
+                    Some(emitted) => {
+                        self.with_runtime_template_output_state(emitted, true, span, append)
+                    }
+                    None => append(self),
+                }
             }
             OwnedRuntimeTemplateNode::ConditionalWrapper {
                 child,
                 wrapper,
                 span,
             } => self.append_ordered_child_wrapper(child, wrapper, accumulator, context, span),
+            OwnedRuntimeTemplateNode::LoopHeadReceiver => {
+                let capture = context.loop_slot_capture.ok_or_else(invalid_ordered_node)?;
+                self.replay_runtime_loop_slot_application(capture, context, &None)
+                    .map(|_| ())
+            }
+            OwnedRuntimeTemplateNode::LoopAggregate(depth) => {
+                let local = context
+                    .aggregate_at(*depth)
+                    .ok_or_else(invalid_ordered_node)?;
+                self.append_ordered_capture(local, accumulator, context, &None)
+            }
             OwnedRuntimeTemplateNode::AggregateOutput => {
                 self.begin_ordered_output(accumulator, context, &None)?;
                 match context.ordered_aggregate.ok_or_else(invalid_ordered_node)? {
@@ -512,6 +573,21 @@ impl HirBuilder<'_> {
                 }
                 builder.append_ordered_template_node(body, accumulator, context)
             }),
+            OwnedRuntimeTemplateNode::Loop {
+                header,
+                body,
+                aggregate_wrapper: Some(wrapper),
+                span,
+            } => self
+                .append_owned_runtime_template_loop(
+                    header,
+                    body,
+                    Some(wrapper),
+                    context,
+                    super::render_append::LoopDestination::Ordered(accumulator),
+                    span,
+                )
+                .map(|_| ()),
             OwnedRuntimeTemplateNode::Loop {
                 header,
                 body,
@@ -622,6 +698,7 @@ impl HirBuilder<'_> {
             | OwnedRuntimeTemplateNode::OrderedConstant { .. }
             | OwnedRuntimeTemplateNode::OrderedChild {
                 role: OrderedContributionRole::StoreOne,
+                requires_output: false,
                 ..
             }) => Some(operand),
             _ => None,
@@ -716,6 +793,28 @@ impl HirBuilder<'_> {
                 emitted_output,
             },
             context,
+            span,
+        )
+    }
+
+    pub(super) fn append_ordered_capture(
+        &mut self,
+        local: LocalId,
+        accumulator: OrderedAccumulator,
+        context: RuntimeTemplateAppendContext<'_>,
+        span: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let value = self.make_local_load_expression(
+            local,
+            self.local_type_id_or_error(local)?,
+            span,
+            self.current_region_or_error()?,
+        )?;
+        self.begin_ordered_output(accumulator, context, span)?;
+        self.append_ordered_contribution(
+            value,
+            OrderedContributionRole::SpliceElements,
+            accumulator,
             span,
         )
     }
@@ -1031,6 +1130,7 @@ fn is_direct_member_sequence(
         }
         | OwnedRuntimeTemplateNode::OrderedChild {
             role: OrderedContributionRole::StoreOne,
+            requires_output: false,
             ..
         }
         | OwnedRuntimeTemplateNode::Text {

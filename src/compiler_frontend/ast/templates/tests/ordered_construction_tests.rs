@@ -2853,28 +2853,104 @@ fn routed_forwarding_preserves_control_row_bound() {
 }
 
 #[test]
-fn fixed_character_receiver_is_rejected_at_control_head_receiver() {
-    for control in ["if true", "loop 0 to 1"] {
-        for application in [
-            format!("result #[8 Char] = [frame, {control}:ok]\n"),
-            format!("make {{-> [8 Char]: return [frame, {control}:ok]}}\n"),
-        ] {
-            let source = format!("frame #[8 Char] = [:<[$slot]>]\n{application}");
-            let failure = parse_single_file_ast_diagnostic(&source);
-            let diagnostic = assert_ast_diagnostic(
-                &failure,
-                "MOTH-SYNTAX-0022",
-                Some("invalid_template_structure.ordered_construction"),
-            );
-            assert_spread_span(ast_error_primary_span(diagnostic), &source, "frame,", 5);
-        }
-        assert_spread_text_result(
-            &format!(
-                "frame #String = [:<[$slot]>]\nresult #= [frame, {control}:ok]\nvalue = result\n"
-            ),
-            "<ok>",
+fn const_head_effects_begin_on_entry_even_without_emission() {
+    for head in [
+        "2147483647 + n, [:[8][$slot]]",
+        "[:[8][$slot 1][$slot]], 2147483647 + n",
+    ] {
+        let source = format!(
+            "run #{{n I32 -> [I32]: return [{head}, loop 0 to n:[if false:[n]]] }}\nitems #= run(1)\nresult = items\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert!(
+            ast_first_error_rendered_message(&failure).contains("integer overflow"),
+            "{head}"
+        );
+        let skipped = source
+            .replace("run(1)", "run(0)")
+            .replace("2147483647 + n", "2147483647 + (1 - n)");
+        let (ast, _, _) = parse_single_file_ast(&skipped);
+        assert!(folded_collection(&ast, &skipped).is_empty());
+    }
+}
+
+#[test]
+fn const_character_head_argument_runs_on_entry_not_emission() {
+    let source = "run #{n I32 -> [32 Char]: return [[:A[$slot 1][$slot]], 2147483647 + n, loop 0 to 1:[if false:x]]}\nitems #= run(1)\nresult = items\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert!(ast_first_error_rendered_message(&failure).contains("integer overflow"));
+    let skipped = source.replace("loop 0 to 1", "loop 0 to 0");
+    let (ast, _, _) = parse_single_file_ast(&skipped);
+    assert!(folded_collection(&ast, &skipped).is_empty());
+}
+
+#[test]
+fn const_guard_only_insert_discards_the_loop_but_owning_guard_runs_it() {
+    let source = "run #{n I32 -> [I32]: return [[:[6][$supplied ready:[7]]]:[$in ready:[loop 0 to (2147483647 + n):[n]]]]}\nitems #= run(1)\nresult = items\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[6, 7]);
+    let owning = "run #{n I32 -> [I32]: return [[:[6][$supplied:[7]]], loop 0 to n:[2147483647 + n]]}\nitems #= run(1)\n";
+    let failure = parse_single_file_ast_diagnostic(owning);
+    assert!(ast_first_error_rendered_message(&failure).contains("integer overflow"));
+}
+
+#[test]
+fn typed_control_heads_check_the_complete_wrapped_bound() {
+    for (declaration, application, capacity, length) in [
+        (
+            "identity #[I32] = [:[$slot]]\nrow #[I32] = [2]",
+            "result #[1 [I32]] = [([identity:]):[row]]",
+            1,
+            2,
+        ),
+        (
+            "frame #[3 Char] = [:<[$slot]>]",
+            "result #= [frame, if true:ok]",
+            3,
+            4,
+        ),
+        (
+            "frame #[3 Char] = [:<[$slot]>]",
+            "result #= [frame, loop 0 to 2:x]",
+            3,
+            4,
+        ),
+        (
+            "frame #[3 I32] = [:[$slot][$slot]]",
+            "result #= [frame, loop 0 to 2:[1]]",
+            3,
+            4,
+        ),
+        (
+            "frame #[1 I32] = [:[1][$slot][2]]",
+            "empty #[I32] = []\nresult #= [frame, loop 0 to 1:[empty]]",
+            1,
+            2,
+        ),
+    ] {
+        let source = format!("{declaration}\n{application}\n");
+        let diagnostic = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &diagnostic,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!(
+            (facts.capacity, facts.length),
+            (Some(capacity), Some(length)),
+            "{source}"
         );
     }
+    let source = "frame #[8 Char] = [:<[$slot]>]\nwrap #String = [frame:[$slot]]\nmake {n I32 -> String: return [wrap, loop 0 to n:ok]}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.unproven_fixed_capacity"),
+    );
 }
 
 fn assert_spread_span(span: Option<SourceSpan>, source: &str, marker: &str, length: usize) {

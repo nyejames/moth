@@ -1119,6 +1119,10 @@ fn prepare_template_finish(
         prepare_control_flow_render_units(
             construction,
             ControlFlowRenderUnitRequest {
+                allow_runtime_plans: matches!(
+                    finish.control_flow_validation,
+                    TemplateControlFlowValidationMode::RuntimeCapable
+                ) && !services.context.is_const_body(),
                 style: &finish.build_state.style,
                 context: services.context,
                 expression_builder: services.expression_builder,
@@ -1174,9 +1178,14 @@ fn finish_prepared_template(
     } = services;
     let has_control_flow = construction_context.control_flow_node_id().is_some();
     let is_insert_carrier = construction_context.carrier_insert.is_some();
+    let is_application = construction_context.head_receiver.is_some();
     let skip_linear_formatting =
         construction_context.is_ordered() || build_state.unbound_named_insert;
-    let head_receiver = construction_context.head_receiver.take();
+    let head_receiver = if has_control_flow {
+        None
+    } else {
+        construction_context.head_receiver.take()
+    };
 
     // Finish parser-emitted TIR with a provisional kind. The kind is
     // updated after classification once the TIR-native composition block
@@ -1208,7 +1217,7 @@ fn finish_prepared_template(
         )?;
     }
 
-    if !has_control_flow && let Some(receiver) = head_receiver.as_ref() {
+    if let Some(receiver) = head_receiver.as_ref() {
         let mut store = context.template_ir_store.borrow_mut();
         let template_id = tir_reference.root;
         let root = store
@@ -1366,6 +1375,9 @@ fn finish_prepared_template(
     let template_id = tir_reference.root;
     let mut template_ir_store = context.template_ir_store.borrow_mut();
     template_ir_store.set_template_kind(template_id, build_state.kind)?;
+    if is_application {
+        template_ir_store.mark_receiver_application(template_id)?;
+    }
     if let Some(bound) = capacity_bound {
         template_ir_store.set_capacity_bound(template_id, bound)?;
     }

@@ -126,3 +126,213 @@ routed_grouped_words #[String] = [words:[[words:["W"]]]]
 run_grouped_words {word String -> [String]: return [:[[words:[word]]]]}
 run_routed_grouped_words {word String -> [String]: return [words:[[words:[word]]]]}
 ~[:[loop grouped_words |s|:([s])]|[loop routed_grouped_words |s|:([s])]|[loop run_grouped_words("Y") |s|:([s])]|[loop run_routed_grouped_words("Z") |s|:([s])]]
+
+frame #[I32] = [:[8][$slot][9]]
+empty #[I32] = []
+digits {values [I32] -> String: return [:[loop values |v|:[v]]]}
+folded_head #= [frame, loop 0 to 2 |i|:[i]]
+folded_zero #= [frame, loop 0 to 0:[1]]
+folded_absent #= [frame, loop 0 to 2:[if false:[1]]]
+folded_empty #= [frame, loop 0 to 2:[empty]]
+folded_option #= [frame, if present_int is |v|:[v]]
+heads {n I32, flag Bool, opt I32? -> String:
+    shared = [frame, loop 0 to n |i|:[i]]
+    outside = [frame:[loop 0 to n |i|:[i]]]
+    inside = [loop 0 to n |i|:[frame:[i]]]
+    selected = [frame, if flag:[n]]
+    option = [frame, if opt is |v|:[v]]
+    return [:[digits(shared)]/[digits(outside)]/[digits(inside)]/[digits(selected)]/[digits(option)]]
+}
+~[:[digits(folded_head)]/[digits(folded_zero)]/[digits(folded_absent)]/[digits(folded_empty)]/[digits(folded_option)]|[heads(2, true, 4)]|[heads(0, false, none)]]
+
+only #[I32] = [:[$supplied:[7]]]
+named #[I32] = [:[$supplied ready:[6]]]
+owned_empty #= [only, loop 0 to 2:[empty]]
+owned_zero #= [only, loop 0 to 0:[empty]]
+unused_zero #= [named:[$in ready:[loop 0 to 0:[1]]]]
+unused_empty #= [named:[$in ready:]]
+omitted #= [named:]
+tick {seen ~I32 -> I32:
+    ~seen += 1
+    return seen
+}
+visit {seen ~I32 -> [I32]:
+    ~seen += 1
+    return []
+}
+guards {n I32, show Bool -> String:
+    seen ~= 0
+    owned = [only, loop 0 to n:[if show:[visit(~seen)]]]
+    unused = [named:[$in ready:[loop 0 to tick(~seen):[tick(~seen)]]]]
+    return [:[digits(owned)]/[digits(unused)]/[seen]]
+}
+~[:[digits(owned_empty)]/[digits(owned_zero)]/[digits(unused_zero)]/[digits(unused_empty)]/[digits(omitted)]|[guards(2, true)]|[guards(2, false)]|[guards(0, true)]]
+
+twice #[I32] = [:[$slot 1][$slot][$slot 1][$slot]]
+order {n I32, show Bool -> String:
+    seen ~= 0
+    result = [tick(~seen), twice, tick(~seen), loop 0 to n:[if show:[tick(~seen)]]]
+    return [:[digits(result)]/[seen]]
+}
+~[:[order(2, true)]|[order(2, false)]|[order(0, true)]]
+
+char_frame #[4 Char] = [:<[$slot]>]
+forwarded #String = [char_frame:[$slot]]
+text_frame #String = [:<[$slot]>]
+fixed_head #[4 Char] = [char_frame, loop 0 to 2:x]
+forward_head #String = [forwarded, if true:ok]
+empty_text #String = [text_frame, loop 0 to 2:[""]]
+text_heads {flag Bool -> String:
+    a [4 Char] = [char_frame, if flag:ok]
+    b [4 Char] = [char_frame, loop 0 to 2:[if flag:x]]
+    c String = [forwarded, loop 0 to 2:[if flag:x]]
+    d String = [text_frame, loop 0 to 2:[if flag:[""]]]
+    return [:[a]/[b]/[c]/[d]]
+}
+~[:[fixed_head]|[forward_head]|[empty_text]|[text_heads(true)]|[text_heads(false)]]
+
+row_frame #[[I32]] = [:[frame:[$slot]]]
+word_frame #[String] = [:[text_frame:[$slot]]]
+folded_rows #= [row_frame, loop 0 to 2 |i|:[i]]
+folded_words #= [word_frame, loop 0 to 2 |i|:[i]]
+nested_heads {items [I32] -> String:
+    result_rows = [row_frame, loop items |v|:[v]]
+    result_words = [word_frame, loop items |v|:[v]]
+    return [:[loop result_rows |r|:([digits(r)])]/[loop result_words |s|:([s])]]
+}
+~[:[loop folded_rows |r|:([digits(r)])]/[loop folded_words |s|:([s])]|[nested_heads([3, 4])]|[nested_heads(empty)]]
+
+live_head #{values [I32] -> [I32]:
+    return [[:[8][$slot][9]], loop values |v|:[v]]
+}
+live_values #= live_head([2, 3])
+exact #[4 I32] = [:[8][$slot][9]]
+exact_head #[4 I32] = [exact, loop 0 to 2 |i|:[i]]
+exact_runtime {x I32 -> [4 I32]:
+    return [exact, loop 0 to 2:[x]]
+}
+edges #[I32] = [$before 5, $after 6:[$slot]]
+edged_head #= [edges:[frame, loop 0 to 2 |i|:[i]]]
+edged {n I32 -> [I32]:
+    return [edges:[frame, loop 0 to n |i|:[i]]]
+}
+~[:[digits(live_values)]|[loop exact_head |v|:[v]]|[loop exact_runtime(3) |v|:[v]]|[digits(edged_head)]/[digits(edged(2))]/[digits(edged(0))]]
+
+text_only #String = [:[$supplied:T]]
+fixed_only #[1 Char] = [:[$supplied:F]]
+text_named #String = [:[$supplied ready:T]]
+fixed_named #[1 Char] = [:[$supplied ready:F]]
+text_probe {seen ~I32 -> String:
+    ~seen += 1
+    return ""
+}
+text_guards {items [I32] -> String:
+    seen ~= 0
+    a = [text_only, loop items |i|:[text_probe(~seen)]]
+    b [1 Char] = [fixed_only, loop items |i|:[text_probe(~seen)]]
+    c = [text_named:[$in ready:[loop 0 to tick(~seen):[text_probe(~seen)]]]]
+    d [1 Char] = [fixed_named:[$in ready:[loop 0 to tick(~seen):[text_probe(~seen)]]]]
+    return [:[a][b]/[c][d]/[seen]]
+}
+text_const #String = [text_only, loop 0 to 2:[""]]
+fixed_const #[1 Char] = [fixed_only, loop 0 to 2:[""]]
+text_unused #String = [text_named:[$in ready:[loop 0 to 0:x]]]
+fixed_unused #[1 Char] = [fixed_named:[$in ready:]]
+~[:[text_const][fixed_const]/[text_unused][fixed_unused]|[text_guards([1, 2])]|[text_guards(empty)]]
+
+captured_head #= [ints_taken, loop 0 to 2 |i|:[i]]
+captured_relay #[I32] = [ints_taken, loop 0 to 2:[$slot]]
+row_relay #[[I32]] = [row_frame, loop 0 to 2:[$slot]]
+named_row_relay #[[I32]] = [row_frame, loop 0 to 2:[$slot item]]
+named_rows #= [named_row_relay:[$in item:[3]]]
+forward_heads {v I32 -> String:
+    twice_captured = [captured_relay:[v]]
+    repeated_row = [row_relay:[v]]
+    return [:[digits(twice_captured)]/[loop repeated_row |r|:([digits(r)])]]
+}
+~[:[digits(captured_head)]/[loop named_rows |r|:([digits(r)])]|[forward_heads(4)]]
+
+identity #[I32] = [:[$slot]]
+stored #[1 [I32]] = [:[frame, if false:[1]][frame, loop 0 to 0:[1]][identity, loop 0 to 1:[empty]]]
+stored_heads {flag Bool, n I32 -> [[I32]]:
+    return [:[frame, if flag:[1]][frame, loop 0 to n:[2]][identity, loop 0 to n:[empty]]]
+}
+~[:[loop stored |r|:([digits(r)])]|[loop stored_heads(false, 0) |r|:([digits(r)])]|[loop stored_heads(true, 2) |r|:([digits(r)])]]
+
+take_head #[I32] = [:[if true:[$slot]]]
+skip_head #[I32] = [:[if false:[$slot]]]
+prefix_edges {n I32 -> String:
+    a [I32] = [$before 7, $after 8:[1, take_head, loop 0 to n:[2]]]
+    b [I32] = [$before 7, $after 8:[1, skip_head, loop 0 to n:[2]]]
+    return [:[digits(a)]/[digits(b)]]
+}
+deferred_headers {v I32 -> String:
+    n = 2
+    a = [frame, if n > 1:[v]]
+    b = [frame, loop 0 to n:[v]]
+    count I32 = n
+    return [:[digits(a)]/[digits(b)]/[count]]
+}
+~[:[prefix_edges(1)]|[prefix_edges(0)]|[deferred_headers(3)]]
+
+first_entry #{n I32 -> [I32]:
+    return [n + 1, [:[8][$slot 1][$slot][$slot 1]], n + 2, loop 0 to n:[n]]
+}
+first_values #= first_entry(2)
+first_none #= first_entry(0)
+~[:[digits(first_values)]/[digits(first_none)]]
+
+bound_row #= [frame, if false:[1]]
+grouped_rows #[2 [I32]] = [:[([frame, if false:[1]])][([frame, loop 0 to 0:[1]])][([identity, loop 0 to 1:[empty]])][bound_row]]
+runtime_grouped_rows {n I32 -> [[I32]]:
+    held = [frame, if n > 0:[1]]
+    return [:[([frame, if n > 0:[1]])][([frame, loop 0 to n:[1]])][([identity, loop 0 to n:[empty]])][held]]
+}
+~[:[loop grouped_rows |r|:([digits(r)])]|[loop runtime_grouped_rows(0) |r|:([digits(r)])]|[loop runtime_grouped_rows(1) |r|:([digits(r)])]]
+
+char_member #[3 Char] = [:<[$slot]>]
+char_rows #[[3 Char]] = [:[char_member:[$slot]]]
+char_one #= [char_rows, loop 0 to 1:x]
+char_zero #= [char_rows, loop 0 to 0:x]
+runtime_chars {show Bool -> [[3 Char]]: return [char_rows, loop 0 to 1:[if show:x]]}
+~[:[loop char_one |s|:([s])]/[loop char_zero |s|:([s])]|[loop runtime_chars(true) |s|:([s])]/[loop runtime_chars(false) |s|:([s])]]
+
+pair_head #[I32] = [:[$slot key][$slot]]
+inner_loop #[I32] = [pair_head, [$in key:[$slot]], loop 0 to 1:[9]]
+nested_values #[3 I32] = [inner_loop, loop 0 to 2 |i|:[i]]
+nested_runtime {n I32 -> [I32]: return [inner_loop, loop 0 to n |i|:[i]]}
+own_edges #= [edges, loop 0 to 2 |i|:[i]]
+own_empty #= [edges, loop 0 to 1:[empty]]
+own_runtime {n I32 -> [I32]: return [edges, loop 0 to n |i|:[i]]}
+~[:[loop nested_values |i|:[i]]/[digits(nested_runtime(2))]|[digits(own_edges)]/[digits(own_empty)]/[digits(own_runtime(2))]/[digits(own_runtime(0))]]
+
+edge_text #String = [$before "<", $after ">":[$slot]]
+edge_chars #[4 Char] = [$before "<", $after ">":[$slot]]
+edge_text_result #= [edge_text, loop 0 to 2:x]
+edge_char_result #[4 Char] = [edge_chars, loop 0 to 2:x]
+character_edges {flag Bool -> String:
+    a = [edge_text, loop 0 to 2:[if flag:x]]
+    b [4 Char] = [edge_chars, loop 0 to 2:[if flag:x]]
+    return [:[a]/[b]]
+}
+~[:[edge_text_result]/[edge_char_result]|[character_edges(true)]|[character_edges(false)]]
+
+head_tail #[I32] = [2]
+head_rows #[2 [I32]] = [([identity:]):[head_tail]]
+ordinary_head {n I32 -> [[I32]]: return [([identity, if n > 0:[1]]):[head_tail]]}
+~[:[loop head_rows |r|:([digits(r)])]|[loop ordinary_head(0) |r|:([digits(r)])]|[loop ordinary_head(1) |r|:([digits(r)])]]
+
+other_chars #[3 Char] = [:abc]
+mixed_chars {other [3 Char] -> [[3 Char]]: return [:[char_member:x][other]]}
+const_chars #{show Bool -> [[3 Char]]:
+    value [3 Char] = [[:<[$slot]>], loop 0 to 1:[if show:x]]
+    return [value]
+}
+const_zero_chars #{-> [[3 Char]]:
+    value [3 Char] = [[:<[$slot]>], loop 0 to 0:x]
+    return [value]
+}
+const_selected #= const_chars(true)
+const_missing #= const_chars(false)
+const_zero #= const_zero_chars()
+~[:[loop mixed_chars(other_chars) |r|:([r])]|[loop const_selected |r|:([r])]/[loop const_missing |r|:([r])]/[loop const_zero |r|:([r])]]

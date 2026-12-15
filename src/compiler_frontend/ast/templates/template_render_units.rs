@@ -98,6 +98,7 @@ fn compose_conditional_body_tir_root(
     request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     let ControlFlowRenderUnitRequest {
+        allow_runtime_plans,
         style,
         context,
         expression_builder,
@@ -138,7 +139,7 @@ fn compose_conditional_body_tir_root(
             expressions: expression_builder,
             const_values,
             string_table,
-            allow_runtime_plans: true,
+            allow_runtime_plans,
             external_package_registry: Some(context.external_package_registry.as_ref()),
         },
         environment,
@@ -187,6 +188,7 @@ fn prepare_loop_render_unit_roots(
     request: ControlFlowRenderUnitRequest<'_>,
 ) -> Result<PreparedLoopRenderUnit, TemplateError> {
     let ControlFlowRenderUnitRequest {
+        allow_runtime_plans,
         style,
         context,
         expression_builder,
@@ -211,7 +213,7 @@ fn prepare_loop_render_unit_roots(
             expressions: expression_builder,
             const_values,
             string_table,
-            allow_runtime_plans: true,
+            allow_runtime_plans,
             external_package_registry: Some(context.external_package_registry.as_ref()),
         },
         environment,
@@ -225,6 +227,7 @@ fn prepare_loop_render_unit_roots(
 
 /// Inputs required by shared control-flow render-unit preparation.
 pub(in crate::compiler_frontend::ast::templates) struct ControlFlowRenderUnitRequest<'a> {
+    pub(in crate::compiler_frontend::ast::templates) allow_runtime_plans: bool,
     pub(in crate::compiler_frontend::ast::templates) style: &'a Style,
     pub(in crate::compiler_frontend::ast::templates) context: &'a ScopeContext,
     pub(in crate::compiler_frontend::ast::templates) expression_builder:
@@ -309,7 +312,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             }
         }
     };
-    if construction_context.is_ordered() {
+    if construction_context.is_ordered() && construction_context.head_receiver.is_none() {
         if let ControlFlowRenderTarget::Retained { body_root, .. } = target {
             request
                 .context

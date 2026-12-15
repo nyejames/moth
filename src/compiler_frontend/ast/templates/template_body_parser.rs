@@ -537,7 +537,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         // An if prefix receives the selected body directly. A loop prefix,
         // by contrast, receives the aggregate rather than each iteration.
         body_construction_context.inherited_slot_intake =
-            construction_context.slot_intake().cloned();
+            construction_context.inherited_slot_intake.clone();
         let parse_input = BodyParseInput {
             context: &input.then_context,
             unwrapped_control: conditional_span
@@ -546,7 +546,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             inherited_child_wrappers: &[],
             lend_ordered_child_wrappers: false,
         };
+        body_construction_context.head_receiver = construction_context.head_receiver.take();
         self.parse_content(parse_input, &mut body_construction_context, self.end_policy)?;
+        construction_context.head_receiver = body_construction_context.head_receiver.take();
         let body_node_id = body_construction_context.take_control_body();
         merge_control_evidence(construction_context, &mut body_construction_context);
         match input.selector {
@@ -590,8 +592,29 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let mut body_construction_context =
             tir_only_body_construction_context(construction_context.span(), &input.body_context);
         inherit_control_body_output(construction_context, &mut body_construction_context);
-        body_construction_context.inherited_slot_intake =
-            construction_context.inherited_slot_intake.clone();
+        if let Some(receiver) = &mut construction_context.head_receiver {
+            // The aggregate fills one argument. Every iteration borrows its shape,
+            // not the receiver's remaining positional or named slots.
+            if let Some(argument) = receiver
+                .intake
+                .argument(super::tir::SlotContributionPart::Separate)
+            {
+                body_construction_context.inherited_slot_intake =
+                    Some(receiver.intake.for_argument(argument));
+                body_construction_context.inherited_slot_output = Some(argument.output());
+                body_construction_context.set_output(
+                    argument
+                        .output()
+                        .unbounded(self.type_interner.environment_mut_for_derived_types()),
+                );
+            }
+            receiver.loop_aggregate = body_construction_context
+                .inherited_slot_output
+                .or(body_construction_context.output());
+        } else {
+            body_construction_context.inherited_slot_intake =
+                construction_context.inherited_slot_intake.clone();
+        }
         let parse_input = BodyParseInput {
             context: &input.body_context,
             unwrapped_control: input.span,
@@ -778,7 +801,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 );
             }
         }
-        let structural_control = head.body_child_form == TemplateBodyChildForm::Control;
         let slot_output = argument
             .map(|slot| slot.output())
             .or(construction_context.inherited_slot_output)
@@ -798,20 +820,21 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 return self.parse_unresolved_structural_child(input, construction_context);
             }
         }
-        let establishes_own_receiver = if !structural_control
-            && (argument.is_some() || construction_context.is_ordered())
+        let establishes_own_receiver = if (argument.is_some() || construction_context.is_ordered())
             && let Some(body_start) = head.body_start
         {
             crate::compiler_frontend::ast::templates::tir::head_opens_own_receiver(
                 self.token_stream,
                 self.token_stream.position(),
-                body_start - 1,
+                head.control_body.map_or(body_start - 1, |control| control.prefix_end),
                 self.string_table,
                 crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup { context: input.context, expression_builder: self.expression_builder, const_values: self.const_values, path_fork: self.path_fork, environment: self.type_interner.environment() },
             )?
         } else {
             false
         };
+        let structural_control =
+            head.body_child_form == TemplateBodyChildForm::Control && !establishes_own_receiver;
         let child_establishes_text = construction_context.is_ordered()
             && !structural_control
             && !establishes_own_receiver
@@ -1855,6 +1878,7 @@ pub(super) fn finish_inferred_structural_children(
             prepare_control_flow_render_units(
                 &child,
                 ControlFlowRenderUnitRequest {
+                    allow_runtime_plans: false,
                     style: &Style::default(),
                     context: scope,
                     expression_builder,

@@ -54,7 +54,7 @@ impl<'a> HirBuilder<'a> {
             let local = self.initialize_ordered_accumulator(collection_type, bound, span_ref)?;
             let context = parent.map_or_else(
                 || RuntimeTemplateAppendContext::new(local, anchor),
-                |context| context.for_nested_value(local),
+                |context| context.with_target_accumulator(local),
             );
             self.append_ordered_slot_body(body, *element_type, context)?;
             return Ok(LoweredExpression {
@@ -94,7 +94,7 @@ impl<'a> HirBuilder<'a> {
                 body,
                 parent.map_or_else(
                     || RuntimeTemplateAppendContext::new(accumulator, anchor),
-                    |context| context.for_nested_value(accumulator),
+                    |context| context.with_target_accumulator(accumulator),
                 ),
                 None,
                 span_ref,
@@ -111,7 +111,7 @@ impl<'a> HirBuilder<'a> {
             node,
             parent.map_or_else(
                 || RuntimeTemplateAppendContext::new(accumulator, anchor),
-                |context| context.for_nested_value(accumulator),
+                |context| context.with_target_accumulator(accumulator),
             ),
             None,
             span_ref,

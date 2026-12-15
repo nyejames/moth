@@ -222,6 +222,9 @@ impl PreparationTraversalRole {
     fn virtual_wrapper(role: PreparationTraversalRole, ordered: bool) -> Self {
         Self {
             virtual_wrapper: true,
+            // The decorator owns its implicit slot. It is not part of the
+            // surrounding loop's aggregate insertion, even on a shared head.
+            in_aggregate_wrapper: false,
             ordered_named_routing: role.ordered_named_routing || ordered,
             ..role
         }

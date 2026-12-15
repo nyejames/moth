@@ -710,6 +710,12 @@ fn expand_owned_runtime_template_node<'a>(
         OwnedRuntimeTemplateNode::Loop { header, .. } => {
             expand_template_loop_header(header, context, out)
         }
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            if let Some(element) = head.aggregate_element {
+                validate_type_id(element, context)?;
+            }
+            Ok(())
+        }
 
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
@@ -719,8 +725,8 @@ fn expand_owned_runtime_template_node<'a>(
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
-        | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

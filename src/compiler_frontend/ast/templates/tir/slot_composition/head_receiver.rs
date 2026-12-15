@@ -106,6 +106,7 @@ pub(in crate::compiler_frontend::ast::templates) struct HeadReceiver {
     pub(super) node: TemplateIrNodeId,
     pub(in crate::compiler_frontend::ast::templates) intake: SlotIntakeCursor,
     pub(in crate::compiler_frontend::ast::templates) output: ConstructionOutput,
+    pub(in crate::compiler_frontend::ast::templates) loop_aggregate: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) span: SourceSpanCover,
 }
 
@@ -124,6 +125,7 @@ impl HeadReceiver {
                 inherited: None,
             },
             output,
+            loop_aggregate: None,
             span,
         }
     }
@@ -133,10 +135,6 @@ impl HeadReceiver {
         part: SlotContributionPart,
     ) {
         self.intake.loose.select(part);
-    }
-
-    pub(in crate::compiler_frontend::ast::templates) fn has_typed_contract(&self) -> bool {
-        self.output.constructs_collection() || !self.intake.schema.is_portable_text()
     }
 
     /// Owns the positional advance for one contiguous run of authored body text.
@@ -253,6 +251,10 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         TemplateWrapperReference::new(reference.root, reference.phase, reference.context);
     let mut output = Vec::with_capacity(boundary + 1);
     output.extend_from_slice(&children[..boundary]);
+    // The loop candidate appends its marker after all authored arguments.
+    let aggregate = receiver
+        .loop_aggregate
+        .map(|output| (children[children.len() - 1], output));
     let mut fill = route_tir_fill_nodes_against_schema(
         store,
         &receiver.intake.schema,
@@ -274,6 +276,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         &receiver.intake.schema,
         fill,
         &FxHashMap::default(),
+        aggregate,
     )?;
     let occurrence_id = store.next_child_template_occurrence_id();
     let mut application = TemplateIrNode::new(

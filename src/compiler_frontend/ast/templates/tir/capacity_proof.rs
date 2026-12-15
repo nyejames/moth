@@ -58,7 +58,13 @@ struct Proof<'a> {
 #[derive(Clone, Copy, Default)]
 struct Input<'a> {
     slot: Option<(&'a SlotKey, Bound)>,
-    aggregate: Option<Bound>,
+    aggregate: Option<&'a AggregateBound<'a>>,
+}
+
+struct AggregateBound<'a> {
+    marker: Option<TemplateIrNodeId>,
+    bound: Bound,
+    parent: Option<&'a Self>,
 }
 
 #[derive(Clone, Copy)]
@@ -191,16 +197,23 @@ impl Proof<'_> {
                 let value = view
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
+                let inline = view.store().renders_inline(node, *expression);
+                if inline && view.store().is_skipped_inline_fold(*expression) {
+                    return Ok(Bound::known(0, span));
+                }
                 if store_one {
                     if let ExpressionOperationView::Template(template) = value.operation() {
-                        self.template(&view.nested_template_value(template.tir_reference)?, input)?;
+                        let bound = self.template(
+                            &view.nested_template_value(template.tir_reference)?,
+                            input,
+                        )?;
+                        if inline && !bound.can_emit {
+                            return Ok(bound);
+                        }
                     }
                     return Ok(Bound::known(1, span));
                 }
                 if node.ordered_role == Some(OrderedContributionRole::SpliceElements) {
-                    if view.store().is_skipped_inline_fold(*expression) {
-                        return Ok(Bound::known(0, span));
-                    }
                     let bound = if let ExpressionOperationView::Template(template) =
                         value.operation()
                     {
@@ -215,8 +228,6 @@ impl Proof<'_> {
                         span: span.or(value.span()),
                         ..bound
                     }
-                } else if view.store().is_skipped_inline_fold(*expression) {
-                    Bound::known(0, span)
                 } else {
                     self.formatted_expression(view, value, input)?
                 }
@@ -228,7 +239,9 @@ impl Proof<'_> {
                 let child = view.structural_child(*reference)?;
                 let mut bound = self.template(&child, input)?;
                 let context = view.effective_wrapper_context(*occurrence_id)?;
-                if node.ordered_role == Some(OrderedContributionRole::StoreOne) {
+                if node.ordered_role == Some(OrderedContributionRole::StoreOne)
+                    && (bound.can_emit || !child.root_template()?.is_receiver_application)
+                {
                     bound = Bound::known(1, span);
                 }
                 if node.is_head_receiver_application {
@@ -290,14 +303,27 @@ impl Proof<'_> {
                         view,
                         *wrapper,
                         Input {
-                            aggregate: Some(aggregate),
+                            aggregate: Some(&AggregateBound {
+                                marker: view.store().loop_head(*wrapper).map(|head| head.marker),
+                                bound: aggregate,
+                                parent: input.aggregate,
+                            }),
                             ..input
                         },
                     )?,
                     _ => aggregate,
                 }
             }
-            TemplateIrNodeKind::AggregateOutput => input.aggregate.unwrap_or(Bound::unknown(span)),
+            TemplateIrNodeKind::AggregateOutput => {
+                let mut current = input.aggregate;
+                while let Some(frame) = current {
+                    if frame.marker.is_none_or(|marker| marker == id) {
+                        return Ok(frame.bound);
+                    }
+                    current = frame.parent;
+                }
+                Bound::unknown(span)
+            }
             TemplateIrNodeKind::Slot { placeholder } => {
                 if !placeholder.closed {
                     if let Some((key, bound)) = input.slot

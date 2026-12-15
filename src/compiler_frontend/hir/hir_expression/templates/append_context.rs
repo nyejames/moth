@@ -91,8 +91,7 @@ impl RuntimeSlotSourceAccumulatorContext {
 /// Its replay borrows these same source locals after the body aggregate is complete.
 pub(super) struct RuntimeLoopSlotCapture<'a> {
     pub(super) receiver: &'a OwnedRuntimeLoopHeadReceiver,
-    pub(super) sources: Option<RuntimeSlotSourceAccumulatorContext>,
-    pub(super) aggregate: LocalId,
+    pub(super) sources: RuntimeSlotSourceAccumulatorContext,
 }
 
 /// Policy for unresolved `OwnedRuntimeTemplateNode::Slot` placeholders.
@@ -120,6 +119,13 @@ pub(super) struct OrderedOutputPrefix<'a> {
     pub(super) parent: RuntimeTemplateAppendContext<'a>,
 }
 
+/// Lexical replay bindings. A nested receiver can consume both its own
+/// aggregate and an enclosing one forwarded through a named slot.
+pub(super) struct LoopAggregate<'a> {
+    pub(super) local: LocalId,
+    pub(super) parent: Option<&'a Self>,
+}
+
 /// Append target and bound expression owner plus optional runtime-slot state.
 #[derive(Clone, Copy)]
 pub(super) struct RuntimeTemplateAppendContext<'a> {
@@ -131,6 +137,8 @@ pub(super) struct RuntimeTemplateAppendContext<'a> {
     // This path is the sole render unit of the conditional wrapper.
     pub(super) ordered_whole: bool,
     pub(super) ordered_aggregate: Option<OrderedSlotOperand>,
+    /// A loop's routed value can be consumed inside a nested row of another type.
+    pub(super) loop_aggregate: Option<&'a LoopAggregate<'a>>,
     pub(super) source_accumulators: Option<&'a RuntimeSlotSourceAccumulatorContext>,
     pub(super) slot_sites: Option<&'a [OwnedRuntimeSlotSite]>,
     pub(super) slot_sources: Option<&'a [OwnedRuntimeSlotContributionSource]>,
@@ -148,6 +156,7 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
             ordered_whole: false,
             emitted_output: None,
             ordered_aggregate: None,
+            loop_aggregate: None,
             source_accumulators: None,
             slot_sites: None,
             slot_sources: None,
@@ -155,6 +164,14 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
             loop_slot_capture: None,
             slot_placeholder_policy: RuntimeSlotPlaceholderPolicy::MissingSlotRendersEmpty,
         }
+    }
+
+    pub(super) fn aggregate_at(&self, depth: usize) -> Option<LocalId> {
+        let mut binding = self.loop_aggregate?;
+        for _ in 0..depth {
+            binding = binding.parent?;
+        }
+        Some(binding.local)
     }
 
     pub(super) fn with_emitted_output(mut self, emitted_output: LocalId) -> Self {

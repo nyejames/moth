@@ -201,9 +201,29 @@ pub(crate) struct TemplateIrStore {
     // Ordered contributions retain authored source order even when the composed
     // tree repeats or reorders their occurrences.
     ordered_slot_fold_sources: FxHashMap<TemplateIrId, Rc<[TemplateIrNodeId]>>,
+    // Only shared loop receivers need a separate aggregate contract. The
+    // authored source prefix executes on first entry; inherited sources replay
+    // later, when the aggregate exists.
+    loop_heads: FxHashMap<TemplateIrId, LoopHeadContract>,
     // Only decorated children that need to lend edges before their head
     // application routes keep an intake result here.
     routed_child_roles: FxHashMap<TemplateIrNodeId, RoutedChildRole>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LoopHeadContract {
+    marker: TemplateIrNodeId,
+    aggregate: ConstructionOutput,
+    source_count: usize,
+}
+
+pub(super) struct LoopHead<'a> {
+    pub(super) prefix: &'a [TemplateIrNodeId],
+    pub(super) receiver: TemplateIrNodeId,
+    pub(super) marker: TemplateIrNodeId,
+    pub(super) reference: super::refs::TemplateTirChildReference,
+    pub(super) aggregate: ConstructionOutput,
+    pub(super) sources: &'a [TemplateIrNodeId],
 }
 
 impl TemplateIrStore {
@@ -236,6 +256,7 @@ impl TemplateIrStore {
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
+            loop_heads: FxHashMap::default(),
             routed_child_roles: FxHashMap::default(),
         }
     }
@@ -276,6 +297,7 @@ impl TemplateIrStore {
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
+            loop_heads: FxHashMap::default(),
             routed_child_roles: FxHashMap::default(),
         }
     }
@@ -298,6 +320,14 @@ impl TemplateIrStore {
             .entry(expression)
             .or_default()
             .root = Some(root);
+    }
+
+    pub(super) fn renders_inline(&self, node: &TemplateIrNode, expression: ExprId) -> bool {
+        node.ordered_role != Some(OrderedContributionRole::StoreOne)
+            || (!node.ordinary_head_item
+                && self
+                    .inline_template_root(expression)
+                    .is_some_and(|template| template.is_receiver_application))
     }
 
     pub(super) fn inline_template_root(&self, expression: ExprId) -> Option<&TemplateIr> {
@@ -574,6 +604,7 @@ impl TemplateIrStore {
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
             output: source_template.output,
+            is_receiver_application: source_template.is_receiver_application,
             capacity_bound: source_template.capacity_bound,
         })
     }
@@ -594,6 +625,9 @@ impl TemplateIrStore {
         if let Some(range) = self.presence_only_payloads.get(&source).copied() {
             self.presence_only_payloads.insert(template_id, range);
         }
+        if let Some(contract) = self.loop_heads.get(&source).copied() {
+            self.loop_heads.insert(template_id, contract);
+        }
         if let Some(sources) = self.ordered_slot_fold_sources.get(&source) {
             self.ordered_slot_fold_sources
                 .insert(template_id, Rc::clone(sources));
@@ -602,6 +636,14 @@ impl TemplateIrStore {
             self.slot_insert_directive_spans.insert(template_id, span);
         }
         template_id
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn mark_receiver_application(
+        &mut self,
+        id: TemplateIrId,
+    ) -> Result<(), InfrastructureFailure> {
+        self.template_mut(id)?.is_receiver_application = true;
+        Ok(())
     }
 
     pub(crate) fn set_template_kind(
@@ -741,6 +783,44 @@ impl TemplateIrStore {
             .map_or(&[], |range| {
                 &self.presence_only_payload_nodes[range.start..range.end]
             })
+    }
+
+    pub(super) fn record_loop_head(
+        &mut self,
+        receiver: TemplateIrId,
+        marker: TemplateIrNodeId,
+        aggregate: ConstructionOutput,
+        source_count: usize,
+    ) {
+        self.loop_heads.insert(
+            receiver,
+            LoopHeadContract {
+                marker,
+                aggregate,
+                source_count,
+            },
+        );
+    }
+
+    /// A composed head ends in its receiver, after the ordinary prefix.
+    pub(super) fn loop_head(&self, root: TemplateIrNodeId) -> Option<LoopHead<'_>> {
+        let TemplateIrNodeKind::Sequence { children } = &self.get_node(root)?.kind else {
+            return None;
+        };
+        let (&receiver, prefix) = children.split_last()?;
+        let TemplateIrNodeKind::ChildTemplate { reference, .. } = &self.get_node(receiver)?.kind
+        else {
+            return None;
+        };
+        let contract = self.loop_heads.get(&reference.root)?;
+        Some(LoopHead {
+            prefix,
+            receiver,
+            reference: *reference,
+            marker: contract.marker,
+            aggregate: contract.aggregate,
+            sources: &self.ordered_slot_fold_sources(reference.root)[..contract.source_count],
+        })
     }
 
     pub(crate) fn record_ordered_slot_fold_sources(
