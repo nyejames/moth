@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0140-F01: Reuse ordinary expressions when selection leaves the same context
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -65,6 +65,12 @@ AUD-0132-F02.
 ## Triage
 
 Accepted. A schedule with no effective change still requires validation, proof and possible folding, but not a fresh expression row. A required argument must still materialise the original occurrence.
+
+## Resolution
+
+Accepted, fixed and independently verified at `aa633530c6`. `finish_ordinary_template` tests the installed context against the intake, still validates capacity and tries folding. An unchanged runtime view keeps its expression. A required argument still goes through materialisation; both schedules preserve the skipped call, and the selected twin diagnoses division by zero. Independent replays covered 140 controls (70 schedule pairs), including first failures and authored spans.
+
+Gate 5: 2,538 scoped Rust tests passed, 1,101 distinct CLI controls (488 successes, 613 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

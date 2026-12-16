@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0142-F01: Separate root ownership from the binary operand test
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 #### Evidence
@@ -65,6 +65,12 @@ AUD-0132-F01, AUD-0133-F02.
 ## Triage
 
 Accepted. Make the changed-runtime-operand condition readable separately from root ownership, preserving the same positions and exponent check.
+
+## Resolution
+
+Accepted, fixed and independently verified at `aa633530c6`. The numeric eligibility predicate compares the two changed positions separately from root ownership. Required content retains priority and Dec power still owns exponent validation. Independent static inspection confirmed the unchanged fold boundary. Independent replays covered 140 controls (70 schedule pairs), including first failures and authored spans.
+
+Gate 5: 2,538 scoped Rust tests passed, 1,101 distinct CLI controls (488 successes, 613 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

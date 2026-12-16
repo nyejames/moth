@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Verify structural capacity, unchanged template publication and guard-only head arguments after the [delta audits](../open-audit-findings.md). | Finish the bounded corrections and refresh affected evidence before Phase 6. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Structural and presence-only capacity checkpoint `aa633530c6`. [Audit dispositions](../open-audit-findings.md) and [correctness witnesses](../../bug-reports.md) remain. | Keep discarded validation separate from required classification, remove native-depth discovery and repeated inactive proof, complete regressions and refresh affected evidence before Phase 6. |
 
 ## Resume here
 

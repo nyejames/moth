@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0144-F01: Limit loop capture to value-consuming head arguments
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 
 #### Evidence
@@ -65,6 +65,12 @@ AUD-0137-F01.
 ## Triage
 
 Accepted. Both schedules of the positional guard normal and zero-trip twins skip the division; a consumed argument fails on entry. Qualify only the capture set. Verify with the runtime effect case.
+
+## Resolution
+
+Accepted, fixed and independently verified at `aa633530c6`. The canonical control-flow page, progress and compiler design now distinguish entry capture from checking a presence-only positional. The exact HTML fixture adds `#;;#Yxx;posxx;pos/`: neither source runs at zero, only the value-consuming source runs on entry. Both schedules pass the guard-only case and reject the consumed division on entry. Independent replays covered 140 controls (70 schedule pairs), including first failures and authored spans.
+
+Gate 5: 2,538 scoped Rust tests passed, 1,101 distinct CLI controls (488 successes, 613 expected source refusals), 21 HTML and two HTML-Wasm outcomes, `just fmt-check`, `just clippy`, docs check and release build (95 files). No integrated qualification or throughput claim.
 
 ## Checked and clean
 

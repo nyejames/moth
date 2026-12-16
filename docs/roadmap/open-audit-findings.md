@@ -12,6 +12,19 @@ None.
 
 ## Candidate findings
 
+- [AUD-0146-F01: Avoid reproving the same inactive subtree on every outer iteration](./audits/open_audits/AUD-0146-template-boundaries-performance.md#aud-0146-f01-avoid-reproving-the-same-inactive-subtree-on-every-outer-iteration)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0146-F02: Keep skipped operand traversal off the native expression stack](./audits/open_audits/AUD-0146-template-boundaries-performance.md#aud-0146-f02-keep-skipped-operand-traversal-off-the-native-expression-stack)
+  - `Performance` | `frontend.ast.required_template_calls`
+- [AUD-0148-F01: Exercise fixed receivers inside unevaluated control operands](./audits/open_audits/AUD-0148-template-boundaries-tests.md#aud-0148-f01-exercise-fixed-receivers-inside-unevaluated-control-operands)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0148-F02: Distinguish an oversized declared bound from an unknown bound](./audits/open_audits/AUD-0148-template-boundaries-tests.md#aud-0148-f02-distinguish-an-oversized-declared-bound-from-an-unknown-bound)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0150-F01: Correct the presence-only payload consumer contract](./audits/open_audits/AUD-0150-template-boundaries-comments.md#aud-0150-f01-correct-the-presence-only-payload-consumer-contract)
+  - `Comments` | `frontend.ast.required_template_calls`
+- [AUD-0150-F02: Describe loop-header expression IDs as caller-selected](./audits/open_audits/AUD-0150-template-boundaries-comments.md#aud-0150-f02-describe-loop-header-expression-ids-as-caller-selected)
+  - `Comments` | `frontend.ast.required_template_calls`
+
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)
@@ -333,12 +346,7 @@ None.
 
 ## Accepted
 
-- [AUD-0140-F01: Reuse ordinary expressions when selection leaves the same context](./audits/open_audits/AUD-0140-template-corrections-redundancy.md#aud-0140-f01-reuse-ordinary-expressions-when-selection-leaves-the-same-context)
-  - `Redundancy` | `frontend.ast.required_template_calls`
-- [AUD-0142-F01: Separate root ownership from the binary operand test](./audits/open_audits/AUD-0142-template-corrections-style.md#aud-0142-f01-separate-root-ownership-from-the-binary-operand-test)
-  - `Style` | `frontend.ast.required_template_calls`
-- [AUD-0144-F01: Limit loop capture to value-consuming head arguments](./audits/open_audits/AUD-0144-template-corrections-documentation.md#aud-0144-f01-limit-loop-capture-to-value-consuming-head-arguments)
-  - `Documentation` | `frontend.ast.required_template_calls`
+None.
 
 ## In progress
 
