@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Correction gates and independent verification after the [ordinary staging audits](../open-audit-findings.md). | Finish the bounded corrections and refresh affected evidence before Phase 6. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Verify structural capacity, unchanged template publication and guard-only head arguments after the [delta audits](../open-audit-findings.md). | Finish the bounded corrections and refresh affected evidence before Phase 6. |
 
 ## Resume here
 
@@ -67,6 +67,7 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.5 Exit corrections.** Both schedules preserve discarded argument checks, mandatory text defaults and fixed-capacity application sites. Independent verification closed both correctness defects and [AUD-0124 through AUD-0129](../completed_audits_log.md) at `f5b9288c1f`. Const-body declarations reject source calls until body readiness can suspend.
 - [x] **5.6 Ordinary expression staging.** The typed expression boundary keeps arguments pending until all mandatory operands finish. Numeric replay installs retained headers before selection. Ordinary calls, methods, returns, constructors and mixed templates check eligibility without requiring runtime siblings to fold. Repeated value slots capture once, even when their occurrences are hidden. Tests distinguish loop entry from emission and grouped no-output from a bound empty value.
 - [x] **5.7 Delta corrections.** Keep typed replay with expression consumers and retire superseded capacity proofs. Validate widened zero steps, overlap guidance, staged argument order, hidden captures and exact grouped output. Remove duplicate preparation, operator and overlay work while preserving distinct validation modes.
+- [x] **5.8 Structural capacity and publication.** Prove structural children on the completed parent, including consumed arguments hidden by guards. Fixed receivers in skipped bodies, loop heads and presence-only arguments need static bounds without evaluating calls. A skipped contribution counts as zero. Both the initializer fold and ordinary expression completion apply this rule. Reuse unchanged template expressions while still materialising required arguments. Test guard-only and value-consuming positional loop arguments separately.
 
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 

@@ -2262,14 +2262,16 @@ fn retained_numeric_capacity_uses_the_selected_view() {
 #[test]
 fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
     for amount in ["amount = 2", "amount I32 = 2"] {
-        for (payload, calls, selected) in [
-            ("[label()]", 1, true),
-            ("[if off():[label()]]", 1, false),
-            ("[if not off():[label()]]", 2, true),
+        for (construction, calls, selected) in [
+            ("[:[amount][n][frame:[label()]]]", 1, true),
+            ("[:p[:q[amount][n][frame:[label()]]]]", 1, true),
+            ("[:p[if n > 0:[amount][n][frame:[label()]]]]", 1, true),
+            ("[:[amount][n][frame:[if off():[label()]]]]", 1, false),
+            ("[:[amount][n][frame:[if not off():[label()]]]]", 2, true),
         ] {
             let source = format!(
                 "off #{{-> Bool: return false}}\nlabel #{{-> String: return \"a\"}}\n\
-                frame #[2 Char] = [:x[$slot]]\nread {{n I32 -> String:\n {amount}\n return [:[amount][n][frame:{payload}]]}}\n"
+                frame #[2 Char] = [:x[$slot]]\nread {{n I32 -> String:\n {amount}\n return {construction}}}\n"
             );
             let (ast, _, _) = parse_single_file_ast(&source);
             assert_eq!(
@@ -2280,7 +2282,10 @@ fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
             let wide = source.replace("\"a\"", "\"ab\"");
             if !selected {
                 let (ast, _, _) = parse_single_file_ast(&wide);
-                assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+                assert_eq!(
+                    ast.const_values.execution_meter().borrow().entered_calls,
+                    calls
+                );
             } else {
                 let failure = parse_single_file_ast_diagnostic(&wide);
                 let diagnostic = assert_ast_diagnostic(
@@ -2292,6 +2297,170 @@ fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
                 assert_spread_span(ast_error_primary_span(diagnostic), &wide, "[frame:", 1);
             }
         }
+    }
+}
+
+#[test]
+fn fixed_arguments_are_proved_at_capture_even_without_a_slot_replay() {
+    for (wrapper, payload) in [
+        ("[:[$slot]]", "[n][frame:[label()]]"),
+        ("[:[$slot key]]", "[$in key:[frame:[label()]]]"),
+        (
+            "[:X[$supplied show:[$slot key]]]",
+            "[$in key:[frame:[label()]]]",
+        ),
+        (
+            "[:X[$supplied show:[$slot key]]]",
+            "[$in key:[n][frame:[label()]]]",
+        ),
+        ("[:X[$supplied show:[$slot 1]]]", "[frame:[label()]]"),
+    ] {
+        let source = format!(
+            "label #{{-> String: return \"a\"}}\nframe #[2 Char] = [:x[$slot]]\n\
+            outer #String = {wrapper}\nread {{n I32 -> String: return [outer:{payload}]}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            1,
+            "{source}"
+        );
+        let wide = source.replace("\"a\"", "\"ab\"");
+        let failure = parse_single_file_ast_diagnostic(&wide);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        assert_eq!(ast_error_count(&failure), 1, "{wide}");
+        assert_spread_span(ast_error_primary_span(diagnostic), &wide, "[frame:", 1);
+    }
+}
+
+fn assert_unproven_skipped_call(source: &str, calls: usize) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.unproven_fixed_capacity"),
+    );
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    assert_spread_span(ast_error_primary_span(diagnostic), source, "[frame:", 1);
+    let bounded = source.replace("-> String: assert", "-> [1 Char]: assert");
+    let (ast, _, _) = parse_single_file_ast(&bounded);
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        calls,
+        "{bounded}"
+    );
+}
+
+#[test]
+fn inactive_fixed_receivers_use_static_bounds_without_running_the_call() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (control, calls) in [("if false", 0), ("if off()", 1), ("loop 0 to 0", 0)] {
+            for numeric in ["", "amount = 2\n"] {
+                let amount = if numeric.is_empty() { "" } else { "[amount]" };
+                let source = format!(
+                    "{methods}off #{{-> Bool: return false}}\n\
+                     label #{{-> String: assert(false)\n return \"a\"}}\n\
+                     frame #[2 Char] = [:x[$slot]]\n\
+                     read {{n I32 -> String:\n {numeric}return [:[n][{control}:{amount}[frame:[label()]]]]}}\n"
+                );
+                assert_unproven_skipped_call(&source, calls);
+            }
+        }
+    }
+}
+
+#[test]
+fn skipped_initializer_arguments_require_static_capacity_without_execution() {
+    let header = "off #{-> Bool: return false}\nmaybe #I32? = none\nrows #[I32] = []\n\
+        label #{-> String: assert(false)\n return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        echo #{value [2 Char] -> [2 Char]: return value}\n";
+    for (control, calls) in [
+        ("if off()", 1),
+        ("if maybe is |i|", 0),
+        ("loop 0 to 0", 0),
+        ("loop false", 0),
+        ("loop rows |i|", 0),
+    ] {
+        for body in ["[frame:[label()]]", "[echo([frame:[label()]])]"] {
+            let source = format!("{header}result #String = [:[{control}:{body}]]\n");
+            assert_unproven_skipped_call(&source, calls);
+        }
+        let contribution = format!("{header}result #[2 Char] = [frame:[{control}:[label()]]]\n");
+        let (ast, _, _) = parse_single_file_ast(&contribution);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            calls,
+            "{contribution}"
+        );
+    }
+}
+
+#[test]
+fn skipped_loop_heads_validate_fixed_arguments_without_capturing_them() {
+    let header = "rows #[I32] = []\nouter #String = [:[$slot 1][$slot]]\n\
+        label #{-> String: assert(false)\n return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        echo #{value [2 Char] -> [2 Char]: return value}\n";
+    for control in ["loop 0 to 0", "loop false", "loop rows |i|"] {
+        for prefix in [
+            "outer, echo([frame:[label()]])",
+            "..echo([frame:[label()]])",
+        ] {
+            let source = format!("{header}result #String = [{prefix}, {control}:x]\n");
+            assert_unproven_skipped_call(&source, 0);
+        }
+    }
+}
+
+#[test]
+fn discarded_numeric_slot_sources_keep_independent_receiver_bounds() {
+    for functions in ["", "helper #{-> I32: return 1}\n"] {
+        for (slot, body) in [
+            ("1", "[frame:[amount]]"),
+            ("key", "[$in key:[frame:[amount]]]"),
+        ] {
+            let source = format!(
+                "{functions}frame #[32 Char] = [:x[$slot]]\nguard #String = [:[$supplied {slot}:Y]]\n\
+                read {{text String -> String:\n amount = 2\n return [guard:{body}]}}\n"
+            );
+            for (invalid, reason) in [
+                (
+                    source.replace("[32 Char]", "[2 Char]"),
+                    "initializer_exceeds_fixed_capacity",
+                ),
+                (
+                    source.replace("[amount]", "[text][amount]"),
+                    "unproven_fixed_capacity",
+                ),
+            ] {
+                let failure = parse_single_file_ast_diagnostic(&invalid);
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0016",
+                    Some(&format!("invalid_collection_type.{reason}")),
+                );
+                assert_eq!(ast_error_count(&failure), 1, "{invalid}");
+                assert_spread_span(ast_error_primary_span(diagnostic), &invalid, "[frame:", 1);
+            }
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 0);
+        }
+    }
+}
+
+#[test]
+fn discarded_call_arguments_must_fit_without_execution() {
+    let header = "label #{-> String: assert(false)\n return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        echo #{value [2 Char] -> [2 Char]: return value}\nguard #String = [:[$supplied 1:Y]]\n";
+    for payload in ["[frame:[label()]]", "[echo([frame:[label()]])]"] {
+        let source = format!("{header}result #String = [guard:{payload}]\n");
+        assert_unproven_skipped_call(&source, 0);
     }
 }
 

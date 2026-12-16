@@ -345,7 +345,7 @@ fn tir_view_subtree_first_escaped_insert(
     }
 }
 
-fn find_in_expression_templates<T>(
+pub(in crate::compiler_frontend::ast::templates) fn find_in_expression_templates<T>(
     expression: ExpressionView<'_>,
     visit: &mut impl FnMut(&Template) -> Result<Option<T>, TemplateError>,
 ) -> Result<Option<T>, TemplateError> {

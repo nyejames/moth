@@ -9,6 +9,8 @@ mod const_folding;
 mod types;
 mod validation;
 
+pub(super) use validation::find_in_expression_templates;
+
 pub(crate) use const_eval::{
     collect_option_capture_binding_path, inline_source_consts_for_const_required_expression,
     inline_source_consts_for_const_required_if_condition, loop_body_const_evaluation_bindings,

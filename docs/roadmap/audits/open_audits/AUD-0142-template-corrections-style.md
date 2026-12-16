@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0142-F01: Separate root ownership from the binary operand test
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Style`
 
 #### Evidence
@@ -61,6 +61,10 @@ Exercise mixed and constant chains, comparisons, Dec and authored failure pairs;
 #### Linked findings
 
 AUD-0132-F01, AUD-0133-F02.
+
+## Triage
+
+Accepted. Make the changed-runtime-operand condition readable separately from root ownership, preserving the same positions and exponent check.
 
 ## Checked and clean
 

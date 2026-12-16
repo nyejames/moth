@@ -35,7 +35,7 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, DerivedTemplateMetadata, RuntimeTemplateReason,
+    CapacityProofMode, ConstructionOutput, DerivedTemplateMetadata, RuntimeTemplateReason,
     TemplateConstructionContext, TemplatePreparation, TemplatePreparationMode,
     TemplatePreparationOutcome, TemplateReceivingEvidence, TemplateTirPhase,
     TemplateWrapperReference, TirView, WrapperApplicationInputs, apply_head_receiver,
@@ -191,6 +191,7 @@ pub(super) struct TemplateFinish {
     pub(super) control_flow_validation: TemplateControlFlowValidationMode,
     pub(super) preparation_mode: TemplatePreparationMode,
     pub(super) complete_independent_body: bool,
+    pub(super) structural_child: bool,
 }
 
 #[derive(Debug)]
@@ -271,7 +272,7 @@ struct NestedTemplateConstruction<'a> {
 //  Template Construction
 // -------------------------
 
-/// Placement contract for an authored outer template. Nested children use `Value`.
+/// Placement distinguishes standalone values from structural body children.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplatePosition {
     Value,
@@ -950,6 +951,7 @@ impl Template {
             control_flow_validation,
             preparation_mode,
             complete_independent_body: context.is_numeric_body_root(),
+            structural_child: matches!(position, TemplatePosition::BodyChild { .. }),
         };
         use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
         let forward =
@@ -1067,6 +1069,9 @@ impl Template {
                 })
                 .map(|(index, entry)| Ok((index, store.claim_expression_intake(entry.node)?)))
                 .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+            // A retained expression replays as its own typed value, even
+            // when the parser first encountered it as a body child.
+            finish.structural_child = false;
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
@@ -1355,6 +1360,7 @@ fn finish_prepared_template(
         control_flow_validation,
         preparation_mode,
         complete_independent_body,
+        structural_child,
     } = finish;
     if !build_state.unbound_named_insert
         && !(construction_context.is_ordered()
@@ -1543,21 +1549,39 @@ fn finish_prepared_template(
             },
             context,
         )?;
+        // Structural children can be copied, formatted or flattened by the
+        // parent. Only the enclosing value has their final expression sites.
         let capacity_bound = if preparation.facts.has_retained_numeric_intakes {
-            context
-                .numeric_state_mut()
-                .defer_capacity_proof(tir_reference);
+            if !structural_child {
+                context
+                    .numeric_state_mut()
+                    .defer_capacity_proof(tir_reference);
+            }
             None
         } else {
-            prove_fixed_template_capacity(
+            let retain_calls = (context.in_required_declaration()
+                || context.stages_expression_calls())
+                && !context.in_discarded_payload();
+            let proof = prove_fixed_template_capacity(
                 &view,
                 type_interner.environment(),
                 expression_builder,
                 const_values,
                 string_table,
-                (context.in_required_declaration() || context.stages_expression_calls())
-                    && !context.in_discarded_payload(),
-            )?
+                if retain_calls {
+                    CapacityProofMode::Retained
+                } else {
+                    CapacityProofMode::Complete
+                },
+            )?;
+            // An enclosing selector may skip a whole expression argument.
+            // Without a selected proof its independent bound is still due.
+            if !structural_child && proof.deferred && !context.in_required_declaration() {
+                context
+                    .numeric_state_mut()
+                    .defer_capacity_proof(tir_reference);
+            }
+            proof.root_bound
         };
         (preparation, capacity_bound)
     };

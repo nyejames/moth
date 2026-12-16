@@ -41,6 +41,7 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
+use super::super::capacity_proof::prove_skipped_body;
 use super::estimate::{
     FoldEstimateMode, bounded_output_estimate, estimate_loop_aggregate_bytes,
     estimate_tir_node_output_bytes, estimated_collection_iteration_count,
@@ -424,7 +425,8 @@ pub(super) fn fold_tir_conditional_with_insertion(
                     insertion,
                 )
             } else {
-                Ok(())
+                prove_skipped_body(fold_input.view, body_id, None, fold_context)
+                    .map_err(FoldInterrupt::from)
             }
         }
         TemplateBranchSelector::OptionPresentCapture { pattern, .. } => {
@@ -436,7 +438,8 @@ pub(super) fn fold_tir_conditional_with_insertion(
             )?;
             output_state.record_selected_provenance(&capture_provenance)?;
             let Some(payload) = payload else {
-                return Ok(());
+                return prove_skipped_body(fold_input.view, body_id, None, fold_context)
+                    .map_err(FoldInterrupt::from);
             };
 
             let previous_bindings_len = fold_context.push_bindings([payload]);
@@ -496,12 +499,16 @@ pub(super) fn fold_tir_loop(
 
     // First entry, not first emission, owns the authored prefix and arguments.
     // Keep inherited captures for replay: those can consume the completed aggregate.
+    let mut entered = false;
     let mut captured = None;
     let mut enter = |context: &mut TirFoldContext<'_>,
                      output: &mut FoldOutputState|
      -> FoldStep<()> {
+        if entered {
+            return Ok(());
+        }
+        entered = true;
         if let Some(head) = &head
-            && captured.is_none()
             && (!head.prefix.is_empty() || !head.sources.is_empty())
         {
             let child = fold_input.view.structural_child(head.reference)?;
@@ -564,7 +571,13 @@ pub(super) fn fold_tir_loop(
                 }
             };
             if !condition_value {
-                return Ok(());
+                return prove_skipped_body(
+                    fold_input.view,
+                    body_id,
+                    aggregate_wrapper,
+                    fold_context,
+                )
+                .map_err(FoldInterrupt::from);
             }
 
             return Err(templates::invalid_template_structure(
@@ -1020,6 +1033,10 @@ pub(super) fn fold_tir_loop(
         return Ok(());
     }
 
+    if !entered {
+        return prove_skipped_body(fold_input.view, body_id, aggregate_wrapper, fold_context)
+            .map_err(FoldInterrupt::from);
+    }
     if stream {
         return Ok(());
     }

@@ -87,7 +87,7 @@ use crate::compiler_frontend::ast::templates::template_head_parser::{
     validate_head_spread, validate_text_head_element, with_spread_witness,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
+    CapacityProofMode, ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
     NumericTemplateIntakeSiteId, PendingNumericTemplateIntake, RangeOperandSlot,
     RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase, TirView,
     prove_fixed_template_capacity,
@@ -418,8 +418,9 @@ impl Completion<'_, '_> {
                     self.expression_builder,
                     self.const_values,
                     self.string_table,
-                    false,
+                    CapacityProofMode::Complete,
                 )?
+                .root_bound
             };
             if let Some(bound) = bound {
                 self.context

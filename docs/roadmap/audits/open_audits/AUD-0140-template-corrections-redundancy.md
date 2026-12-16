@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0140-F01: Reuse ordinary expressions when selection leaves the same context
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Redundancy`
 
 #### Evidence
@@ -61,6 +61,10 @@ Compare skipped-only mixed text and ordered cases against selected, inherited, n
 #### Linked findings
 
 AUD-0132-F02.
+
+## Triage
+
+Accepted. A schedule with no effective change still requires validation, proof and possible folding, but not a fresh expression row. A required argument must still materialise the original occurrence.
 
 ## Checked and clean
 

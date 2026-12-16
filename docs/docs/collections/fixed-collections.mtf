@@ -75,6 +75,12 @@ emission, including repeated slot uses. An unbounded source or an unknown
 conditional loop cannot prove a maximum. Bounds use checked arithmetic. A known constant
 length can supply a tighter bound than a sequence's capacity.
 
+An independently authored fixed receiver inside an inactive body must still
+fit using static evidence. Use a skipped call's declared bound, never its
+result. For example, a call returning `String` supplies no upper bound,
+whereas `["[1 Char]"]` contributes at most one character. A skipped contribution
+inside a selected receiver adds zero to that receiver's bound.
+
 ### Character buffers
 
 An explicit capacity lets you build a character buffer directly from a

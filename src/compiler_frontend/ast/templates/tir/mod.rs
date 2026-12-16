@@ -189,7 +189,9 @@ pub(crate) use slot_composition::{
     resolve_supplied_guards_in_wrapper_tree, stored_insert_contribution_templates,
 };
 
-pub(in crate::compiler_frontend::ast) use capacity_proof::prove_fixed_template_capacity;
+pub(in crate::compiler_frontend::ast) use capacity_proof::{
+    CapacityProofMode, prove_fixed_template_capacity,
+};
 pub(crate) use construction_context::{
     ConstructionContribution, ContributionEvidence, TemplateConstructionContext,
 };

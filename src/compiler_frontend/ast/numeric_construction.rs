@@ -1861,8 +1861,8 @@ pub(crate) struct NumericConstructionState {
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
     template_literal_constraints: Vec<TemplateLiteralConstraint>,
-    /// Constructions with retained operands, in diagnostic order. A growable
-    /// root can still contain fixed receivers.
+    /// Constructions waiting for numeric operands or selected calls, in
+    /// diagnostic order. A growable root can still contain fixed receivers.
     capacity_proof_order: Vec<TemplateTirReference>,
     /// Only bodies that retire superseded views need keyed membership.
     pending_capacity_views: Option<FxHashSet<TemplateTirReference>>,

@@ -25,7 +25,7 @@ All 20 changed Rust paths under `src/compiler_frontend/ast/`: `const_values/cons
 
 ### AUD-0144-F01: Limit loop capture to value-consuming head arguments
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Documentation`
 
 #### Evidence
@@ -61,6 +61,10 @@ Compare a positional guard with a value-slot twin. Inspect rendered pages and re
 #### Linked findings
 
 AUD-0137-F01.
+
+## Triage
+
+Accepted. Both schedules of the positional guard normal and zero-trip twins skip the division; a consumed argument fails on entry. Qualify only the capture set. Verify with the runtime effect case.
 
 ## Checked and clean
 

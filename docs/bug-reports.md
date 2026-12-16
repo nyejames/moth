@@ -6,10 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Structural child capacity can be rechecked against the superseded intake
-
-Phase 5 delta, reproduced at `9561ad5789`. With `frame #[2 Char] = [:x[$slot]]`, `label #{-> String: return "a"}` and runtime `n I32`, return `[:p[:q[amount][n][frame:[label()]]]]` after `amount = 2`. Both schedules reject the fitting receiver as unproven (also under a false selector). An `I32` annotation passes. `finish_ordinary_template` retires the selected root but the numeric drain can still revisit the structural child in its original context. Trace the exact proof transitions through `tir/capacity_proof.rs`; retain unrelated pending roots and selected overflow attribution.
-
 ### Nested ordinary calls can revisit an already dynamic prefix
 
 Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.

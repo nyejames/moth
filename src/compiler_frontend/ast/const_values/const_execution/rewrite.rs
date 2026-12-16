@@ -40,7 +40,7 @@ use crate::compiler_frontend::ast::statements::collections::check_completed_map_
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::tir::{
-    OrdinaryTemplateCalls, TirView, prove_fixed_template_capacity,
+    CapacityProofMode, OrdinaryTemplateCalls, TirView, prove_fixed_template_capacity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
@@ -697,13 +697,12 @@ impl RewriteWalk<'_, '_> {
                 "ordinary site completion lost its template"
             )
         };
+        let intake = template.tir_reference;
         let mut template = template.clone();
-        let changed = calls.is_some();
         if let Some(calls) = calls {
             let store = &services.scope.template_ir_store;
             let reference = &mut template.tir_reference;
-            let intake = *reference;
-            reference.context = calls.install(&mut store.borrow_mut(), reference.context)?;
+            reference.context = calls.install(&mut store.borrow_mut(), intake.context)?;
             let bound = {
                 let store = store.borrow();
                 let view =
@@ -714,17 +713,16 @@ impl RewriteWalk<'_, '_> {
                     services.builder,
                     services.constants,
                     services.string_table,
-                    false,
+                    CapacityProofMode::Complete,
                 )?
+                .root_bound
             };
             if let Some(bound) = bound {
                 store
                     .borrow_mut()
                     .set_capacity_bound(reference.root, bound)?;
             }
-            // This proof covered the complete selected tree. A growable root
-            // stores no bound, but its fixed children must not be checked again
-            // against the superseded intake view.
+            // A growable root also discharges its original proof obligation.
             services
                 .scope
                 .numeric_state_mut()
@@ -749,13 +747,13 @@ impl RewriteWalk<'_, '_> {
             self.results.push((expression, value.id()));
             return Ok(());
         }
-        if !changed {
-            self.results.push((expression, expression));
-            return Ok(());
-        }
-        let original = services.builder.view(expression)?;
-        let input = replacement_input(original, CompletedOperation::Template(template));
-        let replacement = promote_replacement(services.builder, input)?.id();
+        let replacement = if template.tir_reference.context == intake.context {
+            expression
+        } else {
+            let original = services.builder.view(expression)?;
+            let input = replacement_input(original, CompletedOperation::Template(template));
+            promote_replacement(services.builder, input)?.id()
+        };
         if self.argument_depth != 0 {
             return self.publish_required_template(expression, replacement);
         }
@@ -1182,15 +1180,12 @@ impl RewriteWalk<'_, '_> {
                     self.interpreter.types,
                 )?
             } else if expression == self.root
-                || matches!(self.interpreter.builder.view(rewritten)?.operation(),
-                ExpressionOperationView::NumericBinary { left, right, facts }
-                | ExpressionOperationView::Compare { left, right, facts }
-                if !facts.is_dec_power() && replacements.iter().zip([left, right]).any(|(&(old, new), operand)| old != new && !matches!(operand.operation(), ExpressionOperationView::Constant(_))))
+                || has_rewritten_runtime_operand(
+                    self.interpreter.builder.view(rewritten)?.operation(),
+                    replacements,
+                )
             {
-                // The evaluator folds the root after provenance is attached.
-                // Below it a rewritten runtime operand already rules out a
-                // constant result. Do not rewalk that prefix. Dec exponents
-                // defer their own checks to the enclosing power.
+                // The evaluator owns the root fold after attaching provenance.
                 ConstantFoldOutcome::NotConstant(rewritten)
             } else {
                 constant_fold(
@@ -1470,6 +1465,26 @@ impl RewriteWalk<'_, '_> {
         self.push_step(RewriteStep::Complete { expression, base })?;
         self.push_step(RewriteStep::Enter { expression: right })
     }
+}
+
+// A changed runtime operand rules out a constant result. Avoid rewalking
+// that prefix. A Dec power must still check its exponent as a unit.
+fn has_rewritten_runtime_operand(
+    operation: ExpressionOperationView<'_>,
+    replacements: &[(ExprId, ExprId)],
+) -> bool {
+    let (ExpressionOperationView::NumericBinary { left, right, facts }
+    | ExpressionOperationView::Compare { left, right, facts }) = operation
+    else {
+        return false;
+    };
+    !facts.is_dec_power()
+        && replacements
+            .iter()
+            .zip([left, right])
+            .any(|(&(old, new), operand)| {
+                old != new && !matches!(operand.operation(), ExpressionOperationView::Constant(_))
+            })
 }
 
 fn authored_order(value: Option<NonZeroU32>) -> u32 {

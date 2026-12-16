@@ -113,11 +113,11 @@ dynamic zero step fails before the first iteration.
 
 ### Wrappers and no-output
 
-The loop header determines whether the body runs before any other argument
-in the same head is evaluated, even when that argument is written first.
-On the first iteration, the loop captures those arguments once in written
-order before running the body. Zero iterations skip the arguments. Entering
-the body without producing output still evaluates them.
+The loop header determines entry before the other arguments in its head,
+even those written first. On entry the loop captures the arguments used
+for their values once in written order, before running the first body.
+It does so even if the body emits nothing. Zero iterations skip capture.
+An argument used only to test presence is checked but never evaluated.
 
 A wrapper in the owning loop head wraps the complete aggregate once. Place a
 per-iteration wrapper inside the loop body.

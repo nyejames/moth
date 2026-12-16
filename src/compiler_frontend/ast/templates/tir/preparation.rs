@@ -629,14 +629,15 @@ impl PreparationWalk<'_> {
             for source in sources {
                 self.prepared_sources.remove(source);
             }
-            // A presence-only payload never renders, but a const-required template still
-            // validates it as if it had been spliced: walk it under this application's view
-            // and loop bindings and keep only whether it is const-evaluable. Output facts stay
-            // with the rendered tree.
+            // A presence-only argument never renders, but a fixed receiver
+            // inside it can still depend on a retained numeric operand. Keep
+            // that obligation without making the result runtime-dependent.
             let payloads = store.presence_only_payloads(template_id);
-            if self.mode == TemplatePreparationMode::ConstRequired
-                || self.prepared_const_executables.is_some()
-            {
+            if !payloads.is_empty() {
+                let check_const = self.mode == TemplatePreparationMode::ConstRequired
+                    || self.prepared_const_executables.is_some();
+                self.needs_const_validation |= !check_const;
+                let runtime_reason = self.runtime_reason;
                 let validation = PreparationTraversalRole {
                     presence_only: true,
                     ..node_role
@@ -644,10 +645,11 @@ impl PreparationWalk<'_> {
                 for &payload in payloads {
                     let payload_facts =
                         self.walk_node(payload, view, loop_binding_paths, &validation)?;
-                    facts.const_evaluable &= payload_facts.const_evaluable;
+                    if check_const {
+                        facts.const_evaluable &= payload_facts.const_evaluable;
+                    }
                 }
-            } else if !payloads.is_empty() {
-                self.needs_const_validation = true;
+                self.runtime_reason = runtime_reason;
             }
             if conditional_wrapper_unresolved {
                 facts.has_unresolved_slots = true;

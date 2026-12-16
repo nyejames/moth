@@ -7,11 +7,14 @@ use super::expression_constness::{
     const_conditional_loop_condition_value, effective_branch_selector_for_view,
     effective_loop_header_for_view,
 };
+use super::expression_overlays::visit_loop_header_expression_sites;
 use super::ids::{TemplateIrNodeId, TemplateWrapperSetId};
 use super::node::TemplateIrNodeKind;
 use super::overlays::TirSlotResolutionKind;
+use super::refs::TemplateTirReference;
 use super::slot_layout::collect_tir_slot_schema_with_context;
 use super::view::TirView;
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTextCursor, ConstValueId, ConstValuePayload,
     ConstValueStore,
@@ -24,7 +27,10 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateLoopHeader, constant_range_count,
+    TemplateLoopHeader, constant_range_count, find_in_expression_templates,
+};
+use crate::compiler_frontend::ast::templates::template_folding::{
+    TirCallExecution, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::template_renderability::maximum_scalar_format_width;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -33,26 +39,91 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
+use rustc_hash::FxHashMap;
+
+/// Only intake can defer bounds that depend on unexecuted source calls.
+pub(in crate::compiler_frontend::ast) enum CapacityProofMode {
+    Retained,
+    Complete,
+    Unevaluated,
+}
+
+pub(in crate::compiler_frontend::ast) struct CapacityProof {
+    pub(in crate::compiler_frontend::ast) root_bound: Option<usize>,
+    /// Includes nested fixed receivers even when the root is growable.
+    pub(in crate::compiler_frontend::ast) deferred: bool,
+}
+
 pub(in crate::compiler_frontend::ast) fn prove_fixed_template_capacity(
     view: &TirView<'_>,
     types: &TypeEnvironment,
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
     strings: &StringTable,
-    retained_initializer: bool,
-) -> Result<Option<usize>, TemplateError> {
-    let proof = Proof {
-        types,
-        expressions,
-        constants,
-        strings,
-        retained_initializer,
+    mode: CapacityProofMode,
+) -> Result<CapacityProof, TemplateError> {
+    let mut proof = Proof::new(types, expressions, constants, strings, mode);
+    let (_, root_bound) = proof.template_with_capacity(view, Input::default())?;
+    Ok(CapacityProof {
+        root_bound,
+        deferred: proof.deferred,
+    })
+}
+
+/// Initializer selection lives in the fold rather than the ordinary
+/// expression rewrite. Check the skipped body, never its contribution.
+pub(super) fn prove_skipped_body(
+    view: &TirView<'_>,
+    body: TemplateIrNodeId,
+    aggregate_wrapper: Option<TemplateIrNodeId>,
+    context: &TirFoldContext<'_>,
+) -> Result<(), TemplateError> {
+    let Some(TirCallExecution::Initializer { types, .. }) = &context.required_call_rewriter else {
+        return Ok(());
     };
-    Ok(proof.template_with_capacity(view, Input::default())?.1)
+    let mut proof = Proof::new(
+        types,
+        context.expression_builder,
+        context.const_values,
+        context.string_table,
+        CapacityProofMode::Unevaluated,
+    );
+    if let Some(wrapper) = aggregate_wrapper {
+        proof.unrendered_loop_head(view, wrapper, Input::default())?;
+    }
+    proof.node(view, body, Input::default())?;
+    Ok(())
+}
+
+// The runtime plan and the structural fold retain different source roots.
+// Neither requires a visible slot occurrence to consume an argument.
+fn application_sources<'a>(
+    view: &TirView<'a>,
+    structural: &'a [TemplateIrNodeId],
+) -> Result<impl Iterator<Item = TemplateIrNodeId> + Clone + 'a, InfrastructureFailure> {
+    let plan = view
+        .root_template()?
+        .runtime_slot_plan
+        .map(|id| {
+            view.store()
+                .get_slot_plan(id)
+                .ok_or_else(missing_proof_input)
+        })
+        .transpose()?;
+    Ok(structural
+        .iter()
+        .copied()
+        .chain(plan.into_iter().flat_map(|plan| {
+            plan.contribution_sources
+                .iter()
+                .map(|source| source.render_root)
+        })))
 }
 
 struct Proof<'a> {
-    retained_initializer: bool,
+    deferred: bool,
+    mode: CapacityProofMode,
+    captures: FxHashMap<TemplateIrNodeId, Bound>,
     types: &'a TypeEnvironment,
     expressions: &'a AstExpressionBuilder,
     constants: &'a ConstValueStore,
@@ -211,8 +282,77 @@ impl Bound {
     }
 }
 
-impl Proof<'_> {
-    fn template(&self, view: &TirView<'_>, input: Input<'_>) -> Result<Bound, TemplateError> {
+impl<'a> Proof<'a> {
+    fn new(
+        types: &'a TypeEnvironment,
+        expressions: &'a AstExpressionBuilder,
+        constants: &'a ConstValueStore,
+        strings: &'a StringTable,
+        mode: CapacityProofMode,
+    ) -> Self {
+        Self {
+            deferred: false,
+            captures: FxHashMap::default(),
+            types,
+            expressions,
+            constants,
+            strings,
+            mode,
+        }
+    }
+
+    // Unevaluated operands never enter the call rewriter. Their nested
+    // template arguments still own their declared capacities.
+    fn skipped_operand(
+        &mut self,
+        view: &TirView<'_>,
+        value: ExpressionView<'_>,
+    ) -> Result<(), TemplateError> {
+        find_in_expression_templates(value, &mut |template| {
+            let nested = view.nested_template_value(template.tir_reference)?;
+            self.template(&nested, Input::default())?;
+            Ok(None::<()>)
+        })?;
+        Ok(())
+    }
+
+    fn presence_only(&mut self, view: &TirView<'_>) -> Result<(), TemplateError> {
+        let payloads = view.store().presence_only_payloads(view.root_ref());
+        if !payloads.is_empty() {
+            let previous = std::mem::replace(&mut self.mode, CapacityProofMode::Unevaluated);
+            for &id in payloads {
+                self.node(view, id, Input::default())?;
+            }
+            self.mode = previous;
+        }
+        Ok(())
+    }
+
+    // The wrapper is not applied. Its authored prefix and arguments still
+    // have independent capacities, in their respective expression views.
+    fn unrendered_loop_head(
+        &mut self,
+        view: &TirView<'_>,
+        wrapper: TemplateIrNodeId,
+        input: Input<'_>,
+    ) -> Result<(), TemplateError> {
+        if let Some(head) = view.store().loop_head(wrapper) {
+            for &id in head.prefix {
+                self.node(view, id, input)?;
+            }
+            let receiver = view.structural_child(head.reference)?;
+            self.presence_only(&receiver)?;
+            for source in application_sources(&receiver, head.sources)? {
+                self.node(&receiver, source, input)?;
+            }
+        } else {
+            // A head without a receiver is just the prefix and marker.
+            self.node(view, wrapper, input)?;
+        }
+        Ok(())
+    }
+
+    fn template(&mut self, view: &TirView<'_>, input: Input<'_>) -> Result<Bound, TemplateError> {
         // Nested values and resolved sources are independent constructions.
         Ok(self
             .template_with_capacity(
@@ -226,12 +366,24 @@ impl Proof<'_> {
     }
 
     fn template_with_capacity(
-        &self,
+        &mut self,
         view: &TirView<'_>,
         input: Input<'_>,
     ) -> Result<(Bound, Option<usize>), TemplateError> {
         let template = view.root_template()?;
+        // Guard expansion may erase every use of a consumed argument. Prove
+        // its source in the application view, then count it only at replay.
+        self.presence_only(view)?;
+        let sources =
+            application_sources(view, view.store().retained_slot_sources(view.root_ref()))?;
+        for source in sources.clone() {
+            let bound = self.node(view, source, input)?;
+            self.captures.insert(source, bound);
+        }
         let output = self.node(view, template.root, input)?;
+        for source in sources {
+            self.captures.remove(&source);
+        }
         let output = match template.conditional_child_wrapper_set {
             Some(set) if output.can_emit => self.wrappers(view, set, output, template.span)?,
             _ => output,
@@ -245,10 +397,10 @@ impl Proof<'_> {
         // The same selection completes nested rows and open patterns. Never
         // invoke a call to discover a bound: prove the completed pattern or
         // the closed membership instead, before it can leave the fold.
-        if self.retained_initializer
+        if matches!(self.mode, CapacityProofMode::Retained)
             && matches!(output.maximum, CapacityBound::Unknown)
-            && crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
-                super::refs::TemplateTirReference {
+            && has_required_call(
+                TemplateTirReference {
                     root: view.root_ref(),
                     phase: view.phase(),
                     context: view.context(),
@@ -257,6 +409,7 @@ impl Proof<'_> {
                 view.store(),
             )?
         {
+            self.deferred = true;
             return Ok((output, None));
         }
         let proven = output.maximum.prove(
@@ -267,11 +420,14 @@ impl Proof<'_> {
     }
 
     fn node(
-        &self,
+        &mut self,
         view: &TirView<'_>,
         id: TemplateIrNodeId,
         input: Input<'_>,
     ) -> Result<Bound, TemplateError> {
+        if let Some(&bound) = self.captures.get(&id) {
+            return Ok(bound);
+        }
         let node = view.effective_node(id)?;
         let span = node.span;
         let bound = match &node.kind {
@@ -301,6 +457,11 @@ impl Proof<'_> {
                 let value = view
                     .effective_expression_for_site(self.expressions, *site_id)?
                     .unwrap_or(self.expressions.view(*expression)?);
+                if matches!(self.mode, CapacityProofMode::Unevaluated)
+                    && !matches!(value.operation(), ExpressionOperationView::Template(_))
+                {
+                    self.skipped_operand(view, value)?;
+                }
                 let inline = view.store().renders_inline(node, *expression);
                 if inline && view.store().is_skipped_inline_fold(value.id()) {
                     return Ok(Bound::known(0, span));
@@ -383,14 +544,26 @@ impl Proof<'_> {
                     *selector_site_id,
                 )?;
                 let selector = effective.as_ref().unwrap_or(selector);
+                if matches!(self.mode, CapacityProofMode::Unevaluated) {
+                    self.skipped_operand(
+                        view,
+                        self.expressions.view(selector.condition_expression())?,
+                    )?;
+                }
                 // A template if has one emitting arm and an empty other arm.
                 if selector.skips_body(self.expressions, self.constants)? {
+                    // A skipped contribution adds nothing here, but each
+                    // fixed receiver it contains still has a static contract.
+                    self.node(view, *body, input)?;
                     Bound::known(0, span)
                 } else {
                     let body = self.node(view, *body, input)?;
-                    if self.retained_initializer && body.can_emit &&
-                        crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
-                            selector.condition_expression(), self.expressions, view.store(),
+                    if matches!(self.mode, CapacityProofMode::Retained)
+                        && body.can_emit
+                        && has_required_call(
+                            selector.condition_expression(),
+                            self.expressions,
+                            view.store(),
                         )?
                     {
                         Bound::unknown(span)
@@ -407,8 +580,18 @@ impl Proof<'_> {
             } => {
                 let effective =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
-                let count = self.loop_count(view, effective.as_ref().unwrap_or(header))?;
+                let header = effective.as_ref().unwrap_or(header);
+                if matches!(self.mode, CapacityProofMode::Unevaluated) {
+                    visit_loop_header_expression_sites(header, header_sites, |_, id| {
+                        self.skipped_operand(view, self.expressions.view(id)?)
+                    })?;
+                }
+                let count = self.loop_count(view, header)?;
                 if count == Some(0) {
+                    if let Some(wrapper) = aggregate_wrapper {
+                        self.unrendered_loop_head(view, *wrapper, input)?;
+                    }
+                    self.node(view, *body, input)?;
                     return Ok(Bound::known(0, span));
                 }
                 let body = self.node(view, *body, input)?;
@@ -427,7 +610,11 @@ impl Proof<'_> {
                             ..input
                         },
                     )?,
-                    _ => aggregate,
+                    Some(wrapper) => {
+                        self.unrendered_loop_head(view, *wrapper, input)?;
+                        aggregate
+                    }
+                    None => aggregate,
                 }
             }
             TemplateIrNodeKind::AggregateOutput => {
@@ -519,7 +706,7 @@ impl Proof<'_> {
     }
 
     fn wrappers(
-        &self,
+        &mut self,
         view: &TirView<'_>,
         set: TemplateWrapperSetId,
         mut child: Bound,
@@ -588,7 +775,7 @@ impl Proof<'_> {
     }
 
     fn formatted_expression(
-        &self,
+        &mut self,
         view: &TirView<'_>,
         value: ExpressionView<'_>,
         input: Input<'_>,
@@ -629,12 +816,8 @@ impl Proof<'_> {
             return Ok(sequence.bound(self.strings, span));
         }
         if let Some(length) = self.types.collection_fixed_capacity(type_id)
-            && !(self.retained_initializer
-                && crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
-                    value.id(),
-                    self.expressions,
-                    view.store(),
-                )?)
+            && !(matches!(self.mode, CapacityProofMode::Retained)
+                && has_required_call(value.id(), self.expressions, view.store())?)
         {
             return Ok(Bound::known(length, span));
         }

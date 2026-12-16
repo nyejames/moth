@@ -851,7 +851,7 @@ impl ReachableExpressionSiteWalk<'_> {
                     if record_sites {
                         self.sites.insert(site_id);
                     }
-                    Ok(())
+                    Ok::<_, InfrastructureFailure>(())
                 })?;
                 self.walk_node(store, *body, context, record_sites)?;
                 if let Some(wrapper) = aggregate_wrapper {
@@ -960,11 +960,11 @@ impl ReachableExpressionSiteWalk<'_> {
 /// WHY: reachability only needs the site IDs, while payload collection needs the
 ///      structural expressions as override fallbacks. Sharing this traversal
 ///      keeps loop-header shape validation identical on both paths.
-pub(super) fn visit_loop_header_expression_sites(
+pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>(
     header: &TemplateLoopHeader,
     header_sites: &TemplateLoopHeaderExpressionSites,
-    mut visit: impl FnMut(ExpressionSiteId, ExprId) -> Result<(), InfrastructureFailure>,
-) -> Result<(), InfrastructureFailure> {
+    mut visit: impl FnMut(ExpressionSiteId, ExprId) -> Result<(), E>,
+) -> Result<(), E> {
     match (header, header_sites) {
         (
             TemplateLoopHeader::Conditional { condition },
@@ -986,7 +986,8 @@ pub(super) fn visit_loop_header_expression_sites(
                 _ => Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "TIR expression overlay collection found mismatched range loop step site.",
-                )),
+                )
+                .into()),
             }
         }
 
@@ -1005,14 +1006,16 @@ pub(super) fn visit_loop_header_expression_sites(
                 _ => Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "TIR expression overlay collection found mismatched collection loop step site.",
-                )),
+                )
+                .into()),
             }
         }
 
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR expression overlay collection found mismatched loop-header expression sites.",
-        )),
+        )
+        .into()),
     }
 }
 

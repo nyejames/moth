@@ -27,10 +27,11 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirSlotSchema, TirView,
-    TirViewIdentity, fold_prepared_const_template_pattern, fold_prepared_template,
-    prepare_tir_view, prepare_tir_view_with_source_scope,
+    CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, SlotOccurrenceId,
+    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase,
+    TirSlotSchema, TirView, TirViewIdentity, fold_prepared_const_template_pattern,
+    fold_prepared_template, prepare_tir_view, prepare_tir_view_with_source_scope,
+    prove_fixed_template_capacity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -367,10 +368,15 @@ pub(crate) fn complete_initializer_template(
             let reference = template.tir_reference;
             let completed =
                 TirView::new(&store, reference.root, reference.phase, reference.context)?;
-            if let Some(bound) =
-                crate::compiler_frontend::ast::templates::tir::prove_fixed_template_capacity(
-                    &completed, types, builder, constants, strings, false,
-                )?
+            if let Some(bound) = prove_fixed_template_capacity(
+                &completed,
+                types,
+                builder,
+                constants,
+                strings,
+                CapacityProofMode::Complete,
+            )?
+            .root_bound
             {
                 store.set_capacity_bound(reference.root, bound)?;
             }

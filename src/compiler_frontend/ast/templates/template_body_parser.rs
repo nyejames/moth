@@ -1385,6 +1385,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     control_flow_validation: self.control_flow_validation,
                     preparation_mode: TemplatePreparationMode::Value,
                     complete_independent_body: false,
+                    structural_child: true,
                 },
                 services,
             )?;

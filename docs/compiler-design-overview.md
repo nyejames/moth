@@ -662,8 +662,9 @@ the enclosing expression's mandatory operands are complete. Then select and
 evaluate required arguments once in authored order without requiring runtime
 siblings to be constant, independently of the declaration schedule. A loop
 header determines entry before the other arguments in its head, including
-those written earlier. Capture them once before the first body execution,
-not on first output. A zero-trip loop never captures them.
+those written earlier. Capture value-consuming arguments once before the
+first body execution, not on first output. Zero trips skip capture. A
+presence-only argument is validated but never evaluated.
 
 Inside a const function, explicit local `#` bindings, slot defaults and child
 decorator operands must finish while the body is being prepared. Until body
@@ -1018,6 +1019,14 @@ loop excludes its body from required source-call execution, even in a mixed
 runtime construction. Preserve authored validation, dependencies and mandatory
 declaration operands. A dynamic selector cannot defer a required call to
 runtime. Complete such calls during Stage 4 before runtime handoff.
+
+A fixed construction authored inside a skipped body, an unentered loop head
+or a presence-only argument still needs a static capacity proof. Use declared
+bounds without executing skipped source calls. This differs from a skipped
+contribution inside a selected receiver:
+that contribution adds zero. The completed parent proves its structural
+children, including consumed arguments with no rendered occurrence. An
+independent value argument keeps its own proof obligation.
 
 Folding and runtime handoff consume the same exact `TirViewIdentity` accepted by preparation and use the same structural and nested-value transitions. `fold_prepared_template` is the sole constant-fold entry. Runtime materialisation accepts `PreparedRuntime` plus the exact view and produces only neutral owned runtime-handoff vocabulary. Neither path classifies again, reconstructs overlays or applies a second interpretation of template structure.
 

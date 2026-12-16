@@ -12,14 +12,6 @@ None.
 
 ## Candidate findings
 
-- [AUD-0140-F01: Reuse ordinary expressions when selection leaves the same context](./audits/open_audits/AUD-0140-template-corrections-redundancy.md#aud-0140-f01-reuse-ordinary-expressions-when-selection-leaves-the-same-context)
-  - `Redundancy` | `frontend.ast.required_template_calls`
-- [AUD-0142-F01: Separate root ownership from the binary operand test](./audits/open_audits/AUD-0142-template-corrections-style.md#aud-0142-f01-separate-root-ownership-from-the-binary-operand-test)
-  - `Style` | `frontend.ast.required_template_calls`
-- [AUD-0144-F01: Limit loop capture to value-consuming head arguments](./audits/open_audits/AUD-0144-template-corrections-documentation.md#aud-0144-f01-limit-loop-capture-to-value-consuming-head-arguments)
-  - `Documentation` | `frontend.ast.required_template_calls`
-
-
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)
@@ -341,7 +333,12 @@ None.
 
 ## Accepted
 
-None.
+- [AUD-0140-F01: Reuse ordinary expressions when selection leaves the same context](./audits/open_audits/AUD-0140-template-corrections-redundancy.md#aud-0140-f01-reuse-ordinary-expressions-when-selection-leaves-the-same-context)
+  - `Redundancy` | `frontend.ast.required_template_calls`
+- [AUD-0142-F01: Separate root ownership from the binary operand test](./audits/open_audits/AUD-0142-template-corrections-style.md#aud-0142-f01-separate-root-ownership-from-the-binary-operand-test)
+  - `Style` | `frontend.ast.required_template_calls`
+- [AUD-0144-F01: Limit loop capture to value-consuming head arguments](./audits/open_audits/AUD-0144-template-corrections-documentation.md#aud-0144-f01-limit-loop-capture-to-value-consuming-head-arguments)
+  - `Documentation` | `frontend.ast.required_template_calls`
 
 ## In progress
 
