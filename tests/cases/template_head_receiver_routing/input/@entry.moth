@@ -372,3 +372,13 @@ observe_loop_replay {source [[I32]] -> String:
 }
 folded_loop_replay #= [loop_replays:[[3]]]
 ~[:[observe_loop_replay(folded_loop_replay)]|[observe_loop_replay(read_loop_replays(3))]|[observe_loop_replay(read_loop_routed_replays(3))]]
+
+-- A whole [] stores one empty row. Nonempty entries can instead select a splice.
+first_word_row #[[String]] = [["a"]]
+word_grid #= [:[first_word_row][$slot 1][$slot 2][$slot 3]]
+folded_grid #= [word_grid, [], ["b"], [["c"], ["d"]]:]
+runtime_grid {word String -> [[String]]:
+    return [word_grid, ([]), [word], [["c"], ["d"]]:]
+}
+folded_empty_head #= [row_wrap, [], [2, 3]:]
+~[:[loop folded_empty_head |row|:([loop row |item|:[item]])]|[loop folded_grid |row|:([loop row |item|:[item]])]/[loop runtime_grid("B") |row|:([loop row |item|:[item]])]]

@@ -161,7 +161,7 @@ impl StoredTemplateUse {
         self.at_operand_boundary(token_stream, token_stream.position())
     }
 
-    fn at_operand_boundary(self, token_stream: &AstCursor<'_>, position: usize) -> Self {
+    pub(crate) fn at_operand_boundary(self, token_stream: &AstCursor<'_>, position: usize) -> Self {
         let (boundary, complete) = token_stream.after_transparent_groups(position, self.groups);
         let tag_at = |position| token_stream.token_ref_at(position).map(|token| token.tag());
         let next = tag_at(boundary);

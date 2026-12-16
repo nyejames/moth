@@ -979,17 +979,39 @@ fn dispatch_non_group_expression_token(
         TokenTag::TEMPLATE_HEAD => {
             let head = classify_value_bracket(token_stream)?;
             let opening = Some(token_stream.current_span());
-            let ordered = state.ordered_literal_receiver.filter(|_| {
-                head.closing_position
-                    .is_some_and(|close| bracket_supplies_ordered_contribution(token_stream, close))
-            });
+            // Only a whole slot head receives the empty body-slot rule. An
+            // inner literal still needs a peer or annotation to choose its rank.
+            let (ordered, empty_slot) =
+                match (state.ordered_literal_receiver, head.closing_position) {
+                    (Some(receiver), Some(close))
+                        if head.is_empty
+                            && head.direct_assignment.is_none()
+                            && state
+                                .stored_template_use
+                                .at_operand_boundary(token_stream, close + 1)
+                                == StoredTemplateUse::TEMPLATE_HEAD =>
+                    {
+                        (
+                            None,
+                            Some(receiver.empty_collection_target(type_interner.environment())),
+                        )
+                    }
+                    (Some(receiver), Some(close))
+                        if bracket_supplies_ordered_contribution(token_stream, close) =>
+                    {
+                        (Some(receiver), None)
+                    }
+                    _ => (None, None),
+                };
             if !head.uses_template_construction() {
                 reject_adjacent_operand(state.expression, opening)?;
                 // Only group markers may precede the literal. Keep its construction
                 // hint local so the argument's numeric and cast contexts stay separate.
                 let groups = state.group_frames.len();
                 let mut expected = ExpectedType::Infer;
-                if state.expression.len() == groups
+                if let Some(receiver) = empty_slot {
+                    expected = ExpectedType::Known(receiver);
+                } else if state.expression.len() == groups
                     && let Some(receiver) = state
                         .construction_receiver
                         .or(state.expected_type.known_type_id())

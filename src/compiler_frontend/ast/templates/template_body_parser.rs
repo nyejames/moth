@@ -1477,12 +1477,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             // output the empty child was deferred above, so this receiver is typed.
             let receiver = receiver.expect("typed empty body child needs a literal receiver");
             let environment = self.type_interner.environment();
-            let empty_type =
-                if routed.is_some() && environment.collection_shape(receiver.store).is_none() {
-                    receiver.splice
-                } else {
-                    receiver.store
-                };
+            let empty_type = if routed.is_some() {
+                receiver.empty_collection_target(environment)
+            } else {
+                receiver.store
+            };
             Ok(empty_body_element(
                 empty_type,
                 span,

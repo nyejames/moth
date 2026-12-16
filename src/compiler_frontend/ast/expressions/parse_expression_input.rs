@@ -136,6 +136,15 @@ pub(crate) struct OrderedLiteralReceiver {
 }
 
 impl OrderedLiteralReceiver {
+    /// An empty contribution stores one empty member when possible. Only
+    /// a scalar member requires the empty sequence to splice instead.
+    pub(crate) fn empty_collection_target(self, types: &TypeEnvironment) -> TypeId {
+        if types.collection_shape(self.store).is_some() {
+            self.store
+        } else {
+            self.splice
+        }
+    }
     pub(crate) fn numeric_literal_target(self, types: &TypeEnvironment) -> Option<TypeId> {
         self.unique_literal_target(|type_id| is_numeric_literal_destination_type_id(type_id, types))
     }
