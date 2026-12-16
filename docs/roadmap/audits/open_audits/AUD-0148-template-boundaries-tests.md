@@ -25,7 +25,7 @@ All 27 changed paths via the specified diff, with focused owner and consumer con
 
 ### AUD-0148-F01: Exercise fixed receivers inside unevaluated control operands
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -62,7 +62,7 @@ None.
 
 ### AUD-0148-F02: Distinguish an oversized declared bound from an unknown bound
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -96,6 +96,10 @@ Assert the overflow reason, capacity two, bound three and authored span without 
 #### Linked findings
 
 None.
+
+## Triage
+
+Accept both. Existing positives only show that a fixed return type fits. Selector and loop-header operands are distinct call sites; neither is a loop prefix. Add exact upper-bound and skipped-operand controls to the existing owner.
 
 ## Checked and clean
 

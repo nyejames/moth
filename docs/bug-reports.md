@@ -6,14 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Discarded runtime operands can demand required cast eligibility
-
-`aa633530c6`, `templates/tir/preparation.rs`: `guard #[String] = [:[$supplied 1:["Y"]]]` followed by `read {source Error -> [String]: return [guard:[cast source]]}` reports `MOTH-RULE-0083` on the cast in both schedules. The consuming `[$slot 1]` twin passes. The ordinary discarded-source walk needs retained numeric evidence, not a required cast policy. Keep required initializers and required argument validation strict.
-
-### Discarded template lookup follows completed expressions on the native stack
-
-`aa633530c6`: `Proof::skipped_operand` calls recursive `find_in_expression_templates` for ordinary guard-only call arguments too. A flat arithmetic chain under a runtime identity call gives depth proportional to input. Static trace, not an observed overflow. Use ordered heap traversal and preserve early escaped-insert detection. See AUD-0146-F02 for the overlapping performance finding.
-
 ### Nested ordinary calls can revisit an already dynamic prefix
 
 Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.

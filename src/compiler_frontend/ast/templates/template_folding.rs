@@ -27,8 +27,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBindingValue, TemplateFoldBinding,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, TemplateIrStore, TemplatePreparationMode, TemplateTirPhase,
-    TemplateWrapperReference, TirView, WrapperSlotRouting, prepare_tir_view,
+    FoldedConstTemplatePiece, TemplateIrNodeId, TemplateIrStore, TemplatePreparationMode,
+    TemplateTirPhase, TemplateWrapperReference, TirView, TirViewIdentity, WrapperSlotRouting,
+    prepare_tir_view,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -43,7 +44,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -67,6 +68,9 @@ pub(crate) enum TirCallExecution<'a> {
     Initializer {
         types: &'a TypeEnvironment,
         paths: &'a PathInternerFork,
+        // Only non-entry proof is invariant across iterations. Selection,
+        // bindings and emitted values are never shared.
+        checked_skips: FxHashSet<(TirViewIdentity, TemplateIrNodeId, Option<TemplateIrNodeId>)>,
     },
     Body(&'a mut dyn RequiredCallSiteRewriter),
 }
@@ -355,7 +359,11 @@ impl<'a> TirFoldContext<'a> {
         paths: &'a PathInternerFork,
     ) -> Self {
         self.eager_ordered_types = Some(types);
-        self.required_call_rewriter = Some(TirCallExecution::Initializer { types, paths });
+        self.required_call_rewriter = Some(TirCallExecution::Initializer {
+            types,
+            paths,
+            checked_skips: FxHashSet::default(),
+        });
         self
     }
 
@@ -479,7 +487,7 @@ pub(crate) fn resolve_fold_bindings_in_expression(
             },
         )?
     };
-    if let Some(TirCallExecution::Initializer { types, paths }) =
+    if let Some(TirCallExecution::Initializer { types, paths, .. }) =
         &fold_context.required_call_rewriter
         && let Some(scope) = fold_context.source_scope
         && !matches!(

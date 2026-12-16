@@ -199,11 +199,10 @@ pub(crate) struct TemplateIrStore {
     /// WHAT: maps one template to its range of discarded payload nodes in
     ///       `presence_only_payload_nodes`. Every derived version of a template shares
     ///       its source's range.
-    /// WHY: the payload never renders, so it stays out of the composed tree, yet a
-    ///      const-required template must still validate it. Const preparation reads the
-    ///      payload here with the walked template's view and loop bindings; nothing else
-    ///      consumes it, so it never reaches folding, runtime planning or HIR. A derived
-    ///      version replaces its source's reference, so it must keep the obligation.
+    /// WHY: preparation needs retained numeric positions and, when required,
+    ///      const eligibility. Capacity proof still checks independent fixed
+    ///      receivers. Neither reader evaluates these payloads or contributes
+    ///      them to runtime plans or HIR.
     presence_only_payloads: FxHashMap<TemplateIrId, PresenceOnlyPayloadRange>,
     presence_only_payload_nodes: Vec<TemplateIrNodeId>,
     // Ordered contributions retain authored source order even when the composed

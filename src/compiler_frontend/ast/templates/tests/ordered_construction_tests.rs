@@ -2403,6 +2403,78 @@ fn skipped_initializer_arguments_require_static_capacity_without_execution() {
 }
 
 #[test]
+fn skipped_control_operands_prove_the_declared_return_bound() {
+    let header = "label #{-> String: assert(false)\n return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        test #{value [2 Char] -> Bool: return false}\nsize #{value [2 Char] -> I32: return 0}\n";
+    for control in [
+        "if test([frame:[label()]])",
+        "loop 0 to size([frame:[label()]])",
+    ] {
+        let source = format!("{header}result #String = [:[if false:[{control}:x]]]\n");
+        assert_unproven_skipped_call(&source, 0);
+
+        // Even though the function would return just one character, a skipped
+        // call can only promise its declared maximum. The prefix adds one.
+        let wide = source.replace("-> String: assert", "-> [2 Char]: assert");
+        let failure = parse_single_file_ast_diagnostic(&wide);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0016",
+            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCollectionTypeView>()
+            .unwrap();
+        assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+        assert_eq!(ast_error_count(&failure), 1, "{wide}");
+        assert_spread_span(ast_error_primary_span(diagnostic), &wide, "[frame:", 1);
+    }
+}
+
+#[test]
+fn repeated_skips_do_not_suppress_later_selections() {
+    let source = "selected #{i I32 -> Bool: return i is 2}\n\
+        label #{-> [1 Char]: return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+        text #String = [loop 0 to 4 |i|:[if selected(i):[frame:[label()]]]]\nresult = text\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected folded text");
+    };
+    assert_eq!(strings.resolve(*text), "xa");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 5);
+}
+
+#[test]
+fn discarded_loop_headers_still_validate_body_receivers() {
+    let chain = "n + ".repeat(4096);
+    for header in [
+        format!("loop 0 to {chain}n"),
+        format!("loop rows by {chain}n |v|"),
+    ] {
+        let source = format!(
+            "guard #String = [:[$supplied:Y]]\nframe #[2 Char] = [:x[$slot]]\n\
+             label #{{-> String: assert(false)\n return \"a\"}}\n\
+             read {{n I32, rows [I32] -> String: return [guard:[{header}:[frame:[label()]]]]}}\n"
+        );
+        assert_unproven_skipped_call(&source, 0);
+    }
+}
+
+#[test]
+fn discarded_calls_check_late_template_arguments_after_deep_arithmetic() {
+    // The first operand is a flat source chain but a deep completed left spine.
+    // Reaching the second argument must not take a native frame per addition.
+    let source = format!(
+        "label #{{-> String: assert(false)\n return \"a\"}}\nframe #[2 Char] = [:x[$slot]]\n\
+         guard #[I32] = [:[$supplied 1:[7]]]\n\
+         take {{n I32, text [2 Char] -> I32: return n}}\n\
+         read {{n I32 -> [I32]: return [guard:[take({}n, [frame:[label()]])]]}}\n",
+        "n + ".repeat(4096),
+    );
+    assert_unproven_skipped_call(&source, 0);
+}
+
+#[test]
 fn skipped_loop_heads_validate_fixed_arguments_without_capturing_them() {
     let header = "rows #[I32] = []\nouter #String = [:[$slot 1][$slot]]\n\
         label #{-> String: assert(false)\n return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\

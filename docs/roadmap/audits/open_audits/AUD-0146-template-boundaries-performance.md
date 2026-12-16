@@ -25,7 +25,7 @@ Read all 27 changed paths through the full diff, including the 14 Rust paths, bo
 
 ### AUD-0146-F01: Avoid reproving the same inactive subtree on every outer iteration
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -64,7 +64,7 @@ None.
 
 ### AUD-0146-F02: Keep skipped operand traversal off the native expression stack
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Performance`
 
 #### Evidence
@@ -100,6 +100,10 @@ Exercise deep discarded arithmetic and skipped call arguments with and without n
 #### Linked findings
 
 None.
+
+## Triage
+
+Accept both. The inner non-entry proof consults the exact view, body and optional head, never iteration bindings. Keep selection and error order in the fold. The new operand caller also violates the heap-depth invariant. Use matched serial evidence before retaining any extra indexing.
 
 ## Checked and clean
 

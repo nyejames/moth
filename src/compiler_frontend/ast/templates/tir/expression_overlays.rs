@@ -955,11 +955,9 @@ impl ReachableExpressionSiteWalk<'_> {
 
 /// Visits every expression site a loop header owns, in source order.
 ///
-/// WHAT: validates that the header variant and its stored site payload agree,
-///       then yields each site together with its structural expression.
-/// WHY: reachability only needs the site IDs, while payload collection needs the
-///      structural expressions as override fallbacks. Sharing this traversal
-///      keeps loop-header shape validation identical on both paths.
+/// Pairs the stored sites with expressions from the supplied header, checking
+/// that their shapes agree. Overlay collection passes structural fallbacks;
+/// skipped-operand validation passes effective expressions.
 pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>(
     header: &TemplateLoopHeader,
     header_sites: &TemplateLoopHeaderExpressionSites,

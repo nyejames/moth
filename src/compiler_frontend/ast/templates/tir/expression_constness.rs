@@ -290,73 +290,73 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
         ConstExpressionSafety, classify_const_expression,
     };
     use ExpressionOperationView as V;
-    let live = lane.typed_operations;
-    if live && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
-    {
-        return Ok(false);
-    }
-    let operation = expression.operation();
-    let source_call = operation
-        .source_const_call()
-        .is_some_and(|call| source_call_evaluable(call.path));
-    match operation {
-        V::Constant(_) => return Ok(true),
-        V::Reference(path) => {
-            return Ok(loop_binding_paths.contains(&path)
-                || (lane.named_operands && source_constant_operand(path)));
-        }
-        V::Template(template) => {
-            return nested_template(template.tir_reference, loop_binding_paths);
-        }
-        V::Copy(place) if live => {
-            let root = place.metadata().root;
-            return Ok(loop_binding_paths.contains(&root) || source_constant_operand(root));
-        }
-        V::Cast { facts, .. } if live || lane.required_casts => {
-            const_cast_policy(facts, expression.span(), FoldRequirement::Required)?;
-        }
-        V::CollectionBuiltin { .. } | V::HandleFallible { .. } if live => {}
-        V::FieldAccess { .. }
-        | V::Coerce { .. }
-        | V::NumericUnary { .. }
-        | V::NumericBinary { .. }
-        | V::LogicalNot { .. }
-        | V::LogicalBinary { .. }
-        | V::Compare { .. }
-        | V::Struct { .. }
-        | V::Choice { .. }
-        | V::Collection(_)
-        | V::Range { .. } => {}
-        _ if source_call => {}
-        V::Call(_)
-            if registered_external_const_eval_op(expression, external_package_registry)
-                .is_some() => {}
-        _ => return Ok(false),
-    }
-
+    // Carry the call-argument policy down each edge. A source call in one
+    // sibling must not grant typed operations to the next sibling.
     let mut evaluable = true;
-    let mut result = Ok(());
-    expression.visit_children(|child| {
-        if result.is_ok() {
-            match classify_expression_const_evaluable_with_nested_template(
-                child,
-                loop_binding_paths,
-                external_package_registry,
-                source_call_evaluable,
-                source_constant_operand,
-                ConstExpressionLane {
-                    named_operands: lane.named_operands || source_call,
-                    typed_operations: lane.typed_operations || source_call,
-                    ..lane
-                },
-                nested_template,
-            ) {
-                Ok(value) => evaluable &= value,
-                Err(error) => result = Err(error),
+    let mut pending = Vec::new();
+    let mut root = Some((expression, lane));
+    while let Some((expression, lane)) = root.take().or_else(|| pending.pop()) {
+        let live = lane.typed_operations;
+        if live
+            && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
+        {
+            evaluable = false;
+            continue;
+        }
+        let operation = expression.operation();
+        let source_call = operation
+            .source_const_call()
+            .is_some_and(|call| source_call_evaluable(call.path));
+        match operation {
+            V::Constant(_) => continue,
+            V::Reference(path) => {
+                evaluable &= loop_binding_paths.contains(&path)
+                    || (lane.named_operands && source_constant_operand(path));
+                continue;
+            }
+            V::Template(template) => {
+                evaluable &= nested_template(template.tir_reference, loop_binding_paths)?;
+                continue;
+            }
+            V::Copy(place) if live => {
+                let root = place.metadata().root;
+                evaluable &= loop_binding_paths.contains(&root) || source_constant_operand(root);
+                continue;
+            }
+            V::Cast { facts, .. } if live || lane.required_casts => {
+                const_cast_policy(facts, expression.span(), FoldRequirement::Required)?;
+            }
+            V::CollectionBuiltin { .. } | V::HandleFallible { .. } if live => {}
+            V::FieldAccess { .. }
+            | V::Coerce { .. }
+            | V::NumericUnary { .. }
+            | V::NumericBinary { .. }
+            | V::LogicalNot { .. }
+            | V::LogicalBinary { .. }
+            | V::Compare { .. }
+            | V::Struct { .. }
+            | V::Choice { .. }
+            | V::Collection(_)
+            | V::Range { .. } => {}
+            _ if source_call => {}
+            V::Call(_)
+                if registered_external_const_eval_op(expression, external_package_registry)
+                    .is_some() => {}
+            _ => {
+                evaluable = false;
+                continue;
             }
         }
-    });
-    result?;
+
+        let child_lane = ConstExpressionLane {
+            named_operands: lane.named_operands || source_call,
+            typed_operations: lane.typed_operations || source_call,
+            ..lane
+        };
+        let start = pending.len();
+        expression.visit_children(|child| pending.push((child, child_lane)));
+        pending[start..].reverse();
+    }
     Ok(evaluable)
 }
 

@@ -76,11 +76,21 @@ pub(super) fn prove_skipped_body(
     view: &TirView<'_>,
     body: TemplateIrNodeId,
     aggregate_wrapper: Option<TemplateIrNodeId>,
-    context: &TirFoldContext<'_>,
+    context: &mut TirFoldContext<'_>,
 ) -> Result<(), TemplateError> {
-    let Some(TirCallExecution::Initializer { types, .. }) = &context.required_call_rewriter else {
+    let Some(TirCallExecution::Initializer {
+        types,
+        checked_skips,
+        ..
+    }) = &mut context.required_call_rewriter
+    else {
         return Ok(());
     };
+    // A failure ends this fold. Only the first non-entry of the exact body
+    // and head needs a static proof, even under a binding-dependent selector.
+    if !checked_skips.insert((view.identity(), body, aggregate_wrapper)) {
+        return Ok(());
+    }
     let mut proof = Proof::new(
         types,
         context.expression_builder,

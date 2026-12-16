@@ -25,7 +25,7 @@ Additional source context under `src/compiler_frontend/ast/`: `templates/mod.rs`
 
 ### AUD-0150-F01: Correct the presence-only payload consumer contract
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -62,7 +62,7 @@ None.
 
 ### AUD-0150-F02: Describe loop-header expression IDs as caller-selected
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -96,6 +96,10 @@ Trace intake, overlay collection and skipped capacity validation with effective 
 #### Linked findings
 
 None.
+
+## Triage
+
+Accept both. The proof reads the discarded range after preparation and the effective-header caller passes substituted IDs. Correct only the ownership explanations.
 
 ## Checked and clean
 

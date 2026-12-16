@@ -545,6 +545,11 @@ fn prepare_tir_view_in_scope(
 }
 
 impl PreparationWalk<'_> {
+    fn checks_const_payloads(&self) -> bool {
+        self.mode == TemplatePreparationMode::ConstRequired
+            || self.prepared_const_executables.is_some()
+    }
+
     fn walk_template(
         &mut self,
         template_id: TemplateIrId,
@@ -634,8 +639,7 @@ impl PreparationWalk<'_> {
             // that obligation without making the result runtime-dependent.
             let payloads = store.presence_only_payloads(template_id);
             if !payloads.is_empty() {
-                let check_const = self.mode == TemplatePreparationMode::ConstRequired
-                    || self.prepared_const_executables.is_some();
+                let check_const = self.checks_const_payloads();
                 self.needs_const_validation |= !check_const;
                 let runtime_reason = self.runtime_reason;
                 let validation = PreparationTraversalRole {
@@ -1303,6 +1307,12 @@ impl PreparationWalk<'_> {
         nested_template_binding_paths: &[PathId],
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
+        // Ordinary discarded arguments need the structural walk for retained
+        // numeric positions, not const classification of completed operands.
+        // Required arguments and prepared bodies still validate every cast.
+        if role.presence_only && !self.checks_const_payloads() {
+            return Ok(PreparationFacts::default());
+        }
         let expression = self.expressions.view(expression)?;
         let external_package_registry = self.external_package_registry;
         // A scheduled declaration will execute selected calls later. A discarded
@@ -1470,6 +1480,11 @@ impl PreparationWalk<'_> {
         loop_binding_paths: &[PathId],
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
+        // Do not gather expression-local constant paths for a discarded
+        // runtime header. The caller still walks its body and aggregate head.
+        if role.presence_only && !self.checks_const_payloads() {
+            return Ok(PreparationFacts::default());
+        }
         let mut facts = PreparationFacts::const_value();
         let diagnostic = match header {
             TemplateLoopHeader::Conditional { condition } => {
@@ -1647,39 +1662,36 @@ impl PreparationWalk<'_> {
         operands: &[ExpressionView<'_>],
         loop_binding_paths: &[PathId],
     ) -> Vec<PathId> {
-        let mut const_binding_paths = Vec::new();
+        let mut paths = Vec::new();
         let is_constant = self.source_constant_operand();
-        for operand in operands {
-            collect_source_constant_paths(*operand, &is_constant, &mut const_binding_paths);
-        }
-        for inherited in loop_binding_paths {
-            if !const_binding_paths.contains(inherited) {
-                const_binding_paths.push(*inherited);
+        let mut pending = Vec::new();
+        // Membership only: these paths do not select or execute an operand.
+        let mut roots = operands.iter().copied();
+        while let Some(expression) = pending.pop().or_else(|| roots.next()) {
+            match expression.operation() {
+                ExpressionOperationView::Coerce { .. }
+                | ExpressionOperationView::NumericUnary { .. }
+                | ExpressionOperationView::NumericBinary { .. }
+                | ExpressionOperationView::LogicalNot { .. }
+                | ExpressionOperationView::LogicalBinary { .. }
+                | ExpressionOperationView::Compare { .. }
+                | ExpressionOperationView::Range { .. } => {
+                    expression.visit_children(|child| pending.push(child));
+                }
+                ExpressionOperationView::Reference(path)
+                    if is_constant(path) && !paths.contains(&path) =>
+                {
+                    paths.push(path)
+                }
+                _ => {}
             }
         }
-        const_binding_paths
-    }
-}
-fn collect_source_constant_paths(
-    expression: ExpressionView<'_>,
-    is_constant: &impl Fn(PathId) -> bool,
-    paths: &mut Vec<PathId>,
-) {
-    match expression.operation() {
-        ExpressionOperationView::Coerce { .. }
-        | ExpressionOperationView::NumericUnary { .. }
-        | ExpressionOperationView::NumericBinary { .. }
-        | ExpressionOperationView::LogicalNot { .. }
-        | ExpressionOperationView::LogicalBinary { .. }
-        | ExpressionOperationView::Compare { .. }
-        | ExpressionOperationView::Range { .. } => {
-            expression
-                .visit_children(|child| collect_source_constant_paths(child, is_constant, paths));
+        for inherited in loop_binding_paths {
+            if !paths.contains(inherited) {
+                paths.push(*inherited);
+            }
         }
-        ExpressionOperationView::Reference(path) if is_constant(path) && !paths.contains(&path) => {
-            paths.push(path);
-        }
-        _ => {}
+        paths
     }
 }
 

@@ -349,20 +349,25 @@ pub(in crate::compiler_frontend::ast::templates) fn find_in_expression_templates
     expression: ExpressionView<'_>,
     visit: &mut impl FnMut(&Template) -> Result<Option<T>, TemplateError>,
 ) -> Result<Option<T>, TemplateError> {
-    if let ExpressionOperationView::Template(template) = expression.operation() {
-        return visit(template);
-    }
-    let mut found = Ok(None);
-    expression.visit_child_ids(&mut |child| {
-        if matches!(found, Ok(None)) {
-            found = expression
-                .store()
-                .view(child)
-                .map_err(TemplateError::from)
-                .and_then(|child| find_in_expression_templates(child, visit));
+    let mut pending = Vec::new();
+    let mut current = expression;
+    loop {
+        if let ExpressionOperationView::Template(template) = current.operation() {
+            if let Some(found) = visit(template)? {
+                return Ok(Some(found));
+            }
+        } else {
+            let first = pending.len();
+            current.visit_child_ids(&mut |child| pending.push(child))?;
+            // Only reverse this parent's children. Earlier siblings must
+            // report escaped inserts and capacity failures first.
+            pending[first..].reverse();
         }
-    })?;
-    found
+        let Some(next) = pending.pop() else {
+            return Ok(None);
+        };
+        current = expression.store().view(next)?;
+    }
 }
 
 /// Checks a module-store child view for an escaped insert.

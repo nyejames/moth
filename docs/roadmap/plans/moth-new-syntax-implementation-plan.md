@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Structural and presence-only capacity checkpoint `aa633530c6`. [Audit dispositions](../open-audit-findings.md) and [correctness witnesses](../../bug-reports.md) remain. | Keep discarded validation separate from required classification, remove native-depth discovery and repeated inactive proof, complete regressions and refresh affected evidence before Phase 6. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Verify the [discarded operand corrections](../open-audit-findings.md), exact non-entry proof and paired control diagnostics. | Refresh affected evidence and close Phase 5 before starting the cumulative template review. |
 
 ## Resume here
 
@@ -68,6 +68,7 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 - [x] **5.6 Ordinary expression staging.** The typed expression boundary keeps arguments pending until all mandatory operands finish. Numeric replay installs retained headers before selection. Ordinary calls, methods, returns, constructors and mixed templates check eligibility without requiring runtime siblings to fold. Repeated value slots capture once, even when their occurrences are hidden. Tests distinguish loop entry from emission and grouped no-output from a bound empty value.
 - [x] **5.7 Delta corrections.** Keep typed replay with expression consumers and retire superseded capacity proofs. Validate widened zero steps, overlap guidance, staged argument order, hidden captures and exact grouped output. Remove duplicate preparation, operator and overlay work while preserving distinct validation modes.
 - [x] **5.8 Structural capacity and publication.** Prove structural children on the completed parent, including consumed arguments hidden by guards. Fixed receivers in skipped bodies, loop heads and presence-only arguments need static bounds without evaluating calls. A skipped contribution counts as zero. Both the initializer fold and ordinary expression completion apply this rule. Reuse unchanged template expressions while still materialising required arguments. Test guard-only and value-consuming positional loop arguments separately.
+- [x] **5.9 Discarded operands.** Keep runtime-only casts out of ordinary const checks. Visit completed expression children in authored order on the heap. Prove each inactive initializer body and head once per exact view, without sharing selector results or emitted values. Check declared bounds inside inactive selectors and loop headers.
 
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 

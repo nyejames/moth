@@ -67,6 +67,11 @@ observe_folded #{source [[I32]] -> I32:
 }
 folded_identity #= observe_folded(folded_rows)
 
+cast_guard #[String] = [:[$supplied 1:["yes"]]]
+cast_presence {source Error -> [String]:
+    return [cast_guard:[cast source]]
+}
+
 words #[String] = [:[$supplied word:["+"]][$slot word]]
 folded_words #= [words:[$in word:[""]["text"]]]
 stored_blank #= [$in word:]
@@ -320,7 +325,8 @@ from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_r
 -- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
 ~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
-~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]]
+message Error = cast "ignored"
+~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
 -- A nested application consumes its own fills, even when the outer key matches.
 ~[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
 ~[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
