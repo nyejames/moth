@@ -5,6 +5,13 @@ applies once to each direct child construction in prefix, child, suffix order.
 Literal text in the parent body and nested children inside that child do not
 get a separate wrapper.
 
+The prefix and suffix do not determine the collection type. If the body
+establishes that type, the operands receive the same context as if you had
+written the type on the declaration. For example, with an `I64` child,
+`$before ["[cast source]"]` casts an `I32` source to `I64`. In a text construction
+the same bracketed entry casts to `Char`. A later use of the collection
+cannot supply the target.
+
 Only named slots can occur in a prefix or suffix, including inside nested
 templates. The child insertion point is implicit. A named slot in a prefix
 or suffix takes its contributions from the enclosing application. Its own

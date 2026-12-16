@@ -59,6 +59,11 @@ An unresolved generic parameter is not a target. A generic field supplies a
 target only after its expected result fixes the parameter. Generic inference
 does not look through a cast.
 
+A typed entry in a `$before` or `$after` operand can receive its target
+from the collection type established independently by the body. A bracketed
+entry in a text prefix or suffix receives `Char`. Plain text interpolation
+still supplies no cast target.
+
 These positions do not supply a cast target:
 
 - conditions and loop conditions
