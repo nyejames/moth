@@ -335,6 +335,7 @@ fn parse_control_flow_template_after_composition(
             path_fork: &mut path_fork,
         },
     )
+    .and_then(|child| child.into_prepared())
     .expect("control-flow template should parse through composition")
     .template;
 

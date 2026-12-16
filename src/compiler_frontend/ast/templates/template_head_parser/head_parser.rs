@@ -2616,7 +2616,7 @@ fn parse_head_expression_with_resources_and_boundary(
     if let Some(construction) = construction {
         let intake = construction.slot_intake();
         if intake.is_none() && !construction.single_expression_child {
-            input.head_receiver_output = construction.output().filter(|output| output.is_ordered());
+            input.head_construction = Some(construction);
         }
         if (intake.is_some() || construction.is_slot_insert_head && construction.is_ordered())
             && let Some(insert) = super::super::tir::complete_structural_insert(
@@ -2634,6 +2634,7 @@ fn parse_head_expression_with_resources_and_boundary(
             )?
         {
             input.structural_insert = Some((insert, intake));
+            input.head_construction = Some(construction);
             if intake.is_none() {
                 // A stored insert head has no receiver yet. Like its body,
                 // a transparent operand shares the declaration's rank.

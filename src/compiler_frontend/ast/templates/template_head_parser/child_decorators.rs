@@ -42,6 +42,7 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributi
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::template_body_parser::PendingChild;
 use crate::compiler_frontend::ast::templates::template_body_parser::nested_child_receiving;
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -53,8 +54,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, InvalidTemplateDirectiveReason, InvalidTemplateSlotReason,
-    InvalidTemplateStructureReason, TypeMismatchContext,
+    CompilerStage, InvalidTemplateDirectiveReason, InvalidTemplateSlotReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -67,6 +67,9 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 use crate::compiler_frontend::utilities::token_scan::{NestingDepth, classify_ast_bracket_at};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashSet;
+use std::cell::{OnceCell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 /// One optional direct-child decorator edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +83,6 @@ pub(super) enum ChildDecoratorEdge {
 pub(crate) struct ChildDecoratorOperand {
     name: StringId,
     value: ChildDecoratorIntake,
-    receiverless_structural: bool,
     span: Option<SourceSpan>,
 }
 
@@ -91,11 +93,7 @@ enum ChildDecoratorIntake {
         type_id: TypeId,
     },
     Numeric(Box<NumericDeferral>),
-    HeadOperand {
-        start: usize,
-        opening: Option<usize>,
-        separator: usize,
-    },
+    Pending(Rc<OnceCell<ChildDecoratorOperand>>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -120,9 +118,12 @@ pub(super) fn parse_child_decorator_directive(
     edge: ChildDecoratorEdge,
     token_stream: &mut AstCursor<'_>,
     build_state: &mut TemplateBuildState,
-    output: Option<ConstructionOutput>,
+    construction: &mut TemplateConstructionContext,
     services: DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
+    let output = construction
+        .output()
+        .filter(|_| !construction.is_slot_insert_head);
     let ordered = output.is_some_and(ConstructionOutput::is_ordered);
     // The directive owns its token: the head parser only advances after a
     // directive that did not consume trailing tokens itself.
@@ -161,36 +162,42 @@ pub(super) fn parse_child_decorator_directive(
     // A later receiver can type a bracket or cast. Once one edge waits for
     // it, the other must join the same authored-order queue: parsing a bare
     // call immediately would run it before the earlier declaration.
-    let earlier = match edge {
-        ChildDecoratorEdge::Before => &build_state.child_wrapper_after,
-        ChildDecoratorEdge::After => &build_state.child_wrapper_before,
-    };
-    let queued = earlier
-        .as_ref()
-        .is_some_and(|operand| matches!(operand.value, ChildDecoratorIntake::HeadOperand { .. }));
+    let queued = construction.head_declarations.is_some()
+        || construction
+            .pending_declarations
+            .as_ref()
+            .is_some_and(PendingDeclarations::has_pending);
     let opening = bracket_operand.map(|(opening, _)| opening);
     if (queued || output.is_none())
         && let Some(separator) = bracket_operand
             .map(|(_, end)| token_stream.after_newlines(end + 1))
             .or_else(|| operand_separator(token_stream, start, queued))
-        && (queued
-            || token_stream
-                .token_ref_at(separator)
-                .is_some_and(|token| token.tag() == TokenTag::COMMA))
     {
         let span = Some(token_stream.current_span());
+        let source = super::core_directives::RetainedDirectiveOperand::capture(
+            token_stream,
+            separator,
+            services.context,
+        )?;
         token_stream.set_position(separator)?;
+        let result = Rc::new(OnceCell::new());
+        construction
+            .pending_declarations
+            .get_or_insert_with(PendingDeclarations::default)
+            .0
+            .borrow_mut()
+            .push_back(PendingDeclaration::Decorator(Box::new(PendingEdge {
+                name: directive_name,
+                opening_offset: opening.map(|index| index - start),
+                source,
+                result: Rc::clone(&result),
+            })));
         install_edge(
             build_state,
             edge,
             ChildDecoratorOperand {
                 name: directive_name,
-                value: ChildDecoratorIntake::HeadOperand {
-                    start,
-                    opening,
-                    separator,
-                },
-                receiverless_structural: false,
+                value: ChildDecoratorIntake::Pending(result),
                 span,
             },
         );
@@ -360,7 +367,6 @@ fn parse_child_decorator_operand(
             return Ok(ChildDecoratorOperand {
                 name: directive_name,
                 value: ChildDecoratorIntake::Numeric(deferral),
-                receiverless_structural: false,
                 span,
             });
         }
@@ -432,7 +438,6 @@ fn parse_child_decorator_operand(
             value,
             type_id: expression_view.value_type_id()?,
         },
-        receiverless_structural: output.is_none() && structural,
         span: value_span,
     })
 }
@@ -448,74 +453,254 @@ fn install_edge(
     }
 }
 
-/// Complete receiver-dependent operands before the body can supply type evidence.
-pub(crate) fn resolve_head_child_decorator_operands(
-    token_stream: &AstCursor<'_>,
-    build_state: &mut TemplateBuildState,
-    construction: &TemplateConstructionContext,
+/// One authored order for declarations that need the same receiver. Edges
+/// start in the head, but a default can also precede a later child's edges.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PendingDeclarations(Rc<RefCell<VecDeque<PendingDeclaration>>>);
+
+#[derive(Debug)]
+enum PendingDeclaration {
+    Decorator(Box<PendingEdge>),
+    Child(TemplateIrNodeId, Box<PendingChild>),
+    Default {
+        slot: TemplateIrNodeId,
+        target: Option<ConstructionOutput>,
+        source: Box<super::core_directives::RetainedDirectiveOperand>,
+    },
+}
+
+impl PendingDeclaration {
+    fn complete(
+        &mut self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<()> {
+        match self {
+            Self::Child(_, child) => child.prepare(services)?,
+            Self::Decorator(edge) => edge
+                .result
+                .set(edge.resolve(output, services)?)
+                .expect("one result per authored edge"),
+            Self::Default {
+                slot,
+                target,
+                source,
+            } => {
+                if let Some(value) = source.complete_slot_default(target.or(output), services)? {
+                    services
+                        .context
+                        .template_ir_store
+                        .borrow_mut()
+                        .install_slot_default(*slot, value)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The pending declarations outside a possible open operand. A closed child
+/// contributes a value, not evidence that its parent is open. Only a surviving
+/// slot releases this prefix. Keep each known receiver across row boundaries.
+#[derive(Clone, Debug)]
+pub(crate) struct HeadDeclarations {
+    entries: Rc<[(PendingDeclarations, Option<ConstructionOutput>)]>,
+    pub(in crate::compiler_frontend::ast::templates) body_child: bool,
+    pub(in crate::compiler_frontend::ast::templates) carries_slots: bool,
+}
+
+impl HeadDeclarations {
+    pub(in crate::compiler_frontend::ast::templates) fn through_body(
+        &self,
+        parent: &TemplateConstructionContext,
+    ) -> Self {
+        let output = parent.output();
+        let local = parent
+            .pending_declarations
+            .as_ref()
+            .filter(|queue| queue.has_pending());
+        if local.is_none()
+            && (output.is_none()
+                || self
+                    .entries
+                    .last()
+                    .is_some_and(|(_, target)| target.is_some()))
+        {
+            return Self {
+                body_child: true,
+                carries_slots: self.carries_slots,
+                entries: self.entries.clone(),
+            };
+        }
+        let inherited = self
+            .entries
+            .iter()
+            .map(|(queue, target)| (queue.clone(), target.or(output)));
+        Self {
+            entries: inherited
+                .chain(local.map(|queue| (queue.clone(), output)))
+                .collect(),
+            body_child: true,
+            carries_slots: self.carries_slots,
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn complete(
+        &self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<()> {
+        for (queue, target) in self.entries.iter() {
+            queue.complete(target.or(output), services)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct PendingEdge {
+    name: StringId,
+    opening_offset: Option<usize>,
+    source: super::core_directives::RetainedDirectiveOperand,
+    result: Rc<OnceCell<ChildDecoratorOperand>>,
+}
+
+impl PendingEdge {
+    fn resolve(
+        &self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<ChildDecoratorOperand> {
+        let (mut cursor, scope) = self.source.resume(services.context)?;
+        let opening = self.opening_offset.map(|offset| cursor.position() + offset);
+        let separator = cursor.length() - 1;
+        let resolved = parse_child_decorator_operand(
+            self.name,
+            &mut cursor,
+            output,
+            opening,
+            DeferredExpressionServices {
+                context: &scope,
+                type_interner: services.type_interner,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                path_fork: services.path_fork,
+            },
+        )?;
+        // A retained numeric recipe can stop on a newline. The outer head
+        // has already advanced past this window, so it cannot reject a
+        // second operand for us.
+        cursor.skip_newlines();
+        if cursor.position() != separator {
+            return Err(templates::invalid_template_directive(
+                Some(self.name),
+                InvalidTemplateDirectiveReason::UnexpectedArguments,
+                Some(cursor.current_span()),
+            )
+            .into());
+        }
+        Ok(resolved)
+    }
+}
+
+impl PendingDeclarations {
+    pub(crate) fn for_head(&self) -> Option<HeadDeclarations> {
+        self.has_pending().then(|| HeadDeclarations {
+            entries: Rc::new([(self.clone(), None)]),
+            body_child: false,
+            carries_slots: true,
+        })
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_child(
+        &self,
+        node: TemplateIrNodeId,
+        child: Box<PendingChild>,
+    ) {
+        self.0
+            .borrow_mut()
+            .push_back(PendingDeclaration::Child(node, child));
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_default(
+        &self,
+        slot: TemplateIrNodeId,
+        target: Option<ConstructionOutput>,
+        source: Box<super::core_directives::RetainedDirectiveOperand>,
+    ) {
+        self.0.borrow_mut().push_back(PendingDeclaration::Default {
+            slot,
+            target,
+            source,
+        });
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn has_pending(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn complete(
+        &self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<()> {
+        // Never borrow the queue while an operand can suspend the parser.
+        while let Some(mut declaration) = {
+            let mut queue = self.0.borrow_mut();
+            queue.pop_front()
+        } {
+            if let Err(error) = declaration.complete(output, services) {
+                self.0.borrow_mut().push_front(declaration);
+                return Err(error);
+            }
+            if let PendingDeclaration::Child(node, child) = declaration {
+                child.finish(node, services)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Attach one stable wrapper identity before the body lends it to its slots.
+/// No typed consumer can observe a pending edge until its output is selected.
+pub(crate) fn prepare_child_decorators(
+    build: &mut TemplateBuildState,
+    construction: &mut TemplateConstructionContext,
     services: &mut DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
     let output = construction
-        .head_receiver
-        .as_ref()
-        .map(|receiver| receiver.output)
-        .filter(|output| output.is_ordered() && !construction.is_slot_insert_head);
-    let mut edges = [
-        &mut build_state.child_wrapper_before,
-        &mut build_state.child_wrapper_after,
-    ];
-    edges.sort_by_key(|edge| match edge.as_ref().map(|operand| &operand.value) {
-        Some(ChildDecoratorIntake::HeadOperand { start, .. }) => *start,
-        _ => usize::MAX,
-    });
-    for operand in edges.into_iter().flatten() {
-        if let ChildDecoratorIntake::HeadOperand {
-            start,
-            opening,
-            separator,
-        } = operand.value
-        {
-            let mut cursor = token_stream.subcursor_window(start, separator + 1)?;
-            *operand = parse_child_decorator_operand(
-                operand.name,
-                &mut cursor,
-                output,
-                opening,
-                DeferredExpressionServices {
-                    context: services.context,
-                    type_interner: services.type_interner,
-                    expression_builder: services.expression_builder,
-                    const_values: services.const_values,
-                    string_table: services.string_table,
-                    path_fork: services.path_fork,
-                },
-            )?;
-            // A retained numeric recipe can stop on a newline. The outer head
-            // has already advanced past this window, so it cannot reject a
-            // second operand for us.
-            cursor.skip_newlines();
-            if cursor.position() != separator {
-                return Err(templates::invalid_template_directive(
-                    Some(operand.name),
-                    InvalidTemplateDirectiveReason::UnexpectedArguments,
-                    Some(cursor.current_span()),
-                )
-                .into());
-            }
-        }
+        .output()
+        .filter(|_| construction.head_declarations.is_none());
+    if let Some(pending) = &construction.pending_declarations
+        && (output.is_some() || build.unbound_named_insert)
+    {
+        pending.complete(
+            output.filter(|_| !construction.is_slot_insert_head),
+            services,
+        )?;
     }
-    Ok(())
+    if !build.has_child_decorators() {
+        return Ok(());
+    }
+    if build.unbound_named_insert
+        || construction.is_ordered() && build.ordered_insert_has_restricted_directive()
+    {
+        return Ok(());
+    }
+    if let Some(output) = output {
+        finish_child_decorators(build, output, services)
+    } else {
+        prepare_inferred_child_decorators(build, services)
+    }
 }
 
 /// Wire the receiving decorator into slots before they forward or compose. The
 /// provisional reference belongs to this construction, not to its type evidence.
-pub(crate) fn prepare_inferred_child_decorators(
+fn prepare_inferred_child_decorators(
     build_state: &mut TemplateBuildState,
     services: &mut DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
-    if !build_state.has_child_decorators() {
-        return Ok(());
-    }
     let output = ConstructionOutput::Text;
     let mut ready = true;
     let mut bind = |operand: &ChildDecoratorOperand| -> ChildDecoratorResult<_> {
@@ -577,13 +762,34 @@ pub(crate) fn finish_child_decorators(
     output: ConstructionOutput,
     services: &mut DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<()> {
-    let before = build_state.child_wrapper_before.take();
-    let after = build_state.child_wrapper_after.take();
+    let resolved = |edge: ChildDecoratorOperand| -> ChildDecoratorResult<_> {
+        if let ChildDecoratorIntake::Pending(result) = edge.value {
+            return Rc::into_inner(result)
+                .and_then(OnceCell::into_inner)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Child decorator reached composition without its declaration result.",
+                    )
+                    .into()
+                });
+        }
+        Ok(edge)
+    };
+    let before = build_state
+        .child_wrapper_before
+        .take()
+        .map(resolved)
+        .transpose()?;
+    let after = build_state
+        .child_wrapper_after
+        .take()
+        .map(resolved)
+        .transpose()?;
     if before.is_none() && after.is_none() {
         return Ok(());
     }
 
-    let output = output.unbounded(services.type_interner.environment_mut_for_derived_types());
     if output.is_text() && build_state.provisional_text_decorators {
         services
             .context
@@ -592,29 +798,35 @@ pub(crate) fn finish_child_decorators(
             .settle_provisional_wrapper(build_state.child_wrappers[0].root, output);
         return Ok(());
     }
-    let type_id = output.result_type();
+    let provisional = build_state
+        .child_wrappers
+        .first()
+        .map(|wrapper| wrapper.root);
+    let reference = bind_edges(before, after, output, provisional, services)?;
+    if provisional.is_none() {
+        build_state.child_wrappers.push(reference);
+    }
+    Ok(())
+}
+
+fn bind_edges(
+    before: Option<ChildDecoratorOperand>,
+    after: Option<ChildDecoratorOperand>,
+    output: ConstructionOutput,
+    provisional: Option<TemplateIrId>,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<TemplateWrapperReference> {
+    let output = output.unbounded(services.type_interner.environment_mut_for_derived_types());
     let mut bind = |operand: ChildDecoratorOperand| {
         if output.is_text() {
             return bind_text_edge(&operand, services)?
                 .ok_or_else(|| invalid_child_decorator_value(operand.name, operand.span, false));
         }
-        let ChildDecoratorOperand {
-            value,
-            receiverless_structural,
-            span,
-            ..
-        } = operand;
-        if receiverless_structural {
-            return Err(templates::invalid_template_structure(
-                InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate { type_id },
-                span,
-            )
-            .into());
-        }
+        let ChildDecoratorOperand { value, span, .. } = operand;
         let (value, type_id) = match value {
             ChildDecoratorIntake::Ready { value, type_id } => (value, type_id),
-            ChildDecoratorIntake::HeadOperand { .. } => {
-                unreachable!("head decorator operands resolve before the body is parsed")
+            ChildDecoratorIntake::Pending(_) => {
+                unreachable!("decorator binding follows operand resolution")
             }
             ChildDecoratorIntake::Numeric(deferral) => {
                 let mut expected =
@@ -670,21 +882,13 @@ pub(crate) fn finish_child_decorators(
     };
     let before = before.map(&mut bind).transpose()?;
     let after = after.map(bind).transpose()?;
-    let provisional = build_state
-        .child_wrappers
-        .first()
-        .map(|wrapper| wrapper.root);
-    let reference = compose_child_decorator_wrapper(
+    Ok(compose_child_decorator_wrapper(
         &mut services.context.template_ir_store.borrow_mut(),
         before,
         after,
         output,
         provisional,
-    )?;
-    if provisional.is_none() {
-        build_state.child_wrappers.push(reference);
-    }
-    Ok(())
+    )?)
 }
 
 /// Resolves one stored compile-time value into the shape decorator classification needs.

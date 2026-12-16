@@ -124,8 +124,8 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) expected_type: &'a mut ExpectedType,
     pub(super) cast_target_context: &'a mut CastTargetContext,
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
-    pub(super) head_receiver_output:
-        Option<crate::compiler_frontend::ast::templates::tir::ConstructionOutput>,
+    pub(super) head_construction:
+        Option<&'a crate::compiler_frontend::ast::templates::tir::TemplateConstructionContext>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
     pub(super) structural_insert: Option<(
@@ -1084,10 +1084,23 @@ fn dispatch_non_group_expression_token(
                     bracket_has_typed_suffix(token_stream, close, state.group_frames.len())
                 });
             let ordered_spread_receiver = if spread { ordered } else { None };
+            let head_construction = state.head_construction.filter(|_| {
+                state.structural_insert.is_some()
+                    || head.closing_position.is_some_and(|close| {
+                        state
+                            .stored_template_use
+                            .at_operand_boundary(token_stream, close + 1)
+                            == StoredTemplateUse::TEMPLATE_HEAD
+                    })
+            });
+            let head_output = head_construction
+                .filter(|_| state.structural_insert.is_none())
+                .and_then(|head| head.output())
+                .filter(|output| output.is_ordered());
             // A completed ordered operand may store one element or splice.
             // An authored wrapper application establishes which value it
             // produces before the enclosing operand classifies that value.
-            let owns_ordered_operand_output = if ordered.is_some()
+            let owns_ordered_operand_output = if (ordered.is_some() || head_output.is_some())
                 && let Some(body_start) = head.body_start
             {
                 head_opens_own_receiver(
@@ -1123,13 +1136,15 @@ fn dispatch_non_group_expression_token(
             let receiving = TemplateReceivingEvidence {
                 classified_head: Some((&head).into()),
                 retain_inferred_output: true,
-                enclosing_output: state.head_receiver_output.filter(|_| {
-                    head.closing_position.is_some_and(|close| {
-                        state
-                            .stored_template_use
-                            .at_operand_boundary(token_stream, close + 1)
-                            == StoredTemplateUse::TEMPLATE_HEAD
-                    })
+                enclosing_output: head_output,
+                head_declarations: head_construction.and_then(|head| {
+                    if state.structural_insert.is_some() {
+                        head.child_declarations()
+                    } else {
+                        head.pending_declarations
+                            .as_ref()
+                            .and_then(|pending| pending.for_head())
+                    }
                 }),
                 ordered_spread_receiver,
                 slot_intake: state

@@ -25,8 +25,8 @@ mod head_parser;
 // -------------------------
 
 pub(crate) use child_decorators::{
-    ChildDecoratorOperand, finish_child_decorators, prepare_inferred_child_decorators,
-    resolve_head_child_decorator_operands,
+    ChildDecoratorOperand, HeadDeclarations, PendingDeclarations, finish_child_decorators,
+    prepare_child_decorators,
 };
 pub(crate) use head_expressions::{
     validate_head_spread, validate_text_head_element, with_spread_witness,

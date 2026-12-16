@@ -28,7 +28,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
     ParsedTemplateHead, TemplateHeadParseRequest, finish_child_decorators, parse_template_head,
-    prepare_inferred_child_decorators, resolve_head_child_decorator_operands,
+    prepare_child_decorators,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
@@ -82,11 +82,35 @@ pub(crate) struct PreparedTemplateConstruction {
     pub(crate) template: Template,
     pub(crate) preparation: TemplatePreparation,
     pub(super) retained_slot_default:
-        Option<Box<super::template_head_parser::core_directives::RetainedSlotDefault>>,
+        Option<Box<super::template_head_parser::core_directives::RetainedDirectiveOperand>>,
     pub(super) parent_body_role: Option<NestedBodyRole>,
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
+
+/// A closed body child may establish shape before it can finish its own
+/// declarations. Only its immediate parent can own that continuation.
+#[derive(Debug)]
+pub(super) enum NestedTemplate {
+    Prepared(PreparedTemplateConstruction),
+    Waiting(
+        Box<super::template_body_parser::PendingChild>,
+        Option<NestedBodyRole>,
+    ),
+}
+
+impl NestedTemplate {
+    pub(super) fn into_prepared(self) -> PreparedTemplateConstructionResult {
+        match self {
+            Self::Prepared(value) => Ok(value),
+            Self::Waiting(..) => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A structural child escaped its owning template body.",
+            )
+            .into()),
+        }
+    }
+}
 
 impl PreparedTemplateConstruction {
     /// Only an expression consumer can retain a typed value for numeric replay.
@@ -213,6 +237,9 @@ pub(crate) struct DeferredTemplateConstruction {
 /// Replicated TIR positions share this one source completion. They do not copy its draft.
 #[derive(Debug)]
 enum TemplateReplay {
+    /// A complete structural operand travels through transparent expression
+    /// groups, but is consumed by template intake, never by numeric replay.
+    Structural(Option<Box<super::template_body_parser::PendingChild>>),
     Pending(Box<TemplateReplayDraft>),
     /// Output type and composition are settled. Selection still needs
     /// the installed numeric operands, including any pending loop header.
@@ -338,6 +365,7 @@ impl Template {
                 path_fork,
             },
         )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     /// Creates a template for a context that must fold during AST construction.
@@ -383,6 +411,7 @@ impl Template {
                 path_fork,
             },
         )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     #[cfg(test)]
@@ -491,6 +520,7 @@ impl Template {
                 entry: Some(MothContentTemplateEntry::markdown(outer_span)),
             },
         )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     /// Internal constructor for nested templates parsed from a template body.
@@ -498,7 +528,7 @@ impl Template {
         clippy::too_many_arguments,
         reason = "recursive parsing keeps stream, scope, interner, builders, options and tables separate"
     )]
-    pub(crate) fn new_nested_template(
+    pub(super) fn new_nested_template(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
@@ -508,7 +538,7 @@ impl Template {
         direct_child_wrappers: &[TemplateWrapperReference],
         parse_options: NestedTemplateParseOptions<'_>,
         tables: TemplatePathTables<'_>,
-    ) -> PreparedTemplateConstructionResult {
+    ) -> Result<NestedTemplate, TemplateError> {
         Self::new_nested_template_with_entry(
             token_stream,
             source_path,
@@ -533,7 +563,7 @@ impl Template {
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
         construction: NestedTemplateConstruction<'_>,
-    ) -> PreparedTemplateConstructionResult {
+    ) -> Result<NestedTemplate, TemplateError> {
         let NestedTemplateConstruction {
             direct_child_wrappers,
             parse_options,
@@ -595,6 +625,12 @@ impl Template {
             )
             .with_numeric_policy(context.numeric_policy.get());
 
+            construction_context.head_declarations = receiving.head_declarations.clone();
+            if construction_context.head_declarations.is_none()
+                && let Some(parent) = parent_body.filter(|parent| parent.output().is_none())
+            {
+                construction_context.pending_declarations = parent.pending_declarations.clone();
+            }
             construction_context.text_body_interpolation = matches!(
                 position,
                 TemplatePosition::BodyChild {
@@ -792,9 +828,31 @@ impl Template {
                 );
             }
 
-            // Slot declarations and forwarding see the authored edge before the
-            // body is parsed. A receiverless edge gets its typed contract later.
-            if build_state.has_child_decorators() {
+            // A guard declares a live key; its render scratch is not receiver
+            // evidence. A named insert can expose new slots only if its
+            // immediate receiver consumes the payload.
+            match build_state.kind {
+                TemplateType::Supplied(_) => {
+                    construction_context.declares_receiver = true;
+                    construction_context.pending_declarations = None;
+                }
+                TemplateType::SlotInsert(_) if let Some(argument) = named_argument => {
+                    if let Some(earlier) = &mut construction_context.head_declarations {
+                        earlier.carries_slots &= argument.consumes_value();
+                    }
+                }
+                TemplateType::String | TemplateType::StringFunction => {}
+                _ => {
+                    if !build_state.has_child_decorators() {
+                        construction_context.pending_declarations = None;
+                    }
+                    construction_context.head_declarations = None;
+                }
+            }
+            if build_state.has_child_decorators()
+                || construction_context.pending_declarations.is_some()
+                    && construction_context.output().is_some()
+            {
                 let mut services =
                 crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
                     context,
@@ -804,10 +862,9 @@ impl Template {
                     string_table,
                     path_fork,
                 };
-                match resolve_head_child_decorator_operands(
-                    token_stream,
+                match prepare_child_decorators(
                     &mut build_state,
-                    &construction_context,
+                    &mut construction_context,
                     &mut services,
                 ) {
                     Err(TemplateError::DirectiveOperand(mut wait)) => {
@@ -825,16 +882,6 @@ impl Template {
                         return Err(TemplateError::DirectiveOperand(wait));
                     }
                     result => result?,
-                }
-                if !build_state.unbound_named_insert
-                    && !(construction_context.is_ordered()
-                        && build_state.ordered_insert_has_restricted_directive())
-                {
-                    if let Some(output) = construction_context.output() {
-                        finish_child_decorators(&mut build_state, output, &mut services)?;
-                    } else {
-                        prepare_inferred_child_decorators(&mut build_state, &mut services)?;
-                    }
                 }
             }
 
@@ -895,9 +942,13 @@ impl Template {
                                 construction_span,
                             )
                         });
-                    let lend = role
-                        .as_ref()
-                        .is_some_and(NestedBodyRole::lends_ordered_wrappers);
+                    // An inferred body takes its element from this child, so a
+                    // collection contributes by splice. A declared parent may
+                    // store the same child as a row and must use its routed role.
+                    let lend = parent_body.is_some_and(|parent| parent.output().is_none())
+                        || role
+                            .as_ref()
+                            .is_some_and(NestedBodyRole::lends_ordered_wrappers);
                     (role, lend)
                 }
             };
@@ -920,10 +971,9 @@ impl Template {
             &mut construction_context,
             TemplateBodyParseRequest {
                 context,
-                head_receiver_output: match position {
-                    TemplatePosition::Value => receiving.enclosing_output,
-                    _ => None,
-                },
+                head_receiver_output: matches!(position, TemplatePosition::Value)
+                    .then_some(receiving.enclosing_output)
+                    .flatten(),
                 end_policy: start.end,
                 type_interner,
                 expression_builder,
@@ -1080,6 +1130,9 @@ impl Template {
             // A retained expression replays as its own typed value, even
             // when the parser first encountered it as a body child.
             finish.structural_child = false;
+            if let Some(earlier) = &mut finish.construction_context.head_declarations {
+                earlier.body_child = false;
+            }
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
@@ -1098,6 +1151,30 @@ impl Template {
                 },
             )));
         }
+        if finish.construction_context.waits_for_head() {
+            let child = Box::new(super::template_body_parser::PendingChild::new(
+                finish, context,
+            ));
+            if position == TemplatePosition::Value {
+                use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
+                let shape = context
+                    .numeric_state_mut()
+                    .intern_shape(KnownShape::Concrete {
+                        type_id: child.output()?.result_type(),
+                        span: construction_span,
+                    })?;
+                return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                    DeferredTemplateConstruction {
+                        shape,
+                        skips_parent_child_wrappers: child.skips_parent_wrappers(),
+                        // This is a structural marker, not an expression value.
+                        typed_errors: (None, None),
+                        replay: std::cell::RefCell::new(TemplateReplay::Structural(Some(child))),
+                    },
+                )));
+            }
+            return Ok(NestedTemplate::Waiting(child, parent_body_role));
+        }
         let mut prepared = finish_template(
             finish,
             crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
@@ -1110,10 +1187,29 @@ impl Template {
             },
         )?;
         prepared.parent_body_role = parent_body_role;
-        Ok(prepared)
+        Ok(NestedTemplate::Prepared(prepared))
     }
 }
-
+pub(super) fn take_structural_operand(
+    items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+) -> Option<Box<super::template_body_parser::PendingChild>> {
+    use crate::compiler_frontend::ast::expressions::expression_rpn::{
+        ExpressionRpnItem, single_operand,
+    };
+    use crate::compiler_frontend::ast::numeric_construction::DeferredExpression;
+    let ExpressionRpnItem::PendingNumericExpression { expression, .. } = single_operand(items)?
+    else {
+        return None;
+    };
+    let DeferredExpression::Template(template) = expression.as_ref() else {
+        return None;
+    };
+    let mut replay = template.replay.borrow_mut();
+    let TemplateReplay::Structural(child) = &mut *replay else {
+        return None;
+    };
+    child.take()
+}
 pub(crate) fn complete_deferred_template<'env>(
     deferred: &DeferredTemplateConstruction,
     value_mode: crate::compiler_frontend::value_mode::ValueMode,
@@ -1170,6 +1266,11 @@ pub(crate) fn complete_deferred_template<'env>(
                 )?;
                 *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
                 return Ok(value);
+            }
+            TemplateReplay::Structural(_) => {
+                return Err(invalid_template_replay(
+                    "a structural operand escaped template intake",
+                ));
             }
             TemplateReplay::Resolving | TemplateReplay::Complete(_) => {
                 return Err(invalid_template_replay(

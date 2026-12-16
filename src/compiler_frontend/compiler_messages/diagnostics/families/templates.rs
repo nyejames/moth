@@ -502,7 +502,6 @@ unit_code! {
         SpreadRequiresCompletedValue = 50,
         SecondHeadReceiver = 51,
         OpenHeadWrapperRequiresBody = 52,
-        InferredOrderedChildDecoratorTemplate = 53,
     }
 }
 
@@ -692,11 +691,6 @@ impl InvalidTemplateStructureCode {
                 None,
                 Some(ordered_construction_restriction_code(restriction)),
             ),
-            InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate { type_id } => (
-                Self::InferredOrderedChildDecoratorTemplate,
-                Some(type_id),
-                None,
-            ),
         }
     }
 
@@ -843,11 +837,6 @@ impl InvalidTemplateStructureCode {
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },
-            Self::InferredOrderedChildDecoratorTemplate => {
-                InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate {
-                    type_id: type_id?,
-                }
-            }
         })
     }
 }

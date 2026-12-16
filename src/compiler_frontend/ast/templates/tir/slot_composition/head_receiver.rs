@@ -105,7 +105,6 @@ impl SlotIntakeCursor {
 pub(in crate::compiler_frontend::ast::templates) struct HeadReceiver {
     pub(super) node: TemplateIrNodeId,
     pub(in crate::compiler_frontend::ast::templates) intake: SlotIntakeCursor,
-    pub(in crate::compiler_frontend::ast::templates) output: ConstructionOutput,
     pub(in crate::compiler_frontend::ast::templates) loop_aggregate: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) span: SourceSpanCover,
 }
@@ -114,7 +113,6 @@ impl HeadReceiver {
     pub(in crate::compiler_frontend::ast::templates) fn new(
         node: TemplateIrNodeId,
         schema: impl Into<Rc<TirSlotSchema>>,
-        output: ConstructionOutput,
         span: SourceSpanCover,
     ) -> Self {
         Self {
@@ -124,7 +122,6 @@ impl HeadReceiver {
                 loose: LooseSlotCursor::default(),
                 inherited: None,
             },
-            output,
             loop_aggregate: None,
             span,
         }

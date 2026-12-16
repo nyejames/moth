@@ -791,21 +791,15 @@ impl PreparationWalk<'_> {
                     }
                     let child_template_id = reference.root;
                     let child_view = view.structural_child(*reference)?;
-                    let mut child_facts = self.walk_template(
+                    // Expansion closes the applied receiver's defaults. A new
+                    // occurrence inside a stored text row still accepts fills,
+                    // even when it also declares a fallback.
+                    facts.merge(self.walk_template(
                         child_template_id,
                         &child_view,
                         loop_binding_paths,
                         *role,
-                    )?;
-                    if node.ordered_role.is_some()
-                        && !role.ordered_named_routing
-                        && !child_facts.has_unfilled_slots
-                        && !child_view.root_template()?.output.is_ordered()
-                    {
-                        child_facts.has_unresolved_slots = false;
-                        child_facts.has_unresolved_named_slots = false;
-                    }
-                    facts.merge(child_facts);
+                    )?);
                     if view
                         .store()
                         .get_template(child_template_id)

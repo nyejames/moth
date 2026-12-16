@@ -74,7 +74,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
     build_state: &mut TemplateBuildState,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    construction: &TemplateConstructionContext,
+    construction: &mut TemplateConstructionContext,
     closing_position: Option<usize>,
 ) -> CoreDirectiveResult<bool> {
     if matches!(
@@ -93,7 +93,10 @@ pub(super) fn maybe_parse_structural_helper_directive(
             string_table,
             path_fork,
             (
-                construction.enclosing_output.or(construction.output()),
+                construction
+                    .enclosing_output
+                    .or(construction.output())
+                    .filter(|_| construction.head_declarations.is_none()),
                 closing_position,
             ),
         )?;
@@ -140,9 +143,7 @@ pub(super) fn maybe_parse_structural_helper_directive(
         decorator_edge,
         token_stream,
         build_state,
-        construction
-            .output()
-            .filter(|_| !construction.is_slot_insert_head),
+        construction,
         DeferredExpressionServices {
             context,
             type_interner,
@@ -174,7 +175,7 @@ pub(crate) fn parse_slot_declaration(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     receiving: (Option<ConstructionOutput>, Option<usize>),
-) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedSlotDefault>)> {
+) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedDirectiveOperand>)> {
     reject_parenthesized_slot_syntax(directive_name, token_stream)?;
 
     let key = parse_slot_target_key(
@@ -192,7 +193,11 @@ pub(crate) fn parse_slot_declaration(
         if let (None, Some(close)) = receiving
             && token_stream.position() < close
         {
-            retained = Some(RetainedSlotDefault::capture(token_stream, close, context)?);
+            retained = Some(RetainedDirectiveOperand::capture(
+                token_stream,
+                close,
+                context,
+            )?);
             token_stream.set_position(close)?;
             None
         } else {
@@ -385,26 +390,26 @@ fn reject_parenthesized_slot_syntax(
     Ok(())
 }
 
-/// A fallback does not select its enclosing output. Keep its canonical syntax
+/// A default or child edge cannot select its own receiver. Retain the canonical syntax
 /// and lexical scope until the receiving construction has settled.
-pub(crate) struct RetainedSlotDefault {
+pub(crate) struct RetainedDirectiveOperand {
     owner: Arc<SourceTokens>,
     donor_strings: Option<Arc<FrozenStringTable>>,
     range: TokenRange,
-    scope: ScopeContext<()>,
+    scope: ScopeContext<(), ()>,
 }
 
-impl std::fmt::Debug for RetainedSlotDefault {
+impl std::fmt::Debug for RetainedDirectiveOperand {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("RetainedSlotDefault")
+            .debug_struct("RetainedDirectiveOperand")
             .field("range", &self.range)
             .finish_non_exhaustive()
     }
 }
 
-impl RetainedSlotDefault {
-    fn capture(
+impl RetainedDirectiveOperand {
+    pub(super) fn capture(
         cursor: &AstCursor<'_>,
         close: usize,
         scope: &ScopeContext,
@@ -412,7 +417,7 @@ impl RetainedSlotDefault {
         let missing_bounds = || {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An inferred slot default lost its authored token bounds.",
+                "An inferred directive operand lost its authored token bounds.",
             )
         };
         let start = cursor
@@ -427,30 +432,37 @@ impl RetainedSlotDefault {
         let owner = cursor.canonical_owner().ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An inferred slot default has no canonical token owner.",
+                "An inferred directive operand has no canonical token owner.",
             )
         })?;
         let range = owner.range(start, end).map_err(|error| {
-            InfrastructureFailure::malformed_token_projection("inferred slot default", error)
+            InfrastructureFailure::malformed_token_projection("inferred directive operand", error)
         })?;
         Ok(Self {
             owner: Arc::clone(owner),
             donor_strings: cursor.payload_strings().map(Arc::clone),
             range,
-            scope: scope.suspend(),
+            scope: scope.retain_directive_scope(),
         })
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn complete(
+    pub(super) fn resume(
         &self,
-        output: Option<ConstructionOutput>,
-        services: &mut DeferredExpressionServices<'_, '_>,
-    ) -> CoreDirectiveResult<Option<ConstValueId>> {
+        context: &ScopeContext,
+    ) -> CoreDirectiveResult<(AstCursor<'_>, ScopeContext)> {
         let mut cursor = AstCursor::from_source_tokens(&self.owner, self.range)?;
         if let Some(strings) = &self.donor_strings {
             cursor = cursor.with_payload_strings(strings);
         }
-        let scope = self.scope.resume(services.context);
+        Ok((cursor, self.scope.resume_directive(context)))
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn complete_slot_default(
+        &self,
+        output: Option<ConstructionOutput>,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> CoreDirectiveResult<Option<ConstValueId>> {
+        let (mut cursor, scope) = self.resume(services.context)?;
         let directive = services.string_table.intern(SLOT_DIRECTIVE_NAME);
         let value = parse_slot_default(
             directive,

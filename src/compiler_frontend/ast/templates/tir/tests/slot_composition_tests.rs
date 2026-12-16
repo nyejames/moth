@@ -2873,12 +2873,7 @@ fn apply_receiver_at(
         let reference = expect_child_template_reference(child, store);
         let layout = collect_tir_slot_layout_with_context(store, reference.root, reference.context)
             .expect("receiver layout");
-        HeadReceiver::new(
-            child,
-            layout.schema,
-            store.get_template(reference.root).unwrap().output,
-            None.into(),
-        )
+        HeadReceiver::new(child, layout.schema, None.into())
     });
     apply_head_receiver(
         store,
@@ -3066,12 +3061,7 @@ fn receiver_application_with_missing_root_reports_infrastructure_error() {
     let wrapper = build_wrapper_with_slot_sequence(&mut store, vec![SlotKey::Default]);
     let wrapper_node = build_child_template_node_for_template(&mut store, wrapper);
     let layout = collect_tir_slot_layout(&store, wrapper).unwrap();
-    let receiver = HeadReceiver::new(
-        wrapper_node,
-        layout.schema,
-        store.get_template(wrapper).unwrap().output,
-        None.into(),
-    );
+    let receiver = HeadReceiver::new(wrapper_node, layout.schema, None.into());
     let error = apply_head_receiver(
         &mut store,
         missing_root,

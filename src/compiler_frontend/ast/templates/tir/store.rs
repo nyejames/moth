@@ -47,8 +47,10 @@ use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirExpressionOverlay, TirSlotResolutionOverlay, TirWrapperContextOverlay,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirReference;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
+use crate::compiler_frontend::ast::templates::tir::refs::{
+    TemplateTirChildReference, TemplateTirReference,
+};
 use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
 };
@@ -1071,6 +1073,68 @@ impl TemplateIrStore {
             ));
         };
         reference.root = template_id;
+        Ok(())
+    }
+
+    pub(super) fn child_template_kind(
+        &mut self,
+        child: &TemplateTirReference,
+    ) -> TemplateIrNodeKind {
+        TemplateIrNodeKind::ChildTemplate {
+            reference: TemplateTirChildReference::new(child.root, child.phase, child.context),
+            occurrence_id: self.next_child_template_occurrence_id(),
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_closed_child(
+        &mut self,
+        node: TemplateIrNodeId,
+        child: &TemplateTirReference,
+        carrier: bool,
+    ) -> Result<(), InfrastructureFailure> {
+        let kind = match self.get_template(child.root).map(|root| &root.kind) {
+            _ if carrier => {
+                // Intake proved one whole inline insert under transparent brackets.
+                let contributions = super::stored_insert_contribution_templates(self, child.root)?;
+                let Some([insert]) = contributions.as_deref() else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "A transparent insert lost its sole contribution during completion.",
+                    ));
+                };
+                self.node_mut(node)?.span = insert.span;
+                if let Some(name) = insert.authored_name {
+                    self.insert_contribution_names.insert(node, name);
+                }
+                TemplateIrNodeKind::InsertContribution {
+                    template: insert.template,
+                }
+            }
+            Some(TemplateType::SlotInsert(_)) => TemplateIrNodeKind::InsertContribution {
+                template: child.root,
+            },
+            Some(TemplateType::Supplied(_)) => {
+                self.set_template_kind(child.root, TemplateType::StringFunction)?;
+                self.child_template_kind(child)
+            }
+            _ => self.child_template_kind(child),
+        };
+        self.node_mut(node)?.kind = kind;
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_slot_default(
+        &mut self,
+        node: TemplateIrNodeId,
+        value: ConstValueId,
+    ) -> Result<(), InfrastructureFailure> {
+        let TemplateIrNodeKind::Slot { placeholder } = &mut self.node_mut(node)?.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Retained fallback did not belong to a slot.",
+            ));
+        };
+        placeholder.default = Some(value);
         Ok(())
     }
 

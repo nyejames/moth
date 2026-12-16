@@ -59,3 +59,55 @@ run_cast_order {v I64 -> [I64]:
 }
 show_wide {items [I64] -> String: return [loop items |item|:([item])]}
 ~[:[show_wide(cast_first)]|[show_wide(cast_last)]|[show_wide(suffix_first)]|[show_wide(suffix_last)]|[show_wide(run_cast_order(2))]]
+wide_member #I64 = 2
+inferred_cast #= [$before [cast cast_source]:[wide_member]]
+inferred_edge #= [$after ([:[1]]):[wide_member]]
+run_inferred_cast {v I64 -> [I64]:
+    result = [$before cast cast_source, $after [:[cast cast_source]]:[v]]
+    return result
+}
+~[:[show_wide(inferred_cast)]|[show_wide(inferred_edge)]|[show_wide(run_inferred_cast(3))]]
+word #String = "x"
+text_inferred #= [$before [cast cast_source]:[word]]
+text_explicit #String = [$before [cast cast_source]:[word]]
+run_lexical_edge {-> [I32]:
+    earlier #I32 = 1
+    n = 2
+    items = [$before [earlier]:[n]]
+    return items
+}
+~[:[text_inferred]|[text_explicit]|[show(run_lexical_edge())]]
+forward_inferred #= [$before [:[1][$slot key]]:[frame:[$slot]][2]]
+forward_typed #[I32] = [$before [:[1][$slot key]]:[frame:[$slot]][2]]
+~[:[show([forward_inferred:[$in key:[7]][8]])]|[show([forward_typed:[$in key:[7]][8]])]]
+prefix #[I32] = [0]
+rows #[[I32]] = [[2]]
+closed_member #= [$before [prefix]:[[[:[1][$slot]]:[3]]:[rows]]]
+~[:[show_rows(closed_member)]]
+words #[String] = [:[$slot]]
+flag #Bool = true
+word_head #= [$before cast flag, [words:[:x[$slot]]]:["y"]]
+word_typed #[String] = [$before cast flag, [words:[:x[$slot]]]:["y"]]
+~[:[loop word_head |item|:([item])]|[loop word_typed |item|:([item])]]
+labelled #[String] = [:[:x[$slot]]]
+labels_inferred #= [$before cast flag, [labelled:[$slot 1 = "q"][$slot 2]]:["p"]]
+labels_typed #[String] = [$before cast flag, [labelled:[$slot 1 = "q"][$slot 2]]:["p"]]
+~[:[loop labels_inferred |item|:([item])]|[loop labels_typed |item|:([item])]]
+label_default #= [labelled:[$slot = "q"]]
+labels_closed #= [$before cast flag, [labelled:[$slot = "q"]]:]
+labels_filled #[String] = [$before cast flag, label_default:["p"]]
+~[:[loop labels_closed |item|:([item])]|[loop labels_filled |item|:([item])]]
+loose_guard #String = [:[$supplied:Y]]
+loose_filtered #= [$before cast flag, [loose_guard:[$slot inner = "q"]], words:["tail"]]
+child_filtered #= [$before cast flag, [loose_guard:[:x[$slot inner]]], words:["tail"]]
+~[:[loop loose_filtered |item|:([item])]|[loop child_filtered |item|:([item])]]
+run_guard #String = [:[$supplied 1:Y][$slot]]
+ready_guard #String = [:[$supplied ready:Y]]
+run_filtered #= [$before cast flag, [run_guard:x[$supplied inner:Z]], words:["tail"]]
+carrier_filtered #= [$before cast flag, [ready_guard:[:[$in ready:[$slot inner = "q"]]]], words:["tail"]]
+~[:[loop run_filtered |item|:([item])]|[loop carrier_filtered |item|:([item])]]
+grouped_filtered #= [$before cast flag, [ready_guard:[([$in ready:[$slot inner = "q"]])
+]], words:["tail"]]
+letter #I32 = 65
+guard_text #= [$before [cast letter], [:[:[$supplied ready, $raw:[$after "!":x]]]]:[$in ready:x]]
+~[:[loop grouped_filtered |item|:([item])]|[guard_text]]

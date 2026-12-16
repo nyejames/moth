@@ -36,7 +36,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, exact_shape_type, fragment_shape,
 };
 use crate::compiler_frontend::ast::templates::create_template_node::{
-    TemplatePathTables, TemplatePosition,
+    NestedTemplate, TemplateFinish, TemplatePathTables, TemplatePosition, finish_template,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
@@ -57,7 +57,7 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
 use crate::compiler_frontend::ast::templates::tir::ContributionPosition;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, InferredStructuralChild, RoutedSlotArgument, TemplateConstructionContext,
-    TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
+    TemplateIrNodeId, TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
     complete_structural_insert, construction_establishes_text, format_tir_body_root,
     is_layout_text,
 };
@@ -102,6 +102,97 @@ type BodyParseResult<T> = Result<T, TemplateError>;
 pub(crate) enum TemplateBodyEndPolicy {
     RequireClose,
     DonorExhaustionIsClose,
+}
+
+/// A closed sibling lends only its result shape while its enclosing head
+/// still might expose a receiver. Keep composition behind its declarations.
+pub(super) struct PendingChild {
+    finish: TemplateFinish,
+    scope: ScopeContext<(), ()>,
+}
+
+impl std::fmt::Debug for PendingChild {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingChild")
+            .field("span", &self.finish.construction_span)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingChild {
+    pub(super) fn new(mut finish: TemplateFinish, scope: &ScopeContext) -> Self {
+        // The parent now owns the child. A borrowed prefix would retain its
+        // own continuation once this child joins the declaration queue.
+        finish.construction_context.head_declarations = None;
+        Self {
+            finish,
+            scope: scope.retain_directive_scope(),
+        }
+    }
+    pub(super) fn output(&self) -> Result<ConstructionOutput, InfrastructureFailure> {
+        self.finish.construction_context.output().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A waiting child did not establish its result shape.",
+            )
+        })
+    }
+
+    pub(super) fn skips_parent_wrappers(&self) -> bool {
+        self.finish.build_state.style.skip_parent_child_wrappers
+    }
+
+    pub(super) fn is_insert(&self) -> bool {
+        matches!(self.finish.build_state.kind, TemplateType::SlotInsert(_))
+            || self.finish.construction_context.carrier_insert.is_some()
+    }
+
+    pub(super) fn kind(&self) -> &TemplateType {
+        &self.finish.build_state.kind
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> BodyParseResult<()> {
+        let context = self.scope.resume_directive(services.context);
+        complete_inference(
+            &mut self.finish.construction_context,
+            DeferredExpressionServices {
+                context: &context,
+                type_interner: services.type_interner,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                path_fork: services.path_fork,
+            },
+        )
+    }
+
+    pub(super) fn finish(
+        self,
+        node: TemplateIrNodeId,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> BodyParseResult<()> {
+        let context = self.scope.resume_directive(services.context);
+        let carrier = self.finish.construction_context.carrier_insert.is_some();
+        let prepared = finish_template(
+            self.finish,
+            DeferredExpressionServices {
+                context: &context,
+                type_interner: services.type_interner,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                path_fork: services.path_fork,
+            },
+        )?;
+        context
+            .template_ir_store
+            .borrow_mut()
+            .install_closed_child(node, &prepared.template.tir_reference, carrier)?;
+        Ok(())
+    }
 }
 
 pub(crate) enum BodyFrame {
@@ -170,13 +261,8 @@ pub(crate) fn parse_template_body(
             string_table,
             path_fork,
         };
-        return match construction_context.output() {
-            Some(output) => {
-                finish_inferred_structural_children(construction_context, output, services)
-            }
-            None => complete_inference(construction_context, services),
-        }
-        .map_err(|error| save_inference(error, end));
+        return complete_inference(construction_context, services)
+            .map_err(|error| save_inference(error, end));
     }
 
     // Pre-intern common single-character literals used on every newline and
@@ -821,8 +907,13 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         add_ast_counter(AstCounter::TemplateNestedTemplateParses, 1);
 
         let head = classify_template_body_bracket(self.token_stream, self.string_table);
-        let argument =
-            construction_context.slot_argument(super::tir::SlotContributionPart::Separate);
+        let argument = construction_context.slot_argument(
+            if head.body_child_form == TemplateBodyChildForm::Supplied {
+                super::tir::SlotContributionPart::Run
+            } else {
+                super::tir::SlotContributionPart::Separate
+            },
+        );
         let receiving_output = if input.build_state.unbound_named_insert {
             None
         } else {
@@ -1014,6 +1105,12 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             receiving: TemplateReceivingEvidence {
                 classified_head: Some(classified_head),
                 enclosing_output: slot_output,
+                head_declarations: construction_context.child_declarations().map(|mut child| {
+                    if structural_insert.is_none() {
+                        child.carries_slots &= argument.is_none_or(|slot| slot.consumes_value());
+                    }
+                    child
+                }),
                 slot_intake: child_intake,
                 structural_insert,
                 retain_text_slot_operands: head.body_child_form.traverses_body()
@@ -1106,6 +1203,74 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             }
             Err(error) => return Err(error),
         };
+        let record_role = |construction_context: &mut TemplateConstructionContext,
+                           node,
+                           child_output: ConstructionOutput,
+                           parent_body_role,
+                           span|
+         -> BodyParseResult<()> {
+            let environment = self.type_interner.environment();
+            let child_type = child_output.result_type();
+            let parent_output = construction_context.output();
+            if parent_output.is_none() {
+                construction_context.record_contribution(
+                    node,
+                    ContributionPosition::Body,
+                    span,
+                    crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(
+                        child_type,
+                    ),
+                );
+            } else if !structural_control && !input.build_state.unbound_named_insert {
+                let role = match parent_body_role {
+                    Some(NestedBodyRole {
+                        argument: Some(argument),
+                        result,
+                    }) => {
+                        construction_context
+                            .store_handle()
+                            .borrow_mut()
+                            .record_routed_child_role(node, argument, result);
+                        None
+                    }
+                    Some(NestedBodyRole {
+                        argument: None,
+                        result,
+                    }) => result?,
+                    None => body_payload_role(
+                        construction_context,
+                        child_type,
+                        environment,
+                        input.context,
+                        span,
+                    )?,
+                };
+                if let Some(role) = role {
+                    construction_context.set_ordered_role(node, role)?;
+                }
+            }
+            Ok(())
+        };
+        let inherits_slot_contract = structural_control || retain_body_operand;
+        let child_construction = match child_construction {
+            NestedTemplate::Prepared(prepared) => prepared,
+            NestedTemplate::Waiting(child, role) => {
+                let span = child.finish.construction_span;
+                let output = child.output()?;
+                let structural =
+                    child.is_insert() || matches!(child.kind(), TemplateType::Supplied(_));
+                let node = construction_context.retain_closed_child(
+                    child,
+                    span,
+                    inherits_slot_contract || structural,
+                    TemplateSegmentOrigin::Body,
+                );
+                if structural {
+                    return Ok(());
+                }
+                return record_role(construction_context, node, output, role, span);
+            }
+        };
         let child_template = child_construction.template;
 
         // The child was just constructed in this context's store. Read its
@@ -1135,47 +1300,19 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 | TemplateType::SlotDefinition(_)
                 | TemplateType::Supplied(_) => {}
                 _ => {
-                    // The text storage annotation does not settle the eventual slot operand.
-                    let inherits_slot_contract = structural_control || retain_body_operand;
                     let node = construction_context.record_child_template(
                         &child_template.tir_reference,
                         TemplateSegmentOrigin::Body,
                         child_template.span,
                         inherits_slot_contract,
                     )?;
-                    let environment = self.type_interner.environment();
-                    let child_type = child_output.result_type();
-                    let parent_output = construction_context.output();
-                    if parent_output.is_none() {
-                        construction_context.record_contribution(node, ContributionPosition::Body, child_template.span, crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(child_type));
-                    } else if !structural_control && !input.build_state.unbound_named_insert {
-                        let role = match child_construction.parent_body_role {
-                            Some(NestedBodyRole {
-                                argument: Some(argument),
-                                result,
-                            }) => {
-                                construction_context
-                                    .store_handle()
-                                    .borrow_mut()
-                                    .record_routed_child_role(node, argument, result);
-                                None
-                            }
-                            Some(NestedBodyRole {
-                                argument: None,
-                                result,
-                            }) => result?,
-                            None => body_payload_role(
-                                construction_context,
-                                child_type,
-                                environment,
-                                input.context,
-                                child_template.span,
-                            )?,
-                        };
-                        if let Some(role) = role {
-                            construction_context.set_ordered_role(node, role)?;
-                        }
-                    }
+                    record_role(
+                        construction_context,
+                        node,
+                        child_output,
+                        child_construction.parent_body_role,
+                        child_template.span,
+                    )?;
                 }
             }
         }
@@ -1231,8 +1368,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 let slot = construction_context.record_slot(slot_placeholder, declaration_span);
                 if let Some(default) = child_construction.retained_slot_default {
                     construction_context
-                        .pending_slot_defaults
-                        .push_back((slot, default));
+                        .pending_declarations
+                        .get_or_insert_default()
+                        .retain_default(slot, slot_output, default);
                 }
                 return Ok(());
             }
@@ -1263,11 +1401,10 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             };
             *saved
         } else {
-            (
-                tir_only_body_construction_context(span, scope),
-                TemplateBuildState::new(),
-                ChildStage::Head,
-            )
+            let mut child = tir_only_body_construction_context(span, scope);
+            child.pending_declarations = parent.pending_declarations.clone();
+            child.head_declarations = parent.head_declarations.clone();
+            (child, TemplateBuildState::new(), ChildStage::Head)
         };
         let parsed = (|| -> BodyParseResult<_> {
             let mode = if matches!(stage, ChildStage::Head) {
@@ -1292,6 +1429,21 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         },
                     },
                 )?;
+                if matches!(build_state.kind, TemplateType::Supplied(_)) {
+                    child.declares_receiver = true;
+                }
+                // Independent render scratch drains its own queue, never a
+                // shared parent's queue. A suspended body resumes this cut.
+                if (child.head_routes_to_text_slot()
+                    || child.declares_receiver
+                        && build_state.style.ordered_output_restriction().is_some())
+                    && let Some(prefix) = parent.child_declarations()
+                {
+                    child.head_declarations = Some(prefix);
+                    if parent.pending_declarations.is_some() {
+                        child.pending_declarations = None;
+                    }
+                }
                 stage = ChildStage::Body;
                 head.body_mode
             } else {
@@ -1379,43 +1531,51 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             result => result?,
         };
         if independent {
-            let services = DeferredExpressionServices {
-                context: scope,
-                type_interner: self.type_interner,
-                expression_builder: self.expression_builder,
-                const_values: self.const_values,
-                string_table: self.string_table,
-                path_fork: self.path_fork,
+            let finish = TemplateFinish {
+                construction_context: child,
+                build_state,
+                construction_span: span,
+                control_flow_validation: self.control_flow_validation,
+                preparation_mode: TemplatePreparationMode::Value,
+                complete_independent_body: false,
+                structural_child: true,
             };
-            let prepared = super::create_template_node::finish_template(
-                super::create_template_node::TemplateFinish {
-                    construction_context: child,
-                    build_state,
-                    construction_span: span,
-                    control_flow_validation: self.control_flow_validation,
-                    preparation_mode: TemplatePreparationMode::Value,
-                    complete_independent_body: false,
-                    structural_child: true,
-                },
-                services,
-            )?;
-            let template = prepared.template;
-            if let Some(key) = guard {
-                return Ok(parent.record_supplied_guard(key, &template.tir_reference, span)?);
-            }
-            let environment = self.type_interner.environment();
-            let node = parent.record_child_template(
-                &template.tir_reference,
-                TemplateSegmentOrigin::Body,
-                span,
-                false,
-            )?;
+            let node = if finish.construction_context.waits_for_head() {
+                parent.retain_closed_child(
+                    Box::new(PendingChild::new(finish, scope)),
+                    span,
+                    guard.is_some(),
+                    TemplateSegmentOrigin::Body,
+                )
+            } else {
+                let prepared = finish_template(
+                    finish,
+                    DeferredExpressionServices {
+                        context: scope,
+                        type_interner: self.type_interner,
+                        expression_builder: self.expression_builder,
+                        const_values: self.const_values,
+                        string_table: self.string_table,
+                        path_fork: self.path_fork,
+                    },
+                )?;
+                let template = prepared.template;
+                if let Some(key) = guard {
+                    return Ok(parent.record_supplied_guard(key, &template.tir_reference, span)?);
+                }
+                parent.record_child_template(
+                    &template.tir_reference,
+                    TemplateSegmentOrigin::Body,
+                    span,
+                    false,
+                )?
+            };
             parent.record_contribution(
                 node,
                 ContributionPosition::Body,
                 span,
                 crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(
-                    environment.builtins().string,
+                    self.type_interner.environment().builtins().string,
                 ),
             );
         } else {
@@ -1533,6 +1693,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             parse.structural_insert = structural_insert
                 .as_ref()
                 .map(|(insert, intake)| (*insert, intake.as_ref()));
+            if parse.structural_insert.is_some() {
+                parse.head_construction = Some(construction);
+            }
             if matches!(parse.structural_insert, Some((_, None))) {
                 parse.construction_receiver = output.map(|output| {
                     output
@@ -1551,6 +1714,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             Ok(expression) => Ok(expression),
             Err(error) => Err(error.take_numeric_deferral("an ordered body contribution")?),
         };
+        // A retained fragment leaves its trailing layout to the caller.
+        self.token_stream.skip_newlines();
         if self.token_stream.current_tag() != TokenTag::TEMPLATE_CLOSE {
             return Err(templates::missing_closing_bracket(
                 Some(self.token_stream.current_span()),
@@ -1562,6 +1727,17 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let expression = match expression {
             Ok(expression) => expression,
             Err(deferral) => {
+                if let Some(child) =
+                    super::create_template_node::take_structural_operand(&deferral.items)
+                {
+                    construction.retain_closed_child(
+                        child,
+                        deferral.span.or(span),
+                        true,
+                        TemplateSegmentOrigin::Body,
+                    );
+                    return Ok(());
+                }
                 let evidence = if output.is_none() {
                     Some(retain_contribution_evidence(
                         input.context,
@@ -1741,6 +1917,9 @@ pub(super) fn complete_inference(
     mut services: DeferredExpressionServices<'_, '_>,
 ) -> BodyParseResult<()> {
     let output = select_inferred_output(construction, &mut services, None)?;
+    if construction.waits_for_head() {
+        return Ok(());
+    }
     for entry in std::mem::take(&mut construction.contributions) {
         complete_contribution(construction, output, entry, None, &mut services)?;
     }
@@ -1824,8 +2003,8 @@ pub(super) fn select_inferred_output(
                     .map(|family| family.default_type_id())
             });
         let Some(element_type) = element_type else {
-            // Validate authored defaults without using them as output evidence.
-            complete_slot_defaults(construction, None, services)?;
+            // Mandatory operands are still checked without lending them a guessed type.
+            complete_declarations(construction, None, services)?;
             if let Some(entry) = construction
                 .contributions
                 .iter()
@@ -1905,13 +2084,35 @@ pub(super) fn select_inferred_output(
         construction.set_output(output);
     }
 
-    construction.output().ok_or_else(|| {
+    let output = construction.output().ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "construction completion left no receiver",
         )
-        .into()
-    })
+    })?;
+    if !construction.waits_for_head() {
+        complete_declarations(construction, Some(output), services)?;
+    }
+    Ok(output)
+}
+
+fn complete_declarations(
+    construction: &TemplateConstructionContext,
+    output: Option<ConstructionOutput>,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> BodyParseResult<()> {
+    // Head applications consume their receiver. Only slots that survive to
+    // this operand's body establish an enclosing declaration prerequisite.
+    if let Some(earlier) = &construction.head_declarations
+        && earlier.carries_slots
+        && construction.declares_receiver
+    {
+        earlier.complete(output, services)?;
+    }
+    if let Some(local) = &construction.pending_declarations {
+        local.complete(output, services)?;
+    }
+    Ok(())
 }
 
 pub(super) fn complete_contribution(
@@ -2039,27 +2240,11 @@ pub(super) fn complete_contribution(
     Ok(())
 }
 
-fn complete_slot_defaults(
-    construction: &mut TemplateConstructionContext,
-    output: Option<ConstructionOutput>,
-    services: &mut DeferredExpressionServices<'_, '_>,
-) -> BodyParseResult<()> {
-    // A wait leaves this occurrence at the front, before every later default.
-    while let Some((slot, default)) = construction.pending_slot_defaults.front() {
-        if let Some(value) = default.complete(output, services)? {
-            construction.install_slot_default(*slot, value)?;
-        }
-        construction.pending_slot_defaults.pop_front();
-    }
-    Ok(())
-}
-
 pub(super) fn finish_inferred_structural_children(
     construction: &mut TemplateConstructionContext,
     output: ConstructionOutput,
-    mut services: DeferredExpressionServices<'_, '_>,
+    services: DeferredExpressionServices<'_, '_>,
 ) -> BodyParseResult<()> {
-    complete_slot_defaults(construction, Some(output), &mut services)?;
     let DeferredExpressionServices {
         context: scope,
         type_interner,
@@ -2068,10 +2253,8 @@ pub(super) fn finish_inferred_structural_children(
         string_table,
         ..
     } = services;
-    if output.is_ordered()
-        && (construction.decorate_interpolations || !construction.pending_control_bodies.is_empty())
-    {
-        construction.finish_ordered_bodies(
+    if construction.decorate_interpolations || !construction.pending_control_bodies.is_empty() {
+        construction.finish_inferred_bodies(
             output.unbounded(type_interner.environment_mut_for_derived_types()),
         )?;
     }
@@ -2183,6 +2366,8 @@ fn inherit_control_body_output(
     parent: &TemplateConstructionContext,
     body: &mut TemplateConstructionContext,
 ) {
+    body.head_declarations = parent.head_declarations.clone();
+    body.pending_declarations = parent.pending_declarations.clone();
     body.inherited_slot_output = parent.inherited_slot_output;
     body.retain_text_slot_operands = parent.retain_text_slot_operands;
     if let Some(output) = parent.output() {
@@ -2197,10 +2382,13 @@ fn merge_control_evidence(
 ) {
     parent.raw_body_text |= body.raw_body_text;
     parent.declares_receiver |= body.declares_receiver;
+    body.head_declarations = None;
     parent.contributions.append(&mut body.contributions);
-    parent
-        .pending_slot_defaults
-        .append(&mut body.pending_slot_defaults);
+    // Shared controls borrow the parent's queue. The first pending
+    // declaration can also occur inside the control itself.
+    if parent.pending_declarations.is_none() {
+        parent.pending_declarations = body.pending_declarations.take();
+    }
     parent
         .inferred_structural_children
         .append(&mut body.inferred_structural_children);

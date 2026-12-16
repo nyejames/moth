@@ -49,12 +49,7 @@ pub(crate) fn classify_tir_contribution_node(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
 ) -> Result<ContributionShape, InfrastructureFailure> {
-    let node = store.get_node(node_id).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR contribution classification: contribution node ID was not present in the store.",
-        )
-    })?;
+    let node = contribution_node(store, node_id)?;
 
     let shape = match &node.kind {
         // A shared receiver consumes one direct child, not the iterations.
@@ -84,19 +79,6 @@ pub(crate) fn classify_tir_contribution_node(
                 skips_parent_child_wrappers: referenced_template.style.skip_parent_child_wrappers,
             }
         }
-        TemplateIrNodeKind::DynamicExpression { expression, .. }
-            if is_ordered_body_interpolation(node) =>
-        {
-            ContributionShape::Child {
-                skips_parent_child_wrappers: store
-                    .inline_template_root(*expression)
-                    .is_some_and(|template| template.style.skip_parent_child_wrappers),
-            }
-        }
-        _ if is_ordered_body_interpolation(node) => ContributionShape::Child {
-            skips_parent_child_wrappers: store
-                .expression_intake_skips_parent_child_wrappers(node_id),
-        },
 
         // Runtime planning replaces the authored contribution with a marker so the
         // source is evaluated once. The marker carries the replaced shape because
@@ -104,28 +86,57 @@ pub(crate) fn classify_tir_contribution_node(
         // from the source drafts that knew the authored node.
         TemplateIrNodeKind::RuntimeSlotContributionSource { shape, .. } => *shape,
 
-        _ => ContributionShape::Other,
+        _ => interpolation_shape(store, node_id, node, false),
     };
 
     Ok(shape)
 }
 
-pub(super) fn is_ordered_body_interpolation(node: &super::node::TemplateIrNode) -> bool {
-    match &node.kind {
+pub(super) fn contribution_node(
+    store: &TemplateIrStore,
+    node_id: TemplateIrNodeId,
+) -> Result<&super::TemplateIrNode, InfrastructureFailure> {
+    store.get_node(node_id).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "Missing TIR node during contribution classification.",
+        )
+    })
+}
+
+/// Ordinary text children already have a child node. Inferred text still
+/// has the expression recorded before the receiver was known.
+pub(super) fn interpolation_shape(
+    store: &TemplateIrStore,
+    node_id: TemplateIrNodeId,
+    node: &super::TemplateIrNode,
+    inferred_text: bool,
+) -> ContributionShape {
+    let skips_parent_child_wrappers = match &node.kind {
         TemplateIrNodeKind::DynamicExpression {
             origin: TemplateSegmentOrigin::Body,
+            expression,
             ..
-        } => node.ordered_role.is_some(),
+        } if inferred_text || node.ordered_role.is_some() => store
+            .inline_template_root(*expression)
+            .is_some_and(|template| template.style.skip_parent_child_wrappers),
         TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
             origin: TemplateSegmentOrigin::Body,
             output,
             routed_argument,
             ..
-        }) => routed_argument
-            .map(|argument| argument.output())
-            .or(*output)
-            .is_some_and(|output| output.is_ordered()),
-        _ => false,
+        }) if inferred_text
+            || routed_argument
+                .map(|argument| argument.output())
+                .or(*output)
+                .is_some_and(|output| output.is_ordered()) =>
+        {
+            store.expression_intake_skips_parent_child_wrappers(node_id)
+        }
+        _ => return ContributionShape::Other,
+    };
+    ContributionShape::Child {
+        skips_parent_child_wrappers,
     }
 }
 

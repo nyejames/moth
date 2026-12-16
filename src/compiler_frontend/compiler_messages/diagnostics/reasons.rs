@@ -1178,10 +1178,6 @@ pub enum InvalidTemplateStructureReason {
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },
-    /// An inline edge template parsed without the later inferred ordered receiver.
-    InferredOrderedChildDecoratorTemplate {
-        type_id: TypeId,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

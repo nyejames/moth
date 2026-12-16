@@ -5,7 +5,7 @@
 //! publish a durable `Template` handle.
 
 use super::template_head_parser::ChildDecoratorOperand;
-use super::template_head_parser::core_directives::RetainedSlotDefault;
+use super::template_head_parser::core_directives::RetainedDirectiveOperand;
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
     TemplatePreparationFacts, TemplateWrapperReference, refresh_kind_from_preparation,
@@ -22,7 +22,7 @@ use crate::compiler_frontend::source::SourceSpan;
 #[derive(Debug)]
 pub(crate) struct TemplateBuildState {
     pub(crate) kind: TemplateType,
-    pub(super) retained_slot_default: Option<Box<RetainedSlotDefault>>,
+    pub(super) retained_slot_default: Option<Box<RetainedDirectiveOperand>>,
     pub(crate) style: Style,
     /// Authored `$before` wrapper value, awaiting composition with `$after`.
     pub(crate) child_wrapper_before: Option<ChildDecoratorOperand>,

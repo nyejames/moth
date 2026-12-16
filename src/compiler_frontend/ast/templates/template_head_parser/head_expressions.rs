@@ -239,7 +239,7 @@ pub(super) fn try_handle_template_value_in_template_head(
         span,
         false,
     )?;
-    construction_context.head_receiver = Some(HeadReceiver::new(node, schema, output, site));
+    construction_context.head_receiver = Some(HeadReceiver::new(node, schema, site));
     if !construction_context.output_is_committed() {
         construction_context.set_output(output);
     }
@@ -286,6 +286,17 @@ fn retain_template_head_numeric_deferral(
     span: Option<SourceSpan>,
 ) -> HeadExpressionResult<()> {
     let deferral = error.take_numeric_deferral("a template head expression")?;
+    if let Some(child) =
+        super::super::create_template_node::take_structural_operand(&deferral.items)
+    {
+        target.construction_context.retain_closed_child(
+            child,
+            deferral.span.or(span),
+            true,
+            TemplateSegmentOrigin::Head,
+        );
+        return Ok(());
+    }
     let routed_argument = spread_span
         .is_none()
         .then(|| {

@@ -88,10 +88,11 @@ impl ScopeArena {
 
     /// Allocate a child frame linked to the provided parent.
     pub(crate) fn alloc_child_frame(&mut self, parent: ScopeFrameId) -> ScopeFrameId {
-        let depth = self.frames[parent.as_usize()].depth + 1;
+        let source = self.frame(parent);
+        let child = ScopeFrame::new_child(parent, source);
         let id = self.next_id();
         let previous_capacity = self.frames.capacity();
-        self.frames.push(ScopeFrame::new_child(Some(parent), depth));
+        self.frames.push(child);
         self.record_frame_allocation(previous_capacity);
         id
     }
@@ -134,21 +135,26 @@ impl ScopeArena {
     ) -> Option<(LocalDeclarationSlot, Option<SourceSpan>)> {
         let mut steps: usize = 0;
         let mut current_id = Some(frame_id);
+        let mut visible = usize::MAX;
 
         while let Some(id) = current_id {
             let frame = self.frame(id);
-            if let Some(indices) = frame.local_declarations_by_name.get(name) {
+            if let Some(indices) = frame.local_declarations_by_name.get(name)
+                && let Some(index) = indices
+                    .iter()
+                    .rev()
+                    .find(|&&index| (index as usize) < visible)
+            {
                 add_ast_counter(AstCounter::ScopeFrameLookupAncestorSteps, steps);
-                return indices.last().map(|index| {
-                    let entry = &frame.local_declarations[*index as usize];
-                    (entry.slot.clone(), entry.binding_span)
-                });
+                let entry = &frame.local_declarations[*index as usize];
+                return Some((entry.slot.clone(), entry.binding_span));
             }
 
             let Some(parent_id) = frame.parent else {
                 add_ast_counter(AstCounter::ScopeFrameLookupAncestorSteps, steps);
                 return None;
             };
+            visible = frame.parent_len as usize;
             current_id = Some(parent_id);
             steps += 1;
         }
@@ -305,6 +311,9 @@ pub(crate) struct ScopeFrame {
 
     /// Parent frame holding visible ancestor declarations.
     parent: Option<ScopeFrameId>,
+    /// The parent may acquire more locals before a retained child resumes.
+    /// Bound lookup by slot count, not slot value: pending upgrades stay visible.
+    parent_len: u32,
 
     /// Frame depth from the root (root = 0).
     ///
@@ -320,6 +329,7 @@ impl ScopeFrame {
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
             parent: None,
+            parent_len: 0,
             depth: 0,
         }
     }
@@ -328,13 +338,14 @@ impl ScopeFrame {
     ///
     /// WHAT: creates a new empty frame whose parent chain includes all visible ancestor
     ///       declarations without copying them.
-    pub(crate) fn new_child(parent: Option<ScopeFrameId>, depth: usize) -> Self {
+    fn new_child(parent: ScopeFrameId, source: &Self) -> Self {
         Self {
             local_declarations: Vec::new(),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
-            parent,
-            depth,
+            parent: Some(parent),
+            parent_len: source.local_declarations.len() as u32,
+            depth: source.depth + 1,
         }
     }
 

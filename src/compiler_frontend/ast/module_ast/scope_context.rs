@@ -586,7 +586,7 @@ pub(crate) enum EnclosingCallableOwner {
 }
 
 /// Shared parser/lowering context for one active AST scope.
-pub struct ScopeContext<Tables = Rc<ScopeShared>> {
+pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericConstructionState>>> {
     // Core scope identity.
     pub kind: ContextKind,
     pub scope: PathId,
@@ -675,7 +675,7 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>> {
     ///      construction state must outlive any single statement and must never be shared with
     ///      an independent body; the value concept exists only in this construction vocabulary,
     ///      never as a semantic `TypeId` on a statement or expression.
-    pub(crate) numeric_construction: Rc<RefCell<NumericConstructionState>>,
+    pub(crate) numeric_construction: Numeric,
     /// Whether this context owns the numeric construction domain it carries.
     ///
     /// WHAT: true only for a context that begins an independent body (module/root construction
@@ -779,7 +779,10 @@ impl Clone for ScopeContext {
     /// WHY: match/if arms and catch handlers must not add captures to the original
     ///      context's frame.
     fn clone(&self) -> Self {
-        let mut sibling = self.with_tables(Rc::clone(&self.shared));
+        let mut sibling = self.with_owners(
+            Rc::clone(&self.shared),
+            Rc::clone(&self.numeric_construction),
+        );
         sibling.current_frame_id = self.arena.borrow_mut().clone_frame(self.current_frame_id);
         sibling.in_statement_match_arm = false;
         sibling.numeric_body_root = false;
@@ -787,10 +790,8 @@ impl Clone for ScopeContext {
     }
 }
 
-impl<Tables> ScopeContext<Tables> {
-    /// A suspended parser retains its exact lexical frame and numeric domain,
-    /// not the declaration tables the scheduler must update while it waits.
-    fn with_tables<T>(&self, shared: T) -> ScopeContext<T> {
+impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
+    fn with_owners<T, N>(&self, shared: T, numeric_construction: N) -> ScopeContext<T, N> {
         ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
@@ -813,7 +814,7 @@ impl<Tables> ScopeContext<Tables> {
             generic_template_validation: self.generic_template_validation,
             generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
-            numeric_construction: Rc::clone(&self.numeric_construction),
+            numeric_construction,
             numeric_body_root: self.numeric_body_root,
             numeric_policy: self.numeric_policy.clone(),
             inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
@@ -826,13 +827,37 @@ impl<Tables> ScopeContext<Tables> {
 
 impl ScopeContext {
     pub(crate) fn suspend(&self) -> ScopeContext<()> {
-        self.with_tables(())
+        self.with_owners((), Rc::clone(&self.numeric_construction))
+    }
+
+    /// A numeric recipe may own this operand, so it must not own the recipe's
+    /// domain in return. Keep the lexical cut even if the caller adds locals.
+    pub(crate) fn retain_directive_scope(&self) -> ScopeContext<(), ()> {
+        let mut scope = self.with_owners((), ());
+        scope.current_frame_id = self
+            .arena
+            .borrow_mut()
+            .alloc_child_frame(self.current_frame_id);
+        scope.numeric_body_root = false;
+        scope
+    }
+}
+
+impl ScopeContext<(), ()> {
+    pub(crate) fn resume_directive(&self, body: &ScopeContext) -> ScopeContext {
+        self.with_owners(
+            Rc::clone(&body.shared),
+            Rc::clone(&body.numeric_construction),
+        )
     }
 }
 
 impl ScopeContext<()> {
     pub(crate) fn resume(&self, declaration: &ScopeContext) -> ScopeContext {
-        self.with_tables(Rc::clone(&declaration.shared))
+        self.with_owners(
+            Rc::clone(&declaration.shared),
+            Rc::clone(&self.numeric_construction),
+        )
     }
 }
 

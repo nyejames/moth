@@ -649,10 +649,19 @@ precedes dependent work. Independent errors follow deterministic traversal
 order. For example, trait validation can report an unknown type before an
 unrelated invalid constant. Fixing the first error must expose the second.
 
+Stage 4 distinguishes local construction shape from declaration completion.
+The head or body can establish a receiver before its nested declarations
+finish. Use that receiver to complete earlier decorator operands in source
+order, then resume nested declarations. An edge cannot supply evidence for
+its own receiver. Only an open head operand shares that boundary; an already
+applied value contributes its result instead. Keep lexical visibility at the
+authored operand and reuse numeric completion, slot intake and the declaration
+scheduler. This local readiness is neither signature readiness nor publication.
+
 Typed slot defaults and child decorator operands are mandatory declaration
 prerequisites, not selected arguments. Complete each once before composition,
-capacity proof or evaluation of the
-enclosing expression's arguments. If an earlier argument would fail when
+capacity proof or evaluation of the enclosing expression's arguments. If an
+earlier argument would fail when
 executed and a later argument declares an invalid slot default, diagnose the
 default first. Neither a supplied fill nor an inactive payload removes this
 check. A decorator operand completes even when no child emits; selected

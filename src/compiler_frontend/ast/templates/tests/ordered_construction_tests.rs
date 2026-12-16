@@ -180,19 +180,163 @@ fn forwarded_text_decorators_preserve_canonical_values() {
 }
 
 #[test]
-fn inline_ordered_child_decorator_templates_require_an_annotated_receiver() {
-    let source = "items #[I32] = [$before [:[1]]:[2]]\nresult = items\n";
-    let (ast, _, _) = parse_single_file_ast(source);
-    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 2]);
+fn inline_child_decorators_use_the_settled_body_receiver() {
+    for annotation in ["#=", "#[I32] ="] {
+        for (edge, following, expected) in [
+            ("[:[1]]", "", &[1, 2][..]),
+            ("([:[1]])", "", &[1, 2]),
+            ("[:[1]]", ", $after 3", &[1, 2, 3]),
+        ] {
+            let source =
+                format!("items {annotation} [$before {edge}{following}:[2]]\nresult = items\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_i32_items(
+                &ast.const_values,
+                folded_collection(&ast, &source),
+                expected,
+            );
+        }
+    }
+}
 
-    for (edge, following) in [("[:[1]]", ""), ("([:[1]])", ""), ("[:[1]]", ", $after 3")] {
-        let source = format!("items #= [$before {edge}{following}:[2]]\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
+#[test]
+fn decorator_cast_uses_child_type_before_mandatory_defaults() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for body in [
+            "[member][$slot k = [narrow(0)]]",
+            "[[:[member][$slot k = [narrow(0)]]]:[$in k:]]",
+            "[$after narrow(0):[member]]",
+            "[frame, $after narrow(0):[member]]",
+            "[if false:[[:[member][$slot k = [narrow(0)]]]:[$in k:]]]",
+            "[[$after [member]:[member][$slot k = [narrow(0)]]]:[$in k:]]",
+            "[[$after narrow(0):[member][$slot k]]:[$in k:]]",
+            "[[:[:[member][$slot k = [narrow(0)]]]]:]",
+            "[[:[frame:[member][$slot k = [narrow(0)]]]]:]",
+        ] {
+            for (value, code, reason) in [
+                (
+                    300,
+                    "MOTH-RULE-0083",
+                    "invalid_cast.builtin_cast_failed_in_const",
+                ),
+                (
+                    30,
+                    "MOTH-RULE-0053",
+                    "compile_time_evaluation_error.divide_by_zero",
+                ),
+            ] {
+                let source = format!(
+                    "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                    source #I32 = {value}\nmember #U8 = 1\n\
+                    narrow #{{n I32 -> U8: return cast divide(n)}}\n\
+                    frame #[U8] = [:[$slot]]\nout #= [$before [cast source]:{body}]\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_ast_diagnostic(&failure, code, Some(reason));
+            }
+        }
+        for body in [
+            "[:x[$slot k = bad(0)]]",
+            "[[:x[$slot k = bad(0)]]:]",
+            "[[$after bad(0):x[$slot k]]:]",
+            "[[:[:x[$slot k = bad(0)]]]:]",
+            "[:x[$supplied show:[$slot k = bad(0)]]]",
+            "[[:x[guard:[$in ready:y[$slot k = bad(0)]]][$slot outer]]:]",
+            "[[:x[guard:[([$in ready:y[$slot k = bad(0)]])\n]][$slot outer]]:]",
+            "[[:[:[$supplied ready, $raw:[$after bad(0):x]]]]:]",
+            "[[guard, [$in ready:y[$slot k = bad(0)]]:[$slot outer]]:]",
+        ] {
+            let source = format!(
+                "{methods}source #I32 = 1114112\n\
+                guard #String = [:[$supplied ready:Y][$slot]]\n\
+                bad #{{n I32 -> String: return [:[6 // n]]}}\n\
+                out #= [$before [cast source]:{body}]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0083",
+                Some("invalid_cast.builtin_cast_failed_in_const"),
+            );
+        }
+        for (body, code, reason) in [
+            (
+                "[$after [cast second]:x[:y[$slot k = bad(0)]]]",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+            ),
+            (
+                "[$after [cast second]:x[if false:y[$slot k = bad(0)]]]",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+            ),
+            (
+                "[:x[$slot a = bad(0)][$after [cast second]:y[$slot k]]]",
+                "MOTH-RULE-0053",
+                "compile_time_evaluation_error.divide_by_zero",
+            ),
+            (
+                "[:[:[$supplied ready, $raw:[$after bad(0):x]]]]",
+                "MOTH-RULE-0053",
+                "compile_time_evaluation_error.divide_by_zero",
+            ),
+        ] {
+            let source = format!(
+                "{methods}source #I32 = 65\nsecond #I32 = 1114112\n\
+                bad #{{n I32 -> String: return [:[6 // n]]}}\n\
+                out #= [$before [cast source], {body}:]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(&failure, code, Some(reason));
+        }
+        for head in [
+            "[:[member][$slot k = [narrow(0)]]]",
+            "[$after narrow(0):[member][$slot k]]",
+            "[$after narrow(0):[:[member]][$slot k]]",
+            "[:[$after narrow(0):[member]][$slot k]]",
+            "[:[$after narrow(0):[member]][:[member][$slot k]]]",
+            "[:[$after narrow(0):[member]][if true:[$slot k]]]",
+            "[:[$after narrow(0):[member]][frame:[$in name:[$slot k]]]]",
+            "[frame, [$in name:[$slot k = [narrow(0)]]]:]",
+            "[:[$after narrow(0):[member]][[:[member][$slot name]]:[$in name:[$slot k]]]]",
+        ] {
+            let source = format!(
+                "{methods}source #I32 = 300\nmember #U8 = 1\nframe #[U8] = [:[$slot name]]\n\
+                divide #{{n I32 -> I32: return 6 // n}}\nnarrow #{{n I32 -> U8: return cast divide(n)}}\n\
+                out #= [$before [cast source], {head}:]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0083",
+                Some("invalid_cast.builtin_cast_failed_in_const"),
+            );
+        }
+        let earlier_default = format!(
+            "{methods}wide #I32 = 300\nmember #U8 = 1\n\
+            divide #{{n I32 -> I32: return 6 // n}}\nnarrow #{{n I32 -> U8: return cast divide(n)}}\n\
+            out #= [:[$slot k = [narrow(0)]][$after [cast wide]:[member]]]\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&earlier_default);
         assert_ast_diagnostic(
             &failure,
-            "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.inferred_ordered_child_decorator_template"),
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.divide_by_zero"),
         );
+    }
+}
+
+#[test]
+fn deferred_edges_do_not_see_later_locals_during_numeric_completion() {
+    for annotation in ["", " [I32]"] {
+        let source = format!(
+            "run {{-> [I32]:\n    n = 2\n    items{annotation} = [$before [later]:[n]]\n    later #I32 = 1\n    return items\n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0034", None);
     }
 }
 

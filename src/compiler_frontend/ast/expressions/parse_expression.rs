@@ -213,7 +213,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     );
     deferred_input.construction_receiver = input.construction_receiver;
     deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
-    deferred_input.head_receiver_output = input.head_receiver_output;
+    deferred_input.head_construction = input.head_construction;
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     deferred_input.stored_template_use = input.stored_template_use;
@@ -1342,7 +1342,7 @@ fn collect_expression_fragment_into(
         let mut dispatch_state = ExpressionDispatchState {
             construction_receiver: input.construction_receiver,
             ordered_literal_receiver: input.ordered_literal_receiver,
-            head_receiver_output: input.head_receiver_output,
+            head_construction: input.head_construction,
             structural_insert: input.structural_insert,
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,

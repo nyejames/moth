@@ -163,7 +163,7 @@ fn hash_in_expression_position_rejected() {
     let mut group_frames = Vec::new();
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
-        head_receiver_output: None,
+        head_construction: None,
         ordered_literal_receiver: None,
         structural_insert: None,
         expected_type: &mut expected_type,
@@ -241,7 +241,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut group_frames = Vec::new();
     let mut state = ExpressionDispatchState {
         construction_receiver: None,
-        head_receiver_output: None,
+        head_construction: None,
         ordered_literal_receiver: None,
         structural_insert: None,
         expected_type: &mut expected_type,

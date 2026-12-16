@@ -52,9 +52,11 @@ runtime_named {value String -> String:
     return [:[name1:[$in key:[value]]]/[name1_typed:[$in key:[value]]]|[name2:[$in key:[value]]]/[name2_typed:[$in key:[value]]]|[name3:[$in key:[value]]]/[name3_typed:[$in key:[value]]]]
 }
 text_control #= [$before "B":[if true:["x"]]["y"]]
+text_typed #String = [$before "B":[if true:["x"]]["y"]]
+raw_sibling #= [$before "B":[if true:["x"]]y]
 ~[:[runtime_pos("x")]]
 ~[:[runtime_named("x")]]
-~[:[text_control]]
+~[:[text_control]|[text_typed]|[raw_sibling]]
 
 guarded #= [$before "B", $after "b":[$supplied key:G[$slot key]][:z]]
 guard_fold #String = [guarded:[$in key:["5"]]]

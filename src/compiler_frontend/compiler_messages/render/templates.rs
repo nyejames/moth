@@ -693,9 +693,6 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::OrderedConstruction { restriction } => {
             ordered_construction_restriction_message(restriction).to_owned()
         }
-        InvalidTemplateStructureReason::InferredOrderedChildDecoratorTemplate { .. } => {
-            "An inline child decorator template needs an explicit ordered receiver.".to_owned()
-        }
     }
 }
 
@@ -759,17 +756,6 @@ pub(crate) fn render_invalid_template_structure(
             );
             (
                 unsupported_template_head_type_message(&type_name),
-                Vec::new(),
-            )
-        }
-        InvalidTemplateStructureCode::InferredOrderedChildDecoratorTemplate => {
-            let type_name = diagnostic.types().display_for_render(
-                facts.type_id.expect("an inferred decorator diagnostic stores the receiver type"),
-                context.string_table,
-                context.path_table(),
-            );
-            (
-                format!("This inline child decorator template was parsed as text before the body inferred `{type_name}`. Annotate the receiving declaration explicitly, for example `items #{type_name} = ...`."),
                 Vec::new(),
             )
         }
