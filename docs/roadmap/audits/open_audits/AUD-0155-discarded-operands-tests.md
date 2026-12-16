@@ -23,7 +23,7 @@ Changed owners under `src/compiler_frontend/ast/`: `templates/template_control_f
 
 ### AUD-0155-F01: Check the first failing sibling inside one discarded call
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Tests`
 
 #### Evidence
@@ -57,6 +57,10 @@ Check one unproven-capacity diagnostic at the first receiver, then make it fit a
 #### Linked findings
 
 None.
+
+## Triage
+
+Accept. The early-exit walker must inspect the first independent receiver before its sibling. Matched probes fail at column 36 with both unbounded and 54 with only the second unbounded. Fitting both succeeds. Extend the existing initializer test owner.
 
 ## Checked and clean
 

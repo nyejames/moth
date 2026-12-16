@@ -783,7 +783,6 @@ impl TemplateIrStore {
         self.presence_only_payloads.insert(template, range);
     }
 
-    /// Returns the presence-only payload nodes one template owes const validation for.
     pub(crate) fn presence_only_payloads(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
         self.presence_only_payloads
             .get(&template)

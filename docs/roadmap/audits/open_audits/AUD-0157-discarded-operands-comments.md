@@ -23,7 +23,7 @@ Under `src/compiler_frontend/ast/`, inspected `templates/{mod,template_folding,t
 
 ### AUD-0157-F01: Qualify the discarded payload accessor contract
 
-- State: `candidate`
+- State: `accepted`
 - Kind: `Comments`
 
 #### Evidence
@@ -57,6 +57,10 @@ Trace ordinary and required callers, discarded numeric and cast witnesses.
 #### Linked findings
 
 None.
+
+## Triage
+
+Accept. Only required consumers need const eligibility; the accessor is not restricted to them. Remove the redundant getter comment rather than duplicating the corrected field contract.
 
 ## Checked and clean
 

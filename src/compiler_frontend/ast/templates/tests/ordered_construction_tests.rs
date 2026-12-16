@@ -2337,7 +2337,7 @@ fn fixed_arguments_are_proved_at_capture_even_without_a_slot_replay() {
     }
 }
 
-fn assert_unproven_skipped_call(source: &str, calls: usize) {
+fn assert_unproven_receiver(source: &str, marker: &str) {
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -2345,7 +2345,11 @@ fn assert_unproven_skipped_call(source: &str, calls: usize) {
         Some("invalid_collection_type.unproven_fixed_capacity"),
     );
     assert_eq!(ast_error_count(&failure), 1, "{source}");
-    assert_spread_span(ast_error_primary_span(diagnostic), source, "[frame:", 1);
+    assert_spread_span(ast_error_primary_span(diagnostic), source, marker, 1);
+}
+
+fn assert_unproven_skipped_call(source: &str, calls: usize) {
+    assert_unproven_receiver(source, "[frame:");
     let bounded = source.replace("-> String: assert", "-> [1 Char]: assert");
     let (ast, _, _) = parse_single_file_ast(&bounded);
     assert_eq!(
@@ -2399,6 +2403,25 @@ fn skipped_initializer_arguments_require_static_capacity_without_execution() {
             calls,
             "{contribution}"
         );
+    }
+}
+
+#[test]
+fn skipped_call_reports_the_first_unproven_argument_in_source_order() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (first, marker) in [("String", "[frame:[left"), ("[1 Char]", "[frame:[right")] {
+            let source = format!(
+                "{methods}frame #[2 Char] = [:x[$slot]]\n\
+                 left #{{-> {first}: assert(false)\n return \"a\"}}\n\
+                 right #{{-> String: assert(false)\n return \"b\"}}\n\
+                 pair #{{a [2 Char], b [2 Char] -> String: return \"z\"}}\n\
+                 result #String = [:[if false:[pair([frame:[left()]], [frame:[right()]])]]]\n"
+            );
+            assert_unproven_receiver(&source, marker);
+        }
     }
 }
 

@@ -12,11 +12,6 @@ None.
 
 ## Candidate findings
 
-- [AUD-0155-F01: Check the first failing sibling inside one discarded call](./audits/open_audits/AUD-0155-discarded-operands-tests.md#aud-0155-f01-check-the-first-failing-sibling-inside-one-discarded-call)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0157-F01: Qualify the discarded payload accessor contract](./audits/open_audits/AUD-0157-discarded-operands-comments.md#aud-0157-f01-qualify-the-discarded-payload-accessor-contract)
-  - `Comments` | `frontend.ast.required_template_calls`
-
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)
@@ -338,7 +333,10 @@ None.
 
 ## Accepted
 
-None.
+- [AUD-0155-F01: Check the first failing sibling inside one discarded call](./audits/open_audits/AUD-0155-discarded-operands-tests.md#aud-0155-f01-check-the-first-failing-sibling-inside-one-discarded-call)
+  - `Tests` | `frontend.ast.required_template_calls`
+- [AUD-0157-F01: Qualify the discarded payload accessor contract](./audits/open_audits/AUD-0157-discarded-operands-comments.md#aud-0157-f01-qualify-the-discarded-payload-accessor-contract)
+  - `Comments` | `frontend.ast.required_template_calls`
 
 ## In progress
 
