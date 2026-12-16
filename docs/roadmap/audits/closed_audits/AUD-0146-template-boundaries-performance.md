@@ -25,7 +25,7 @@ Read all 27 changed paths through the full diff, including the 14 Rust paths, bo
 
 ### AUD-0146-F01: Avoid reproving the same inactive subtree on every outer iteration
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -64,7 +64,7 @@ None.
 
 ### AUD-0146-F02: Keep skipped operand traversal off the native expression stack
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 #### Evidence
@@ -104,6 +104,16 @@ None.
 ## Triage
 
 Accept both. The inner non-entry proof consults the exact view, body and optional head, never iteration bindings. Keep selection and error order in the fold. The new operand caller also violates the heap-depth invariant. Use matched serial evidence before retaining any extra indexing.
+
+## Resolution
+
+Accepted, fixed and independently verified at `57dda1eb78`. Only static non-entry proof is shared within one initializer, keyed by exact view, body and head. A changing selector executes four times and calls the selected value once. Matched debug checks with repeated inactive receivers support retaining the narrow index, not a throughput claim. Ordinary guard-only operands bypass const-only work. Operand discovery and shared header eligibility keep expression depth off the native stack.
+
+Independent Rust and disposition review traced exact proof keys and first refusals. A separate reviewer identified the remaining range/step binding walk; final verification checked both its removal from discarded headers and the iterative intake path. Replays matched 102 new cases and then 16 header controls with exact first spans. The latter include 4,096-operation range and collection-step chains.
+
+Five warm debug CLI trials per case, one job and all thread limits one, compared inactive bodies with 48 fixed applications at 1, 4, 16 and 160 outer iterations. The isolated index change separated the 160-iteration runs from baseline for false, absent and empty-loop controls. Tiny controls overlapped. A subsequent header-change batch was noisy even on the tiny control. No allocation or overall compiler speed claim.
+
+865 focused Rust tests, 12 HTML/HTML-Wasm outcomes across eight primaries, 278 CLI checks (108 accepted, 170 expected refusals including two malformed positional-arity controls), `just fmt-check`, `just clippy`, `target/debug/moth check docs --terse` and `target/debug/moth build docs --release` (95 files). All passed serially. No integrated qualification.
 
 ## Checked and clean
 

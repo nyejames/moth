@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Verify the [discarded operand corrections](../open-audit-findings.md), exact non-entry proof and paired control diagnostics. | Refresh affected evidence and close Phase 5 before starting the cumulative template review. |
+| Active on `feature/wiring-official-handoff` | Phase 5 exit | Discarded-operand corrections verified at `57dda1eb78`. All eight audits refreshed. | Close the [sibling diagnostic regression and accessor description](../open-audit-findings.md) before Phase 6. |
 
 ## Resume here
 

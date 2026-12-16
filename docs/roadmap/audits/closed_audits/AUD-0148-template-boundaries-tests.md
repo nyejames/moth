@@ -25,7 +25,7 @@ All 27 changed paths via the specified diff, with focused owner and consumer con
 
 ### AUD-0148-F01: Exercise fixed receivers inside unevaluated control operands
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -62,7 +62,7 @@ None.
 
 ### AUD-0148-F02: Distinguish an oversized declared bound from an unknown bound
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -100,6 +100,14 @@ None.
 ## Triage
 
 Accept both. Existing positives only show that a fixed return type fits. Selector and loop-header operands are distinct call sites; neither is a loop prefix. Add exact upper-bound and skipped-operand controls to the existing owner.
+
+## Resolution
+
+Accepted, fixed and independently verified at `57dda1eb78`. Both selector and range expressions now contain independent fixed applications. Fitting twins enter no calls. Unknown and oversized returns give one diagnostic at the opening bracket. The latter must report capacity two and bound three, not the literal result.
+
+Independent Rust and disposition review traced exact proof keys and first refusals. A separate reviewer identified the remaining range/step binding walk; final verification checked both its removal from discarded headers and the iterative intake path. Replays matched 102 new cases and then 16 header controls with exact first spans. The latter include 4,096-operation range and collection-step chains.
+
+865 focused Rust tests, 12 HTML/HTML-Wasm outcomes across eight primaries, 278 CLI checks (108 accepted, 170 expected refusals including two malformed positional-arity controls), `just fmt-check`, `just clippy`, `target/debug/moth check docs --terse` and `target/debug/moth build docs --release` (95 files). All passed serially. No integrated qualification.
 
 ## Checked and clean
 

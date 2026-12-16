@@ -25,7 +25,7 @@ Additional source context under `src/compiler_frontend/ast/`: `templates/mod.rs`
 
 ### AUD-0150-F01: Correct the presence-only payload consumer contract
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -62,7 +62,7 @@ None.
 
 ### AUD-0150-F02: Describe loop-header expression IDs as caller-selected
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -100,6 +100,14 @@ None.
 ## Triage
 
 Accept both. The proof reads the discarded range after preparation and the effective-header caller passes substituted IDs. Correct only the ownership explanations.
+
+## Resolution
+
+Accepted, fixed and independently verified at `57dda1eb78`. The payload-range comment names preparation and static proof rather than preparation alone. Loop-header sites accompany the expressions supplied by the caller, structural or effective.
+
+Independent Rust and disposition review traced exact proof keys and first refusals. A separate reviewer identified the remaining range/step binding walk; final verification checked both its removal from discarded headers and the iterative intake path. Replays matched 102 new cases and then 16 header controls with exact first spans. The latter include 4,096-operation range and collection-step chains.
+
+865 focused Rust tests, 12 HTML/HTML-Wasm outcomes across eight primaries, 278 CLI checks (108 accepted, 170 expected refusals including two malformed positional-arity controls), `just fmt-check`, `just clippy`, `target/debug/moth check docs --terse` and `target/debug/moth build docs --release` (95 files). All passed serially. No integrated qualification.
 
 ## Checked and clean
 
