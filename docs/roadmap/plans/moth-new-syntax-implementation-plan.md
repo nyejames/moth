@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 5 exit | Discarded-operand corrections verified at `57dda1eb78`. All eight audits refreshed. | Close the [sibling diagnostic regression and accessor description](../open-audit-findings.md) before Phase 6. |
+| Active on `feature/wiring-official-handoff` | Phase 6.1 | Phase 5 local evaluation accepted. [All eight audit kinds](../audit-log.md) covered. | Trace cumulative template ownership, repeated work and retained copies before changing the implementation. |
 
 ## Resume here
 
@@ -54,6 +54,8 @@ Retain the original eight audit kinds at each phase exit. Scope them to changed 
 **Exit.** The same known type produces the same shape at each receiving site. Ordinary flat lists and maps allocate no TIR nodes or slot plans. Keep the named-key comparison for Phase 7.
 
 ## Phase 5. Complete local template evaluation
+
+**Accepted.** Local evaluation and the selected-call handoff agree under both declaration schedules. Independent verification covered the [exit corrections](../completed_audits_log.md) through `45bade7668`. The integrated template gate belongs to Phase 6. This does not publish portable typed helpers.
 
 Reproduce each case with and without an unrelated immutable const receiver method. The declaration schedule must never change the verdict, result, count or first failing source.
 

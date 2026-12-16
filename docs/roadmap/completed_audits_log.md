@@ -8,6 +8,11 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 5: [AUD-0155 Tests](./audits/closed_audits/AUD-0155-discarded-operands-tests.md). `45bade7668`. The first unbounded argument wins at column 36. Making only that receiver fit selects its sibling at column 54 in both schedules.
+- Syntax Phase 5: [AUD-0157 Comments](./audits/closed_audits/AUD-0157-discarded-operands-comments.md). `45bade7668`. Removed the unconditional eligibility claim from the accessor. The retained field contract distinguishes ordinary and required checks.
+- Syntax Phase 5: [AUD-0159 Tests](./audits/closed_audits/AUD-0159-discarded-validation-tests.md). `45bade7668`. No findings. Confirmed sibling-order regression protection.
+- Syntax Phase 5: [AUD-0160 Comments](./audits/closed_audits/AUD-0160-discarded-validation-comments.md). `45bade7668`. No findings. The field and both consumers agree.
+
 - Syntax Phase 5: [AUD-0146 Performance](./audits/closed_audits/AUD-0146-template-boundaries-performance.md). `57dda1eb78`. Only static non-entry proof is shared within one initializer, keyed by exact view, body and head. A changing selector executes four times and calls the selected value once. Matched debug checks with repeated inactive receivers support retaining the narrow index, not a throughput claim. Ordinary guard-only operands bypass const-only work. Operand discovery and shared header eligibility keep expression depth off the native stack.
 - Syntax Phase 5: [AUD-0148 Tests](./audits/closed_audits/AUD-0148-template-boundaries-tests.md). `57dda1eb78`. Both selector and range expressions now contain independent fixed applications. Fitting twins enter no calls. Unknown and oversized returns give one diagnostic at the opening bracket. The latter must report capacity two and bound three, not the literal result.
 - Syntax Phase 5: [AUD-0150 Comments](./audits/closed_audits/AUD-0150-template-boundaries-comments.md). `57dda1eb78`. The payload-range comment names preparation and static proof rather than preparation alone. Loop-header sites accompany the expressions supplied by the caller, structural or effective.

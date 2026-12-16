@@ -23,7 +23,7 @@ Changed owners under `src/compiler_frontend/ast/`: `templates/template_control_f
 
 ### AUD-0155-F01: Check the first failing sibling inside one discarded call
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -61,6 +61,12 @@ None.
 ## Triage
 
 Accept. The early-exit walker must inspect the first independent receiver before its sibling. Matched probes fail at column 36 with both unbounded and 54 with only the second unbounded. Fitting both succeeds. Extend the existing initializer test owner.
+
+## Resolution
+
+Accepted, fixed and independently verified at `45bade7668`. The first unbounded argument wins at column 36. Making only that receiver fit selects its sibling at column 54 in both schedules.
+
+All 193 ordered-construction tests passed. Formatting, docs check and docs release build passed. No production behaviour changed.
 
 ## Checked and clean
 

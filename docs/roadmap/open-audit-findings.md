@@ -333,10 +333,7 @@ None.
 
 ## Accepted
 
-- [AUD-0155-F01: Check the first failing sibling inside one discarded call](./audits/open_audits/AUD-0155-discarded-operands-tests.md#aud-0155-f01-check-the-first-failing-sibling-inside-one-discarded-call)
-  - `Tests` | `frontend.ast.required_template_calls`
-- [AUD-0157-F01: Qualify the discarded payload accessor contract](./audits/open_audits/AUD-0157-discarded-operands-comments.md#aud-0157-f01-qualify-the-discarded-payload-accessor-contract)
-  - `Comments` | `frontend.ast.required_template_calls`
+None.
 
 ## In progress
 

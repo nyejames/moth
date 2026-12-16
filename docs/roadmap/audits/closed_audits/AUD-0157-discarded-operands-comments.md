@@ -23,7 +23,7 @@ Under `src/compiler_frontend/ast/`, inspected `templates/{mod,template_folding,t
 
 ### AUD-0157-F01: Qualify the discarded payload accessor contract
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 #### Evidence
@@ -61,6 +61,12 @@ None.
 ## Triage
 
 Accept. Only required consumers need const eligibility; the accessor is not restricted to them. Remove the redundant getter comment rather than duplicating the corrected field contract.
+
+## Resolution
+
+Accepted, fixed and independently verified at `45bade7668`. Removed the unconditional eligibility claim from the accessor. The retained field contract distinguishes ordinary and required checks.
+
+All 193 ordered-construction tests passed. Formatting, docs check and docs release build passed. No production behaviour changed.
 
 ## Checked and clean
 
