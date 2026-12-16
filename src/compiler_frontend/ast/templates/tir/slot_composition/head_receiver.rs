@@ -103,7 +103,7 @@ impl SlotIntakeCursor {
 /// Parser-owned receiver identity. The node ID survives formatting of its siblings.
 #[derive(Debug)]
 pub(in crate::compiler_frontend::ast::templates) struct HeadReceiver {
-    pub(super) node: TemplateIrNodeId,
+    pub(in crate::compiler_frontend::ast::templates) node: TemplateIrNodeId,
     pub(in crate::compiler_frontend::ast::templates) intake: SlotIntakeCursor,
     pub(in crate::compiler_frontend::ast::templates) loop_aggregate: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) span: SourceSpanCover,
@@ -252,9 +252,15 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     let aggregate = receiver
         .loop_aggregate
         .map(|output| (children[children.len() - 1], output));
+    // Intake may have preceded the receiver's declaration completion. The
+    // completed view owns guard and overlay facts for actual composition.
+    let schema = store
+        .completed_slot_schema(reference.root, reference.context)
+        .unwrap_or(&receiver.intake.schema)
+        .clone();
     let mut fill = route_tir_fill_nodes_against_schema(
         store,
-        &receiver.intake.schema,
+        &schema,
         &children[boundary + 1..],
         span,
         inputs.string_table,
@@ -273,7 +279,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         store,
         inputs,
         reference,
-        &receiver.intake.schema,
+        &schema,
         fill,
         &FxHashMap::default(),
         aggregate,

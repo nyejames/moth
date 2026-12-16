@@ -9,8 +9,7 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
-    InsertRouteSource, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode,
-    TemplateIrNodeKind,
+    RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
@@ -748,22 +747,22 @@ fn collect_insert_contribution_content(
         return Err(unknown_slot_target_error(target, application_site.or(insert.span)).into());
     };
     let ordered = argument.output().is_ordered();
-    let insert = if ordered {
-        match insert.insert_route_source {
-            InsertRouteSource::ImportedText => {
-                return Err(templates::invalid_template_slot(
-                    InvalidTemplateSlotReason::ImportedInsertNonTextOperand,
-                    None,
-                    None,
-                    application_site,
-                )
-                .into());
-            }
-            InsertRouteSource::LocalProjection { authored } => insert_template(authored)?,
-            InsertRouteSource::Authored => insert,
-        }
-    } else {
+    let Some(source) = insert
+        .insert_route_source
+        .for_receiver(insert_template_id, ordered)
+    else {
+        return Err(templates::invalid_template_slot(
+            InvalidTemplateSlotReason::ImportedInsertNonTextOperand,
+            None,
+            None,
+            application_site,
+        )
+        .into());
+    };
+    let insert = if source == insert_template_id {
         insert
+    } else {
+        insert_template(source)?
     };
     if ordered
         && let Some((restriction, directive_span)) = insert.style.ordered_directive_restriction()

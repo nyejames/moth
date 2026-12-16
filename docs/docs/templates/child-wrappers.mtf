@@ -103,6 +103,18 @@ A selected child becomes an opaque contribution to its parent.
 
 The parent's wrapper does not descend into that child's nested templates.
 
+When a decorator and an open receiver share a head, the decorator wraps the
+application once. It does not also wrap the arguments or the slots they
+forward. The receiver's own decorators still apply to its direct children.
+
+[codeblock, $code "moth":
+    frame #String = [$before "A":[$slot key]]
+    forward #String = [frame, $before "B":[$in key:[$slot key]]]
+    result #String = [forward:[$in key:["x"]]]    -- BAx
+]
+
+Storing the insert first or reading it from a field gives the same result.
+
 A nested helper may declare its own `$before` and `$after` wrapper.
 
 This keeps row, cell, list and layout helpers from leaking wrappers into deeper

@@ -123,6 +123,18 @@ pub(crate) enum InsertRouteSource {
     ImportedText,
 }
 
+impl InsertRouteSource {
+    /// Text uses the folded projection. Ordered arguments require local
+    /// operands; imported text has no such retained representation.
+    pub(super) fn for_receiver(self, id: TemplateIrId, ordered: bool) -> Option<TemplateIrId> {
+        match (ordered, self) {
+            (true, Self::ImportedText) => None,
+            (true, Self::LocalProjection { authored }) => Some(authored),
+            _ => Some(id),
+        }
+    }
+}
+
 impl TemplateIr {
     /// Creates a top-level TIR template with no wrapper set or slot plan attached.
     ///

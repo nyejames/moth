@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::slot_layout::IntakeRoot;
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
@@ -84,7 +85,7 @@ pub(crate) struct TemplateConstructionContext {
     children: Vec<TemplateIrNodeId>,
     head_node_count: u32,
     pub(in crate::compiler_frontend::ast::templates) head_receiver: Option<HeadReceiver>,
-    pub(crate) pending_declarations:
+    pub(in crate::compiler_frontend::ast::templates) pending_declarations:
         Option<super::super::template_head_parser::PendingDeclarations>,
     /// An enclosing head's earlier edges apply only if this operand exposes
     /// a receiver. Propagate this obligation through surviving body slots.
@@ -94,6 +95,10 @@ pub(crate) struct TemplateConstructionContext {
     /// Intake evidence for an unresolved head operand. Only the completed
     /// schema decides which slots survive a nested application.
     pub(in crate::compiler_frontend::ast::templates) declares_receiver: bool,
+    /// Only a conditional operand inside another head needs the interface
+    /// before its declaration queue can run. Keep node identities, not a
+    /// second schema or a copy of the receiver's consumed placeholders.
+    intake_slots: Vec<(IntakeRoot, Option<ConstructionOutput>, bool)>,
     pub(in crate::compiler_frontend::ast::templates) is_slot_insert_head: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
@@ -172,6 +177,7 @@ impl TemplateConstructionContext {
             head_declarations: None,
             has_head_insert: false,
             declares_receiver: false,
+            intake_slots: Vec::new(),
             single_expression_child: false,
             control_flow_node_id: None,
             span,
@@ -379,13 +385,22 @@ impl TemplateConstructionContext {
         self.output.is_some_and(ConstructionOutput::is_ordered)
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn slot_intake(
-        &self,
-    ) -> Option<&super::SlotIntakeCursor> {
+    pub(crate) fn slot_intake(&self) -> Option<&super::SlotIntakeCursor> {
         self.head_receiver
             .as_ref()
             .map(|receiver| &receiver.intake)
             .or(self.inherited_slot_intake.as_ref())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn named_argument(
+        &self,
+        key: SlotKey,
+    ) -> Option<super::RoutedSlotArgument> {
+        let cursor = match &self.carrier_insert {
+            Some((_, cursor)) => cursor.as_ref(),
+            None => self.slot_intake(),
+        }?;
+        cursor.named(key)
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn slot_argument(
@@ -766,23 +781,6 @@ impl TemplateConstructionContext {
         self.record_loose_argument();
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn install_empty_child(
-        &mut self,
-        node: TemplateIrNodeId,
-        origin: TemplateSegmentOrigin,
-        expression: ExprId,
-    ) -> Result<(), InfrastructureFailure> {
-        let mut store = self.store.borrow_mut();
-        let site_id = store.next_expression_site_id();
-        let row = store.node_mut(node)?;
-        row.kind = TemplateIrNodeKind::DynamicExpression {
-            expression,
-            origin,
-            site_id,
-        };
-        Ok(())
-    }
-
     pub(crate) fn record_head_dynamic_expression(
         &mut self,
         expression: ExprId,
@@ -984,19 +982,153 @@ impl TemplateConstructionContext {
     //  Recording — structure
     // -------------------------
 
+    fn needs_intake_slots(&self) -> bool {
+        self.head_declarations
+            .as_ref()
+            .is_some_and(|head| !head.carries_slots)
+    }
+
+    /// Inspect only direct occurrences. Shared controls and pending template
+    /// values reserve empty sequences before their declarations complete.
+    pub(in crate::compiler_frontend::ast::templates) fn applies_child_edges(
+        &self,
+        pending: impl Fn(TemplateIrNodeId) -> bool,
+    ) -> Result<bool, InfrastructureFailure> {
+        let store = self.store();
+        // A same-head control parses its body in a separate context; the
+        // interpolation may not have its ordered role until completion.
+        let decorate = self.decorate_interpolations
+            || self
+                .pending_control_bodies
+                .iter()
+                .any(|(_, decorate)| *decorate);
+        for &id in &self.children[self.head_node_count as usize..] {
+            if super::wrapper_sets::visit_wrapper_occurrences(
+                &store,
+                id,
+                super::wrapper_sets::WrapperWalk::Intake,
+                &mut |id, node| {
+                    let shape = match &node.kind {
+                        TemplateIrNodeKind::Sequence { .. } => {
+                            return Ok(pending(id)
+                                || self.inferred_structural_children.iter().any(|entry| {
+                                    entry.root == id
+                                        && entry
+                                            .boundary_style
+                                            .as_ref()
+                                            .is_some_and(|style| !style.skip_parent_child_wrappers)
+                                }));
+                        }
+                        TemplateIrNodeKind::Slot { placeholder } => {
+                            return Ok(placeholder.child_wrapper_set.is_some());
+                        }
+                        TemplateIrNodeKind::ChildTemplate { .. } => {
+                            super::classify_tir_contribution_node(&store, id)?
+                        }
+                        _ => super::contribution_shape::interpolation_shape(
+                            &store, id, node, decorate,
+                        ),
+                    };
+                    Ok(shape.is_child_template_contribution()
+                        && !shape.skips_parent_child_wrappers())
+                },
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn expose_edge_reference(
+        &mut self,
+        reference: TemplateTirReference,
+    ) -> Result<(), InfrastructureFailure> {
+        if super::open_receiver_schema(&self.store(), reference)?
+            .is_some_and(|schema| !schema.named_slots.is_empty())
+        {
+            self.expose_source(
+                IntakeRoot::Wrapper(super::TemplateWrapperReference::new(
+                    reference.root,
+                    reference.phase,
+                    reference.context,
+                )),
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    fn expose_slots(
+        &mut self,
+        node: TemplateIrNodeId,
+        argument: Option<super::RoutedSlotArgument>,
+    ) {
+        self.expose_source(IntakeRoot::Node(node), argument);
+    }
+
+    fn expose_source(&mut self, node: IntakeRoot, argument: Option<super::RoutedSlotArgument>) {
+        if argument.is_some_and(|slot| !slot.consumes_value()) {
+            return;
+        }
+        self.declares_receiver = true;
+        if self.needs_intake_slots() {
+            self.intake_slots.push((
+                node,
+                argument.map(|slot| slot.output()),
+                argument.is_some_and(|slot| {
+                    !slot.lends_outer_ordered_edges() && slot.output().is_ordered()
+                }),
+            ));
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn inherit_slots(&mut self, child: &mut Self) {
+        self.declares_receiver |= child.declares_receiver;
+        self.intake_slots.append(&mut child.intake_slots);
+    }
+
+    /// A shared control inherits its eventual receiver. An independently
+    /// typed child instead keeps its own output across the parent boundary.
+    pub(in crate::compiler_frontend::ast::templates) fn bind_slot_output(
+        &mut self,
+        output: ConstructionOutput,
+        stored: bool,
+    ) {
+        for (_, target, behind_member) in &mut self.intake_slots {
+            target.get_or_insert(output);
+            *behind_member |= stored;
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn intake_schema(
+        &self,
+        output: ConstructionOutput,
+    ) -> Result<Option<super::TirSlotSchema>, InfrastructureFailure> {
+        if self.intake_slots.is_empty() {
+            return Ok(None);
+        }
+        let schema = super::slot_layout::collect_intake_schema(
+            &self.store(),
+            self.intake_slots
+                .iter()
+                .map(|&(node, target, stored)| (node, target.unwrap_or(output), stored)),
+        )?;
+        Ok(schema.has_any_slots().then_some(schema))
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn waits_for_head(&self) -> bool {
         self.head_declarations
             .as_ref()
-            .is_some_and(|head| head.body_child && !(head.carries_slots && self.declares_receiver))
+            .is_some_and(|head| !(head.carries_slots && self.declares_receiver))
             && self
                 .pending_declarations
                 .as_ref()
                 .is_some_and(|queue| queue.has_pending())
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn retain_closed_child(
+    pub(in crate::compiler_frontend::ast::templates) fn retain_child(
         &mut self,
-        child: Box<super::super::template_body_parser::PendingChild>,
+        mut child: Box<super::super::template_body_parser::PendingChild>,
         span: Option<SourceSpan>,
         inherits_slot_contract: bool,
         origin: TemplateSegmentOrigin,
@@ -1010,7 +1142,11 @@ impl TemplateConstructionContext {
             span,
         );
         placeholder.inherits_slot_contract = inherits_slot_contract;
+        placeholder.ordinary_head_item = child.is_head_member() && self.slot_intake().is_none();
         let node = self.store.borrow_mut().push_node(placeholder);
+        if origin == TemplateSegmentOrigin::Body || child.is_insert() {
+            child.forward_slots(self);
+        }
         if let TemplateType::Supplied(key) = child.kind() {
             self.push_supplied_guard(*key, node, span);
         } else {
@@ -1037,21 +1173,24 @@ impl TemplateConstructionContext {
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let node_id = {
             let mut store = self.store.borrow_mut();
-            // A receiver consumed here in the head is not a surviving slot.
-            if matches!(origin, TemplateSegmentOrigin::Body)
-                && !self.declares_receiver
-                && self.keeps_slots(super::SlotContributionPart::Separate)
-            {
-                self.declares_receiver = store
-                    .completed_slot_schema(child_reference.root, child_reference.context)
-                    .is_some_and(|schema| schema.has_any_slots());
-            }
             let kind = store.child_template_kind(child_reference);
             let mut node = TemplateIrNode::new(kind, span);
             node.inherits_slot_contract = inherits_slot_contract;
             store.push_node(node)
         };
 
+        if origin == TemplateSegmentOrigin::Body
+            && (!self.declares_receiver || self.needs_intake_slots())
+            && self
+                .store()
+                .completed_slot_schema(child_reference.root, child_reference.context)
+                .is_some_and(|schema| schema.has_any_slots())
+        {
+            self.expose_slots(
+                node_id,
+                self.slot_argument(super::SlotContributionPart::Separate),
+            );
+        }
         self.children.push(node_id);
         self.note_head_origin(origin);
         self.record_loose_argument();
@@ -1074,13 +1213,16 @@ impl TemplateConstructionContext {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let placeholder = store.tir_slot_placeholder_from_ast(&slot);
-            self.declares_receiver |= self.keeps_slots(super::SlotContributionPart::Separate);
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,
             ))
         };
 
+        self.expose_slots(
+            node_id,
+            self.slot_argument(super::SlotContributionPart::Separate),
+        );
         self.children.push(node_id);
         self.record_loose_argument();
         node_id
@@ -1137,7 +1279,7 @@ impl TemplateConstructionContext {
             TemplateIrNodeKind::SuppliedGuard { key, body },
             span,
         ));
-        self.declares_receiver |= self.keeps_slots(super::SlotContributionPart::Run);
+        self.expose_slots(guard, self.slot_argument(super::SlotContributionPart::Run));
         self.children.push(guard);
         if let Some(receiver) = &mut self.head_receiver {
             receiver.record_argument(super::SlotContributionPart::Run);
@@ -1156,14 +1298,51 @@ impl TemplateConstructionContext {
         authored_name: Option<StringId>,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
-    ) {
+    ) -> Result<(), InfrastructureFailure> {
         let node_id = {
             let mut store = self.store.borrow_mut();
             store.push_insert_contribution(contribution_template_id, authored_name, span)
         };
-
+        if self.head_declarations.is_some() {
+            let source = {
+                let store = self.store();
+                let child = store
+                    .get_template(contribution_template_id)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Missing insert contribution at slot intake.",
+                        )
+                    })?;
+                if let TemplateType::SlotInsert(key) = child.kind
+                    && let Some(argument) =
+                        self.named_argument(key).filter(|arg| arg.consumes_value())
+                    && let Some(id) = child
+                        .insert_route_source
+                        .for_receiver(contribution_template_id, argument.output().is_ordered())
+                {
+                    let open = match store.completed_slot_schema(id, TemplateViewContext::default())
+                    {
+                        Some(schema) => schema.has_any_slots(),
+                        None => super::slot_layout::collect_tir_slot_schema_with_context(
+                            &store,
+                            id,
+                            TemplateViewContext::default(),
+                        )?
+                        .has_any_slots(),
+                    };
+                    open.then_some((id, argument))
+                } else {
+                    None
+                }
+            };
+            if let Some((id, argument)) = source {
+                self.expose_source(IntakeRoot::Insert(id), Some(argument));
+            }
+        }
         self.children.push(node_id);
         self.note_head_origin(origin);
+        Ok(())
     }
 
     /// Flatten an insert-only carrier into the immediate receiver's stream.
@@ -1182,7 +1361,7 @@ impl TemplateConstructionContext {
                 contribution.authored_name,
                 origin,
                 contribution.span,
-            );
+            )?;
         }
         Ok(true)
     }

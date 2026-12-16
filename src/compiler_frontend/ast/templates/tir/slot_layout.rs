@@ -495,10 +495,9 @@ fn collect_layout_with_context(
     }
 
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
-    collect_layout_from_root(
+    collect_layout_from_roots(
         store,
-        template.root,
-        template.output,
+        [(IntakeRoot::Node(template.root), template.output, false)],
         context,
         true,
         collect_placeholders,
@@ -519,10 +518,9 @@ pub(crate) fn collect_tir_slot_layout_from_root(
     output: ConstructionOutput,
 ) -> Result<TirSlotLayout, InfrastructureFailure> {
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
-    collect_layout_from_root(
+    collect_layout_from_roots(
         store,
-        root_node_id,
-        output,
+        [(IntakeRoot::Node(root_node_id), output, false)],
         TemplateViewContext::default(),
         true,
         true,
@@ -535,10 +533,9 @@ pub(crate) fn collect_tir_slot_placeholders(
     root_node_id: TemplateIrNodeId,
     output: ConstructionOutput,
 ) -> Result<Vec<TirSlotPlaceholderRef>, InfrastructureFailure> {
-    collect_layout_from_root(
+    collect_layout_from_roots(
         store,
-        root_node_id,
-        output,
+        [(IntakeRoot::Node(root_node_id), output, false)],
         TemplateViewContext::default(),
         false,
         true,
@@ -564,10 +561,34 @@ pub(crate) fn collect_tir_slot_schema_with_context(
     Ok(collect_layout_with_context(store, template_id, context, false)?.schema)
 }
 
-fn collect_layout_from_root(
+#[derive(Clone, Copy, Debug)]
+pub(super) enum IntakeRoot {
+    Node(TemplateIrNodeId),
+    Wrapper(TemplateWrapperReference),
+    Insert(TemplateIrId),
+}
+
+/// Only surviving authored occurrences participate in intake. The enclosing
+/// application has not yet installed defaults or composed its receiver.
+pub(super) fn collect_intake_schema(
     store: &TemplateIrStore,
-    root_node_id: TemplateIrNodeId,
-    output: ConstructionOutput,
+    roots: impl IntoIterator<Item = (IntakeRoot, ConstructionOutput, bool)>,
+) -> Result<TirSlotSchema, InfrastructureFailure> {
+    increment_ast_counter(AstCounter::TirSlotSchemaWalks);
+    Ok(collect_layout_from_roots(
+        store,
+        roots,
+        TemplateViewContext::default(),
+        true,
+        false,
+        None,
+    )?
+    .schema)
+}
+
+fn collect_layout_from_roots(
+    store: &TemplateIrStore,
+    roots: impl IntoIterator<Item = (IntakeRoot, ConstructionOutput, bool)>,
     reference_context: TemplateViewContext,
     collect_schema: bool,
     collect_placeholders: bool,
@@ -597,15 +618,41 @@ fn collect_layout_from_root(
         )?;
     }
 
-    collect_from_node(
-        store,
-        root_node_id,
-        output,
-        &mut layout,
-        &mut visiting_nodes,
-        &mut visiting_templates,
-        &mut visited_wrappers,
-    )?;
+    for (root, output, behind_stored_member) in roots {
+        layout.behind_stored_member = behind_stored_member;
+        match root {
+            IntakeRoot::Node(root_node_id) => collect_from_node(
+                store,
+                root_node_id,
+                output,
+                &mut layout,
+                &mut visiting_nodes,
+                &mut visiting_templates,
+                &mut visited_wrappers,
+            )?,
+            IntakeRoot::Wrapper(reference) => collect_wrapper_reference_named_slots(
+                store,
+                reference,
+                None,
+                &mut layout.schema,
+                &mut visited_wrappers,
+            )?,
+            IntakeRoot::Insert(id) => {
+                let insert = store
+                    .get_template(id)
+                    .ok_or_else(|| layout_error("TIR slot intake: missing insert helper."))?;
+                collect_from_child_template(
+                    store,
+                    id,
+                    insert,
+                    output,
+                    &mut layout,
+                    &mut visiting_templates,
+                    &mut visited_wrappers,
+                )?;
+            }
+        }
+    }
 
     Ok(layout)
 }

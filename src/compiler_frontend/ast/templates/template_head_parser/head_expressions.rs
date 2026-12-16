@@ -175,7 +175,7 @@ pub(super) fn try_handle_template_value_in_template_head(
             authored_name,
             TemplateSegmentOrigin::Head,
             span,
-        );
+        )?;
         return Ok(true);
     }
 
@@ -186,6 +186,35 @@ pub(super) fn try_handle_template_value_in_template_head(
     let Some(schema) = schema else {
         return Ok(false);
     };
+    install_receiver(
+        construction_context,
+        output,
+        declaration_span,
+        site,
+        schema,
+        |construction| {
+            construction.record_child_template(
+                &value.tir_reference,
+                TemplateSegmentOrigin::Head,
+                span,
+                false,
+            )
+        },
+    )?;
+    Ok(true)
+}
+
+fn install_receiver(
+    construction_context: &mut TemplateConstructionContext,
+    output: ConstructionOutput,
+    declaration_span: Option<SourceSpan>,
+    site: SourceSpanCover,
+    schema: impl Into<std::rc::Rc<super::super::tir::TirSlotSchema>>,
+    record: impl FnOnce(
+        &mut TemplateConstructionContext,
+    ) -> HeadExpressionResult<super::super::tir::TemplateIrNodeId>,
+) -> HeadExpressionResult<()> {
+    let span = site.anchor;
     if construction_context.single_expression_child {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
@@ -233,18 +262,12 @@ pub(super) fn try_handle_template_value_in_template_head(
         )
         .into());
     }
-    let node = construction_context.record_child_template(
-        &value.tir_reference,
-        TemplateSegmentOrigin::Head,
-        span,
-        false,
-    )?;
+    let node = record(construction_context)?;
     construction_context.head_receiver = Some(HeadReceiver::new(node, schema, site));
     if !construction_context.output_is_committed() {
         construction_context.set_output(output);
     }
-
-    Ok(true)
+    Ok(())
 }
 
 /// Pushes one parsed head expression, retaining a numeric deferral in TIR.
@@ -266,9 +289,7 @@ pub(super) fn push_parsed_template_head_expression(
         Ok(expression) => {
             push_template_head_expression(expression, target, spread_span, site, string_table)
         }
-        Err(error) => {
-            retain_template_head_numeric_deferral(error, target, spread_span, site.anchor)
-        }
+        Err(error) => retain_template_head_numeric_deferral(error, target, spread_span, site),
     }
 }
 
@@ -283,18 +304,35 @@ fn retain_template_head_numeric_deferral(
     error: ExpressionParseError,
     target: TemplateHeadExpressionContext<'_>,
     spread_span: Option<SourceSpan>,
-    span: Option<SourceSpan>,
+    site: SourceSpanCover,
 ) -> HeadExpressionResult<()> {
+    let span = site.anchor;
     let deferral = error.take_numeric_deferral("a template head expression")?;
     if let Some(child) =
         super::super::create_template_node::take_structural_operand(&deferral.items)
     {
-        target.construction_context.retain_closed_child(
-            child,
-            deferral.span.or(span),
-            true,
-            TemplateSegmentOrigin::Head,
-        );
+        let head = target.construction_context;
+        let at = deferral.span.or(span);
+        if child.is_insert() {
+            head.retain_child(child, at, true, TemplateSegmentOrigin::Head);
+            return Ok(());
+        }
+        let output = child.output()?;
+        if let Some(schema) = child.intake_schema()? {
+            return install_receiver(head, output, at, site, schema, |head| {
+                Ok(head.retain_child(child, at, false, TemplateSegmentOrigin::Head))
+            });
+        }
+        let routed = head.slot_intake().is_some();
+        let node = head.retain_child(child, at, false, TemplateSegmentOrigin::Head);
+        if !routed {
+            head.record_contribution(
+                node,
+                ContributionPosition::Head,
+                at,
+                super::super::tir::ContributionEvidence::Ready(output.result_type()),
+            );
+        }
         return Ok(());
     }
     let routed_argument = spread_span

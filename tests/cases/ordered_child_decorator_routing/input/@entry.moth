@@ -11,6 +11,17 @@ forward_named_overlay_fold #[I32] = [forward_named_overlay:[$in key:[1]]]
 forward_named_overlay_run {v I32 -> [I32]: return [forward_named_overlay:[$in key:[v]]]}
 ~[:[show(forward_named_overlay_fold)]|[show(forward_named_overlay_run(1))]]
 
+text_frame #String = [$before "A":[$slot key]]
+part #String = [$in key:[$slot key]]
+parts #= (part = part)
+inline #String = [text_frame, $before "B":[$in key:[$slot key]]]
+stored #String = [text_frame, $before "B":[part]]
+projected #String = [text_frame, $before "B":[parts.part]]
+forward_text {v String -> String:
+    return [:[inline:[$in key:[v]]]|[stored:[$in key:[v]]]|[projected:[$in key:[v]]]]
+}
+~[:[inline:[$in key:["x"]]]|[stored:[$in key:["x"]]]|[projected:[$in key:["x"]]]|[forward_text("x")]]
+
 show_rows {items [[I32]] -> String: return [loop items |member|:([loop member |cell|:<[cell]>])]}
 member_row #[I32] = [$before 5, $after 6:[$slot]]
 relay_row0 #[[I32]] = [:[member_row:[$slot]]]
@@ -86,6 +97,13 @@ closed_member #= [$before [prefix]:[[[:[1][$slot]]:[3]]:[rows]]]
 ~[:[show_rows(closed_member)]]
 words #[String] = [:[$slot]]
 flag #Bool = true
+fresh_head #= [$before cast flag, [[$fresh:x[$slot]], $after [:z[$slot named = "q"]]:y], words:["tail"]]
+pending_label #{n I32 -> String: return [:[6 // n]]}
+fresh_pending #= [$before cast flag, [[$fresh:x[$slot = pending_label(2)]], $after [:z[$slot named = "q"]]:y], words:["tail"]]
+~[:[loop fresh_head |item|:([item])]|[loop fresh_pending |item|:([item])]]
+fresh_if #= [$before cast flag, [$after [:z[$slot named = "q"]]:[$fresh, if true:[$before "i":["x"]]]], words:["tail"]]
+fresh_loop #= [$before cast flag, [$after [:z[$slot named = "q"]]:[$fresh, loop 0 to 2 |i|:[$before "i":["x"]]]], words:["tail"]]
+~[:[loop fresh_if |item|:([item])]|[loop fresh_loop |item|:([item])]]
 word_head #= [$before cast flag, [words:[:x[$slot]]]:["y"]]
 word_typed #[String] = [$before cast flag, [words:[:x[$slot]]]:["y"]]
 ~[:[loop word_head |item|:([item])]|[loop word_typed |item|:([item])]]
@@ -111,3 +129,10 @@ grouped_filtered #= [$before cast flag, [ready_guard:[([$in ready:[$slot inner =
 letter #I32 = 65
 guard_text #= [$before [cast letter], [:[:[$supplied ready, $raw:[$after "!":x]]]]:[$in ready:x]]
 ~[:[loop grouped_filtered |item|:([item])]|[guard_text]]
+closed_first #= [$before cast flag, [[:x[$slot name = "q"]]:], words:["tail"]]
+closed_forward #= [$before cast flag, [[[:x[$slot name = "q"]]:[$in name:[$slot forwarded]]]:], words:["tail"]]
+~[:[loop closed_first |item|:([item])]|[loop closed_forward |item|:([item])]]
+slot_row #= [$before cast flag, [[words:[:x[$slot k = "q"]]]:[$in k:y[$slot j]]]:[$in j:z]]
+inner_text #String = [:x[$slot k]]
+carrier_row #= [$before cast flag, [[inner_text:[:[$in k:[$slot j = "n"]]]]:[$in j:z]], words:["tail"]]
+~[:[loop slot_row |item|:([item])]|[loop carrier_row |item|:([item])]]

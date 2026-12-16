@@ -32,7 +32,6 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 
 ### Receiver-dependent template operands need an operand draft
 
-- In `out #= [$before [cast source], [[:x[$slot k = bad(0)]]:[$in k:[$slot inner]]]:]` with `source #I32 = 1114112` and `bad #{n I32 -> String: return [:[6 // n]]}`, the nested default reports division by zero before the invalid character cast. An explicit `out #String` reports the cast first. Both declaration schedules agree. A nested head can also close all of its slots and contribute an ordinary value before a later receiver. Do not take the decorator target from that consumed head.
 - In `output = [[:[value][$slot]], change(~value):]` with `value ~= 1`, the inline receiver is a pending numeric construction. With neither an enclosing output nor a settled local type it can be mistaken for an ordinary head member, producing a redundant-colon diagnostic. Here `change` increments its mutable `I32` argument and returns `[9]`. The typed-local control produces `[2, 9]`.
 - The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
 - Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.

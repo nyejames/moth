@@ -24,7 +24,7 @@ use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, Nu
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
@@ -48,8 +48,8 @@ use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuil
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, ContributionPosition, TemplateConstructionContext, TemplateIrId,
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateTirPhase,
-    TemplateWrapperReference, compose_child_decorator_wrapper, head_opens_own_receiver,
-    wrapper_reference_for_template,
+    TemplateWrapperReference, classify_tir_contribution_node, compose_child_decorator_wrapper,
+    head_opens_own_receiver, wrapper_reference_for_template,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -152,8 +152,10 @@ pub(super) fn parse_child_decorator_directive(
     }
 
     let start = token_stream.position();
-    let bracket_operand = complete_head_operand(token_stream, start)
-        .map(|(operand, end)| (*operand.start(), end))
+    let operand = complete_head_operand(token_stream, start);
+    let bracket_operand = operand
+        .as_ref()
+        .map(|(operand, end)| (*operand.start(), *end))
         .filter(|&(opening, _)| {
             token_stream
                 .token_ref_at(opening)
@@ -173,6 +175,33 @@ pub(super) fn parse_child_decorator_directive(
             .map(|(_, end)| token_stream.after_newlines(end + 1))
             .or_else(|| operand_separator(token_stream, start, queued))
     {
+        // Only an open reference or a structural bracket can add names.
+        // In particular, a bracketed cast is not a wrapper interface.
+        let inspect_interface = if construction.head_declarations.is_none() {
+            false
+        } else if let Some(opening) = opening {
+            classify_ast_bracket_at(token_stream, opening).is_structural()
+        } else if let Some((reference, _)) = operand {
+            let lookup = super::TemplateHeadLookup {
+                context: services.context,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                path_fork: services.path_fork,
+                environment: services.type_interner.environment(),
+            };
+            matches!(
+                lookup.reference_role(
+                    token_stream,
+                    *reference.start(),
+                    *reference.end(),
+                    services.string_table,
+                    false
+                )?,
+                super::PrescannedHeadRole::Receiver { .. }
+            )
+        } else {
+            false
+        };
         let span = Some(token_stream.current_span());
         let source = super::core_directives::RetainedDirectiveOperand::capture(
             token_stream,
@@ -190,6 +219,11 @@ pub(super) fn parse_child_decorator_directive(
                 name: directive_name,
                 opening_offset: opening.map(|index| index - start),
                 source,
+                input: if inspect_interface {
+                    EdgeInput::Inspect
+                } else {
+                    EdgeInput::Syntax
+                },
                 result: Rc::clone(&result),
             })));
         install_edge(
@@ -203,8 +237,14 @@ pub(super) fn parse_child_decorator_directive(
         );
         return Ok(());
     }
-    let operand =
-        parse_child_decorator_operand(directive_name, token_stream, output, opening, services)?;
+    let operand = parse_child_decorator_operand(
+        directive_name,
+        token_stream,
+        output,
+        opening,
+        None,
+        services,
+    )?;
     install_edge(build_state, edge, operand);
     Ok(())
 }
@@ -230,13 +270,21 @@ fn operand_separator(cursor: &AstCursor<'_>, start: usize, queued: bool) -> Opti
     None
 }
 
-fn parse_child_decorator_operand(
+enum EdgeParse<'a> {
+    Interface(&'a TemplateConstructionContext),
+    Declaration(Option<OwnedExpr>),
+}
+
+/// Both entry points use the same receiving contract. Interface intake only
+/// parses; the declaration queue owns call scheduling and validation.
+fn parse_edge_expression(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
     output: Option<ConstructionOutput>,
     opening: Option<usize>,
-    services: DeferredExpressionServices<'_, '_>,
-) -> ChildDecoratorResult<ChildDecoratorOperand> {
+    mode: EdgeParse<'_>,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
     let DeferredExpressionServices {
         context,
         type_interner,
@@ -245,8 +293,8 @@ fn parse_child_decorator_operand(
         string_table,
         path_fork,
     } = services;
+    let context = *context;
     let ordered = output.is_some_and(ConstructionOutput::is_ordered);
-    let assignment_span = Some(token_stream.current_span());
     let bracket = opening.map(|opening| classify_ast_bracket_at(token_stream, opening));
     let structural = bracket.as_ref().is_some_and(|head| head.is_structural());
     let owns_receiver = if ordered
@@ -331,24 +379,74 @@ fn parse_child_decorator_operand(
     });
     let inline_authored_constants = ordered
         || (output.is_none() && opening.is_some() && matches!(expected, ExpectedType::Infer));
-    let parsed = context.with_inlined_authored_constants(inline_authored_constants, || {
-        super::directive_args::declaration_operand(
-            directive_name,
-            ExpressionParseResources {
-                token_stream,
-                scope_context: context,
-                type_interner,
-                expression_builder,
-                const_values,
-                value_mode: &ValueMode::ImmutableOwned,
-                expected_type: &mut expected,
-                cast_target_context: &mut cast_target,
-                string_table,
-                path_fork,
-            },
-            |resources| parse_decorator_operand(resources, receiver, output.is_none()),
-        )
-    });
+    context.with_inlined_authored_constants(inline_authored_constants, || {
+        let resources = ExpressionParseResources {
+            token_stream,
+            scope_context: context,
+            type_interner,
+            expression_builder,
+            const_values,
+            value_mode: &ValueMode::ImmutableOwned,
+            expected_type: &mut expected,
+            cast_target_context: &mut cast_target,
+            string_table,
+            path_fork,
+        };
+        match mode {
+            EdgeParse::Interface(owner) => {
+                let scope = context.directive_operand_scope();
+                parse_decorator_operand(
+                    ExpressionParseResources {
+                        scope_context: scope.as_ref().unwrap_or(context),
+                        ..resources
+                    },
+                    receiver,
+                    false,
+                    Some(owner),
+                )
+            }
+            EdgeParse::Declaration(parsed) => {
+                super::directive_args::declaration_operand(directive_name, resources, |resources| {
+                    if let Some(expression) = parsed {
+                        resources
+                            .token_stream
+                            .set_position(resources.token_stream.length() - 1)?;
+                        Ok(expression)
+                    } else {
+                        parse_decorator_operand(resources, receiver, output.is_none(), None)
+                    }
+                })
+            }
+        }
+    })
+}
+
+fn parse_child_decorator_operand(
+    directive_name: StringId,
+    token_stream: &mut AstCursor<'_>,
+    output: Option<ConstructionOutput>,
+    opening: Option<usize>,
+    prepared: Option<OwnedExpr>,
+    mut services: DeferredExpressionServices<'_, '_>,
+) -> ChildDecoratorResult<ChildDecoratorOperand> {
+    let assignment_span = Some(token_stream.current_span());
+    let parsed = parse_edge_expression(
+        directive_name,
+        token_stream,
+        output,
+        opening,
+        EdgeParse::Declaration(prepared),
+        &mut services,
+    );
+    let DeferredExpressionServices {
+        context,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+        ..
+    } = services;
+    let ordered = output.is_some_and(ConstructionOutput::is_ordered);
     let expression = match parsed {
         Ok(expression) => expression.id(),
         Err(ExpressionParseError::NumericDeferral(deferral)) => {
@@ -477,10 +575,12 @@ impl PendingDeclaration {
     ) -> ChildDecoratorResult<()> {
         match self {
             Self::Child(_, child) => child.prepare(services)?,
-            Self::Decorator(edge) => edge
-                .result
-                .set(edge.resolve(output, services)?)
-                .expect("one result per authored edge"),
+            Self::Decorator(edge) => {
+                let operand = edge.resolve(output, services)?;
+                edge.result
+                    .set(operand)
+                    .expect("one result per authored edge");
+            }
             Self::Default {
                 slot,
                 target,
@@ -505,11 +605,26 @@ impl PendingDeclaration {
 #[derive(Clone, Debug)]
 pub(crate) struct HeadDeclarations {
     entries: Rc<[(PendingDeclarations, Option<ConstructionOutput>)]>,
-    pub(in crate::compiler_frontend::ast::templates) body_child: bool,
     pub(in crate::compiler_frontend::ast::templates) carries_slots: bool,
 }
 
 impl HeadDeclarations {
+    /// A head consumes its own receiver. Delay that receiver's declarations
+    /// without lending it an ancestor's target or releasing that queue.
+    pub(crate) fn for_head(head: &TemplateConstructionContext) -> Option<Self> {
+        if let Some(prefix) = &head.head_declarations {
+            return Some(Self {
+                entries: prefix.entries.clone(),
+                carries_slots: false,
+            });
+        }
+        let pending = head.pending_declarations.as_ref()?;
+        pending.has_pending().then(|| Self {
+            entries: Rc::new([(pending.clone(), None)]),
+            carries_slots: head.slot_intake().is_none(),
+        })
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn through_body(
         &self,
         parent: &TemplateConstructionContext,
@@ -526,11 +641,7 @@ impl HeadDeclarations {
                     .last()
                     .is_some_and(|(_, target)| target.is_some()))
         {
-            return Self {
-                body_child: true,
-                carries_slots: self.carries_slots,
-                entries: self.entries.clone(),
-            };
+            return self.clone();
         }
         let inherited = self
             .entries
@@ -540,7 +651,6 @@ impl HeadDeclarations {
             entries: inherited
                 .chain(local.map(|queue| (queue.clone(), output)))
                 .collect(),
-            body_child: true,
             carries_slots: self.carries_slots,
         }
     }
@@ -558,27 +668,116 @@ impl HeadDeclarations {
 }
 
 #[derive(Debug)]
+enum EdgeInput {
+    Syntax,
+    Inspect,
+    Child(Box<PendingChild>),
+    Parsed(OwnedExpr),
+}
+
+#[derive(Debug)]
 struct PendingEdge {
     name: StringId,
     opening_offset: Option<usize>,
+    input: EdgeInput,
     source: super::core_directives::RetainedDirectiveOperand,
     result: Rc<OnceCell<ChildDecoratorOperand>>,
 }
 
 impl PendingEdge {
+    /// An applicable edge can be the sole source of a named receiver. Retain
+    /// the parsed value or its structural continuation, never a second parse.
+    fn inspect(
+        &mut self,
+        owner: &mut TemplateConstructionContext,
+        output: ConstructionOutput,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<()> {
+        let (mut cursor, scope) = self.source.resume(services.context)?;
+        let opening = self.opening_offset.map(|offset| cursor.position() + offset);
+        let parsed = parse_edge_expression(
+            self.name,
+            &mut cursor,
+            Some(output),
+            opening,
+            EdgeParse::Interface(owner),
+            &mut DeferredExpressionServices {
+                context: &scope,
+                type_interner: services.type_interner,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                path_fork: services.path_fork,
+            },
+        );
+        self.input = match parsed {
+            Err(ExpressionParseError::NumericDeferral(deferral)) => {
+                let Some(mut child) =
+                    super::super::create_template_node::take_structural_operand(&deferral.items)
+                else {
+                    return Err(invalid_child_decorator_value(
+                        self.name,
+                        deferral.span,
+                        output.is_ordered(),
+                    ));
+                };
+                child.expose_edge_slots(owner)?;
+                EdgeInput::Child(child)
+            }
+            Err(error) => return Err(error.into()),
+            Ok(expression) => {
+                let span = services.expression_builder.view_owned(expression)?.span();
+                let id = resolve_stored_constant_value(
+                    expression.id(),
+                    services.expression_builder,
+                    &scope,
+                    services.const_values,
+                    services.string_table,
+                    services.path_fork,
+                    span,
+                )?;
+                let mut value = services.expression_builder.view(id)?;
+                while let ExpressionOperationView::Coerce { value: inner, .. } = value.operation() {
+                    value = inner;
+                }
+                if let ExpressionOperationView::Template(template) = value.operation() {
+                    owner.expose_edge_reference(template.tir_reference)?;
+                }
+                EdgeInput::Parsed(services.expression_builder.own(id))
+            }
+        };
+        Ok(())
+    }
+
     fn resolve(
-        &self,
+        &mut self,
         output: Option<ConstructionOutput>,
         services: &mut DeferredExpressionServices<'_, '_>,
     ) -> ChildDecoratorResult<ChildDecoratorOperand> {
+        if let EdgeInput::Child(child) = &mut self.input {
+            // A suspended nested default resumes on this same child.
+            child.prepare(services)?;
+            let EdgeInput::Child(child) = std::mem::replace(&mut self.input, EdgeInput::Syntax)
+            else {
+                unreachable!()
+            };
+            self.input = EdgeInput::Parsed(child.finish_value(services)?);
+        }
         let (mut cursor, scope) = self.source.resume(services.context)?;
-        let opening = self.opening_offset.map(|offset| cursor.position() + offset);
         let separator = cursor.length() - 1;
+        let (opening, prepared) = match self.input {
+            EdgeInput::Parsed(value) => (None, Some(value)),
+            _ => (
+                self.opening_offset.map(|offset| cursor.position() + offset),
+                None,
+            ),
+        };
         let resolved = parse_child_decorator_operand(
             self.name,
             &mut cursor,
             output,
             opening,
+            prepared,
             DeferredExpressionServices {
                 context: &scope,
                 type_interner: services.type_interner,
@@ -605,14 +804,6 @@ impl PendingEdge {
 }
 
 impl PendingDeclarations {
-    pub(crate) fn for_head(&self) -> Option<HeadDeclarations> {
-        self.has_pending().then(|| HeadDeclarations {
-            entries: Rc::new([(self.clone(), None)]),
-            body_child: false,
-            carries_slots: true,
-        })
-    }
-
     pub(in crate::compiler_frontend::ast::templates) fn retain_child(
         &self,
         node: TemplateIrNodeId,
@@ -638,6 +829,52 @@ impl PendingDeclarations {
 
     pub(in crate::compiler_frontend::ast::templates) fn has_pending(&self) -> bool {
         !self.0.borrow().is_empty()
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn inspect_edges(
+        &self,
+        owner: &mut TemplateConstructionContext,
+        output: ConstructionOutput,
+        services: &mut DeferredExpressionServices<'_, '_>,
+    ) -> ChildDecoratorResult<()> {
+        let queue = self.0.borrow();
+        if !queue.iter().any(|item| matches!(item, PendingDeclaration::Decorator(edge) if matches!(edge.input, EdgeInput::Inspect))) {
+            return Ok(());
+        }
+        let pending = |id| {
+            queue.iter().find_map(|entry| match entry {
+                PendingDeclaration::Child(node, child) if *node == id => Some(child),
+                _ => None,
+            })
+        };
+        let applies = if let Some(receiver) = &owner.head_receiver {
+            if let Some(child) = pending(receiver.node) {
+                !child.skips_parent_wrappers()
+            } else {
+                !classify_tir_contribution_node(&owner.store(), receiver.node)?
+                    .skips_parent_child_wrappers()
+            }
+        } else {
+            owner.applies_child_edges(|id| {
+                pending(id).is_some_and(|child| child.takes_parent_edges())
+            })?
+        };
+        drop(queue);
+        if !applies {
+            return Ok(());
+        }
+        // Nested parsing must not retain a borrow over a possible suspension.
+        let mut entries = self.0.take();
+        let result = entries.iter_mut().try_for_each(|item| {
+            if let PendingDeclaration::Decorator(edge) = item
+                && matches!(edge.input, EdgeInput::Inspect)
+            {
+                edge.inspect(owner, output, services)?;
+            }
+            Ok(())
+        });
+        self.0.replace(entries);
+        result
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn complete(

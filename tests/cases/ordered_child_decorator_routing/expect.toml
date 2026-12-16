@@ -3,8 +3,9 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = '''(7)(7)(1)|(7)(7)(1)
-(7)(4)(7)(1)|(7)(4)(7)(1)
+rendered_output_exact = '''(7)(1)|(7)(1)
+(7)(4)(1)|(7)(4)(1)
+BAx|BAx|BAx|BAx|BAx|BAx
 (<7>)(<5><1><6>)|(<7>)(<5><1><6>)
 (<ix>)(y)|(<ix>)(y)
 (65)(2)|(2)(67)|(65)(3)
@@ -15,9 +16,13 @@ rendered_output_exact = '''(7)(7)(1)|(7)(7)(1)
 Ax|Ax|(1)(2)
 (1)(7)(1)(7)(8)(1)(7)(2)|(1)(7)(1)(7)(8)(1)(7)(2)
 (<0>)(<1><3>)(<2>)
+(xy)(true)(tail)|(xy)(true)(tail)
+(ix)(true)(tail)|(ixix)(true)(tail)
 (true)(xy)|(true)(xy)
 (true)(xp)|(true)(xp)
 (true)(xq)|(true)(xp)
 (Y)(true)(tail)|(Y)(true)(tail)
 (Y)(true)(tail)|(Y)(true)(tail)
-(Y)(true)(tail)|Ax'''
+(Y)(true)(tail)|Ax
+(xq)(true)(tail)|(x)(true)(tail)
+(true)(xyz)|(xz)(true)(tail)'''

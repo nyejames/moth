@@ -29,7 +29,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotPlaceholder, StoredTemplateKind, TemplateType,
+    SlotPlaceholder, StoredTemplateKind, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -1086,7 +1086,23 @@ impl TemplateIrStore {
         }
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn install_closed_child(
+    pub(in crate::compiler_frontend::ast::templates) fn install_expression(
+        &mut self,
+        node: TemplateIrNodeId,
+        origin: TemplateSegmentOrigin,
+        expression: ExprId,
+    ) -> Result<(), InfrastructureFailure> {
+        let site_id = self.next_expression_site_id();
+        let row = self.node_mut(node)?;
+        row.kind = TemplateIrNodeKind::DynamicExpression {
+            expression,
+            origin,
+            site_id,
+        };
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_child(
         &mut self,
         node: TemplateIrNodeId,
         child: &TemplateTirReference,

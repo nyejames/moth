@@ -56,7 +56,9 @@ use crate::compiler_frontend::ast::statements::fallible_handling::{
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
 };
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::token_index_starts_match_arm_header;
-use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
+use crate::compiler_frontend::ast::templates::template_head_parser::{
+    HeadDeclarations, TemplateHeadLookup,
+};
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateReceivingEvidence, head_opens_own_receiver,
 };
@@ -1094,7 +1096,7 @@ fn dispatch_non_group_expression_token(
                     })
             });
             let head_output = head_construction
-                .filter(|_| state.structural_insert.is_none())
+                .filter(|head| state.structural_insert.is_none() && head.slot_intake().is_none())
                 .and_then(|head| head.output())
                 .filter(|output| output.is_ordered());
             // A completed ordered operand may store one element or splice.
@@ -1141,9 +1143,7 @@ fn dispatch_non_group_expression_token(
                     if state.structural_insert.is_some() {
                         head.child_declarations()
                     } else {
-                        head.pending_declarations
-                            .as_ref()
-                            .and_then(|pending| pending.for_head())
+                        HeadDeclarations::for_head(head)
                     }
                 }),
                 ordered_spread_receiver,

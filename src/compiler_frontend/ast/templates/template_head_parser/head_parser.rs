@@ -776,7 +776,7 @@ impl TemplateHeadLookup<'_> {
         ))
     }
 
-    fn reference_role(
+    pub(super) fn reference_role(
         self,
         cursor: &AstCursor<'_>,
         position: usize,
@@ -2540,6 +2540,7 @@ pub(super) fn parse_decorator_operand(
     resources: ExpressionParseResources<'_, '_, '_>,
     receiver: Option<OrderedLiteralReceiver>,
     retain_numeric_literals: bool,
+    owner: Option<&TemplateConstructionContext>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     parse_head_expression_with_resources_and_boundary(
         resources,
@@ -2547,7 +2548,7 @@ pub(super) fn parse_decorator_operand(
         true,
         retain_numeric_literals,
         receiver,
-        None,
+        owner,
     )
 }
 
@@ -2615,10 +2616,11 @@ fn parse_head_expression_with_resources_and_boundary(
     input.ordered_literal_receiver = ordered_receiver;
     if let Some(construction) = construction {
         let intake = construction.slot_intake();
-        if intake.is_none() && !construction.single_expression_child {
+        if !construction.single_expression_child {
             input.head_construction = Some(construction);
         }
-        if (intake.is_some() || construction.is_slot_insert_head && construction.is_ordered())
+        if !stop_at_adjacent_operand
+            && (intake.is_some() || construction.is_slot_insert_head && construction.is_ordered())
             && let Some(insert) = super::super::tir::complete_structural_insert(
                 input.token_stream,
                 input.token_stream.position(),

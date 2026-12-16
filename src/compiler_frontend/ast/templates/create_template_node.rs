@@ -833,6 +833,19 @@ impl Template {
             // immediate receiver consumes the payload.
             match build_state.kind {
                 TemplateType::Supplied(_) => {
+                    // A pending guard must not escape through the structural
+                    // operand continuation as an open head or decorator.
+                    if position == TemplatePosition::Value
+                        && construction_context.head_declarations.is_some()
+                    {
+                        return Err(templates::supplied_outside_template_body(
+                            string_table.intern(
+                                crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME,
+                            ),
+                            build_state.body_only_directive_span.or(construction_span),
+                        )
+                        .into());
+                    }
                     construction_context.declares_receiver = true;
                     construction_context.pending_declarations = None;
                 }
@@ -1130,9 +1143,6 @@ impl Template {
             // A retained expression replays as its own typed value, even
             // when the parser first encountered it as a body child.
             finish.structural_child = false;
-            if let Some(earlier) = &mut finish.construction_context.head_declarations {
-                earlier.body_child = false;
-            }
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
@@ -1222,7 +1232,8 @@ pub(crate) fn complete_deferred_template<'env>(
 > {
     use crate::compiler_frontend::ast::numeric_construction::DeferredNumericExpression;
     use crate::compiler_frontend::ast::templates::template_body_parser::{
-        complete_contribution, finish_inferred_structural_children, select_inferred_output,
+        complete_contribution, complete_declarations, finish_inferred_structural_children,
+        select_inferred_output,
     };
     use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
     use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
@@ -1335,6 +1346,9 @@ pub(crate) fn complete_deferred_template<'env>(
         &mut session.session_services(),
         retained_failure,
     )?;
+    // Numeric replay already owns the result. It cannot hand a second
+    // structural continuation to a head that has finished parsing.
+    complete_declarations(construction, Some(output), &mut session.session_services())?;
     let mut intakes = intakes.into_iter().peekable();
     let expected =
         output.interpolation_expected_type(session.session_services().type_interner.environment());
@@ -1581,6 +1595,7 @@ fn finish_prepared_template(
         attach_wrapper_context_overlay(
             &mut tir_reference,
             &build_state.child_wrappers,
+            is_application,
             &context.template_ir_store,
         )?;
     }
