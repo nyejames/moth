@@ -559,9 +559,15 @@ fn expand_slot_node_inner(
                     wrapped_nodes.push(store.push_node(forwarded_node));
                     continue;
                 }
-                let shape = classify_tir_contribution_node(store, *node_id)?;
+                // Classify the guarded child for `$fresh`, but decorate the
+                // original contribution so captured guards keep their identity.
+                let content = match store.node_mut(*node_id)?.kind {
+                    TemplateIrNodeKind::SuppliedGuard { body, .. } => body,
+                    _ => *node_id,
+                };
+                let shape = classify_tir_contribution_node(store, content)?;
                 let current_node_id = if shape.is_child_template_contribution()
-                    || tir_node_is_control_flow_root(store, *node_id)?
+                    || tir_node_is_control_flow_root(store, content)?
                 {
                     if let Some(wrapper_set_id) = conditional_wrapper_set_for_contribution(
                         store,
@@ -630,6 +636,7 @@ fn expand_slot_node_inner(
             }
 
             let child_root = child_template.root;
+            let wrappers = child_template.conditional_child_wrapper_set;
 
             let expanded_child_root = expand_tir_slot_placeholders_from_node(
                 store,
@@ -667,24 +674,38 @@ fn expand_slot_node_inner(
                 )?,
             };
 
-            if expanded_child_root == child_root && filled_context == reference.context {
-                return Ok(node_id);
-            }
-
-            let expanded_child_template_id = if expanded_child_root == child_root {
-                child_template_id
-            } else {
-                let derived = store.push_structurally_derived_template(
-                    child_template_id,
-                    expanded_child_root,
-                    DerivedTemplateMetadata::preserve_source(),
-                )?;
-                store.remap_ordered_slot_fold_sources(
-                    derived,
-                    &named_filled_wrapper_sets.capture_remaps,
-                );
-                derived
+            // A conditional edge is stored on the template, not its reference
+            // overlay. Both are part of the same receiving layout. Even an
+            // empty fill closes the decorator's unprovided named slots.
+            let filled_wrappers = match (scope, wrappers) {
+                (SlotExpansionScope::GuardsOnly(_), _) | (_, None) => wrappers,
+                (_, Some(set)) => Some(named_filled_wrapper_sets.resolve(
+                    store,
+                    services,
+                    set,
+                    named_fill,
+                    visiting_wrapper_sets,
+                )?),
             };
+            let expanded_child_template_id =
+                if expanded_child_root == child_root && filled_wrappers == wrappers {
+                    if filled_context == reference.context {
+                        return Ok(node_id);
+                    }
+                    child_template_id
+                } else {
+                    let derived = store.push_structurally_derived_template(
+                        child_template_id,
+                        expanded_child_root,
+                        DerivedTemplateMetadata::preserve_source(),
+                    )?;
+                    store.template_mut(derived)?.conditional_child_wrapper_set = filled_wrappers;
+                    store.remap_ordered_slot_fold_sources(
+                        derived,
+                        &named_filled_wrapper_sets.capture_remaps,
+                    );
+                    derived
+                };
 
             // The derived template is a structural version of this same occurrence, so it
             // keeps the occurrence identity. Retained wrapper-context overlays are keyed by
@@ -1442,9 +1463,9 @@ pub(crate) fn fill_direct_child_wrapper_names_into(
 
 /// Resolves routed named content into a wrapper tree's composition-owned child contexts.
 ///
-/// WHAT: walks a wrapper template root, filling every composition-owned child-edge
-///       wrapper-context overlay with the routed named content while leaving slot
-///       placeholders intact. Returns the derived root only when a context changed.
+/// WHAT: fills child-edge overlays and conditional wrapper sets while leaving
+///       structural slot placeholders intact, including when no name was supplied.
+///       Returns the derived root only when a context changed.
 ///       A child template that already owns a runtime slot plan remains a leaf.
 /// WHY: runtime slot injection copies the wrapper's structural tree but the handoff store
 ///      is read-only, so wrapper templates and overlays cannot be derived later. A wrapper
@@ -1461,10 +1482,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     string_table: &StringTable,
 ) -> SlotSchemaResult<Option<TemplateIrNodeId>> {
-    if named_fill.is_empty() {
-        return Ok(None);
-    }
-
     let mut named_filled_wrapper_sets = NamedFilledWrapperSetCache::default();
     let mut visiting_wrapper_sets = FxHashSet::default();
     let services = SlotFillServices {
@@ -1608,6 +1625,40 @@ pub(crate) fn apply_slot_wrapper_sets_to_deferred_fill(
     Ok(current_node_id)
 }
 
+/// Keep the original child identity inside a boundary that applies only if
+/// the child emits. The outer style belongs to the next receiving occurrence.
+pub(in crate::compiler_frontend::ast::templates::tir) fn contribution_boundary(
+    store: &mut TemplateIrStore,
+    content: TemplateIrNodeId,
+    output: super::super::ConstructionOutput,
+    wrappers: Option<TemplateWrapperSetId>,
+    fresh: bool,
+) -> SlotSchemaResult<TemplateIrNodeId> {
+    let span = store.node_mut(content)?.span;
+    let mut summary = summarize_existing_root(store, content)?;
+    if let Some(set) = wrappers {
+        summary.wrapper_count = required_wrapper_set_count(store, set)?;
+    }
+    let mut style = Style::default();
+    style.skip_parent_child_wrappers = fresh;
+    let mut template = TemplateIr::new(content, style, TemplateType::String, summary, span);
+    template.output = output;
+    template.conditional_child_wrapper_set = wrappers;
+    let root = store.push_template(template);
+    let occurrence_id = store.next_child_template_occurrence_id();
+    Ok(store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::ChildTemplate {
+            reference: TemplateTirChildReference::new(
+                root,
+                TemplateTirPhase::Composed,
+                TemplateViewContext::default(),
+            ),
+            occurrence_id,
+        },
+        span,
+    )))
+}
+
 /// Attaches a conditional child-wrapper set to a control-flow node.
 ///
 /// WHAT: for a `ChildTemplate` reference to a control-flow template, copies the
@@ -1640,33 +1691,25 @@ pub(crate) fn attach_conditional_wrapper_set(
     // A captured child must keep its node identity. Decorate the replay at
     // this occurrence rather than copying the child's executable template.
     if first_wrapper.output.is_ordered() || node.ordered_slot_capture.is_some() {
-        let output = first_wrapper.output;
-        let mut summary = summarize_existing_root(store, node_id)?;
-        summary.wrapper_count = required_wrapper_set_count(store, wrapper_set_id)?;
-        let mut template = TemplateIr::new(
+        return contribution_boundary(
+            store,
             node_id,
-            Style::default(),
-            TemplateType::String,
-            summary,
-            span,
+            first_wrapper.output,
+            Some(wrapper_set_id),
+            false,
         );
-        template.output = output;
-        template.conditional_child_wrapper_set = Some(wrapper_set_id);
-        let root = store.push_template(template);
-        let occurrence_id = store.next_child_template_occurrence_id();
-        return Ok(store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference: TemplateTirChildReference::new(
-                    root,
-                    TemplateTirPhase::Composed,
-                    TemplateViewContext::default(),
-                ),
-                occurrence_id,
-            },
-            span,
-        )));
     }
     let reference = match &node.kind {
+        TemplateIrNodeKind::SuppliedGuard { key, body } => {
+            // An uncaptured guard can survive folded text projection. Keep
+            // selection outside its wrappers so absence never emits an edge.
+            let key = *key;
+            let body = attach_conditional_wrapper_set(store, *body, wrapper_set_id)?;
+            return Ok(store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::SuppliedGuard { key, body },
+                span,
+            )));
+        }
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let reference = *reference;
             let template_id = reference.root;

@@ -46,7 +46,7 @@ fn undecorated_named_application_keeps_only_site_markers() {
         collect_tir_slot_layout_with_context(&store, wrapper, TemplateViewContext::default())
             .expect("the undecorated wrapper layout should collect");
     assert!(
-        !layout.schema.has_inherited_wrapper_contexts,
+        !layout.schema.has_child_wrapper_contexts,
         "a wrapper without fixed-child decorators has no inherited wrapper context"
     );
 

@@ -359,7 +359,7 @@ impl Rebuild<'_> {
                         self.span,
                     ))
                 }
-                Piece::Slot { .. } => {
+                Piece::Slot { .. } | Piece::InsertChild { .. } => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         "Portable slot in a local collection pattern.",
@@ -478,23 +478,15 @@ impl Rebuild<'_> {
                     self.span,
                 )))
             }
+            PublicConstTemplatePiece::InsertChild {
+                skip_parent_child_wrappers,
+                body,
+            } => self.child(body, *skip_parent_child_wrappers),
             PublicConstTemplatePiece::SuppliedGuard { key, body } => {
-                // A guard is unresolved composition, not rendered text: its body must stay a
-                // child-template edge so the consumer's application can select it when it
-                // routes content to the guard's key, and drop it structurally when it does not.
-                let body_template = self.guard_body(body)?;
-                let occurrence_id = self.store.next_child_template_occurrence_id();
-                let body_edge = self.store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::ChildTemplate {
-                        reference: TemplateTirChildReference::new(
-                            body_template,
-                            TemplateTirPhase::Finalized,
-                            TemplateViewContext::default(),
-                        ),
-                        occurrence_id,
-                    },
-                    self.span,
-                ));
+                let body_edge = match body.as_slice() {
+                    [child @ PublicConstTemplatePiece::InsertChild { .. }] => self.piece(child)?,
+                    _ => self.child(body, false)?,
+                };
                 Ok(self.store.push_node(TemplateIrNode::new(
                     TemplateIrNodeKind::SuppliedGuard {
                         key: slot_key(key, self.string_table),
@@ -506,18 +498,34 @@ impl Rebuild<'_> {
         }
     }
 
-    /// Rebuilds one guard body as its own structurally derived template.
-    fn guard_body(
+    /// A guard or insert child is a distinct contribution even when it emits
+    /// no bytes. Rebuild the selected pieces, never the donor's expressions.
+    fn child(
         &mut self,
         pieces: &[PublicConstTemplatePiece],
-    ) -> Result<TemplateIrId, ExpressionParseError> {
+        skip_parent_child_wrappers: bool,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         let root = self.pieces_root(pieces)?;
         let summary = summarize_existing_root(self.store, root)?;
-        Ok(self.store.push_template(TemplateIr::new(
+        let mut style = Style::default();
+        style.skip_parent_child_wrappers = skip_parent_child_wrappers;
+        let template = self.store.push_template(TemplateIr::new(
             root,
-            Style::default(),
+            style,
             TemplateType::String,
             summary,
+            self.span,
+        ));
+        let occurrence_id = self.store.next_child_template_occurrence_id();
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    template,
+                    TemplateTirPhase::Finalized,
+                    TemplateViewContext::default(),
+                ),
+                occurrence_id,
+            },
             self.span,
         )))
     }

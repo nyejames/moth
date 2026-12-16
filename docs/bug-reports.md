@@ -38,27 +38,6 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 - A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
 - Inline child decorator templates have the same need. `items #[I32] = [$before [:[1]]:[2]]` types the edge against the declared receiver. `items #= [$before [:[1]]:[2]]` parses the edge as text before the body infers `[I32]` and asks for the annotation. An inline structural edge must not contribute output evidence. A draft should let a complete edge receive the settled contract without changing text outcomes such as `wrapper #= [$before [:[1]]:[some_string]]` for a `String` body.
 
-### Fixed character slots count insert decorators differently through records
-
-On `06458c197`, HTML-JS dev and release render `BEGINxEND` for the direct and stored applications below, but the projected spelling reports `MOTH-SYNTAX-0016`: an upper bound of 2 exceeds capacity 1.
-
-```moth
-wrap #[1 Char] = [:[$slot key]]
-fill #String = [$in key, $before "{":[:["x"]]]
-fills #= (layer = (inner = (part = fill)))
-alias #= fills.layer
-actual #[1 Char] = [wrap:[alias.inner.part]]
-~[:BEGIN[loop actual |v|:[v]]END]
-```
-
-Replace the `actual` definition with `[wrap:[$in key, $before "{":[:["x"]]]]` (direct) or `[wrap:[fill]]` (stored). `$after "}"` shows the same split. Investigate character decorator application and fixed-capacity accounting together so equivalent fills render and prove the same bound.
-
-### Named insert decorators and `$fresh` are not preserved consistently
-
-On `cec3d0272`, `recv #String = [$before "{", $after "}":[$slot key]]` renders `{a}{b}`, `{a}` and `{ ab}` for `[$in key:[a][b]]`, `[$in key:[a]]` and `[$in key:[: [a][b]]]` respectively (with `a` and `b` bound to `"a"` and `"b"` and no layout before the first child). A 24-case oracle found the same output for inline and stored fills, with or without `$fresh` and with or without the insert's own `$before "<", $after ">"`. Routing preserves the receiver's direct-child boundaries but silently drops the named helper's opt-out and its own edges. Evidence: `s18-2-fresh-oracle.log`.
-
-Record projection is different, even without Markdown. With `recv #String = [:[$slot key]]` and `part #String = [$in key, $before "{", $after "}":["x"]]`, direct and stored fills render `x`. A const-record projection renders `{x}`. Adding `$md` gives `<p>x</p>` and `<p>{x}</p>` respectively in both HTML-JS profiles. This is the same spelling inconsistency described by the fixed-character report above, not a special Markdown rule. Evidence: `s18-2-projection-oracle.log`. Decide whether a named helper's directives affect its routed children before changing any lane. Ordered named fills still reject these directives.
-
 ### Unmatched integration filters have different list and run exit statuses
 
 On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.

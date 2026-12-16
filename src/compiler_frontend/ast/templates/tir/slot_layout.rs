@@ -57,16 +57,9 @@ pub(crate) struct TirSlotSchema {
     pub(crate) has_default_slot: bool,
     pub(crate) named_slots: FxHashSet<StringId>,
     pub(crate) positional_slots: Vec<usize>,
-    /// Whether the layout saw an applicable inherited wrapper context.
-    ///
-    /// WHAT: set while layout collection reads a reference or child-edge overlay
-    ///       and finds a non-skipped inherited wrapper set.
-    /// WHY: runtime slot planning must resolve plan-qualified markers into those
-    ///      overlays before the handoff store becomes read-only. Structural named
-    ///      occurrences and slot-attached wrapper sets are served by ordinary site
-    ///      planning, so planners use this fact to keep applications without
-    ///      inherited wrapper contexts free of named-marker nodes and context fills.
-    pub(crate) has_inherited_wrapper_contexts: bool,
+    /// Child overlays and conditional child edges need named content resolved
+    /// before handoff. Structural slots and slot-owned wrappers use plan sites.
+    pub(crate) has_child_wrapper_contexts: bool,
     /// Whether the layout saw an unresolved `$supplied` guard in this wrapper tree.
     ///
     /// WHAT: set by the same structural walk that records slot targets, including guards
@@ -869,6 +862,8 @@ fn collect_from_child_template(
     }
 
     if layout.collect_schema {
+        layout.schema.has_child_wrapper_contexts |=
+            child_template.conditional_child_wrapper_set.is_some();
         collect_wrapper_named_slots(
             store,
             child_template.conditional_child_wrapper_set,
@@ -1014,7 +1009,7 @@ fn collect_reference_context_named_slots(
         // nested wrapper in the same reference tree, and the planner cannot inspect
         // that tree again after handoff.
         if wrapper_context.inherited_wrapper_set.is_some() {
-            schema.has_inherited_wrapper_contexts = true;
+            schema.has_child_wrapper_contexts = true;
         }
 
         collect_wrapper_named_slots(

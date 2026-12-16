@@ -682,6 +682,23 @@ fn project_folded_pieces(
     let mut run_has_structural = false;
 
     for piece in pieces {
+        if !string_run.is_empty()
+            && !matches!(
+                piece,
+                FoldedConstTemplatePiece::Text(_)
+                    | FoldedConstTemplatePiece::Resource(_)
+                    | FoldedConstTemplatePiece::SiteRoot
+            )
+        {
+            flush_projected_string_run(
+                &mut string_run,
+                run_has_structural,
+                &mut projected,
+                module_resources,
+                fold_context.string_table,
+            )?;
+            run_has_structural = false;
+        }
         match piece {
             FoldedConstTemplatePiece::Members(_)
             | FoldedConstTemplatePiece::Member { .. }
@@ -710,28 +727,12 @@ fn project_folded_pieces(
                 if let Some(folded_provenance) = folded_provenance.as_deref_mut() {
                     folded_provenance.merge(&provenance);
                 }
-                flush_projected_string_run(
-                    &mut string_run,
-                    run_has_structural,
-                    &mut projected,
-                    module_resources,
-                    fold_context.string_table,
-                )?;
-                run_has_structural = false;
                 projected.push(PublicConstTemplatePiece::Provenance(provenance));
             }
             FoldedConstTemplatePiece::Slot {
                 occurrence,
                 selected_default,
             } => {
-                flush_projected_string_run(
-                    &mut string_run,
-                    run_has_structural,
-                    &mut projected,
-                    module_resources,
-                    fold_context.string_table,
-                )?;
-                run_has_structural = false;
                 let slot =
                     project_slot(view, occurrence, fold_context, visiting, module_resources)?;
                 if selected_default
@@ -741,15 +742,23 @@ fn project_folded_pieces(
                 }
                 projected.push(PublicConstTemplatePiece::Slot(slot));
             }
+            FoldedConstTemplatePiece::InsertChild {
+                skip_parent_child_wrappers,
+                body,
+            } => {
+                projected.push(PublicConstTemplatePiece::InsertChild {
+                    skip_parent_child_wrappers,
+                    body: project_folded_pieces(
+                        body,
+                        view,
+                        fold_context,
+                        visiting,
+                        module_resources,
+                        None,
+                    )?,
+                });
+            }
             FoldedConstTemplatePiece::SuppliedGuard { key, body, .. } => {
-                flush_projected_string_run(
-                    &mut string_run,
-                    run_has_structural,
-                    &mut projected,
-                    module_resources,
-                    fold_context.string_table,
-                )?;
-                run_has_structural = false;
                 projected.push(PublicConstTemplatePiece::SuppliedGuard {
                     key: project_slot_key(&key, fold_context.string_table),
                     body: project_folded_pieces(
@@ -758,8 +767,6 @@ fn project_folded_pieces(
                         fold_context,
                         visiting,
                         module_resources,
-                        // The projection retains the guard body for later composition.
-                        // No current folded output depends on that unselected body.
                         None,
                     )?,
                 });

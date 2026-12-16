@@ -875,7 +875,7 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
             },
         )
         .expect("provider publishes the insert");
-    let base_text = OwnedFoldedString::Text("<p>**word**</p>".into());
+    let text = |value: &str| PublicConstTemplatePiece::Text(OwnedFoldedString::Text(value.into()));
     assert_eq!(
         value,
         &PublicFoldedValue::ConstTemplate {
@@ -883,7 +883,14 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
                 kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
                     "key".into()
                 )),
-                pieces: vec![PublicConstTemplatePiece::Text(base_text)],
+                pieces: vec![
+                    text("<p>"),
+                    PublicConstTemplatePiece::InsertChild {
+                        skip_parent_child_wrappers: false,
+                        body: vec![text("**word**")],
+                    },
+                    text("</p>"),
+                ],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
             },

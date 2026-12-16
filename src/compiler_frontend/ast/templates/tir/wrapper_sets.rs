@@ -3,10 +3,9 @@
 //! WHAT: owns wrapper-set equivalence, direct-child decorator composites,
 //! conditional slot-wrapper composition, and wrapper-context overlay
 //! construction. The overlays record inherited wrapper sets and `$fresh`
-//! suppression for child-template occurrences on a template's authoritative
-//! structural root. Wrapper-context overlays are the
-//! sole owner of direct-child inherited wrappers, including children inside
-//! conditional and loop bodies.
+//! suppression for child-template occurrences on a template’s authoritative
+//! structural root. A named insert is transparent at routing, so its
+//! decoration travels with each routed child rather than the carrier.
 //!
 //! WHY: wrapper sets and wrapper-context overlays both describe how
 //! `$before`/`$after` decorator wrappers apply to child-template boundaries.
@@ -309,6 +308,75 @@ fn wrapper_reference_span(
 // -------------------------
 //  Wrapper-context overlay construction
 // -------------------------
+
+/// An insert disappears during routing. Keep each decorated child as a single
+/// output-conditioned contribution, with the insert's opt-out facing the receiver.
+pub(crate) fn attach_insert_edges(
+    store: &mut TemplateIrStore,
+    insert: &mut TemplateTirReference,
+    wrappers: &[TemplateWrapperReference],
+    fresh: bool,
+) -> Result<(), crate::compiler_frontend::ast::templates::error::TemplateError> {
+    use super::slot_composition::schema::contribution_boundary;
+    let root = store.template_mut(insert.root)?.root;
+    let mut children = match &store.node_mut(root)?.kind {
+        TemplateIrNodeKind::Sequence { children } => children.clone(),
+        // Shared control heads route one aggregate even without decorators.
+        _ => vec![root],
+    };
+    let mut set = None;
+    let mut changed = false;
+    for child in &mut children {
+        let guard = match store.node_mut(*child)?.kind {
+            TemplateIrNodeKind::SuppliedGuard { key, body } => Some((key, body)),
+            _ => None,
+        };
+        let content = guard.map_or(*child, |(_, body)| body);
+        let control = content == root;
+        let skip_edges = match store.node_mut(content)?.kind {
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                child_skips_parent_wrappers(store, &reference)?
+            }
+            _ if control || guard.is_some() => false,
+            _ => continue,
+        };
+        let edges = if wrappers.is_empty() || skip_edges {
+            None
+        } else {
+            Some(*set.get_or_insert_with(|| store.push_or_reuse_wrapper_set(wrappers)))
+        };
+        if !control && edges.is_none() && fresh == skip_edges {
+            continue;
+        }
+        let edge = contribution_boundary(store, content, ConstructionOutput::Text, edges, fresh)?;
+        if control {
+            store.node_mut(edge)?.inherits_slot_contract = true;
+        }
+        *child = if let Some((key, _)) = guard {
+            let span = store.node_mut(*child)?.span;
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::SuppliedGuard { key, body: edge },
+                span,
+            ))
+        } else {
+            edge
+        };
+        changed = true;
+    }
+    if changed {
+        let span = store.node_mut(root)?.span;
+        let root = store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence { children },
+            span,
+        ));
+        insert.root = store.push_structurally_derived_template(
+            insert.root,
+            root,
+            super::DerivedTemplateMetadata::preserve_source(),
+        )?;
+    }
+    Ok(())
+}
 
 /// Attaches a wrapper-context overlay to a template's TIR reference.
 ///

@@ -195,6 +195,32 @@ fn shared_folded_definition_contributes_its_structural_resources_in_authored_ord
 }
 
 #[test]
+fn an_imported_insert_child_keeps_its_resource_live() {
+    let resource = origin("assets/child.svg");
+    let mut union = ResourceOriginUnion::new();
+    append_public_folded_value(
+        &mut union,
+        &PublicFoldedValue::ConstTemplate {
+            template: PublicConstTemplate {
+                kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
+                    "icon".into(),
+                )),
+                pieces: vec![PublicConstTemplatePiece::InsertChild {
+                    skip_parent_child_wrappers: true,
+                    body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
+                        vec![OwnedFoldedStringPiece::Resource(resource.clone())],
+                    ))],
+                }],
+                conditional_child_wrappers: Vec::new(),
+                folded_provenance: Default::default(),
+            },
+            folded: None,
+        },
+    );
+    assert_eq!(union.origins(), &[resource]);
+}
+
+#[test]
 fn occurrence_default_resource_is_selected_from_a_public_const_template() {
     let default_resource = origin("assets/default.svg");
     let template = PublicConstTemplate {

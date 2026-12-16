@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.1 | Phase 5 local evaluation accepted. [All eight audit kinds](../audit-log.md) covered. | Trace cumulative template ownership, repeated work and retained copies before changing the implementation. |
+| Active on `feature/wiring-official-handoff` | Phase 6.2 | Phase 5 accepted. Phase 6.1 traced four template shapes and isolated nested slot-plan re-entry from borrow convergence. | Resolve character inserts and receiver-dependent operands before removing repeated work. |
 
 ## Resume here
 
@@ -76,9 +76,9 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 
 ## Phase 6. Review and simplify the template system
 
-Complete this review before extending the portable representation. Use B19-26 and inspect the cumulative changes since the activation baseline.
+Use B19-26 and inspect cumulative changes since activation. Complete this review before typed publication. The one exception for existing text inserts is the selected direct-child boundary in 6.2. A local record and an imported helper use the same folded text representation.
 
-- [ ] **6.1 Trace ownership and cost.** Follow a flat literal, a nested ordered application, a repeated text slot and a runtime loop from the head/body parsers through routing, preparation, folding, handoff and HIR. Record who owns each fact, which views are traversed and which copies survive. Compare deep nesting, wide bodies and repeated slots. Isolate borrow convergence from AST cost.
+- [x] **6.1 Trace ownership and cost.** Flat literal text bypasses TIR. Nested ordered applications retain independent receiver and membership facts. Text slots capture one source and replay each decorated occurrence. Loop entry, aggregate emission and replay are distinct. Matched depth, width and repeated-slot probes isolated plan re-entry during AST preparation: a site traverses the owner’s sources again. Borrow convergence is separate. Retain mutable receiver copies and occurrence overlays until their last reader.
 - [ ] **6.2 Resolve local inconsistencies.** Compare inline, stored and record-projected fills under `$before`, `$after`, `$fresh` and Markdown. Check exact output and `[1 Char]` bounds together. Preserve immediate receivers, explicit sibling fills and grouping. A second wrapper in one head must label the first. Compare two cells from `[td:[first][second]]` with one from `[td:[[..first, ..second]]]`. Test inferred versus explicit receivers for inline decorators, empty and nonnumeric rows and mutation after capture. Reuse existing operand and slot facts. Escalate unresolved directive semantics before choosing a spelling-dependent result.
 - [ ] **6.3 Remove redundant work.** Compare `tir/{expression_sites,preparation,slot_layout,slot_plan,handoff_materialization}.rs`, `slot_composition/` and `ast/module_ast/finalization/normalize_ast.rs`. Investigate the repeated runtime slot handoff validation. Share only equal modes, overlays, occurrence context and failure obligations. Keep early child identity separate where expansion needs it. Remove superseded state, forwarding helpers, copied subtrees and stale ownership comments where proven. Avoid a universal evaluator or speculative cache.
 - [ ] **6.4 Organise by responsibility.** Separate mixed parsing, routing and replay work where it improves local reasoning. Split `ast/templates/tests/ordered_construction_tests.rs` by behaviour using existing test owners. Consolidate repeated setup and preserve every distinct failure, execution-count and output assertion. Compare the production diff and repeat the matched measurements. Keep slot-free splice alias and borrow-scaling findings with their own owner.

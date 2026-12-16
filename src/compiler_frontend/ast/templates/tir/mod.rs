@@ -146,7 +146,7 @@ pub(crate) use summary::{TemplateIrSummary, summarize_existing_root};
 pub(crate) use refs::{TemplateTirReference, TemplateWrapperReference};
 pub(crate) use view::{TirView, TirViewIdentity};
 pub(crate) use wrapper_sets::{
-    attach_wrapper_context_overlay, compose_child_decorator_wrapper,
+    attach_insert_edges, attach_wrapper_context_overlay, compose_child_decorator_wrapper,
     conditional_wrapper_set_for_contribution, wrapper_reference_for_template,
 };
 

@@ -4612,23 +4612,46 @@ fn fixed_wrapper_counts_each_routed_body_position_before_capacity_check() {
 }
 
 #[test]
-fn fixed_character_capacity_counts_record_projected_insert_decorators() {
-    let declarations = "piece #String = [$in key, $before \"{\", $after \"}\":[\"x\"]]\n\
-                         fills #= (piece = piece)\n\
-                         wrap #[2 Char] = [:[$slot key]]\n";
-    for application in ["wrap:[fills.piece]", "wrap, fills.piece:"] {
-        let source = format!("{declarations}out #[2 Char] = [{application}]\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        assert_eq!(ast_error_count(&failure), 1);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0016",
-            Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+fn fixed_character_capacity_counts_each_insert_edge_across_storage_forms() {
+    for (edges, capacity) in [
+        (r#"$before "{""#, 1),
+        (r#"$after "}""#, 1),
+        (r#"$before "{", $after "}""#, 2),
+    ] {
+        let insert = format!(r#"[$in key, {edges}:["x"]]"#);
+        let declarations = format!(
+            "piece #String = {insert}\n\
+                         fills #= (inner = (piece = piece))\n\
+                         wrap #[{capacity} Char] = [:[$slot key]]\n"
         );
-        let facts = diagnostic
-            .family_view::<InvalidCollectionTypeView>()
-            .unwrap();
-        assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+        for application in [
+            format!("wrap:[{insert}]"),
+            "wrap:[piece]".into(),
+            "wrap:[fills.inner.piece]".into(),
+            "wrap, fills.inner.piece:".into(),
+        ] {
+            for use_site in [
+                format!("out #[{capacity} Char] = [{application}]"),
+                format!("run {{-> [{capacity} Char]: return [{application}]}}"),
+            ] {
+                let source = format!("{declarations}{use_site}\n");
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_eq!(ast_error_count(&failure), 1, "{source}");
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0016",
+                    Some("invalid_collection_type.initializer_exceeds_fixed_capacity"),
+                );
+                let facts = diagnostic
+                    .family_view::<InvalidCollectionTypeView>()
+                    .unwrap();
+                assert_eq!(
+                    (facts.capacity, facts.length),
+                    (Some(capacity), Some(capacity + 1)),
+                    "{source}"
+                );
+            }
+        }
     }
 }
 

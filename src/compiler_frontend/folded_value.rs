@@ -333,8 +333,8 @@ pub(crate) enum PublicConstTemplateKind {
 /// One authored text, structural run or unresolved composition boundary in an owned
 /// const-template projection.
 ///
-/// WHAT: carries one contiguous [`OwnedFoldedString`] run, one unresolved slot or one
-/// unresolved `$supplied` guard in authored order.
+/// WHAT: carries text runs, direct insert children, slots and unresolved
+/// `$supplied` guards in authored order.
 /// WHY: grouping non-slot pieces lets plain text keep its fast path while structural runs reuse
 /// the one portable string vocabulary shared with public constants and runtime handoff. A guard
 /// keeps its authored body so a consumer that applies the wrapper again can resolve presence
@@ -345,6 +345,12 @@ pub(crate) enum PublicConstTemplatePiece {
     /// A dependency of this output position. It contributes no text or output presence.
     Provenance(SyntheticInterfaceProvenance),
     Slot(PublicConstTemplateSlot),
+    /// A direct character insert child, after its own decoration but before
+    /// the receiving occurrence applies its edges.
+    InsertChild {
+        skip_parent_child_wrappers: bool,
+        body: Vec<PublicConstTemplatePiece>,
+    },
     SuppliedGuard {
         key: PublicTemplateSlotKey,
         body: Vec<PublicConstTemplatePiece>,
@@ -423,6 +429,9 @@ fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
     match piece {
         PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
         PublicConstTemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
+        PublicConstTemplatePiece::InsertChild { body, .. } => {
+            cloned_slice_bytes(body, template_piece_bytes)
+        }
         PublicConstTemplatePiece::SuppliedGuard { key, body } => {
             slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
         }

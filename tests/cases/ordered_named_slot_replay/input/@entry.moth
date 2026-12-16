@@ -127,7 +127,7 @@ mixed_runtime_rows {row [I32] -> [[I32]]:
 word_parts #= (empty = [$in word:[""]], full = [$in word:["value"]])
 projected_words #= [words, word_parts.full:[word_parts.empty]]
 
-forward #[I32] = [:[$slot][$slot]]
+forward #[I32] = [$before 0:[$slot][$slot]]
 note_value {trace ~[I32] -> [I32]:
     return [[forward:[$supplied active:[mark(~trace, 7)]]]:[$in active:]]
 }
@@ -385,3 +385,11 @@ edge_fixed #[11 I32] = [$before 7, $after [8, 9]:[if false:[1]][edge_empty][4][5
 ~[:[loop edge_folded |n|:([n])]|[loop edge_run(false, 4, edge_empty) |n|:([n])]|[loop edge_scalar |n|:([n])]]
 ~[:[loop edge_rows |r|:([loop r |n|:[n]])]|[loop edge_runtime_rows(4) |r|:([loop r |n|:[n]])]|[loop edge_overlay |n|:([n])]/[loop edge_runtime_overlay(4) |n|:([n])]]
 ~[:[loop edge_words_folded |part|:([part])]|[loop edge_fixed |value|:([value])]]
+
+chars #[1 Char] = [$before "{", $after "}":[$slot cell]]
+letter #String = [$in cell, $fresh:["x"]]
+letters #= (cell = letter)
+fit #[1 Char] = [chars:[letters.cell]]
+fit_inline #[1 Char] = [chars:[$in cell, $fresh:["x"]]]
+fit_stored #[1 Char] = [chars:[letter]]
+~[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]

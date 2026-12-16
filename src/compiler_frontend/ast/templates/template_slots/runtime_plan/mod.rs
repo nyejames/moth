@@ -135,32 +135,16 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         &mut copy_state,
     )?;
 
-    // One plan-qualified marker per named source is shared by every overlay that
-    // replays this application's named content. Reusing the node IDs keeps the
-    // plan's evaluate-once contract while matching the structural expansion path,
-    // which also reuses one routed named node at every occurrence. Structural
-    // occurrences are served by site planning's own markers, so marker creation
-    // and the context fill only run when the layout saw an inherited wrapper
-    // context that could replay a name. The common undecorated application pays
-    // for neither.
-    let named_markers = if schema.has_inherited_wrapper_contexts {
+    // All child overlays and conditional sets replay the same plan-qualified
+    // marker per source. Empty fills must also close unprovided defaults.
+    let fill_child_contexts = schema.has_child_wrapper_contexts && !schema.named_slots.is_empty();
+    let named_markers = if fill_child_contexts {
         push_named_source_markers(store, slot_plan_id, &sources, schema)
     } else {
         FxHashMap::default()
     };
 
-    // A fixed child inside the receiver root keeps its decorators in the child
-    // reference's wrapper-context overlay rather than in the root's structural
-    // nodes. The structural path fills those overlays while expanding slots; the
-    // runtime handoff store is read-only, so resolve the same markers into the
-    // copied root before site planning and publication. Without this, a named
-    // contribution accepted by the context-aware receiver schema would be routed
-    // but never reach the decorator that declares it. The fill stops at a nested
-    // child that owns its own runtime plan, matching the schema boundary that keeps
-    // that child's names out of this receiver's addressable set.
-    let scratch_tir_root = if named_markers.is_empty() {
-        scratch_tir_root
-    } else {
+    let scratch_tir_root = if fill_child_contexts {
         fill_wrapper_tree_named_contexts(
             store,
             expressions,
@@ -170,6 +154,8 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             string_table,
         )?
         .unwrap_or(scratch_tir_root)
+    } else {
+        scratch_tir_root
     };
 
     let slot_sites = sites::RuntimeWrapperSitePlanBuilder {

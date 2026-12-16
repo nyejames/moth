@@ -1379,9 +1379,9 @@ fn finish_prepared_template(
     } = services;
     let has_control_flow = construction_context.control_flow_node_id().is_some();
     let is_insert_carrier = construction_context.carrier_insert.is_some();
+    let construction_is_ordered = construction_context.is_ordered();
     let is_application = construction_context.head_receiver.is_some();
-    let skip_linear_formatting =
-        construction_context.is_ordered() || build_state.unbound_named_insert;
+    let skip_linear_formatting = construction_is_ordered || build_state.unbound_named_insert;
     let head_receiver = if has_control_flow {
         None
     } else {
@@ -1454,8 +1454,21 @@ fn finish_prepared_template(
         )?;
     }
 
-    // Wrapper overlays use the final occurrence IDs after the receiver application.
-    if !build_state.child_wrappers.is_empty() {
+    // Routing lifts an insert's children out of this root. Attach its edges to
+    // those children, not to an overlay that stays behind on the carrier.
+    if matches!(build_state.kind, TemplateType::SlotInsert(_))
+        && (has_control_flow
+            || !build_state.child_wrappers.is_empty()
+            || build_state.style.skip_parent_child_wrappers)
+        && !construction_is_ordered
+    {
+        super::tir::attach_insert_edges(
+            &mut context.template_ir_store.borrow_mut(),
+            &mut tir_reference,
+            &build_state.child_wrappers,
+            build_state.style.skip_parent_child_wrappers,
+        )?;
+    } else if !build_state.child_wrappers.is_empty() {
         attach_wrapper_context_overlay(
             &mut tir_reference,
             &build_state.child_wrappers,

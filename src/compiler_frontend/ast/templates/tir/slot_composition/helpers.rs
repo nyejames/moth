@@ -308,22 +308,33 @@ pub(super) fn compose_wrapper_application(
             false
         };
 
-        // An ordered receiver can contain text slots. Install their identities
-        // before expansion so occurrence decoration wraps the replay, not a copy.
-        if retained_calls {
-            for (key, node) in routed.authored_nodes() {
-                let Some(receiving) = schema.receiving_type(key) else {
-                    continue;
-                };
-                if receiving.output.is_text() {
-                    let source = store.node_mut(node)?;
-                    if matches!(source.kind, TemplateIrNodeKind::ChildTemplate { .. }) {
-                        source
-                            .ordered_slot_capture
-                            .get_or_insert((node, receiving.output));
-                    }
-                }
+        // Attach capture identity before expansion: occurrence decorators must
+        // replay the same source even if a later application selects its guard.
+        // Keep one authored order across both slot kinds. A shared const loop
+        // captures all arguments on entry, even if it never emits output.
+        let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
+        let mut ordered_sources = Vec::new();
+        for (key, node) in routed.authored_nodes() {
+            let Some(receiving) = schema.receiving_type(key) else {
+                continue;
+            };
+            if receiving.output.is_text() && !loop_entry && !retained_calls {
+                continue;
             }
+            let source = store.node_mut(node)?;
+            match source.kind {
+                TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
+                TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
+                    if retained_calls && receiving.output.is_text() =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            source
+                .ordered_slot_capture
+                .get_or_insert((node, receiving.output));
+            ordered_sources.push(node);
         }
         let replay = routed.replay_buckets();
         let (expanded_root, capture_remaps) = super::schema::expand_tir_slot_placeholders_into(
@@ -356,32 +367,6 @@ pub(super) fn compose_wrapper_application(
         let composed_template_id =
             build_composed_wrapper_template(store, wrapper_reference.root, expanded_root)?;
         store.remap_ordered_slot_fold_sources(composed_template_id, &capture_remaps);
-        // Keep one authored order across both slot kinds. A shared const loop
-        // captures all arguments on entry, even if it never emits output.
-        let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
-        let mut ordered_sources = Vec::new();
-        for (key, node) in routed.authored_nodes() {
-            let Some(receiving) = schema.receiving_type(key) else {
-                continue;
-            };
-            if receiving.output.is_text() && !loop_entry && !retained_calls {
-                continue;
-            }
-            let source = store.node_mut(node)?;
-            match source.kind {
-                TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
-                TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
-                    if retained_calls && receiving.output.is_text() =>
-                {
-                    continue;
-                }
-                _ => {}
-            }
-            source
-                .ordered_slot_capture
-                .get_or_insert((node, receiving.output));
-            ordered_sources.push(node);
-        }
         head_source_count = ordered_sources.len();
         store.record_ordered_slot_fold_sources(
             composed_template_id,

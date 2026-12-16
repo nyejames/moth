@@ -320,9 +320,9 @@ fn append_public_const_template_pieces(
             PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
             PublicConstTemplatePiece::Provenance(_) => {}
             PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
-            // The guard may be selected when a consumer applies the wrapper again, so its
-            // authored body resources belong to the constant's import set either way.
-            PublicConstTemplatePiece::SuppliedGuard { body, .. } => {
+            // Both boundaries retain resources the consuming application can render.
+            PublicConstTemplatePiece::InsertChild { body, .. }
+            | PublicConstTemplatePiece::SuppliedGuard { body, .. } => {
                 append_public_const_template_pieces(union, body);
             }
         }

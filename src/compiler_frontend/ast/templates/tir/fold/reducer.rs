@@ -230,6 +230,12 @@ pub(crate) enum FoldedConstTemplatePiece {
         occurrence: SlotOccurrenceId,
         selected_default: bool,
     },
+    /// A direct character insert child, after its own decoration but before
+    /// the receiving occurrence applies its edges.
+    InsertChild {
+        skip_parent_child_wrappers: bool,
+        body: Vec<FoldedConstTemplatePiece>,
+    },
     SuppliedGuard {
         key: SlotKey,
         body: Vec<FoldedConstTemplatePiece>,
@@ -854,6 +860,7 @@ impl FoldOutputState {
         for piece in pieces {
             match piece {
                 Piece::Member { body, .. }
+                | Piece::InsertChild { body, .. }
                 | Piece::Group { body, .. }
                 | Piece::SuppliedGuard { body, .. } => self.charge_replay(body)?,
                 Piece::Text(text) => self.charge_text(text.len())?,
@@ -880,6 +887,7 @@ impl FoldOutputState {
                     self.record_selected_provenance(facts)?
                 }
                 FoldedConstTemplatePiece::Member { body, .. }
+                | FoldedConstTemplatePiece::InsertChild { body, .. }
                 | FoldedConstTemplatePiece::Group { body, .. } => {
                     self.record_capture_reads(body)?
                 }
@@ -1697,7 +1705,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 emission
             };
 
-            let wrapped_emission = apply_wrapper_context_overlay_to_child_emission(
+            let mut wrapped_emission = apply_wrapper_context_overlay_to_child_emission(
                 emission,
                 fold_context,
                 fold_input,
@@ -1707,6 +1715,21 @@ pub(super) fn fold_tir_node_into_buffer(
 
             if let Some(role) = role {
                 return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
+            }
+            // A text insert still has an unknown receiving wrapper. Its selected
+            // child must not coalesce with an adjacent child or literal text.
+            if fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
+                && let Some(body) = &mut wrapped_emission.projection_pieces
+                && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))
+                && wrapped_emission.refusal.is_none()
+                && (wrapped_emission.emission.emitted_output() || !body.is_empty())
+            {
+                output_state.charge_piece()?;
+                let pieces = output_state.projection_pieces.as_mut().ok_or_else(FoldOutputState::missing_projection)?;
+                pieces.push(FoldedConstTemplatePiece::InsertChild {
+                    skip_parent_child_wrappers: child.style.skip_parent_child_wrappers,
+                    body: std::mem::take(body),
+                });
             }
             Ok(append_template_result_to_buffer(wrapped_emission, output_state, fold_context)?)
         }

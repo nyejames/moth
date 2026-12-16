@@ -847,14 +847,17 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             &mut expressions,
             &mut const_values
         )?,
-        vec![
-            FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot {
-                occurrence: child_occurrence,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Text("after".to_owned()),
-        ]
+        vec![FoldedConstTemplatePiece::InsertChild {
+            skip_parent_child_wrappers: false,
+            body: vec![
+                FoldedConstTemplatePiece::Text("before".to_owned()),
+                FoldedConstTemplatePiece::Slot {
+                    occurrence: child_occurrence,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Text("after".to_owned()),
+            ],
+        }]
     );
 
     Ok(())
