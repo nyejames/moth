@@ -1152,6 +1152,51 @@ fn nested_default_resumes_after_a_completed_method_receiver() {
 }
 
 #[test]
+fn queued_child_decorator_consumes_the_whole_operand() {
+    let prefix = "tail #[I32] = [8, 9]\nitems #= [$after [..tail], $before ";
+    let source = format!("{prefix}0\n777:[1][2]]\n");
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.unexpected_arguments"),
+    );
+    assert_spread_span(ast_error_primary_span(diagnostic), &source, "777", 3);
+
+    let source = format!("{prefix}(\n0\n)\n:[1][2]]\nresult = items\n");
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &source),
+        &[0, 1, 8, 9, 0, 2, 8, 9],
+    );
+}
+
+#[test]
+fn child_decorator_declarations_fail_in_authored_order() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (first, second) in [("$before", "$after"), ("$after", "$before")] {
+            for (n, cause) in [(0, "divide_by_zero"), (1, "integer_overflow")] {
+                let source = format!(
+                    "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
+                    overflow #{{a I32, b I32 -> I32: return a + b}}\n\
+                    out #= [{first} [:[divide({n})]], {second} overflow(2147483647, 1):[2]]\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-RULE-0053",
+                    Some(&format!("compile_time_evaluation_error.{cause}")),
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn nested_default_completes_before_selected_arguments_in_both_schedules() {
     for methods in [
         "",

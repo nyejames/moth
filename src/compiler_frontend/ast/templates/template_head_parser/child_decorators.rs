@@ -158,16 +158,25 @@ pub(super) fn parse_child_decorator_directive(
                 .token_ref_at(opening)
                 .is_some_and(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
         });
-    // The receiver may follow a bracket or a target-dependent cast. Keep
-    // its operand window until head completion; parse the expression once.
+    // A later receiver can type a bracket or cast. Once one edge waits for
+    // it, the other must join the same authored-order queue: parsing a bare
+    // call immediately would run it before the earlier declaration.
+    let earlier = match edge {
+        ChildDecoratorEdge::Before => &build_state.child_wrapper_after,
+        ChildDecoratorEdge::After => &build_state.child_wrapper_before,
+    };
+    let queued = earlier
+        .as_ref()
+        .is_some_and(|operand| matches!(operand.value, ChildDecoratorIntake::HeadOperand { .. }));
     let opening = bracket_operand.map(|(opening, _)| opening);
-    if output.is_none()
+    if (queued || output.is_none())
         && let Some(separator) = bracket_operand
             .map(|(_, end)| token_stream.after_newlines(end + 1))
-            .or_else(|| cast_operand_separator(token_stream, start))
-        && token_stream
-            .token_ref_at(separator)
-            .is_some_and(|token| token.tag() == TokenTag::COMMA)
+            .or_else(|| operand_separator(token_stream, start, queued))
+        && (queued
+            || token_stream
+                .token_ref_at(separator)
+                .is_some_and(|token| token.tag() == TokenTag::COMMA))
     {
         let span = Some(token_stream.current_span());
         token_stream.set_position(separator)?;
@@ -193,13 +202,15 @@ pub(super) fn parse_child_decorator_directive(
     Ok(())
 }
 
-fn cast_operand_separator(cursor: &AstCursor<'_>, start: usize) -> Option<usize> {
-    let mut position = start;
-    while cursor.token_ref_at(position)?.tag() == TokenTag::OPEN_PARENTHESIS {
-        position = cursor.after_newlines(position + 1);
-    }
-    if cursor.token_ref_at(position)?.tag() != TokenTag::CAST {
-        return None;
+fn operand_separator(cursor: &AstCursor<'_>, start: usize, queued: bool) -> Option<usize> {
+    if !queued {
+        let mut position = start;
+        while cursor.token_ref_at(position)?.tag() == TokenTag::OPEN_PARENTHESIS {
+            position = cursor.after_newlines(position + 1);
+        }
+        if cursor.token_ref_at(position)?.tag() != TokenTag::CAST {
+            return None;
+        }
     }
     let mut depth = NestingDepth::default();
     for index in start.. {
@@ -479,6 +490,18 @@ pub(crate) fn resolve_head_child_decorator_operands(
                     path_fork: services.path_fork,
                 },
             )?;
+            // A retained numeric recipe can stop on a newline. The outer head
+            // has already advanced past this window, so it cannot reject a
+            // second operand for us.
+            cursor.skip_newlines();
+            if cursor.position() != separator {
+                return Err(templates::invalid_template_directive(
+                    Some(operand.name),
+                    InvalidTemplateDirectiveReason::UnexpectedArguments,
+                    Some(cursor.current_span()),
+                )
+                .into());
+            }
         }
     }
     Ok(())
