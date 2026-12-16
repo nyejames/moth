@@ -442,6 +442,7 @@ fn parse_runtime_template_without_validation(
         &mut construction_context,
         TemplateBodyParseRequest {
             context: &context,
+            head_receiver_output: None,
             end_policy: TemplateBodyEndPolicy::RequireClose,
             type_interner: &mut type_interner,
             expression_builder,

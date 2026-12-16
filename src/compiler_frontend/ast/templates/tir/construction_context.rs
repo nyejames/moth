@@ -86,6 +86,9 @@ pub(crate) struct TemplateConstructionContext {
     head_node_count: u32,
     pub(in crate::compiler_frontend::ast::templates) head_receiver: Option<HeadReceiver>,
     pub(in crate::compiler_frontend::ast::templates) has_head_insert: bool,
+    /// Intake evidence for an unresolved head operand. Only the completed
+    /// schema decides which slots survive a nested application.
+    pub(in crate::compiler_frontend::ast::templates) declares_receiver: bool,
     pub(in crate::compiler_frontend::ast::templates) is_slot_insert_head: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
@@ -161,6 +164,7 @@ impl TemplateConstructionContext {
             head_node_count: 0,
             head_receiver: None,
             has_head_insert: false,
+            declares_receiver: false,
             single_expression_child: false,
             control_flow_node_id: None,
             span,
@@ -959,6 +963,11 @@ impl TemplateConstructionContext {
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let node_id = {
             let mut store = self.store.borrow_mut();
+            if self.output.is_none() && !self.declares_receiver {
+                self.declares_receiver = store
+                    .completed_slot_schema(child_reference.root, child_reference.context)
+                    .is_some_and(|schema| schema.has_any_slots());
+            }
             let occurrence_id = store.next_child_template_occurrence_id();
             let reference = TemplateTirChildReference::new(
                 child_reference.root,
@@ -998,6 +1007,7 @@ impl TemplateConstructionContext {
         let node_id = {
             let mut store = self.store.borrow_mut();
             let placeholder = store.tir_slot_placeholder_from_ast(&slot);
+            self.declares_receiver = true;
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,
@@ -1086,6 +1096,7 @@ impl TemplateConstructionContext {
             TemplateIrNodeKind::SuppliedGuard { key, body },
             span,
         ));
+        self.declares_receiver = true;
         self.children.push(guard);
         if let Some(receiver) = &mut self.head_receiver {
             receiver.record_argument(super::SlotContributionPart::Run);

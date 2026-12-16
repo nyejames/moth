@@ -142,6 +142,7 @@ pub(crate) fn parse_template_body(
 ) -> BodyParseResult<()> {
     let TemplateBodyParseRequest {
         context,
+        head_receiver_output,
         type_interner,
         expression_builder,
         const_values,
@@ -244,7 +245,15 @@ pub(crate) fn parse_template_body(
             )
         })
     {
-        return Ok(());
+        // An unresolved numeric leaf must not turn an open head receiver into
+        // an ordinary pending value. Use the parsed nodes, not slot tokens:
+        // another application may already have consumed or discarded them.
+        let Some(output) = head_receiver_output.filter(|_| construction_context.declares_receiver)
+        else {
+            return Ok(());
+        };
+        construction_context
+            .set_output(output.unbounded(parser.type_interner.environment_mut_for_derived_types()));
     }
     let end = parser.token_stream.position();
     complete_inference(
@@ -275,6 +284,7 @@ fn save_inference(mut error: TemplateError, end: usize) -> TemplateError {
 /// WHY: keeps body parsing's mutable dependencies explicit at its entry point.
 pub(crate) struct TemplateBodyParseRequest<'a, 'types> {
     pub(crate) context: &'a ScopeContext,
+    pub(crate) head_receiver_output: Option<ConstructionOutput>,
     pub(crate) end_policy: TemplateBodyEndPolicy,
     pub(crate) type_interner: &'a mut AstTypeInterner<'types>,
     pub(crate) expression_builder: &'a mut AstExpressionBuilder,
@@ -1974,6 +1984,24 @@ pub(super) fn complete_contribution(
     }
     let store = construction.store_handle();
     let expected = output.interpolation_expected_type(environment);
+    // A receiver adopted after intake owes the same direct-origin constraint
+    // as an explicitly typed interpolation. Updating the eventual replay type
+    // alone is too late: the enclosing body defaults its bindings first.
+    if replayed.is_none()
+        && matches!(
+            entry.evidence,
+            ContributionEvidence::Retained {
+                needs_replay: true,
+                ..
+            }
+        )
+        && let Some(receiver) = expected.literal_destination_type_id()
+        && let Some(items) = store.borrow().retained_expression_operand(node)
+    {
+        crate::compiler_frontend::ast::expressions::parse_expression::register_direct_receiver_witness(
+            services.context, environment, services.expression_builder, items, receiver, false,
+        )?;
+    }
     let intake = store.borrow_mut().resolve_expression_intake_receiver(
         node,
         expected,
@@ -2168,6 +2196,7 @@ fn merge_control_evidence(
     body: &mut TemplateConstructionContext,
 ) {
     parent.raw_body_text |= body.raw_body_text;
+    parent.declares_receiver |= body.declares_receiver;
     parent.contributions.append(&mut body.contributions);
     parent
         .pending_slot_defaults

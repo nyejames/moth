@@ -124,6 +124,8 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) expected_type: &'a mut ExpectedType,
     pub(super) cast_target_context: &'a mut CastTargetContext,
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
+    pub(super) head_receiver_output:
+        Option<crate::compiler_frontend::ast::templates::tir::ConstructionOutput>,
     pub(super) ordered_literal_receiver:
         Option<super::parse_expression_input::OrderedLiteralReceiver>,
     pub(super) structural_insert: Option<(
@@ -1121,6 +1123,14 @@ fn dispatch_non_group_expression_token(
             let receiving = TemplateReceivingEvidence {
                 classified_head: Some((&head).into()),
                 retain_inferred_output: true,
+                enclosing_output: state.head_receiver_output.filter(|_| {
+                    head.closing_position.is_some_and(|close| {
+                        state
+                            .stored_template_use
+                            .at_operand_boundary(token_stream, close + 1)
+                            == StoredTemplateUse::TEMPLATE_HEAD
+                    })
+                }),
                 ordered_spread_receiver,
                 slot_intake: state
                     .structural_insert

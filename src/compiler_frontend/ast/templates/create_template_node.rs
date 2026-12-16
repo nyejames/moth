@@ -107,11 +107,15 @@ impl PreparedTemplateConstruction {
             let store = context.template_ir_store.borrow();
             let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
             let root = view.root_template()?;
-            // Helpers must still pass through expression-position validation.
+            // An open helper must reach head intake as a template. Its enclosing
+            // application takes ownership of pending positions after composition.
             if !matches!(
                 root.kind,
                 TemplateType::StringFunction | TemplateType::String
-            ) {
+            ) || store
+                .completed_slot_schema(reference.root, reference.context)
+                .is_some_and(|schema| schema.has_any_slots())
+            {
                 return Ok(self);
             }
             let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
@@ -916,6 +920,10 @@ impl Template {
             &mut construction_context,
             TemplateBodyParseRequest {
                 context,
+                head_receiver_output: match position {
+                    TemplatePosition::Value => receiving.enclosing_output,
+                    _ => None,
+                },
                 end_policy: start.end,
                 type_interner,
                 expression_builder,

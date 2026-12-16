@@ -109,6 +109,28 @@ receiver_read {-> [I32]:
     value ~I32 = 1
     return [[:[value][$slot]], change_then_splice(~value):]
 }
+inferred_receiver_read {-> [I32]:
+    value ~= 1
+    return [[:[value][$slot]], change_then_splice(~value):]
+}
+grouped_receiver_read {-> [I32]:
+    value ~= 1
+    return [([:[value][$slot]]), change_then_splice(~value):]
+}
+conditional_receiver_read {-> [I32]:
+    value ~= 1
+    return [[:[value][if true:[$slot]]], change_then_splice(~value):]
+}
+wide_receiver_read {-> [U64]:
+    value ~= 4294967296
+    return [[:[value][$slot]]:[9]]
+}
+-- A slot in a discarded payload does not turn a closed value into a receiver.
+quiet_member #String = [:[$supplied ready:Y]]
+sealed_members #[String] = [[quiet_member:[$in ready:[$slot inner]]], ([quiet_member:[$in ready:[$slot inner]]]):["tail"]]
+quiet_numbers #[I32] = [:[$supplied ready:[7]]]
+sealed_rows #[[I32]] = [[quiet_numbers:[$in ready:[$slot n]]]:[[8]]]
+
 enable {flag ~Bool -> Bool:
     ~flag = true
     return true
@@ -325,6 +347,8 @@ from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_r
 -- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
 ~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
+~[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
+~[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
 message Error = cast "ignored"
 ~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
 -- A nested application consumes its own fills, even when the outer key matches.

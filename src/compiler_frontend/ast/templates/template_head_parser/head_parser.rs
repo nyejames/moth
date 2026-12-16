@@ -2615,6 +2615,9 @@ fn parse_head_expression_with_resources_and_boundary(
     input.ordered_literal_receiver = ordered_receiver;
     if let Some(construction) = construction {
         let intake = construction.slot_intake();
+        if intake.is_none() && !construction.single_expression_child {
+            input.head_receiver_output = construction.output().filter(|output| output.is_ordered());
+        }
         if (intake.is_some() || construction.is_slot_insert_head && construction.is_ordered())
             && let Some(insert) = super::super::tir::complete_structural_insert(
                 input.token_stream,

@@ -1054,12 +1054,10 @@ impl TemplateIrStore {
         taken
     }
 
-    /// Transparent grouping keeps the authored template occurrence even while
-    /// its expression and result type are pending numeric completion.
-    pub(super) fn expression_intake_skips_parent_child_wrappers(
+    pub(in crate::compiler_frontend::ast::templates) fn retained_expression_operand(
         &self,
         node: TemplateIrNodeId,
-    ) -> bool {
+    ) -> Option<&[ExpressionRpnItem]> {
         let position = NumericTemplateIntakePosition::Expression(node);
         self.numeric_intake_index
             .nodes
@@ -1067,7 +1065,17 @@ impl TemplateIrStore {
             .and_then(|row| row.sites[position.intake_slot()])
             .map(|site| &self.numeric_template_intakes[site.index()])
             .filter(|record| matches!(record.suffix, DeferredExpressionSuffix::None))
-            .and_then(|record| single_operand(&record.items))
+            .map(|record| record.items.as_slice())
+    }
+
+    /// Transparent grouping keeps the authored template occurrence even while
+    /// its expression and result type are pending numeric completion.
+    pub(super) fn expression_intake_skips_parent_child_wrappers(
+        &self,
+        node: TemplateIrNodeId,
+    ) -> bool {
+        self.retained_expression_operand(node)
+            .and_then(single_operand)
             .is_some_and(|item| match item {
                 ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
                     matches!(expression.as_ref(), DeferredExpression::Template(template)

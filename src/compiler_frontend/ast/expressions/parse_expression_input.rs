@@ -77,6 +77,9 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// It does not supply numeric expression context or a cast target.
     pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
+    /// Fallback only for an inline head receiver whose own numeric output is pending.
+    pub(crate) head_receiver_output:
+        Option<crate::compiler_frontend::ast::templates::tir::ConstructionOutput>,
     pub(crate) structural_insert: Option<(
         crate::compiler_frontend::ast::templates::tir::StructuralInsertOperand,
         Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
@@ -182,6 +185,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             cast_target_context: resources.cast_target_context,
             construction_receiver: None,
             ordered_literal_receiver: None,
+            head_receiver_output: None,
             structural_insert: None,
             value_mode: resources.value_mode,
             trailing_policy,
