@@ -8,6 +8,20 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
+
+- Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
+
+- Syntax Phase 6 exit: [AUD-0170 Redundancy](./audits/closed_audits/AUD-0170-template-receiver-replay-redundancy.md). `a20017b1e8`. No findings. The direct-child rule removed the wrapper lending chain and its parallel state.
+
+- Syntax Phase 6 exit: [AUD-0171 Tests](./audits/closed_audits/AUD-0171-template-receiver-replay-tests.md). `a20017b1e8`. No findings. Nested fills have exact output and capacity oracles beside named and shared-head controls.
+
+- Syntax Phase 6 exit: [AUD-0172 Style](./audits/closed_audits/AUD-0172-template-receiver-replay-style.md). `a20017b1e8`. Named the two decisions behind the runtime handoff early return.
+
+- Syntax Phase 6 exit: [AUD-0173 Comments](./audits/closed_audits/AUD-0173-template-receiver-replay-comments.md). `a20017b1e8`. Removed the stale equivalence claim from the wrapper-set module header.
+
+- Syntax Phase 6 exit: [AUD-0174 Documentation](./audits/closed_audits/AUD-0174-template-receiver-replay-documentation.md). `a20017b1e8`. No findings. The direct-child rule matches canonical owners, executable probes and rendered output.
+
 - Syntax Phase 6: [AUD-0161 Diagnostics](./audits/closed_audits/AUD-0161-template-receiver-replay-diagnostics.md). `267827cb9a`. All three receiver mismatches report both types. The typed reason, primary range and declaration label are unchanged.
 
 - Syntax Phase 6: [AUD-0162 Performance](./audits/closed_audits/AUD-0162-template-receiver-replay-performance.md). `267827cb9a`. Distinct slot sites reuse the resolved conditional set, not source attachments. Matched traversal and copy counts are unchanged.

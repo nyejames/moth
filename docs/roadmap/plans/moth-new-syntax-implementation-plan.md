@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6 exit review | None awaiting a decision. | Renew the affected audit coverage and complete independent review before Phase 7. |
+| Active on `feature/wiring-official-handoff` | Phase 7.1 | None awaiting a decision. | Reproduce the ordinary folded map boundary before changing the constant graph. |
 
 ## Resume here
 
@@ -75,6 +75,8 @@ Reproduce each case with and without an unrelated immutable const receiver metho
 **Exit.** No pending operation reaches the store. Both scheduling paths agree on open and closed cases. Keep bounded generational access for required const execution and mandatory runtime borrow checks separate. Leave general readiness and default consolidation to post-syntax preparation.
 
 ## Phase 6. Review and simplify the template system
+
+**Accepted.** Independent review and renewed [audits](../completed_audits_log.md) cover the template changes through `a20017b1e8`. The review removed runtime plan re-entry during preparation, per-site wrapper resolution, parallel replay vectors and ancestor wrapper lending with its stored-member and provisional settlement state. Mutable replay copies, occurrence identity and expression-site remapping stay separate. So do shared conditional wrapper sets versus per-reference resolved wrappers and pending schemas versus completed layouts, because each answers a different decision. Typed publication remains Phase 8.
 
 Use B19-26 and inspect cumulative changes since activation. Complete this review before typed publication. The one exception for existing text inserts is the selected direct-child boundary in 6.2. A local record and an imported helper use the same folded text representation.
 

@@ -1,11 +1,11 @@
 //! TIR wrapper-set and wrapper-context overlay helpers.
 //!
-//! WHAT: owns wrapper-set equivalence, direct-child decorator composites,
-//! conditional slot-wrapper composition, and wrapper-context overlay
-//! construction. The overlays record inherited wrapper sets and `$fresh`
-//! suppression for child-template occurrences on a template's authoritative
-//! structural root. A named insert is transparent at routing, so its
-//! decoration travels with each routed child rather than the carrier.
+//! WHAT: owns direct-child decorator composites, conditional slot-wrapper
+//! composition and wrapper-context overlay construction. The overlays record
+//! inherited wrapper sets and `$fresh` suppression for child-template
+//! occurrences on a template's authoritative structural root. A named insert
+//! is transparent at routing, so its decoration travels with each routed
+//! child rather than the carrier.
 //!
 //! WHY: wrapper sets and wrapper-context overlays both describe how
 //! `$before`/`$after` decorator wrappers apply to child-template boundaries.

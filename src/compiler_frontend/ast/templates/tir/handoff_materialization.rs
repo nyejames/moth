@@ -298,10 +298,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             )?)
         };
 
-        if output.is_ordered() && runtime_slot_plan.is_none()
-            || conditional_child_wrapper_set.is_none()
-                && !matches!(output, ConstructionOutput::FixedText(_))
-        {
+        // An ordered body without a runtime plan already applied its wrapper above.
+        let ordered_body_owns_wrapper = output.is_ordered() && runtime_slot_plan.is_none();
+        let needs_outer_layer = conditional_child_wrapper_set.is_some()
+            || matches!(output, ConstructionOutput::FixedText(_));
+        if ordered_body_owns_wrapper || !needs_outer_layer {
             return Ok(OwnedRuntimeTemplateHandoff { body });
         }
         // Both outer layers operate on a render node, not on the slot application itself.
