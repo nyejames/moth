@@ -109,7 +109,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     let mut scratch_copy_state = TirCopyState::new();
 
     // Copy the wrapper's TIR root as a scratch tree. No active slot plan is
-    // passed so Slot nodes stay as Slot nodes for site-draft collection, then
+    // passed so Slot nodes stay as Slot nodes for slot-site planning, then
     // get converted to RuntimeSlotSite nodes after the site plan is built.
     // The receiver's view context is rebased in the same pass: its occurrence
     // keys name the source root's children, and the scratch root mints fresh
@@ -219,7 +219,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
 
 /// Pushes one plan source marker per named routed contribution the schema accepts.
 ///
-/// WHAT: emits a `RuntimeSlotContributionSource` node for every named source draft
+/// WHAT: emits a `RuntimeSlotContributionSource` node for every named source
 ///       declared by `schema`, including a routed target whose content is explicitly
 ///       empty, keyed by the declared slot name in source order.
 /// WHY: receiver and child-edge overlays replay the same plan sources, and wrapper

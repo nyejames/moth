@@ -119,21 +119,21 @@ pub(super) fn extra_loose_content_without_default_slot_error(
     )
 }
 
-/// Returns the direct children of a node, or a single-element list for
+/// Returns the direct children of a node, or a single-element slice for
 /// non-sequence roots.
-pub(crate) fn children_of_node(
-    store: &TemplateIrStore,
-    node_id: TemplateIrNodeId,
-) -> SlotCompositionResult<Vec<TemplateIrNodeId>> {
-    let Some(node) = store.get_node(node_id) else {
+pub(crate) fn children_of_node<'a>(
+    store: &'a TemplateIrStore,
+    node_id: &'a TemplateIrNodeId,
+) -> SlotCompositionResult<&'a [TemplateIrNodeId]> {
+    let Some(node) = store.get_node(*node_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot routing: node ID was not present in the store.",
         ));
     };
 
     match &node.kind {
-        TemplateIrNodeKind::Sequence { children } => Ok(children.to_owned()),
-        _ => Ok(vec![node_id]),
+        TemplateIrNodeKind::Sequence { children } => Ok(children),
+        _ => Ok(std::slice::from_ref(node_id)),
     }
 }
 

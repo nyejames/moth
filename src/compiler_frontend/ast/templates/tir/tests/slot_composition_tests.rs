@@ -266,6 +266,13 @@ fn template_root_node_id(template_id: TemplateIrId, store: &TemplateIrStore) -> 
         .root
 }
 
+#[track_caller]
+fn template_children(template_id: TemplateIrId, store: &TemplateIrStore) -> &[TemplateIrNodeId] {
+    store
+        .sequence_children(template_root_node_id(template_id, store))
+        .expect("expected a template with a sequence root")
+}
+
 /// Returns the text content of a single-text template's root node.
 fn template_root_text(
     template_id: TemplateIrId,
@@ -277,40 +284,6 @@ fn template_root_text(
         store,
         string_table,
     )
-}
-
-/// Returns the direct children of a template's root sequence.
-fn root_child_node_ids(
-    template_id: TemplateIrId,
-    store: &TemplateIrStore,
-) -> Vec<TemplateIrNodeId> {
-    let template_ir = store
-        .get_template(template_id)
-        .expect("template should exist in store");
-    let root = store
-        .get_node(template_ir.root)
-        .expect("template should have a root node");
-
-    match &root.kind {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected sequence root, found {other:?}"),
-    }
-}
-
-/// Returns references to the kinds of the root sequence children.
-fn root_child_kinds(
-    template_id: TemplateIrId,
-    store: &TemplateIrStore,
-) -> Vec<&TemplateIrNodeKind> {
-    root_child_node_ids(template_id, store)
-        .into_iter()
-        .map(|node_id| {
-            &store
-                .get_node(node_id)
-                .expect("root child node should exist")
-                .kind
-        })
-        .collect()
 }
 
 /// Returns the text content of a Text node, if the node is a Text node.
@@ -1126,12 +1099,12 @@ fn route_fill_against_wrapper(
     let fill = store
         .get_template(fill_template_id)
         .expect("fixture fill template exists");
-    let fill_children = children_of_node(store, fill.root)?;
+    let fill_children = children_of_node(store, &fill.root)?;
     let fill_span = fill.span;
     route_tir_fill_nodes_against_schema(
         store,
         &layout.schema,
-        &fill_children,
+        fill_children,
         fill_span,
         string_table,
     )
@@ -1971,10 +1944,12 @@ fn expand_routes_each_slot_key_branch_to_its_contribution() {
     )
     .expect("expansion should succeed");
 
-    let children = root_child_node_ids_for_node(expanded_root, &store);
+    let children = store
+        .sequence_children(expanded_root)
+        .expect("expanded root should be a sequence");
     assert_eq!(
         children,
-        vec![default_node, named_node, positional_node],
+        [default_node, named_node, positional_node],
         "each slot must splice only its exact contribution in declaration order"
     );
 }
@@ -2146,14 +2121,16 @@ fn repeated_slot_replays_same_contributions() {
     )
     .expect("expansion should succeed");
 
-    let root_children = root_child_node_ids_for_node(expanded_root, &store);
+    let root_children = store
+        .sequence_children(expanded_root)
+        .expect("expanded root should be a sequence");
     assert_eq!(
         root_children.len(),
         2,
         "two default slots should splice the same contribution twice"
     );
 
-    for child_id in root_children {
+    for &child_id in root_children {
         assert_eq!(
             text_node_text(child_id, &store, &string_table),
             Some("shared".to_owned())
@@ -2205,7 +2182,9 @@ fn nested_child_template_clone_vs_reuse_by_slot_presence() {
     )
     .expect("expansion should succeed");
 
-    let parent_children = root_child_node_ids_for_node(expanded_root, &store);
+    let parent_children = store
+        .sequence_children(expanded_root)
+        .expect("expanded root should be a sequence");
     assert_eq!(
         parent_children.len(),
         2,
@@ -2226,21 +2205,20 @@ fn nested_child_template_clone_vs_reuse_by_slot_presence() {
         expanded_slot_child_template_id, slot_bearing_child,
         "slot-bearing child should clone into a new expanded template entry"
     );
-    let expanded_slot_child_children = root_child_kinds(expanded_slot_child_template_id, &store);
+    let expanded_slot_child_children = template_children(expanded_slot_child_template_id, &store);
     assert_eq!(expanded_slot_child_children.len(), 1);
     assert!(
         matches!(
-            expanded_slot_child_children[0],
+            &store
+                .get_node(expanded_slot_child_children[0])
+                .expect("expanded slot child node should exist")
+                .kind,
             TemplateIrNodeKind::Text { .. }
         ),
         "inner slot contribution should be spliced into the cloned child root"
     );
     assert_eq!(
-        text_node_text(
-            root_child_node_ids(expanded_slot_child_template_id, &store)[0],
-            &store,
-            &string_table
-        ),
+        text_node_text(expanded_slot_child_children[0], &store, &string_table),
         Some("inner text".to_owned())
     );
 
@@ -2330,7 +2308,9 @@ fn nested_child_slot_expansion_preserves_phase_context_wrapper_set_and_slot_plan
         &string_table,
     )
     .expect("expansion should succeed");
-    let parent_children = root_child_node_ids_for_node(expanded_root, &store);
+    let parent_children = store
+        .sequence_children(expanded_root)
+        .expect("expanded root should be a sequence");
     assert_eq!(parent_children.len(), 1);
 
     let expanded_reference = match &store
@@ -2580,21 +2560,22 @@ fn conditional_with_slot_in_body_is_expanded() {
         other => panic!("expected Conditional root, found {other:?}"),
     };
 
-    let conditional_body_children = root_child_kinds_for_node(expanded_conditional_body, &store);
+    let conditional_body_children = store
+        .sequence_children(expanded_conditional_body)
+        .expect("conditional body should be a sequence");
     assert_eq!(conditional_body_children.len(), 1);
     assert!(
         matches!(
-            conditional_body_children[0],
+            &store
+                .get_node(conditional_body_children[0])
+                .expect("conditional body child node should exist")
+                .kind,
             TemplateIrNodeKind::Text { .. }
         ),
         "conditional body slot should be spliced into the body sequence"
     );
     assert_eq!(
-        text_node_text(
-            root_child_node_ids_for_node(expanded_conditional_body, &store)[0],
-            &store,
-            &string_table
-        ),
+        text_node_text(conditional_body_children[0], &store, &string_table),
         Some("branch body".to_owned())
     );
 }
@@ -2651,18 +2632,22 @@ fn loop_with_slots_in_body_is_expanded() {
         other => panic!("expected Loop root, found {other:?}"),
     };
 
-    let body_children = root_child_kinds_for_node(expanded_loop, &store);
+    let body_children = store
+        .sequence_children(expanded_loop)
+        .expect("loop body should be a sequence");
     assert_eq!(body_children.len(), 1);
     assert!(
-        matches!(body_children[0], TemplateIrNodeKind::Text { .. }),
+        matches!(
+            &store
+                .get_node(body_children[0])
+                .expect("loop body child node should exist")
+                .kind,
+            TemplateIrNodeKind::Text { .. }
+        ),
         "loop body slot should be spliced into the body sequence"
     );
     assert_eq!(
-        text_node_text(
-            root_child_node_ids_for_node(expanded_loop, &store)[0],
-            &store,
-            &string_table
-        ),
+        text_node_text(body_children[0], &store, &string_table),
         Some("iteration".to_owned())
     );
 }
@@ -2674,28 +2659,32 @@ fn no_slots_in_wrapper_returns_original_root() {
     let expressions = AstExpressionBuilder::new().unwrap();
     let const_values = ConstValueStore::default();
 
-    let wrapper = build_single_text_template(&mut store, &mut string_table, "plain");
-    let original_root = store
-        .get_template(wrapper)
-        .expect("wrapper should exist")
-        .root;
-
-    let routed = TirSlotContributions::default();
-
-    let expanded_root = expand_tir_slot_placeholders(
+    let leaf = build_single_text_template(&mut store, &mut string_table, "plain");
+    let first = template_root_node_id(leaf, &store);
+    let second = build_text_node(
         &mut store,
-        &expressions,
-        &const_values,
-        wrapper,
-        &routed,
-        &string_table,
-    )
-    .expect("expansion should succeed");
-
-    assert_eq!(
-        expanded_root, original_root,
-        "wrapper with no slots should return the original root node ID"
+        &mut string_table,
+        "second",
+        TemplateSegmentOrigin::Body,
     );
+    let sequence = build_template_with_children(&mut store, vec![first, second]);
+    let routed = TirSlotContributions::default();
+    for wrapper in [leaf, sequence] {
+        let original_root = template_root_node_id(wrapper, &store);
+        let expanded_root = expand_tir_slot_placeholders(
+            &mut store,
+            &expressions,
+            &const_values,
+            wrapper,
+            &routed,
+            &string_table,
+        )
+        .expect("expansion should succeed");
+        assert_eq!(
+            expanded_root, original_root,
+            "wrapper with no slots should return the original root node ID"
+        );
+    }
 }
 
 #[test]
@@ -2804,35 +2793,38 @@ fn expand_preserves_non_slot_nodes() {
     )
     .expect("expansion should succeed");
 
-    let child_kinds = root_child_kinds_for_node(expanded_root, &store);
-    let child_ids = root_child_node_ids_for_node(expanded_root, &store);
+    let child_ids = store
+        .sequence_children(expanded_root)
+        .expect("expanded root should be a sequence");
     assert_eq!(
         child_ids,
-        vec![
+        [
             text_node,
             aggregate_node,
             contribution_node,
             dynamic_node,
-            runtime_slot_site,
+            runtime_slot_site
         ],
         "expansion must preserve every non-slot node identity and splice the exact contribution"
     );
-    assert_eq!(child_kinds.len(), 5);
-    assert!(matches!(child_kinds[0], TemplateIrNodeKind::Text { .. }));
-    assert!(matches!(
-        child_kinds[1],
-        TemplateIrNodeKind::AggregateOutput
-    ));
+    let kind = |index: usize| {
+        &store
+            .get_node(child_ids[index])
+            .expect("root child node should exist")
+            .kind
+    };
+    assert!(matches!(kind(0), TemplateIrNodeKind::Text { .. }));
+    assert!(matches!(kind(1), TemplateIrNodeKind::AggregateOutput));
     assert!(
-        matches!(child_kinds[2], TemplateIrNodeKind::Text { .. }),
+        matches!(kind(2), TemplateIrNodeKind::Text { .. }),
         "slot contribution should be spliced between surrounding non-slot nodes without a nested sequence"
     );
     assert!(matches!(
-        child_kinds[3],
+        kind(3),
         TemplateIrNodeKind::DynamicExpression { .. }
     ));
     assert!(matches!(
-        child_kinds[4],
+        kind(4),
         TemplateIrNodeKind::RuntimeSlotSite { .. }
     ));
     assert_eq!(
@@ -2869,7 +2861,9 @@ fn apply_receiver_at(
     allow_runtime_plans: bool,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     let receiver = receiver_index.map(|index| {
-        let child = root_child_node_ids_for_node(root, store)[index];
+        let child = store
+            .sequence_children(root)
+            .expect("root should be a sequence")[index];
         let reference = expect_child_template_reference(child, store);
         let layout = collect_tir_slot_layout_with_context(store, reference.root, reference.context)
             .expect("receiver layout");
@@ -2931,7 +2925,9 @@ fn single_receiver_routes_head_and_body_fill_in_authored_order() {
     )
     .expect("composition should succeed");
 
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
+    let composed_children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     assert_eq!(
         composed_children.len(),
         1,
@@ -2939,10 +2935,10 @@ fn single_receiver_routes_head_and_body_fill_in_authored_order() {
     );
 
     let resolved_wrapper_template_id = expect_child_template_id(composed_children[0], &store);
-    let resolved_wrapper_children = root_child_node_ids(resolved_wrapper_template_id, &store);
+    let resolved_wrapper_children = template_children(resolved_wrapper_template_id, &store);
     assert_eq!(
         resolved_wrapper_children,
-        vec![head_fill, body_fill],
+        [head_fill, body_fill],
         "wrapper default slot should receive the exact head and body fill nodes in authored order"
     );
     assert_eq!(
@@ -3026,7 +3022,9 @@ fn composed_wrapper_published_summary_matches_the_expanded_tree() {
         false,
     )
     .expect("composition should succeed");
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
+    let composed_children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     let resolved_wrapper_id = expect_child_template_id(composed_children[0], &store);
     let published = store
         .get_template(resolved_wrapper_id)
@@ -3096,7 +3094,7 @@ fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
 
     let outer_wrapper =
         build_text_slot_text_wrapper(&mut store, &mut string_table, SlotKey::Default);
-    let outer_wrapper_children = root_child_node_ids(outer_wrapper, &store);
+    let outer_wrapper_children = template_children(outer_wrapper, &store).to_vec();
     let outer_wrapper_node = build_child_template_node_for_template(&mut store, outer_wrapper);
 
     let first_fill = build_text_node(
@@ -3127,7 +3125,9 @@ fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
         false,
     )
     .expect("the inner application composes independently");
-    let inner_child = root_child_node_ids_for_node(inner_composed, &store)[0];
+    let inner_child = store
+        .sequence_children(inner_composed)
+        .expect("inner composed root should be a sequence")[0];
     let template_id =
         build_template_with_children(&mut store, vec![outer_wrapper_node, inner_child]);
 
@@ -3143,7 +3143,9 @@ fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
     )
     .expect("composition should succeed");
 
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
+    let composed_children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     assert_eq!(
         composed_children.len(),
         1,
@@ -3151,7 +3153,7 @@ fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
     );
 
     let outer_resolved_id = expect_child_template_id(composed_children[0], &store);
-    let outer_children = root_child_node_ids(outer_resolved_id, &store);
+    let outer_children = template_children(outer_resolved_id, &store);
     assert_eq!(
         outer_children.len(),
         3,
@@ -3167,10 +3169,10 @@ fn explicit_nesting_preserves_inner_fill_order_and_outer_edges() {
         "outer wrapper preserves its exact trailing text node"
     );
 
-    let inner_children = root_child_node_ids(inner_resolved_id, &store);
+    let inner_children = template_children(inner_resolved_id, &store);
     assert_eq!(
         inner_children,
-        vec![first_fill, second_fill],
+        [first_fill, second_fill],
         "inner receiver collects the exact body fill nodes in authored order"
     );
     assert_eq!(
@@ -3209,7 +3211,9 @@ fn receiver_without_fill_closes_its_original_slots() {
     )
     .expect("composition should succeed");
 
-    let children = root_child_node_ids_for_node(composed_root, &store);
+    let children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     let reference = expect_child_template_reference(children[0], &store);
     let layout = collect_tir_slot_layout_with_context(&store, reference.root, reference.context)
         .expect("composed receiver layout");
@@ -3255,14 +3259,16 @@ fn receiver_with_named_slots() {
     )
     .expect("composition should succeed");
 
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
+    let composed_children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     assert_eq!(composed_children.len(), 1);
 
     let resolved_wrapper_template_id = expect_child_template_id(composed_children[0], &store);
-    let resolved_wrapper_children = root_child_node_ids(resolved_wrapper_template_id, &store);
+    let resolved_wrapper_children = template_children(resolved_wrapper_template_id, &store);
     assert_eq!(
         resolved_wrapper_children,
-        vec![insert_body],
+        [insert_body],
         "named-slot routing should splice the exact insert body node"
     );
 
@@ -3313,7 +3319,9 @@ fn mixed_head_text_and_receiver() {
     )
     .expect("composition should succeed");
 
-    let composed_children = root_child_node_ids_for_node(composed_root, &store);
+    let composed_children = store
+        .sequence_children(composed_root)
+        .expect("composed root should be a sequence");
     assert_eq!(
         composed_children.len(),
         2,
@@ -3326,10 +3334,10 @@ fn mixed_head_text_and_receiver() {
     );
 
     let resolved_wrapper_template_id = expect_child_template_id(composed_children[1], &store);
-    let resolved_wrapper_children = root_child_node_ids(resolved_wrapper_template_id, &store);
+    let resolved_wrapper_children = template_children(resolved_wrapper_template_id, &store);
     assert_eq!(
         resolved_wrapper_children,
-        vec![body_text],
+        [body_text],
         "the exact body node should fill the wrapper after the root head text"
     );
 }
@@ -3373,12 +3381,14 @@ fn template_head_boundary_still_routes_body_structural_children_as_fill() {
         composed, original_root,
         "a head receiver with body fill must compose into a derived root"
     );
-    let composed_children = root_child_node_ids_for_node(composed, &store);
+    let composed_children = store
+        .sequence_children(composed)
+        .expect("composed root should be a sequence");
     assert_eq!(composed_children.len(), 1);
     let resolved_reference = expect_child_template_reference(composed_children[0], &store);
     assert_eq!(
-        root_child_node_ids(resolved_reference.root, &store),
-        vec![body_child],
+        template_children(resolved_reference.root, &store),
+        [body_child],
         "the body structural child must fill the head receiver's default slot"
     );
 }
@@ -3398,47 +3408,6 @@ fn expect_child_template_reference(
         TemplateIrNodeKind::ChildTemplate { reference, .. } => *reference,
         other => panic!("expected ChildTemplate node, found {other:?}"),
     }
-}
-
-// -------------------------
-//  Expansion Test Inspection Helpers
-// -------------------------
-
-/// Returns the direct children of any Sequence node.
-fn children_of_sequence_node(
-    node_id: TemplateIrNodeId,
-    store: &TemplateIrStore,
-) -> Vec<TemplateIrNodeId> {
-    let node = store.get_node(node_id).expect("node should exist");
-
-    match &node.kind {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected Sequence node, found {other:?}"),
-    }
-}
-
-/// Returns the direct children of a node that is expected to be a Sequence root.
-fn root_child_node_ids_for_node(
-    node_id: TemplateIrNodeId,
-    store: &TemplateIrStore,
-) -> Vec<TemplateIrNodeId> {
-    children_of_sequence_node(node_id, store)
-}
-
-/// Returns references to the kinds of the children of a Sequence node.
-fn root_child_kinds_for_node(
-    node_id: TemplateIrNodeId,
-    store: &TemplateIrStore,
-) -> Vec<&TemplateIrNodeKind> {
-    root_child_node_ids_for_node(node_id, store)
-        .into_iter()
-        .map(|node_id| {
-            &store
-                .get_node(node_id)
-                .expect("child node should exist")
-                .kind
-        })
-        .collect()
 }
 
 // -------------------------
@@ -3471,10 +3440,10 @@ fn wrap_direct_child_in_single_wrapper_with_default_slot() {
     .expect("wrapper application should succeed");
 
     let wrapped_template_id = expect_child_template_id(wrapped_child_node_id, &store);
-    let wrapped_children = root_child_node_ids(wrapped_template_id, &store);
+    let wrapped_children = template_children(wrapped_template_id, &store);
     assert_eq!(
         wrapped_children,
-        vec![child_node],
+        [child_node],
         "default-slot expansion should splice the original child node exactly once"
     );
 
@@ -3521,13 +3490,13 @@ fn shared_child_dag_replays_one_application_at_each_structural_occurrence() {
     .expect("shared child DAG application should succeed");
     let applied_reference = expect_child_template_reference(wrapped, &store);
     assert_eq!(applied_reference.context.slot_resolution, None);
-    let applied_children = root_child_node_ids(applied_reference.root, &store);
+    let applied_children = template_children(applied_reference.root, &store);
     assert_eq!(applied_children.len(), 2);
-    for child_id in applied_children {
+    for &child_id in applied_children {
         let child_reference = expect_child_template_reference(child_id, &store);
         assert_eq!(
-            root_child_node_ids(child_reference.root, &store),
-            vec![contribution_node],
+            template_children(child_reference.root, &store),
+            [contribution_node],
             "one routed contribution must replay at every shared structural occurrence"
         );
     }
@@ -3554,7 +3523,7 @@ fn wrap_direct_child_in_wrapper_without_slots() {
     .expect("wrapper application should succeed");
 
     let combined_template_id = expect_child_template_id(wrapped_child_node_id, &store);
-    let combined_children = root_child_node_ids(combined_template_id, &store);
+    let combined_children = template_children(combined_template_id, &store);
     assert_eq!(combined_children.len(), 2);
     assert_eq!(
         combined_children[1], child_node,
@@ -3617,7 +3586,7 @@ fn wrap_direct_child_in_multiple_wrappers() {
     .expect("wrapper application should succeed");
 
     let outer_resolved_id = expect_child_template_id(wrapped_child_node_id, &store);
-    let outer_children = root_child_node_ids(outer_resolved_id, &store);
+    let outer_children = template_children(outer_resolved_id, &store);
     assert_eq!(outer_children.len(), 3);
 
     assert_eq!(
@@ -3626,7 +3595,7 @@ fn wrap_direct_child_in_multiple_wrappers() {
     );
 
     let inner_resolved_id = expect_child_template_id(outer_children[1], &store);
-    let inner_children = root_child_node_ids(inner_resolved_id, &store);
+    let inner_children = template_children(inner_resolved_id, &store);
     assert_eq!(inner_children.len(), 3);
     assert_eq!(
         text_node_text(inner_children[0], &store, &string_table),
@@ -3809,7 +3778,7 @@ fn named_only_fill_preserves_child_occurrence_wrapper_context() {
     .expect("named-only fill should succeed")
     .expect("filling the named occurrence should derive the wrapper");
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     assert_eq!(filled_children.len(), 2);
     let derived_child_reference = expect_child_template_reference(filled_children[0], &store);
     assert_ne!(
@@ -4066,7 +4035,7 @@ fn wrapper_fill_keeps_inserted_contribution_slot_wrappers_open() {
         .expect("filled receiver should exist")
         .root;
     let children =
-        children_of_node(&store, filled_root).expect("filled root should expose children");
+        children_of_node(&store, &filled_root).expect("filled root should expose children");
     let inserted_child_root = children
         .iter()
         .find_map(|child_id| {
@@ -4187,7 +4156,7 @@ fn named_marker_fill_applies_receiving_slot_wrappers_for_child_shape() {
         "an ordinary child marker is not a control-flow root"
     );
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     assert_eq!(filled_children.len(), 2);
     let wrapper_reference = expect_child_template_reference(filled_children[0], &store);
     let wrapper_template = store
@@ -4223,7 +4192,7 @@ fn named_marker_fill_respects_fresh_child_shape() {
         false,
     );
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     assert_eq!(
         filled_children[0], marker,
         "a `$fresh` marker must keep the receiving slot's own child wrapper set unapplied"
@@ -4255,7 +4224,7 @@ fn named_marker_fill_attaches_conditional_wrappers_for_control_flow_shape() {
         "the marker must answer with the control-flow class it replaced"
     );
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     let wrapper_reference = expect_child_template_reference(filled_children[0], &store);
     let wrapper_template = store
         .get_template(wrapper_reference.root)
@@ -4290,7 +4259,7 @@ fn named_marker_fill_skips_conditional_wrappers_for_fresh_control_flow_shape() {
         true,
     );
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     assert_eq!(
         filled_children[0], marker,
         "`$fresh` must suppress the child set even when the source needs conditional emission"
@@ -4371,7 +4340,7 @@ fn sibling_control_flow_contributions_share_one_named_filled_wrapper_set() {
     .expect("named marker fill should succeed")
     .expect("the named occurrence should change the receiver");
 
-    let filled_children = root_child_node_ids(filled_template, &store);
+    let filled_children = template_children(filled_template, &store);
     assert_eq!(
         filled_children.len(),
         2,
@@ -4574,7 +4543,7 @@ fn receiver_direct_child_wrapper_replays_named_contribution() {
     )
     .expect("the receiver should compose");
     let composed_children =
-        children_of_node(&store, composed_root).expect("composed root children should resolve");
+        children_of_node(&store, &composed_root).expect("composed root children should resolve");
     assert_eq!(composed_children.len(), 1);
     let receiver_reference = expect_child_template_reference(composed_children[0], &store);
 
@@ -4817,7 +4786,7 @@ fn runtime_receiver_rebases_fixed_direct_child_wrapper_context_and_names() {
     )
     .expect("the runtime receiver should compose");
     let composed_children =
-        children_of_node(&store, composed_root).expect("composed root children should resolve");
+        children_of_node(&store, &composed_root).expect("composed root children should resolve");
     assert_eq!(composed_children.len(), 1);
     let receiver_reference = expect_child_template_reference(composed_children[0], &store);
     let runtime_plan_id = store
@@ -4837,14 +4806,9 @@ fn runtime_receiver_rebases_fixed_direct_child_wrapper_context_and_names() {
         .root_template()
         .expect("derived receiver template exists")
         .root;
-    let derived_children = match &view
-        .effective_node(derived_root)
-        .expect("derived receiver root exists")
-        .kind
-    {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected derived receiver sequence, got {other:?}"),
-    };
+    let derived_children = store
+        .sequence_children(derived_root)
+        .expect("derived receiver root should be a sequence");
     let copied_fixed_occurrence = match &view
         .effective_node(derived_children[0])
         .expect("copied fixed child exists")
@@ -4878,7 +4842,7 @@ fn runtime_receiver_rebases_fixed_direct_child_wrapper_context_and_names() {
         .get_template(filled_set.wrappers[0].root)
         .expect("named-filled wrapper template should exist")
         .root;
-    let filled_children = children_of_node(&store, filled_root)
+    let filled_children = children_of_node(&store, &filled_root)
         .expect("named-filled wrapper children should resolve");
     let marker_plan = filled_children
         .iter()
@@ -5679,8 +5643,8 @@ fn supplied_guard_resolves_on_runtime_plan_path_by_routed_presence() {
             true,
         )
         .expect("a runtime-receiving wrapper application should compose");
-        let composed_children =
-            children_of_node(&store, composed_root).expect("composed root children should resolve");
+        let composed_children = children_of_node(&store, &composed_root)
+            .expect("composed root children should resolve");
         assert_eq!(composed_children.len(), 1);
         let receiver_reference = expect_child_template_reference(composed_children[0], &store);
         let derived = store

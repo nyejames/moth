@@ -1077,6 +1077,27 @@ impl TemplateIrStore {
         self.nodes.get(id.index())
     }
 
+    /// Borrow the children of a required sequence. Unlike slot routing, a leaf
+    /// here cannot stand in for a sequence of one.
+    pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
+        &self,
+        node_id: TemplateIrNodeId,
+    ) -> Result<&[TemplateIrNodeId], InfrastructureFailure> {
+        let node = self.get_node(node_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("TIR sequence-children lookup: node {node_id} was missing from the store."),
+            )
+        })?;
+        match &node.kind {
+            TemplateIrNodeKind::Sequence { children } => Ok(children),
+            _ => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("TIR sequence-children lookup: node {node_id} was not a Sequence root."),
+            )),
+        }
+    }
+
     pub(crate) fn replace_child_template_reference(
         &mut self,
         node_id: TemplateIrNodeId,

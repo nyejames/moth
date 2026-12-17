@@ -160,7 +160,7 @@ pub(crate) fn push_runtime_slot_contribution_source(
 /// the converted tree.
 ///
 /// WHY: after materializing a scratch wrapper tree with `Slot` nodes still
-/// intact (for site-draft collection), this conversion replaces them with the
+/// intact for site planning, this conversion replaces them with the
 /// resolved `RuntimeSlotSite` nodes in-place, keeping the scratch tree as the
 /// single source for the final wrapper tree.
 ///
@@ -172,18 +172,14 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
 ) -> Result<bool, TemplateError> {
-    let node_kind = store
-        .get_node(root_node_id)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "TIR active-slot conversion: node ID was not present in the store.",
-            )
-        })?
-        .kind
-        .clone();
+    let node = store.get_node(root_node_id).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "TIR active-slot conversion: node ID was not present in the store.",
+        )
+    })?;
 
-    let converted = match node_kind {
+    let converted = match &node.kind {
         // Composition resolves every guard against the receiving application's routed
         // presence before an active plan exists: the runtime plan's guard pass fixes the
         // wrapper tree, and constant expansion fixes the routed tree. A guard here means
@@ -223,8 +219,12 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         }
 
         TemplateIrNodeKind::Sequence { children } => {
+            let count = children.len();
             let mut any_converted = false;
-            for child_id in children {
+            for index in 0..count {
+                // Reborrow each edge by ID: recursive conversion can grow the
+                // store but never mutates this sequence's child list.
+                let child_id = store.sequence_children(root_node_id)?[index];
                 any_converted |= convert_tir_tree_to_active_slot_plan(
                     child_id,
                     slot_plan_id,
@@ -255,6 +255,8 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
                 return Ok(false);
             }
 
+            // Recursive conversion only mutates nodes and publishes derived
+            // templates; the source template's root ID stays unchanged.
             let child_root = child_template.root;
 
             let child_converted = convert_tir_tree_to_active_slot_plan(
@@ -266,14 +268,6 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             )?;
 
             if child_converted {
-                let child_root = store
-                    .get_template(child_template_id)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "TIR active-slot conversion: child template ID was not present in the store.",
-                        )
-                    })?
-                    .root;
                 let derived_child_template_id = store.push_structurally_derived_template(
                     child_template_id,
                     child_root,
@@ -289,7 +283,7 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
             let mut converted = false;
-            if let Some((body, wrapper)) = node_kind.control_roots() {
+            if let Some((body, wrapper)) = node.kind.control_roots() {
                 for root in std::iter::once(body).chain(wrapper) {
                     converted |= convert_tir_tree_to_active_slot_plan(
                         root,

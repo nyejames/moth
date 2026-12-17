@@ -29,7 +29,7 @@ use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, 
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, ContributionPosition, HeadReceiver, TemplateConstructionContext,
-    collect_tir_slot_layout_with_context, open_receiver_schema, spread_operand_error,
+    collect_tir_slot_schema_with_context, open_receiver_schema, spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -765,8 +765,7 @@ pub(super) fn authored_template_needs_application(
         if let Some(schema) = store.completed_slot_schema(reference.root, reference.context) {
             schema.has_any_slots()
         } else {
-            collect_tir_slot_layout_with_context(&store, reference.root, reference.context)?
-                .schema
+            collect_tir_slot_schema_with_context(&store, reference.root, reference.context)?
                 .has_any_slots()
         };
     Ok(has_slots

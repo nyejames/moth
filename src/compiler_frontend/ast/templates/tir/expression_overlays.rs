@@ -212,7 +212,8 @@ impl OrdinaryTemplateCalls {
         store: &mut TemplateIrStore,
         context: TemplateViewContext,
     ) -> Result<TemplateViewContext, InfrastructureFailure> {
-        replace_expression_overlay_entries(store, context, self.overrides)
+        let replacements: Vec<_> = self.overrides.into_iter().collect();
+        replace_expression_overlay_entries(store, context, replacements)
     }
 }
 
@@ -1022,48 +1023,51 @@ pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>
 pub(crate) fn replace_expression_overlay_entries(
     store: &mut TemplateIrStore,
     base: TemplateViewContext,
-    replacements: impl IntoIterator<Item = (ExpressionSiteId, ExprId)>,
+    mut replacements: Vec<(ExpressionSiteId, ExprId)>,
 ) -> Result<TemplateViewContext, InfrastructureFailure> {
-    let mut replacement_entries = Vec::new();
-    let mut replacement_site_ids = FxHashSet::default();
-    for (site_id, expression) in replacements {
-        if !replacement_site_ids.insert(site_id) {
+    // The collector emits site order, but ordinary call completion owns a map.
+    replacements.sort_unstable_by_key(|(site, _)| site.index());
+    for [(site, _), (next, _)] in replacements.array_windows() {
+        if site == next {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "TIR expression overlay replacement received duplicate expression site {site_id}"
+                    "TIR expression overlay replacement received duplicate expression site {site}"
                 ),
             ));
         }
-        replacement_entries.push((site_id, expression));
     }
 
-    let existing_overrides = if let Some(overlay_id) = base.expression_overlay {
-        store
-            .expression_overlay(overlay_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
-                ))
-            })?
-            .overrides
-            .iter()
-            .filter(|(site_id, _)| !replacement_site_ids.contains(site_id))
-            .map(|(site_id, expression)| (*site_id, *expression))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    if replacement_entries.is_empty() {
+    let existing = base.expression_overlay.map(|overlay_id| {
+        store.expression_overlay(overlay_id).ok_or_else(|| {
+            InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
+            ))
+        })
+    }).transpose()?;
+    if replacements.is_empty() {
         return Ok(base);
     }
+    if let Some(existing) = existing {
+        // Subtree copies can leave base entries in source order. Only the original
+        // replacement prefix remains sorted as we append untouched entries.
+        let count = replacements.len();
+        for &(site, expression) in &existing.overrides {
+            if replacements[..count]
+                .binary_search_by_key(&site.index(), |(id, _)| id.index())
+                .is_err()
+            {
+                replacements.push((site, expression));
+            }
+        }
+        if replacements.len() != count {
+            replacements.sort_unstable_by_key(|(site, _)| site.index());
+        }
+    }
 
-    let mut overrides = existing_overrides;
-    overrides.extend(replacement_entries);
-    overrides.sort_unstable_by_key(|(site_id, _)| site_id.index());
-
-    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay { overrides })?;
+    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay {
+        overrides: replacements,
+    })?;
     Ok(TemplateViewContext {
         expression_overlay: Some(overlay_id),
         ..base

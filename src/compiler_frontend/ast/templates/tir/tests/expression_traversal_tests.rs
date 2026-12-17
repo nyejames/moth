@@ -18,8 +18,8 @@ use super::super::node::{
     TirSlotPlaceholder,
 };
 use super::super::overlays::{
-    TemplateViewContext, TirExpressionOverlay, TirSlotResolutionOverlayId, TirWrapperContext,
-    TirWrapperContextOverlay, TirWrapperContextOverlayId,
+    TemplateViewContext, TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolutionOverlayId,
+    TirWrapperContext, TirWrapperContextOverlay, TirWrapperContextOverlayId,
 };
 use super::super::refs::{
     TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
@@ -1390,88 +1390,92 @@ fn replacement_preserves_other_context_dimensions_and_rejects_duplicate_sites() 
     let mut store = TemplateIrStore::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
-    let first = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
-    let first_site_id = dynamic_site_id(&store, first);
-    let second = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
-    let second_site_id = dynamic_site_id(&store, second);
-    let existing_overlay = store
+    let [first, second, third, fourth] = std::array::from_fn(|_| store.next_expression_site_id());
+    let [one, two, three, four, ten, thirty] =
+        [1, 2, 3, 4, 10, 30].map(|n| expression(&mut expressions, &mut const_values, n));
+    // Appending two unmatched sites breaks sorted order before the third site is replaced.
+    let original = [(second, two), (fourth, four), (third, three), (first, one)];
+    let existing = store
         .allocate_expression_overlay(TirExpressionOverlay {
-            overrides: vec![
-                (
-                    first_site_id,
-                    expression(&mut expressions, &mut const_values, 1),
-                ),
-                (
-                    second_site_id,
-                    expression(&mut expressions, &mut const_values, 2),
-                ),
-            ],
+            overrides: original.to_vec(),
         })
-        .expect("existing overlay allocation should succeed");
-    let base_context = TemplateViewContext {
-        expression_overlay: Some(existing_overlay),
-        slot_resolution: Some(TirSlotResolutionOverlayId::new(3)),
-        wrapper_context: Some(TirWrapperContextOverlayId::new(4)),
-    };
-
-    let replacement_context = replace_expression_overlay_entries(
-        &mut store,
-        base_context,
-        vec![(
-            first_site_id,
-            expression(&mut expressions, &mut const_values, 9),
-        )],
-    )
-    .expect("overlay replacement should succeed");
-
-    assert_eq!(
-        replacement_context.slot_resolution,
-        base_context.slot_resolution
-    );
-    assert_eq!(
-        replacement_context.wrapper_context,
-        base_context.wrapper_context
-    );
-    let replacement_overlay = store
-        .expression_overlay(
-            replacement_context
-                .expression_overlay
-                .expect("replacement should allocate an expression overlay"),
+        .expect("existing overlay");
+    for overlay in [None, Some(existing)] {
+        let base = TemplateViewContext {
+            expression_overlay: overlay,
+            slot_resolution: Some(TirSlotResolutionOverlayId::new(3)),
+            wrapper_context: Some(TirWrapperContextOverlayId::new(4)),
+        };
+        assert_eq!(
+            replace_expression_overlay_entries(&mut store, base, Vec::new()).unwrap(),
+            base
+        );
+        let updated = replace_expression_overlay_entries(
+            &mut store,
+            base,
+            vec![(third, thirty), (first, ten)],
         )
-        .expect("replacement overlay should remain in the store");
+        .expect("unsorted replacements");
+        assert_eq!(updated.slot_resolution, base.slot_resolution);
+        assert_eq!(updated.wrapper_context, base.wrapper_context);
+        let result = store
+            .expression_overlay(updated.expression_overlay.unwrap())
+            .unwrap();
+        if overlay.is_some() {
+            assert_eq!(
+                result.overrides,
+                [(first, ten), (second, two), (third, thirty), (fourth, four)]
+            );
+        } else {
+            assert_eq!(result.overrides, [(first, ten), (third, thirty)]);
+        }
+        assert!(is_i32_literal(
+            &expressions,
+            &const_values,
+            result.expression_for_site(first).unwrap(),
+            10
+        ));
+    }
     assert_eq!(
-        replacement_overlay
-            .overrides
-            .iter()
-            .map(|(site_id, _)| *site_id)
-            .collect::<Vec<_>>(),
-        vec![first_site_id, second_site_id]
+        store.expression_overlay(existing).unwrap().overrides,
+        original
     );
-    assert!(is_i32_literal(
-        &expressions,
-        &const_values,
-        replacement_overlay
-            .expression_for_site(first_site_id)
-            .expect("replaced site should exist"),
-        9
-    ));
 
+    let missing = TemplateViewContext {
+        expression_overlay: Some(TirExpressionOverlayId::new(999)),
+        ..TemplateViewContext::default()
+    };
+    for replacements in [Vec::new(), vec![(first, ten)]] {
+        let error = replace_expression_overlay_entries(&mut store, missing, replacements)
+            .expect_err("missing base must fail with or without replacements");
+        assert!(error.message.contains("missing expression overlay"));
+    }
+    for base in [
+        missing,
+        TemplateViewContext {
+            expression_overlay: Some(existing),
+            ..missing
+        },
+    ] {
+        let error = replace_expression_overlay_entries(
+            &mut store,
+            base,
+            vec![(first, one), (third, three), (first, ten)],
+        )
+        .expect_err("duplicate replacements must fail before base lookup or allocation");
+        assert!(error.message.contains("duplicate expression site"));
+    }
     let error = replace_expression_overlay_entries(
         &mut store,
-        base_context,
-        vec![
-            (
-                first_site_id,
-                expression(&mut expressions, &mut const_values, 3),
-            ),
-            (
-                first_site_id,
-                expression(&mut expressions, &mut const_values, 4),
-            ),
-        ],
+        TemplateViewContext::default(),
+        vec![(ExpressionSiteId::new(999), one)],
     )
-    .expect_err("duplicate replacement sites must fail before allocation");
-    assert!(error.message.contains("duplicate expression site"));
+    .expect_err("the store must reject unallocated sites");
+    assert!(
+        error
+            .message
+            .contains("out-of-range expression-site overlay key")
+    );
 }
 
 #[test]

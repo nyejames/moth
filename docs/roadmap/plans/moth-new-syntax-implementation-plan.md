@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.3 | None recorded. | Finish 6.3: trim layout, replay and overlay work before organising the test owners. |
+| Active on `feature/wiring-official-handoff` | Phase 6.4 | None recorded. | Organise ordered tests by behaviour, check bracket-head ownership and compare matched costs before the Phase 6 exit. |
 
 ## Resume here
 
@@ -84,8 +84,9 @@ Use B19-26 and inspect cumulative changes since activation. Complete this review
   - A decorator sharing a head with the applied receiver wraps the application once, not its forwarded slots. Preserve the receiver's own per-child decorators for inline, stored and projected fills.
   - For a pending inline receiver without an outer annotation, retain the authored boundary through numeric completion. Do not infer an extra collection level, reroute arguments or use a later consumer to select the construction kind.
   - When a nested application can forward or discard a slot, use its projected slots to choose between the enclosing aggregate and a single member. Keep receiver-dependent operands in a local draft with their lexical scope until that choice. Parse each once in authored order.
-- [ ] **6.3 Remove redundant work.** Compare `tir/{expression_sites,preparation,slot_layout,slot_plan,handoff_materialization}.rs`, `slot_composition/` and `ast/module_ast/finalization/normalize_ast.rs`. Investigate the repeated runtime slot handoff validation. Share only equal modes, overlays, occurrence context and failure obligations. Keep early child identity separate where expansion needs it. Remove superseded state, forwarding helpers, copied subtrees and stale ownership comments where proven. Avoid a universal evaluator or speculative cache.
+- [x] **6.3 Remove redundant work.** Compare `tir/{expression_sites,preparation,slot_layout,slot_plan,handoff_materialization}.rs`, `slot_composition/` and `ast/module_ast/finalization/normalize_ast.rs`. Investigate the repeated runtime slot handoff validation. Share only equal modes, overlays, occurrence context and failure obligations. Keep early child identity separate where expansion needs it. Remove superseded state, forwarding helpers, copied subtrees and stale ownership comments where proven. Avoid a universal evaluator or speculative cache.
   - The owning view prepares plan roots once. Markers validate their plan and local ID without re-entering it. Runtime handoff validates the prepared view once and selects the route from the root, not the first runtime reason. Fixed text and conditional wrappers retain their enclosing template.
+  - Routing reads only the layout it needs. Expansion borrows unchanged sequences and rebuilds from the first changed edge. Normalisation reuses the overlay payload buffer. Keep separate copies for mutable replay, occurrence identity and expression-site remapping.
 - [ ] **6.4 Organise by responsibility.** Separate mixed parsing, routing and replay work where it improves local reasoning. Split `ast/templates/tests/ordered_construction_tests.rs` by behaviour using existing test owners. Consolidate repeated setup and preserve every distinct failure, execution-count and output assertion. Compare the production diff and repeat the matched measurements. Keep slot-free splice alias and borrow-scaling findings with their own owner.
 
 **Exit.** Document what disappeared, what must remain separate and why. Run `moth tests --tag templates --terse` and verify diagnostics, capacities, captured permissions and runtime output against the intended changes. Run the integration gate before crossing the public boundary.

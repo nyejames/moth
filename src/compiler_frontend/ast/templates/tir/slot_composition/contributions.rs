@@ -735,10 +735,10 @@ fn collect_insert_contribution_content(
         }
         .into());
     }
-    let insert_children = children_of_node(store, insert.root)?;
+    let insert_children = children_of_node(store, &insert.root)?;
     let mut has_content = false;
 
-    for child_id in insert_children {
+    for &child_id in insert_children {
         let Some(child_node) = store.get_node(child_id) else {
             return Err(internal_infrastructure_failure(
                 "TIR slot routing: insert contribution child node ID was not present in the store.",

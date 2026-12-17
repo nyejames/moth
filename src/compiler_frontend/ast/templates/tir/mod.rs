@@ -168,14 +168,14 @@ pub(crate) use contribution_shape::{
 };
 
 pub(crate) use node::TirSlotPlaceholder;
-#[cfg(test)]
-pub(crate) use slot_layout::collect_tir_slot_layout;
-#[cfg(test)]
-pub(crate) use slot_layout::collect_tir_slot_layout_from_root;
 pub(crate) use slot_layout::{
     RoutedSlotArgument, TirSlotPlaceholderRef, TirSlotSchema, WrapperSlotRouting,
-    collect_tir_slot_layout_with_context, collect_tir_slot_placeholders,
-    collect_tir_slot_schema_with_context,
+    collect_tir_slot_placeholders, collect_tir_slot_schema_with_context,
+};
+#[cfg(test)]
+pub(crate) use slot_layout::{
+    collect_tir_slot_layout, collect_tir_slot_layout_from_root,
+    collect_tir_slot_layout_with_context,
 };
 
 pub(super) use slot_composition::{
@@ -234,7 +234,6 @@ pub(in crate::compiler_frontend::ast::templates) use construction_context::Infer
 pub(in crate::compiler_frontend::ast::templates) use render_unit::{
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
     head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
-    sequence_children,
 };
 
 pub(crate) use slot_plan::{

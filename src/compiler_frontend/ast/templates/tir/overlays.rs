@@ -166,8 +166,8 @@ impl TirSlotResolution {
 ///      overrides as a keyed list lets `TirView` resolve effective expressions
 ///      for a site without traversing the structural tree.
 ///
-/// Realistic overlays contain few entries, so a flat list preserves source order
-/// without a separately allocated lookup table.
+/// Realistic overlays contain few entries. A flat list needs no lookup table;
+/// copied and retained sites need not appear in site-ID order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TirExpressionOverlay {
     /// Expression overrides, keyed by document-order `ExpressionSiteId`.

@@ -588,6 +588,7 @@ pub(crate) fn collect_tir_slot_layout(
 /// Closed placeholders are skipped: the application that composed them already fixed
 /// their fallbacks, so an enclosing application cannot address them. A runtime-plan
 /// template yields an empty layout because its plan owns every occurrence.
+#[cfg(test)]
 pub(crate) fn collect_tir_slot_layout_with_context(
     store: &TemplateIrStore,
     template_id: TemplateIrId,

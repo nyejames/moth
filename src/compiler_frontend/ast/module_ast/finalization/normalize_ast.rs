@@ -1658,37 +1658,36 @@ fn normalize_template_for_hir(
     // collected from the same store. Phase promotion to Finalized follows the shared
     // composed-phase rule on the handle; parsed references may receive normalized overlays
     // without becoming finalized views.
-    let expression_payloads = collect_expression_overlay_payloads(&reference, context)?;
+    let mut expression_payloads = collect_expression_overlay_payloads(&reference, context)?;
     if expression_payloads.is_empty() && reference.context.expression_overlay.is_none() {
         template.mark_reference_finalized();
         return Ok(());
     }
 
-    let mut normalized_overrides = Vec::with_capacity(expression_payloads.len());
-    for (site_id, mut expression) in expression_payloads {
+    // Retain the collector's site order and reuse its buffer for the finalized overlay.
+    for (_, expression) in &mut expression_payloads {
         if matches!(
-            context.expression_builder.view(expression)?.operation(),
+            context.expression_builder.view(*expression)?.operation(),
             ExpressionOperationView::Template(_)
         ) {
             normalize_expression_template_node(
-                &mut expression,
+                expression,
                 context,
                 HelperArtifactPolicy::AllowNestedHelperContent,
                 true,
             )?;
         } else {
             normalize_expression_templates_with_context(
-                &mut expression,
+                expression,
                 context,
                 HelperArtifactPolicy::AllowNestedHelperContent,
             )?;
         }
-        normalized_overrides.push((site_id, expression));
     }
 
     let mut store = context.template_ir_store.borrow_mut();
     template.tir_reference.context =
-        replace_expression_overlay_entries(&mut store, reference.context, normalized_overrides)?;
+        replace_expression_overlay_entries(&mut store, reference.context, expression_payloads)?;
     template.mark_reference_finalized();
 
     Ok(())

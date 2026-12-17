@@ -1028,16 +1028,12 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
         "the composed decorator application must keep its exact empty view context"
     );
 
-    let sequence_children = |node_id: TemplateIrNodeId| match &store
-        .get_node(node_id)
-        .expect("the derived decorator root should exist")
-        .kind
-    {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected a decorator sequence root, got {other:?}"),
-    };
-    let first_children = sequence_children(first_template.root);
-    let second_children = sequence_children(second_template.root);
+    let first_children = store
+        .sequence_children(first_template.root)
+        .expect("first decorator sequence");
+    let second_children = store
+        .sequence_children(second_template.root)
+        .expect("second decorator sequence");
 
     assert_eq!(first_children.len(), 3);
     assert_eq!(second_children.len(), 3);
@@ -1284,7 +1280,7 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
     };
 
     let site_root = planner
-        .build_site_render_root(&placeholder, None)
+        .build_site_render_root(&placeholder)
         .expect("the site render root should build");
 
     let site_children = match &planner.store.get_node(site_root).expect("site root").kind {

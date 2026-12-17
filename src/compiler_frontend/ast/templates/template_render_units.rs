@@ -20,7 +20,6 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateTirPhase, TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
     head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
-    sequence_children,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -124,10 +123,9 @@ fn compose_conditional_body_tir_root(
     )?;
 
     let mut store = context.template_ir_store.borrow_mut();
-    let body_children = sequence_children(&store, body_root).map_err(TemplateError::from)?;
     let candidate_root = build_conditional_body_candidate_root_from_tir_nodes(
-        &head_prefix_nodes,
-        &body_children,
+        head_prefix_nodes,
+        body_root,
         &mut store,
     )?;
 
