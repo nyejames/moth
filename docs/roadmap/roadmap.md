@@ -52,6 +52,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
 
+- [Typed builder SDK for static content](./plans/typed-builder-sdk-plan.md) - Queued immediately after the HTML route proof. Expose exported nominal receivers, ordered folded data, logical schemas and source diagnostics. Prove an external Rust catalogue builder before any guest execution. Mothagy can use this checkpoint for a first content-only experiment.
+
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts, the migrated constraint verifier and existing lowering machinery without changing ordinary Math.
@@ -59,6 +61,10 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `must NOT_USE_FAST_MATH` and `must NOT_FAIL` remain accurate across foreign calls.
 
 - [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued. Replace declaration-local `type` with file-private declarations such as `Item = ANY`, `Number = NUMERIC` and `Textual = DISPLAY_TEXT`. Use `=` and one limit. Only the builtin trait `ANY` admits all eligible types automatically. Release `type` in Moth and MON. Deliver closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
+
+- [Static trait field requirements](./plans/static-trait-fields-plan.md) - Queued after reusable generic limits. Extend explicit conformance with exact common fields and ordinary projected access. Keep trait values out of this work.
+
+- [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Test [static composition](../trait-composition-design.md) with ordinary packages. Keep runtime selection of immutable compositions as the intended semantics and direct specialisation as an optimisation. Defer implementation pending evidence and safety proofs. Later work can proceed if this waits.
 
 - TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged.
 
@@ -73,6 +79,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - Large review and tidy up of the core documentation. Reduction of bloat, repetition and redundant or verbose terminology to tighten them up. This is sequenced here due to a large number of features having been implemented that are close to the final feature set for Moth, and its worth trimming the compiler design and build system design docs down particularly around that hardened design state. The Cheatsheet and advanced user facing language docs also need attention.
 
 - [HTML mixed JavaScript and Wasm backend](./plans/html_project_backend_wasm_final_implementation_plan.md) **Plan needs major review before activation** - it is very stale and old compared to current compiler state and a full review of the wasm backend implementation and final direction needs to be done before this activates. 
+
+- [Native Wasm embedding](./plans/native-wasm-embedding-plan.md) - Queued compiler work. Reuse structured Wasm lowering and validated memory plans for selected facade exports, native imports and a matching host manifest. Lappet owns real game and server execution under its separate [application integration gate](../../crates/lappet/roadmap.md#7-connect-real-moth-applications).
 
 - TODO plan: Structural feature selection and config-only feature declarations. Add pre-graph $feature source selection, declared feature names, builder identity predicates and selection-aware graph/interface/cache validation. Promote this to a hard prerequisite before enabling multi-builder projects.
 
@@ -133,8 +141,11 @@ on the Never return contracts row.
 Runtime top-level named builder slots remain unsettled. Direct const root inserts
 supply the builder's declared destinations. The queued HTML `routes` destination
 accepts `[Route]`. Its pages still receive explicitly rendered `String` bodies.
-Other typed destinations need separate design. A stylesheet insert contributes
-one tracked CSS origin and head deduplication compares each complete rendered
+General nominal sequence destinations follow through the public SDK.
+A nested trait composition is a language receiver inside a value. Registering
+a root never changes the type of a nested argument.
+
+A stylesheet insert contributes one tracked CSS origin and head deduplication compares each complete rendered
 contribution. Multiple resources per stylesheet insert and finer head
 deduplication remain open.
 
@@ -272,12 +283,20 @@ Separately deferred:
 
 ## Trait ecosystem follow-ups
 
-After the initial trait surface:
+The [field and composition design](../trait-composition-design.md) separates
+exact field requirements from heterogeneous composition. Keep
+[standalone trait values](./standalone-trait-values.md) outside the sequence.
+Reopen Level 1 only for a demonstrated gap in an ordinary package. Indexed
+selection (Level 2), first-class storage and forwarding (Level 3) and
+runtime organisation of frozen values remain research. None blocks the SDK,
+composition review or native embedding.
 
-- static non-method requirements
+Keep the remaining work separate.
+
+- static non-method requirements beyond common fields, if justified
 - compiler-owned builtin conformance facts
 - diagnostics and tooling polish
-- broader standard trait taxonomy that keeps traits as static contracts only
+- broader standard trait taxonomy with explicit static conformance
 
 ## Time package follow-ups
 

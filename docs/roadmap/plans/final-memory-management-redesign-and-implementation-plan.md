@@ -67,6 +67,11 @@ model. No implementation phase is activated by this documentation change.
 
 ### First: final memory design and Channels compatibility brief
 
+- [ ] Trace a game owner and a request scope through shared configuration,
+  replacement and teardown. Check that transient invocation access cannot
+  outlive its owner. Use concrete types and delivered callback contracts.
+  Keep later heterogeneous composition independent of this checkpoint.
+
 - [ ] Refresh the current production and Boracle inventory against the
   delivered runtime/const semantic separation and dense HIR/result-slot
   contracts. Research activation remains explicit.

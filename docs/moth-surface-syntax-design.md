@@ -172,6 +172,10 @@ MARKER = {}
 
 A trait declaration uses `=` followed by a head-only, comma-separated set of method requirements. Empty marker traits use `MARKER = {}`. This remains a static declaration, with no runtime trait value or assignable trait object. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Structural classification precedes naming validation. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
 
+[Field requirements and composition](trait-composition-design.md) belong
+to later work. Keep this cutover method-only and preserve the rejection
+of trait names in value positions.
+
 `ANY` is the only trait every eligible type satisfies automatically. It supplies no operations. Matching the shape of a user trait never grants conformance, even for an empty marker.
 
 ## 5. Custom Types and anonymous values
