@@ -48,7 +48,6 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 type PreparationNodeKey = (TemplateIrNodeId, TirViewIdentity);
-type PreparationSlotPlanKey = (TemplateSlotPlanId, TirViewIdentity);
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeTemplateReason {
     InheritedWrapperApplication,
@@ -148,7 +147,6 @@ struct PreparationWalk<'scope> {
     visiting_templates: FxHashSet<TirViewIdentity>,
     visiting_nodes: FxHashSet<PreparationNodeKey>,
     prepared_sources: FxHashMap<TemplateIrNodeId, PreparationFacts>,
-    visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
     runtime_reason: Option<RuntimeTemplateReason>,
     has_retained_numeric_intakes: bool,
     needs_const_validation: bool,
@@ -271,7 +269,6 @@ impl<'scope> PreparationWalk<'scope> {
             visiting_templates: FxHashSet::default(),
             visiting_nodes: FxHashSet::default(),
             prepared_sources: FxHashMap::default(),
-            visiting_slot_plans: FxHashSet::default(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
             needs_const_validation: false,
@@ -1010,8 +1007,8 @@ impl PreparationWalk<'_> {
                 }
                 TemplateIrNodeKind::RuntimeSlotSite { plan, site } => {
                     self.validate_runtime_slot_site(*plan, *site, view, role)?;
-                    let mut facts = self.walk_slot_plan(*plan, view, role)?;
-                    facts.const_evaluable = false;
+                    // A marker may be in a descendant view. Only its owner walks the plan roots.
+                    let mut facts = PreparationFacts::default();
                     self.record_role_runtime(
                         &mut facts,
                         role,
@@ -1084,6 +1081,7 @@ impl PreparationWalk<'_> {
         result
     }
 
+    /// Validate every dense ID before preparing roots under the caller's active plan.
     fn walk_slot_plan(
         &mut self,
         slot_plan_id: TemplateSlotPlanId,
@@ -1091,51 +1089,37 @@ impl PreparationWalk<'_> {
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
         let store = view.store();
-        let traversal_key = (slot_plan_id, view.identity());
-        if !self.visiting_slot_plans.insert(traversal_key) {
-            return Ok(PreparationFacts::const_value());
+        let slot_plan = store
+            .get_slot_plan(slot_plan_id)
+            .ok_or_else(|| missing_slot_plan_error(slot_plan_id))?;
+
+        for (index, source) in slot_plan.contribution_sources.iter().enumerate() {
+            if source.source.0 != index {
+                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                    "TIR preparation: contribution source {} in plan {} does not match its index {}.",
+                    source.source.0, slot_plan_id, index
+                ))
+                .into());
+            }
         }
-        let result = (|| {
-            let slot_plan = store
-                .get_slot_plan(slot_plan_id)
-                .ok_or_else(|| missing_slot_plan_error(slot_plan_id))?;
+        for (index, site) in slot_plan.slot_sites.iter().enumerate() {
+            if site.site.0 != index {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "TIR preparation: slot site {} in plan {} does not match its index {}.",
+                        site.site.0, slot_plan_id, index
+                    ),
+                )
+                .into());
+            }
+        }
 
-            for (index, source) in slot_plan.contribution_sources.iter().enumerate() {
-                if source.source.0 != index {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "TIR preparation: contribution source {} in plan {} does not match its index {}.",
-                        source.source.0, slot_plan_id, index
-                    ))
-                    .into());
-                }
-            }
-            for (index, site) in slot_plan.slot_sites.iter().enumerate() {
-                if site.site.0 != index {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "TIR preparation: slot site {} in plan {} does not match its index {}.",
-                            site.site.0, slot_plan_id, index
-                        ),
-                    )
-                    .into());
-                }
-            }
-
-            let mut plan_role = *role;
-            plan_role.active_slot_plan = Some(slot_plan_id);
-            let mut facts = PreparationFacts::const_value();
-            for source in &slot_plan.contribution_sources {
-                facts.merge(self.walk_node(source.render_root, view, &[], &plan_role)?);
-            }
-            for site in &slot_plan.slot_sites {
-                facts.merge(self.walk_node(site.render_root, view, &[], &plan_role)?);
-            }
-            Ok(facts)
-        })();
-
-        self.visiting_slot_plans.remove(&traversal_key);
-        result
+        let mut facts = PreparationFacts::const_value();
+        for render_root in slot_plan.render_roots() {
+            facts.merge(self.walk_node(render_root, view, &[], role)?);
+        }
+        Ok(facts)
     }
 
     fn validate_contribution_source_marker(

@@ -46,13 +46,12 @@ use crate::compiler_frontend::ast::templates::tir::summary::{
 };
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
 use crate::compiler_frontend::ast::templates::tir::{
-    RuntimeTemplateReason, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, owned_runtime_slot_handoff_for_prepared_view,
-    owned_runtime_template_handoff_for_prepared_view, prepare_tir_view,
+    PreparedRuntimeHandoff, RuntimeTemplateReason, TemplatePreparation, TemplatePreparationMode,
+    TemplatePreparationOutcome, owned_runtime_handoff_for_prepared_view, prepare_tir_view,
 };
 use crate::compiler_frontend::ast::templates::tir::{TemplateSlotPlan, TemplateSlotSitePlan};
 use crate::compiler_frontend::ast::templates::{
-    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateNode,
+    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -87,17 +86,14 @@ fn prepared_runtime(view: &TirView<'_>) -> TemplatePreparation {
     }
 }
 
-fn handoff_for_view(
+fn runtime_handoff_for_view(
     view: TirView<'_>,
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     string_table: &StringTable,
-) -> Result<
-    crate::compiler_frontend::ast::templates::OwnedRuntimeTemplateHandoff,
-    InfrastructureFailure,
-> {
+) -> Result<PreparedRuntimeHandoff, InfrastructureFailure> {
     let prepared = prepared_runtime(&view);
-    owned_runtime_template_handoff_for_prepared_view(
+    owned_runtime_handoff_for_prepared_view(
         &prepared,
         view,
         expressions,
@@ -105,6 +101,20 @@ fn handoff_for_view(
         string_table,
         None,
     )
+}
+
+fn template_handoff_for_view(
+    view: TirView<'_>,
+    expressions: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    string_table: &StringTable,
+) -> Result<OwnedRuntimeTemplateHandoff, InfrastructureFailure> {
+    match runtime_handoff_for_view(view, expressions, const_values, string_table)? {
+        PreparedRuntimeHandoff::RuntimeTemplate(handoff) => Ok(handoff),
+        PreparedRuntimeHandoff::RuntimeSlotApplication(_) => {
+            panic!("test view must use the general runtime-template handoff")
+        }
+    }
 }
 
 /// Pushes a literal text node into the store and returns its ID.
@@ -284,7 +294,8 @@ fn materialize_parent_handoff_result(
 ) -> Result<OwnedRuntimeTemplateBody, InfrastructureFailure> {
     let store_ref = store.borrow();
     let view = view_for(&store_ref, parent_template_id, view_context);
-    handoff_for_view(view, expressions, const_values, string_table).map(|handoff| handoff.body)
+    template_handoff_for_view(view, expressions, const_values, string_table)
+        .map(|handoff| handoff.body)
 }
 
 /// Convenience wrapper for success-path tests that expect materialization to
@@ -664,7 +675,7 @@ fn owned_handoff_materializes_text_from_the_shared_store() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, template_id, TemplateViewContext::default());
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("text handoff should succeed")
     };
 
@@ -691,7 +702,7 @@ fn owned_handoff_text_uses_interned_text_without_a_narrowed_byte_len() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, template_id, TemplateViewContext::default());
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("text handoff should succeed")
     };
 
@@ -753,7 +764,7 @@ fn owned_handoff_preserves_structural_string_pieces() {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, template_id, TemplateViewContext::default());
         let prepared = prepared_runtime(&view);
-        owned_runtime_template_handoff_for_prepared_view(
+        match owned_runtime_handoff_for_prepared_view(
             &prepared,
             view,
             &expressions,
@@ -762,6 +773,12 @@ fn owned_handoff_preserves_structural_string_pieces() {
             Some(&resources),
         )
         .expect("structural string should materialize through the owned handoff")
+        {
+            PreparedRuntimeHandoff::RuntimeTemplate(handoff) => handoff,
+            PreparedRuntimeHandoff::RuntimeSlotApplication(_) => {
+                panic!("structural string template must use the general runtime-template handoff")
+            }
+        }
     };
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Text { text, .. }) =
         handoff.body
@@ -829,7 +846,7 @@ fn owned_handoff_resolves_slot_overlay_to_a_child_template() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, parent_id, view_context);
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("slot handoff should succeed")
     };
 
@@ -878,7 +895,7 @@ fn owned_handoff_missing_slot_resolution_renders_slot_placeholder() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, parent_id, view_context);
-        handoff_for_view(view, &expressions, &const_values, &StringTable::new())
+        template_handoff_for_view(view, &expressions, &const_values, &StringTable::new())
             .expect("handoff materialization should succeed")
     };
 
@@ -926,7 +943,7 @@ fn owned_handoff_renders_unrouted_occurrence_default() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, parent_id, TemplateViewContext::default());
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("handoff materialization should succeed")
     };
 
@@ -977,7 +994,7 @@ fn owned_handoff_missing_resolution_suppresses_occurrence_default() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, parent_id, view_context);
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("handoff materialization should succeed")
     };
 
@@ -1026,7 +1043,7 @@ fn owned_handoff_preserves_child_boundary() {
     let handoff = {
         let store_ref = store.borrow();
         let view = view_for(&store_ref, parent_id, TemplateViewContext::default());
-        handoff_for_view(view, &expressions, &const_values, &strings)
+        template_handoff_for_view(view, &expressions, &const_values, &strings)
             .expect("child handoff should succeed")
     };
 
@@ -1337,7 +1354,7 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         ));
 
         let changed_view = view_for(&store_ref, root_id, nested_context);
-        let error = owned_runtime_template_handoff_for_prepared_view(
+        let error = owned_runtime_handoff_for_prepared_view(
             &prepared,
             changed_view,
             &expressions,
@@ -1349,7 +1366,7 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         assert_eq!(error.kind, InfrastructureFailureKind::Internal);
         assert!(error.message.contains("identity does not match"));
 
-        let handoff = owned_runtime_template_handoff_for_prepared_view(
+        let handoff = match owned_runtime_handoff_for_prepared_view(
             &prepared,
             view,
             &expressions,
@@ -1357,7 +1374,13 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
             &strings,
             None,
         )
-        .expect("handoff consumes the same accepted view without rebuilding its overlay");
+        .expect("handoff consumes the same accepted view without rebuilding its overlay")
+        {
+            PreparedRuntimeHandoff::RuntimeTemplate(handoff) => handoff,
+            PreparedRuntimeHandoff::RuntimeSlotApplication(_) => {
+                panic!("accepted structural view must use the general runtime-template handoff")
+            }
+        };
         let root_input = replacement_input(
             expressions
                 .view(root_expression)
@@ -1734,7 +1757,7 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
         );
         (template_id, selector_site_id)
     };
-    let active = handoff_for_view(
+    let active = template_handoff_for_view(
         view_for(&store, template_id, TemplateViewContext::default()),
         &expressions,
         &const_values,
@@ -2390,32 +2413,8 @@ fn runtime_slot_handoff_preserves_root_conditional_wrapper() {
         .expect("conditional wrapper set should attach");
 
     let view = view_for(&store, template_id, TemplateViewContext::default());
-    let prepared = prepared_runtime(&view);
-
-    assert!(
-        owned_runtime_slot_handoff_for_prepared_view(
-            &prepared,
-            view,
-            &expressions,
-            &const_values,
-            &strings,
-            None
-        )
-        .expect("direct slot handoff should succeed")
-        .is_none(),
-        "direct slot handoff cannot carry the root's conditional wrapper"
-    );
-
-    let view = view_for(&store, template_id, TemplateViewContext::default());
-    let handoff = owned_runtime_template_handoff_for_prepared_view(
-        &prepared,
-        view,
-        &expressions,
-        &const_values,
-        &strings,
-        None,
-    )
-    .expect("generic handoff should preserve the conditional wrapper");
+    let handoff = template_handoff_for_view(view, &expressions, &const_values, &strings)
+        .expect("conditional wrapper should surround the slot application");
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::ConditionalWrapper {
         child,
         wrapper,
@@ -2444,6 +2443,53 @@ fn runtime_slot_handoff_preserves_root_conditional_wrapper() {
         "the wrapper's default slot should be the aggregate-output splice"
     );
     assert_owned_text_node(&children[2], "conditional-after");
+}
+
+#[test]
+fn fixed_text_slot_application_retains_its_destination_and_capacity() {
+    use super::super::construction_output::ConstructionOutput;
+    use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+
+    let expressions = AstExpressionBuilder::new().unwrap();
+    let const_values = ConstValueStore::default();
+    let mut store = TemplateIrStore::new();
+    let mut strings = StringTable::new();
+    let destination = TypeEnvironment::new().intern_collection(builtin_type_ids::CHAR, Some(12));
+    let render_root = text_node_id(&mut store, &mut strings, "fixed-root");
+    let plan = store.push_slot_plan(TemplateSlotPlan {
+        contribution_sources: Vec::new(),
+        slot_sites: vec![TemplateSlotSitePlan {
+            output: ConstructionOutput::Text,
+            site: RuntimeSlotSiteId(0),
+            key: SlotKey::Default,
+            render_root,
+            span: None,
+        }],
+    });
+    let id = runtime_site_template(&mut store, plan, RuntimeSlotSiteId(0));
+    let template = store.template_mut(id).expect("runtime receiver exists");
+    template.output = ConstructionOutput::FixedText(destination);
+    template.capacity_bound = Some(10);
+    let view = view_for(&store, id, TemplateViewContext::default());
+    let handoff = template_handoff_for_view(view, &expressions, &const_values, &strings)
+        .expect("fixed receiver should surround the slot application");
+    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::FixedText {
+        collection_type,
+        capacity_bound,
+        body,
+    }) = handoff.body
+    else {
+        panic!("fixed text root must retain its destination layout");
+    };
+    assert_eq!(collection_type, destination);
+    assert_eq!(capacity_bound, Some(10));
+    let OwnedRuntimeTemplateNode::ChildTemplate { template, .. } = body.as_ref() else {
+        panic!("fixed text layout should wrap the root slot application as its child");
+    };
+    let OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) = &template.body else {
+        panic!("fixed text child should preserve the root runtime slot application");
+    };
+    assert_owned_text_node(&application.slot_sites[0].render_root, "fixed-root");
 }
 
 #[test]
@@ -2480,7 +2526,7 @@ fn handoff_rejects_runtime_slot_site_from_a_different_plan() {
         .expect("owner plan should replace the forged plan");
 
     let view = view_for(&store, template_id, TemplateViewContext::default());
-    let error = handoff_for_view(view, &expressions, &const_values, &strings)
+    let error = runtime_handoff_for_view(view, &expressions, &const_values, &strings)
         .expect_err("wrong-plan site must fail at handoff");
     assert!(
         error
@@ -2501,7 +2547,7 @@ fn handoff_rejects_out_of_range_runtime_slot_site() {
     let template_id = runtime_site_template(&mut store, plan, RuntimeSlotSiteId(0));
 
     let view = view_for(&store, template_id, TemplateViewContext::default());
-    let error = handoff_for_view(view, &expressions, &const_values, &StringTable::new())
+    let error = runtime_handoff_for_view(view, &expressions, &const_values, &StringTable::new())
         .expect_err("out-of-range site must fail at handoff");
     assert!(error.message.contains("out-of-range runtime slot site"));
 }
@@ -2537,7 +2583,7 @@ fn handoff_rejects_mismatched_runtime_slot_site_identity() {
     let template_id = runtime_site_template(&mut store, plan, RuntimeSlotSiteId(0));
 
     let view = view_for(&store, template_id, TemplateViewContext::default());
-    let error = handoff_for_view(view, &expressions, &const_values, &strings)
+    let error = runtime_handoff_for_view(view, &expressions, &const_values, &strings)
         .expect_err("mismatched site identity must fail");
     assert!(
         error
@@ -2574,7 +2620,7 @@ fn handoff_rejects_mismatched_loop_header_shape() {
     let template_id = finish_text_template(&mut store, loop_node);
     let view = view_for(&store, template_id, TemplateViewContext::default());
 
-    let error = handoff_for_view(view, &expressions, &const_values, &strings)
+    let error = runtime_handoff_for_view(view, &expressions, &const_values, &strings)
         .expect_err("loop header shape mismatch must fail closed");
     assert!(
         error
@@ -2613,7 +2659,7 @@ fn handoff_rejects_exact_view_child_cycle() {
     )
     .expect("cyclic view should construct");
 
-    let error = handoff_for_view(view, &expressions, &const_values, &StringTable::new())
+    let error = runtime_handoff_for_view(view, &expressions, &const_values, &StringTable::new())
         .expect_err("exact-view child cycles must fail before handoff recursion");
     assert_eq!(error.kind, InfrastructureFailureKind::Internal);
 }

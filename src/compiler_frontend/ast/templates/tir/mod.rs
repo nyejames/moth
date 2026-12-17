@@ -218,7 +218,7 @@ pub(crate) use fold::{
     fold_prepared_live_template, fold_prepared_root_slot, fold_prepared_template,
 };
 pub(crate) use handoff_materialization::{
-    owned_runtime_slot_handoff_for_prepared_view, owned_runtime_template_handoff_for_prepared_view,
+    PreparedRuntimeHandoff, owned_runtime_handoff_for_prepared_view,
 };
 pub(crate) use preparation::{
     RuntimeTemplateReason, TemplatePreparation, TemplatePreparationFacts, TemplatePreparationMode,

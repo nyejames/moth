@@ -232,40 +232,21 @@ pub(crate) fn summarize_runtime_slot_representation(
     root_node_id: TemplateIrNodeId,
     plan: TemplateSlotPlanId,
 ) -> Result<TemplateIrSummary, InfrastructureFailure> {
-    let plan_roots = {
-        let slot_plan = store.get_slot_plan(plan).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("TIR summary cannot read missing or uncommitted slot plan {plan}."),
-            )
-        })?;
-        slot_plan
-            .contribution_sources
-            .iter()
-            .map(|source| source.render_root)
-            .chain(slot_plan.slot_sites.iter().map(|site| site.render_root))
-            .collect::<Vec<_>>()
-    };
+    let slot_plan = store.get_slot_plan(plan).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("TIR summary cannot read missing or uncommitted slot plan {plan}."),
+        )
+    })?;
 
     let mut summary = TemplateIrSummary::empty();
     let mut visiting_templates = FxHashSet::default();
     let mut completed_templates = FxHashSet::default();
     let mut visiting_nodes = Vec::new();
-    accumulate_nodes(
-        store,
-        std::slice::from_ref(&root_node_id),
-        0,
-        &mut summary,
-        &mut visiting_nodes,
-        &mut visiting_templates,
-        &mut completed_templates,
-    )?;
-
-    for plan_root in plan_roots {
-        let mut visiting_nodes = Vec::new();
+    for root in std::iter::once(root_node_id).chain(slot_plan.render_roots()) {
         accumulate_nodes(
             store,
-            std::slice::from_ref(&plan_root),
+            std::slice::from_ref(&root),
             0,
             &mut summary,
             &mut visiting_nodes,

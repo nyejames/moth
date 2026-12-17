@@ -71,13 +71,17 @@ pub(crate) struct TemplateSlotSitePlan {
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// Borrowed render roots of one runtime slot plan, in traversal order.
-///
-/// WHAT: reports every contribution-source render root followed by every slot-site render root
-///       as one iterator borrowing the plan's own storage.
-/// WHY: readers that must visit the plan's roots (pending-intake detection, overlay collection
-///      and TIR mutation walks) should not allocate a fresh root vector per read when the plan
-///      already owns the roots.
+impl TemplateSlotPlan {
+    /// Borrow only the plan's roots, in capture then replay order. Markers add no roots.
+    pub(super) fn render_roots(&self) -> impl Iterator<Item = TemplateIrNodeId> + '_ {
+        self.contribution_sources
+            .iter()
+            .map(|source| source.render_root)
+            .chain(self.slot_sites.iter().map(|site| site.render_root))
+    }
+}
+
+/// Resolve a plan for readers that only have its side-table ID.
 pub(crate) fn runtime_slot_plan_roots<'store>(
     store: &'store TemplateIrStore,
     slot_plan_id: TemplateSlotPlanId,
@@ -89,11 +93,7 @@ pub(crate) fn runtime_slot_plan_roots<'store>(
         )
     })?;
 
-    Ok(slot_plan
-        .contribution_sources
-        .iter()
-        .map(|source| source.render_root)
-        .chain(slot_plan.slot_sites.iter().map(|site| site.render_root)))
+    Ok(slot_plan.render_roots())
 }
 
 pub(super) fn convert_runtime_slot_site(

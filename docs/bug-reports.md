@@ -121,15 +121,6 @@ The base renders the receiverless probes as text. Those rows compare the same so
 - Found: Syntax Phase 2 Documentation audit. The stored `$in` paragraph in `docs/compiler-design-overview.md` names `~[...]`, while the surrounding AST finalisation contract and final surface design specify the preceding source `$runtime` directive.
 - Align the design paragraph with final syntax; retain the separate Alpha support account until cutover.
 
-### Template handoff validation repeats the slot-application boundary walk
-
-- Found: Syntax Phase 3 Redundancy audit by source trace; no cost measurement. `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` validates slot-application handoffs and then the general runtime handoffs. `src/compiler_frontend/ast/templates/tir/handoff_materialization.rs` rechecks the exact runtime view and root in both walks.
-- Check whether the runtime handoff can reuse the validated slot facts without weakening either boundary. Keep this out of operand lowering.
-
-### AST handoff comment assigns output policy ownership to HIR
-
-- Found: Syntax Phase 3 Comments audit by source trace. The comment in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` above runtime output preparation calls the policy HIR-owned even though AST/TIR prepares the typed output and HIR consumes it.
-
 ### JavaScript text may allocate cells on a final named handoff
 
 - Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.

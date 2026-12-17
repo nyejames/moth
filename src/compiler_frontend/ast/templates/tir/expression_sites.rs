@@ -228,11 +228,8 @@ where
                     "TIR payload walk referenced a missing runtime slot plan.",
                 )
             })?;
-            for source in &slot_plan.contribution_sources {
-                walk_node(state, view, source.render_root, Some(slot_plan_id), None)?;
-            }
-            for site in &slot_plan.slot_sites {
-                walk_node(state, view, site.render_root, Some(slot_plan_id), None)?;
+            for render_root in slot_plan.render_roots() {
+                walk_node(state, view, render_root, Some(slot_plan_id), None)?;
             }
         } else {
             // A value slot inside an absent guard can disappear entirely.

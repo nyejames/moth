@@ -44,9 +44,7 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirSlotResolutionKind, TirWrapperApplicationMode, TirWrapperContext,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::{
-    TemplateTirChildReference, TemplateWrapperReference,
-};
+use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::TemplateSlotPlan;
 use crate::compiler_frontend::ast::templates::tir::view::{TirView, TirViewIdentity};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -57,46 +55,43 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 
-/// Materializes a prepared runtime slot application from its exact view.
-pub(crate) fn owned_runtime_slot_handoff_for_prepared_view(
+/// Neutral payload selected by the prepared root, not the first runtime reason.
+#[derive(Debug)]
+pub(crate) enum PreparedRuntimeHandoff {
+    RuntimeTemplate(OwnedRuntimeTemplateHandoff),
+    RuntimeSlotApplication(OwnedRuntimeSlotApplicationHandoff),
+}
+
+/// A direct application owns its captures. Conditional wrappers and fixed text
+/// need the enclosing template to retain their emission guard or destination layout.
+pub(crate) fn owned_runtime_handoff_for_prepared_view(
     prepared: &TemplatePreparation,
     view: TirView<'_>,
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     string_table: &StringTable,
     module_resources: Option<&ModuleResourceTable>,
-) -> Result<Option<OwnedRuntimeSlotApplicationHandoff>, InfrastructureFailure> {
+) -> Result<PreparedRuntimeHandoff, InfrastructureFailure> {
     validate_prepared_runtime(prepared, &view)?;
-    let template_id = template_id_for_view(&view)?;
+    let template = view.root_template()?;
     let mut materializer =
         RuntimeHandoffMaterializer::new(expressions, const_values, string_table, module_resources);
-    materializer.owned_runtime_slot_handoff_for_template(&view, template_id)
-}
 
-/// Materializes an ordinary runtime template from its prepared exact view.
-pub(crate) fn owned_runtime_template_handoff_for_prepared_view(
-    prepared: &TemplatePreparation,
-    view: TirView<'_>,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    string_table: &StringTable,
-    module_resources: Option<&ModuleResourceTable>,
-) -> Result<OwnedRuntimeTemplateHandoff, InfrastructureFailure> {
-    validate_prepared_runtime(prepared, &view)?;
-    let template_id = template_id_for_view(&view)?;
-    let mut materializer =
-        RuntimeHandoffMaterializer::new(expressions, const_values, string_table, module_resources);
-    materializer.owned_runtime_template_handoff_for_template(&view, template_id)
-}
+    if let Some(slot_plan_id) = template.runtime_slot_plan
+        && template.conditional_child_wrapper_set.is_none()
+        && !matches!(template.output, ConstructionOutput::FixedText(_))
+    {
+        let application = materializer.materialize_runtime_slot_application_by_parts(
+            &view,
+            template,
+            slot_plan_id,
+            None,
+        )?;
+        return Ok(PreparedRuntimeHandoff::RuntimeSlotApplication(application));
+    }
 
-fn template_id_for_view(view: &TirView<'_>) -> Result<TemplateIrId, InfrastructureFailure> {
-    let template_id = view.root_ref();
-    view.root_template().map(|_| template_id).map_err(|_| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR HIR handoff view materialization referenced a missing template.",
-        )
-    })
+    let handoff = materializer.materialize_template(&view, template, None, None)?;
+    Ok(PreparedRuntimeHandoff::RuntimeTemplate(handoff))
 }
 
 fn validate_prepared_runtime(
@@ -182,39 +177,10 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         }
     }
 
-    fn owned_runtime_slot_handoff_for_template(
-        &mut self,
-        view: &TirView<'_>,
-        id: TemplateIrId,
-    ) -> Result<Option<OwnedRuntimeSlotApplicationHandoff>, InfrastructureFailure> {
-        let template = self.get_template(view, id)?;
-        if template.conditional_child_wrapper_set.is_some()
-            || matches!(template.output, ConstructionOutput::FixedText(_))
-        {
-            // The general handoff owns the destination layout and any enclosing wrapper.
-            return Ok(None);
-        }
-        let root = template.root;
-        let Some(slot_plan_id) = template.runtime_slot_plan else {
-            return Ok(None);
-        };
-
-        self.materialize_runtime_slot_application_by_parts(view, root, slot_plan_id, None)
-            .map(Some)
-    }
-
-    fn owned_runtime_template_handoff_for_template(
-        &mut self,
-        view: &TirView<'_>,
-        id: TemplateIrId,
-    ) -> Result<OwnedRuntimeTemplateHandoff, InfrastructureFailure> {
-        self.materialize_template(view, id, None, None)
-    }
-
     fn materialize_template(
         &mut self,
         view: &TirView<'_>,
-        id: TemplateIrId,
+        template: &TemplateIr,
         active_slot_plan: Option<TemplateSlotPlanId>,
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeTemplateHandoff, InfrastructureFailure> {
@@ -226,8 +192,8 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             ));
         }
 
-        let scoped = self.push_capture_owner(view, id);
-        let result = self.materialize_template_body(view, id, active_slot_plan, injection);
+        let scoped = self.push_capture_owner(view);
+        let result = self.materialize_template_body(view, template, active_slot_plan, injection);
         if scoped {
             self.capture_owners.pop();
         }
@@ -237,7 +203,8 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
 
     /// Captures are owned by an application occurrence, not just by a reusable
     /// authored source or by the runtime plan that contains the occurrence.
-    fn push_capture_owner(&mut self, view: &TirView<'_>, id: TemplateIrId) -> bool {
+    fn push_capture_owner(&mut self, view: &TirView<'_>) -> bool {
+        let id = view.root_ref();
         if view.store().ordered_slot_fold_sources(id).is_empty() {
             return false;
         }
@@ -249,11 +216,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
     fn materialize_template_body(
         &mut self,
         view: &TirView<'_>,
-        id: TemplateIrId,
+        template: &TemplateIr,
         active_slot_plan: Option<TemplateSlotPlanId>,
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeTemplateHandoff, InfrastructureFailure> {
-        let template = self.get_template(view, id)?;
+        let id = view.root_ref();
         let span = template.span;
         let runtime_slot_plan = template.runtime_slot_plan;
         let conditional_child_wrapper_set = template.conditional_child_wrapper_set;
@@ -316,7 +283,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
                 self.materialize_runtime_slot_application_by_parts(
                     view,
-                    root,
+                    template,
                     slot_plan_id,
                     injection,
                 )?,
@@ -330,54 +297,44 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             )?)
         };
 
-        let body = if let Some(wrapper_set_id) = conditional_child_wrapper_set {
-            let child_handoff = match body {
-                OwnedRuntimeTemplateBody::Render(node) => node,
-                OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
-                    OwnedRuntimeTemplateNode::ChildTemplate {
-                        template: Box::new(OwnedRuntimeTemplateHandoff {
-                            body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(application),
-                        }),
-                        span,
-                    }
+        if conditional_child_wrapper_set.is_none()
+            && !matches!(output, ConstructionOutput::FixedText(_))
+        {
+            return Ok(OwnedRuntimeTemplateHandoff { body });
+        }
+        // Both outer layers operate on a render node, not on the slot application itself.
+        let mut node = match body {
+            OwnedRuntimeTemplateBody::Render(node) => node,
+            body @ OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => {
+                OwnedRuntimeTemplateNode::ChildTemplate {
+                    template: Box::new(OwnedRuntimeTemplateHandoff { body }),
+                    span,
                 }
-            };
-            OwnedRuntimeTemplateBody::Render(self.apply_conditional_wrappers_from_set(
+            }
+        };
+        if let Some(wrapper_set_id) = conditional_child_wrapper_set {
+            node = self.apply_conditional_wrappers_from_set(
                 view,
                 wrapper_set_id,
-                child_handoff,
+                node,
                 runtime_slot_plan.or(active_slot_plan),
-            )?)
-        } else {
-            body
-        };
-
+            )?;
+        }
         if let ConstructionOutput::FixedText(collection_type) = output {
             if self.active_views.len() == 1 && capacity_bound.is_none() {
                 return Err(InfrastructureFailure::hir_transformation(
                     "Fixed text handoff is missing its capacity proof.",
                 ));
             }
-            let node = match body {
-                OwnedRuntimeTemplateBody::Render(node) => node,
-                OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) => {
-                    OwnedRuntimeTemplateNode::ChildTemplate {
-                        template: Box::new(OwnedRuntimeTemplateHandoff {
-                            body: OwnedRuntimeTemplateBody::RuntimeSlotApplication(application),
-                        }),
-                        span,
-                    }
-                }
+            node = OwnedRuntimeTemplateNode::FixedText {
+                collection_type,
+                capacity_bound,
+                body: Box::new(node),
             };
-            return Ok(OwnedRuntimeTemplateHandoff {
-                body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::FixedText {
-                    collection_type,
-                    capacity_bound,
-                    body: Box::new(node),
-                }),
-            });
         }
-        Ok(OwnedRuntimeTemplateHandoff { body })
+        Ok(OwnedRuntimeTemplateHandoff {
+            body: OwnedRuntimeTemplateBody::Render(node),
+        })
     }
 
     fn materialize_control_body(
@@ -419,7 +376,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
     fn materialize_runtime_slot_application_by_parts(
         &mut self,
         view: &TirView<'_>,
-        wrapper_root: TemplateIrNodeId,
+        receiver: &TemplateIr,
         slot_plan_id: TemplateSlotPlanId,
         injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
     ) -> Result<OwnedRuntimeSlotApplicationHandoff, InfrastructureFailure> {
@@ -434,17 +391,16 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             .capture_owners
             .last()
             .is_none_or(|(owner, _)| *owner != view.root_ref())
-            && self.push_capture_owner(view, view.root_ref());
+            && self.push_capture_owner(view);
         let application = (|| {
             self.stage_ordered_captures(view, view.root_ref(), Some(slot_plan_id), injection)?;
             let wrapper = self.materialize_node_with_injection(
                 view,
-                wrapper_root,
+                receiver.root,
                 Some(slot_plan_id),
                 injection,
             )?;
             let slot_sites = self.materialize_slot_sites(view, slot_plan, slot_plan_id)?;
-            let receiver = view.root_template()?;
             let bound = receiver
                 .capacity_bound
                 .filter(|_| self.active_views.len() <= 1);
@@ -558,14 +514,13 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         .is_none() =>
                 {
                     let reference = template.tir_reference;
-                    let child = self.materialize_child_template_node_with_view(
-                        reference.root,
-                        view.nested_template_value(reference)?,
-                        None,
-                        None,
-                        span,
-                    )?;
-                    return Ok(Some(child));
+                    return self
+                        .materialize_child_template_node(
+                            view.nested_template_value(reference)?,
+                            None,
+                            span,
+                        )
+                        .map(Some);
                 }
                 ExpressionOperationView::RuntimeTemplate(handoff) if ordered => {
                     return Ok(Some(OwnedRuntimeTemplateNode::ChildTemplate {
@@ -775,30 +730,23 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 occurrence_id,
             } => {
                 let wrapper_context = view.effective_wrapper_context(*occurrence_id)?;
-                let child_handoff = self.materialize_child_template_node(
-                    view,
-                    reference,
+                let child_view = view.structural_child(*reference)?;
+                let child_template = child_view.root_template()?;
+                let handoff = self.materialize_template(
+                    &child_view,
+                    child_template,
                     active_slot_plan,
                     injection,
-                    node.span,
                 )?;
-                let child_handoff = if node.is_head_receiver_application {
-                    match child_handoff {
-                        OwnedRuntimeTemplateNode::ChildTemplate { mut template, span } => {
-                            match template.body {
-                                OwnedRuntimeTemplateBody::Render(
-                                    OwnedRuntimeTemplateNode::FixedText { body, .. },
-                                ) => *body,
-                                body => {
-                                    template.body = body;
-                                    OwnedRuntimeTemplateNode::ChildTemplate { template, span }
-                                }
-                            }
-                        }
-                        child => child,
-                    }
-                } else {
-                    child_handoff
+                let child_handoff = match handoff.body {
+                    OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::FixedText {
+                        body,
+                        ..
+                    }) if node.is_head_receiver_application => *body,
+                    _ => OwnedRuntimeTemplateNode::ChildTemplate {
+                        template: Box::new(handoff),
+                        span: node.span,
+                    },
                 };
 
                 let child = match node.ordered_role {
@@ -806,9 +754,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                         child: Box::new(child_handoff),
                         role,
                         requires_output: role == OrderedContributionRole::StoreOne
-                            && self
-                                .get_template(view, reference.root)?
-                                .is_receiver_application,
+                            && child_template.is_receiver_application,
                         span: node.span,
                     },
                     None => child_handoff,
@@ -1007,15 +953,12 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 Ok(OwnedRuntimeTemplateNode::Slot { span: node.span })
             }
 
-            TemplateIrNodeKind::InsertContribution { template } => {
-                let helper_view = view.structural_helper(*template)?;
-                let helper_handoff =
-                    self.materialize_template(&helper_view, *template, active_slot_plan, None)?;
-                Ok(OwnedRuntimeTemplateNode::ChildTemplate {
-                    template: Box::new(helper_handoff),
-                    span: node.span,
-                })
-            }
+            TemplateIrNodeKind::InsertContribution { template } => self
+                .materialize_child_template_node(
+                    view.structural_helper(*template)?,
+                    active_slot_plan,
+                    node.span,
+                ),
 
             // A retained position is unfinished compiler scratch: body-root numeric completion
             // installs its value before any template reaches the runtime handoff.
@@ -1096,7 +1039,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             ));
         };
         let child_view = view.structural_child(*reference)?;
-        let template = self.get_template(&child_view, reference.root)?;
+        let template = child_view.root_template()?;
         let Some(plan_id) = template.runtime_slot_plan else {
             self.loop_markers.push(marker);
             let replay = self.materialize_control_body(view, child, active_slot_plan, injection);
@@ -1117,7 +1060,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         }
         let application = self.materialize_runtime_slot_application_by_parts(
             &child_view,
-            template.root,
+            template,
             plan_id,
             injection,
         )?;
@@ -1149,51 +1092,16 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         ))
     }
 
-    fn get_template<'store>(
-        &self,
-        view: &TirView<'store>,
-        id: TemplateIrId,
-    ) -> Result<&'store TemplateIr, InfrastructureFailure> {
-        view.store().get_template(id).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "TIR HIR handoff materialization referenced a missing template.",
-            )
-        })
-    }
-
-    /// Materializes a `ChildTemplate` node into an owned runtime handoff node.
     fn materialize_child_template_node(
         &mut self,
-        view: &TirView<'_>,
-        reference: &TemplateTirChildReference,
+        view: TirView<'_>,
         active_slot_plan: Option<TemplateSlotPlanId>,
-        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
-        span: Option<SourceSpan>,
-    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
-        let child_view = view.structural_child(*reference)?;
-        self.materialize_child_template_node_with_view(
-            reference.root,
-            child_view,
-            active_slot_plan,
-            injection,
-            span,
-        )
-    }
-
-    fn materialize_child_template_node_with_view(
-        &mut self,
-        template_id: TemplateIrId,
-        child_view: TirView<'_>,
-        active_slot_plan: Option<TemplateSlotPlanId>,
-        injection: Option<(&SlotKey, &OwnedRuntimeTemplateNode)>,
         span: Option<SourceSpan>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
         let handoff =
-            self.materialize_template(&child_view, template_id, active_slot_plan, injection);
-
+            self.materialize_template(&view, view.root_template()?, active_slot_plan, None)?;
         Ok(OwnedRuntimeTemplateNode::ChildTemplate {
-            template: Box::new(handoff?),
+            template: Box::new(handoff),
             span,
         })
     }
@@ -1205,54 +1113,28 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         span: Option<SourceSpan>,
         active_slot_plan: Option<TemplateSlotPlanId>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
-        if sources.is_empty() {
-            return Ok(OwnedRuntimeTemplateNode::Slot { span });
-        }
-
-        if sources.len() == 1 {
-            return self.materialize_resolved_slot_source(
-                view,
-                &sources[0],
+        // A resolved source inherits the current phase and context, not the parent's injection.
+        let mut materialize = |source| {
+            self.materialize_child_template_node(
+                view.resolved_slot_source(source)?,
                 active_slot_plan,
                 span,
-            );
-        }
-
-        let mut children = Vec::with_capacity(sources.len());
-        for source in sources {
-            children.push(self.materialize_resolved_slot_source(
-                view,
-                source,
-                active_slot_plan,
+            )
+        };
+        match sources {
+            [] => Ok(OwnedRuntimeTemplateNode::Slot { span }),
+            [source] => materialize(*source),
+            _ => Ok(OwnedRuntimeTemplateNode::Sequence {
+                children: sources
+                    .iter()
+                    .copied()
+                    .map(materialize)
+                    .collect::<Result<_, _>>()?,
                 span,
-            )?);
+            }),
         }
-
-        Ok(OwnedRuntimeTemplateNode::Sequence { children, span })
     }
 
-    /// Materializes one resolved slot source into an owned runtime handoff node.
-    ///
-    /// WHAT: enters the resolved source exactly once, then materializes that exact
-    ///       view as the existing owned child-template handoff shape.
-    /// WHY: slot-resolution overlays carry bare `TemplateIrId` sources. Their
-    ///      phase and context are supplied by the active parent view, so a
-    fn materialize_resolved_slot_source(
-        &mut self,
-        view: &TirView<'_>,
-        source: &TemplateIrId,
-        active_slot_plan: Option<TemplateSlotPlanId>,
-        span: Option<SourceSpan>,
-    ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
-        let source_view = view.resolved_slot_source(*source)?;
-        self.materialize_child_template_node_with_view(
-            *source,
-            source_view,
-            active_slot_plan,
-            None,
-            span,
-        )
-    }
     /// Applies inherited wrapper context to an already materialized child handoff.
     ///
     /// WHAT: resolves the inherited wrapper set into module-local wrapper refs before wrapping the

@@ -1403,7 +1403,7 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
             .expect("template should accept the committed slot plan");
     }
 
-    let prepared = {
+    let mut prepared = {
         let store = template_ir_store.borrow();
         let view = TirView::new(
             &store,
@@ -1425,8 +1425,11 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
         prepared.outcome,
         TemplatePreparationOutcome::Runtime(_)
     ));
+    // The actual root slot plan owns the handoff shape; a classification reason cannot select it.
+    prepared.outcome =
+        TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::RuntimeExpression);
 
-    let mut normalization_context = TemplateNormalizationContext {
+    let normalization_context = TemplateNormalizationContext {
         template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         expression_builder: &mut expressions,
         const_values: &mut constants,
@@ -1440,14 +1443,14 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
 
     let normalized = super::materialize_runtime_template_handoff_for_hir(
         &template,
-        &mut normalization_context,
+        &normalization_context,
         &prepared,
     )
     .expect("prepared runtime handoff should materialize");
     assert!(
         matches!(
             normalized,
-            NormalizedTemplateExpression::RuntimeSlotApplication(..)
+            PreparedRuntimeHandoff::RuntimeSlotApplication(..)
         ),
         "the actual root slot plan must select the specialized runtime-slot handoff shape"
     );

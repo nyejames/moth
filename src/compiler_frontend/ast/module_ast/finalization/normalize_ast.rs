@@ -33,16 +33,12 @@ use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::statements::match_patterns::{MatchPattern, PatternValueKind};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::runtime_handoff::{
-    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeTemplateHandoff,
-};
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::tir::{
-    ExpressionSiteId, RuntimeTemplateReason, TemplateIrStore, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirReference, TirView,
-    collect_effective_tir_expression_overlay_payloads, finalized_tir_view_for_template,
-    owned_runtime_slot_handoff_for_prepared_view, owned_runtime_template_handoff_for_prepared_view,
-    replace_expression_overlay_entries,
+    ExpressionSiteId, PreparedRuntimeHandoff, RuntimeTemplateReason, TemplateIrStore,
+    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirReference,
+    TirView, collect_effective_tir_expression_overlay_payloads, finalized_tir_view_for_template,
+    owned_runtime_handoff_for_prepared_view, replace_expression_overlay_entries,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -1503,14 +1499,53 @@ fn normalize_expression_template_node(
             FinalizedTemplateValue::Folded(value, provenance) => {
                 let value = value
                     .unwrap_or_else(|| ConstStringValue::Text(context.string_table.intern("")));
-                Some(NormalizedTemplateExpression::Folded(value, provenance))
+                let view = context.expression_builder.view(*expression)?;
+                let value = context.const_values.insert_resolved(
+                    view.value_type_id()?,
+                    ConstValuePayload::String(value),
+                    view.span(),
+                )?;
+                let mut input = replacement_input(view, CompletedOperation::Constant(value));
+                let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
+                    provenance: SyntheticInterfaceProvenance::default(),
+                    diagnostic_spelling: None,
+                });
+                occurrence.provenance = occurrence.provenance.union(&provenance);
+                input.value_mode = ValueMode::ImmutableOwned;
+                Some(input)
             }
-            FinalizedTemplateValue::Runtime(prepared) => Some(
-                materialize_runtime_template_handoff_for_hir(&template, context, &prepared)?,
-            ),
+            FinalizedTemplateValue::Runtime(prepared) => {
+                let handoff =
+                    materialize_runtime_template_handoff_for_hir(&template, context, &prepared)?;
+                let mut normalization = Ok(());
+                let mut normalize_expression = |expression: &mut ExprId| {
+                    if normalization.is_ok() {
+                        normalization = normalize_expression_templates_with_context(
+                            expression,
+                            context,
+                            HelperArtifactPolicy::RejectFinalHelperValue,
+                        );
+                    }
+                };
+                let operation = match handoff {
+                    PreparedRuntimeHandoff::RuntimeTemplate(mut handoff) => {
+                        handoff.visit_expression_ids_mut(&mut normalize_expression);
+                        CompletedOperation::RuntimeTemplate(handoff)
+                    }
+                    PreparedRuntimeHandoff::RuntimeSlotApplication(mut handoff) => {
+                        handoff.visit_expression_ids_mut(&mut normalize_expression);
+                        CompletedOperation::RuntimeSlotApplication(handoff)
+                    }
+                };
+                normalization?;
+                Some(replacement_input(
+                    context.expression_builder.view(*expression)?,
+                    operation,
+                ))
+            }
             FinalizedTemplateValue::Structural(_) => None,
         };
-        let Some(replacement) = replacement else {
+        let Some(input) = replacement else {
             // A direct interpolation still contributes a template emission. Other
             // retained structural artefacts need their validated view for the authored check.
             if template.tir_reference != authored_reference {
@@ -1521,38 +1556,6 @@ fn normalize_expression_template_node(
                 *expression = promote_replacement(context.expression_builder, input)?.id();
             }
             return Ok(true);
-        };
-        let mut input = context
-            .expression_builder
-            .view(*expression)?
-            .to_owned_completed_input(context.expression_builder)?;
-        input.operation = match replacement {
-            NormalizedTemplateExpression::Folded(value, provenance) => {
-                let type_id = context
-                    .expression_builder
-                    .view(*expression)?
-                    .value_type_id()?;
-                let value = context.const_values.insert_resolved(
-                    type_id,
-                    ConstValuePayload::String(value),
-                    input.span,
-                )?;
-                let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
-                    provenance: SyntheticInterfaceProvenance::default(),
-                    diagnostic_spelling: None,
-                });
-                occurrence.provenance = occurrence.provenance.union(&provenance);
-                input.value_mode = ValueMode::ImmutableOwned;
-                CompletedOperation::Constant(value)
-            }
-            NormalizedTemplateExpression::RuntimeTemplate(mut handoff) => {
-                normalize_runtime_template_handoff_for_hir(&mut handoff, context)?;
-                CompletedOperation::RuntimeTemplate(handoff)
-            }
-            NormalizedTemplateExpression::RuntimeSlotApplication(mut handoff) => {
-                normalize_runtime_slot_handoff_for_hir(&mut handoff, context)?;
-                CompletedOperation::RuntimeSlotApplication(handoff)
-            }
         };
         *expression = promote_replacement(context.expression_builder, input)?.id();
         return Ok(true);
@@ -1626,11 +1629,6 @@ fn normalize_expression_template_node(
     }
 
     Ok(false)
-}
-enum NormalizedTemplateExpression {
-    Folded(ConstStringValue, SyntheticInterfaceProvenance),
-    RuntimeTemplate(OwnedRuntimeTemplateHandoff),
-    RuntimeSlotApplication(OwnedRuntimeSlotApplicationHandoff),
 }
 
 /// Normalizes a template for HIR consumption.
@@ -1708,30 +1706,18 @@ fn collect_expression_overlay_payloads(
     Ok(expression_payloads)
 }
 
-fn normalize_runtime_slot_template_expression_for_hir(
-    expression: &mut ExprId,
-    context: &mut TemplateNormalizationContext<'_>,
-) -> Result<(), TemplateNormalizationError> {
-    normalize_expression_templates_with_context(
-        expression,
-        context,
-        HelperArtifactPolicy::RejectFinalHelperValue,
-    )
-}
-
 /// Materializes the neutral AST-to-HIR payload from one prepared runtime view.
 ///
 /// WHAT: passes the module string and resource authorities into the TIR handoff so owned nodes
 ///       carry stable structural string pieces beyond donor-store lifetime.
-/// WHY: runtime handoff is a carry boundary; it must preserve resources and site roots until HIR's
-///      owning output policy decides how to render or reject them.
+/// WHY: runtime handoff is a carry boundary. AST/TIR prepares the typed output, resources and
+///      site roots; HIR renders or rejects only that prepared output.
 fn materialize_runtime_template_handoff_for_hir(
     template: &Template,
-    context: &mut TemplateNormalizationContext<'_>,
+    context: &TemplateNormalizationContext<'_>,
     prepared: &TemplatePreparation,
-) -> Result<NormalizedTemplateExpression, TemplateNormalizationError> {
-    let store_handle = Rc::clone(&context.template_ir_store);
-    let store = store_handle.borrow();
+) -> Result<PreparedRuntimeHandoff, TemplateNormalizationError> {
+    let store = context.template_ir_store.borrow();
     let view = finalized_tir_view_for_template(template, &store)?;
     let module_resources = context
         .module_resources
@@ -1751,21 +1737,7 @@ fn materialize_runtime_template_handoff_for_hir(
         .into());
     }
 
-    if let Some(handoff) = owned_runtime_slot_handoff_for_prepared_view(
-        prepared,
-        view.clone(),
-        context.expression_builder,
-        context.const_values,
-        context.string_table,
-        module_resources.as_deref(),
-    )? {
-        increment_ast_counter(AstCounter::RuntimeTemplateHandoffsMaterialized);
-        return Ok(NormalizedTemplateExpression::RuntimeSlotApplication(
-            handoff,
-        ));
-    }
-
-    let handoff = owned_runtime_template_handoff_for_prepared_view(
+    let handoff = owned_runtime_handoff_for_prepared_view(
         prepared,
         view,
         context.expression_builder,
@@ -1775,34 +1747,9 @@ fn materialize_runtime_template_handoff_for_hir(
     )?;
 
     increment_ast_counter(AstCounter::RuntimeTemplateHandoffsMaterialized);
-    Ok(NormalizedTemplateExpression::RuntimeTemplate(handoff))
+    Ok(handoff)
 }
 
-fn normalize_runtime_slot_handoff_for_hir(
-    handoff: &mut OwnedRuntimeSlotApplicationHandoff,
-    context: &mut TemplateNormalizationContext<'_>,
-) -> Result<(), TemplateNormalizationError> {
-    let mut result = Ok(());
-    handoff.visit_expression_ids_mut(&mut |expression| {
-        if result.is_ok() {
-            result = normalize_runtime_slot_template_expression_for_hir(expression, context);
-        }
-    });
-    result
-}
-
-fn normalize_runtime_template_handoff_for_hir(
-    handoff: &mut OwnedRuntimeTemplateHandoff,
-    context: &mut TemplateNormalizationContext<'_>,
-) -> Result<(), TemplateNormalizationError> {
-    let mut result = Ok(());
-    handoff.visit_expression_ids_mut(&mut |expression| {
-        if result.is_ok() {
-            result = normalize_runtime_slot_template_expression_for_hir(expression, context);
-        }
-    });
-    result
-}
 #[cfg(test)]
 #[path = "tests/normalize_ast_tests.rs"]
 mod normalize_ast_tests;

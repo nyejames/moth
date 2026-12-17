@@ -49,7 +49,7 @@ use crate::compiler_frontend::ast::templates::tir::store::{
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
 use crate::compiler_frontend::ast::templates::tir::{
-    owned_runtime_template_handoff_for_prepared_view, prepare_tir_view,
+    PreparedRuntimeHandoff, owned_runtime_handoff_for_prepared_view, prepare_tir_view,
 };
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
@@ -833,12 +833,12 @@ fn prepared_fold_fixture_result(
     Ok(emission)
 }
 
-fn handoff_fixture_result(
+fn handoff_fixture(
     fixture: &WrapperContextFixture,
     string_table: &mut StringTable,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-) -> Result<OwnedRuntimeTemplateHandoff, TemplateError> {
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+) -> OwnedRuntimeTemplateHandoff {
     let (phase, store) = fixture_parent_view(fixture);
     let view = TirView::new(&store, fixture.parent, phase, fixture.context)
         .expect("test view should construct");
@@ -855,7 +855,7 @@ fn handoff_fixture_result(
         },
         outcome: TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::RuntimeExpression),
     };
-    owned_runtime_template_handoff_for_prepared_view(
+    match owned_runtime_handoff_for_prepared_view(
         &prepared,
         view,
         expressions,
@@ -863,17 +863,13 @@ fn handoff_fixture_result(
         string_table,
         None,
     )
-    .map_err(Into::into)
-}
-
-fn handoff_fixture(
-    fixture: &WrapperContextFixture,
-    string_table: &mut StringTable,
-    expressions: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-) -> OwnedRuntimeTemplateHandoff {
-    handoff_fixture_result(fixture, string_table, expressions, const_values)
-        .expect("handoff should succeed")
+    .expect("handoff should succeed")
+    {
+        PreparedRuntimeHandoff::RuntimeTemplate(handoff) => handoff,
+        PreparedRuntimeHandoff::RuntimeSlotApplication(_) => {
+            panic!("wrapper-context fixture root must use the general runtime-template handoff")
+        }
+    }
 }
 
 fn assert_text_node(node: &OwnedRuntimeTemplateNode, expected: &str, _string_table: &StringTable) {
