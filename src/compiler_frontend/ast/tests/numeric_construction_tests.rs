@@ -599,7 +599,8 @@ fn sibling_loop_element_receivers_inspect_linear_total_witnesses() {
         for _ in 0..count {
             let item = state.create_class().expect("sibling loop item");
             state.union_classes(element, item);
-            state.add_receiver_witness(item, receiver, None, &environment);
+            let order = state.take_authored_order();
+            state.add_ordered_receiver_witness(item, receiver, None, order, &environment);
         }
         for _ in 0..count {
             assert_eq!(
@@ -1444,10 +1445,12 @@ fn completion_receiver_seed_reuses_the_declarations_authored_order() {
     let mut state = context.numeric_state_mut();
     let class = state.binding(binding).class;
     let order = state.binding_authored_order(binding);
-    state.add_receiver_witness(
+    let receiver_order = state.take_authored_order();
+    state.add_ordered_receiver_witness(
         class,
         builtin_type_ids::fixed_scalar(FixedScalar::U64),
         Some(receiver),
+        receiver_order,
         &environment,
     );
     // Storage seeding happens after parsing, but its diagnostic witness belongs to the

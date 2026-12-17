@@ -1659,8 +1659,7 @@ fn parse_head_items(
                         const_values,
                         &value_mode,
                         head_use,
-                        construction_context
-                            .interpolation_expected_type(type_interner.environment()),
+                        construction_context,
                         string_table,
                         path_fork,
                     );
@@ -1741,8 +1740,7 @@ fn parse_head_items(
                         const_values,
                         &value_mode,
                         head_use,
-                        construction_context
-                            .interpolation_expected_type(type_interner.environment()),
+                        construction_context,
                         string_table,
                         path_fork,
                     );
@@ -1880,7 +1878,7 @@ fn parse_head_items(
                     head_use,
                     false,
                     !construction_context.output_is_committed() || build_state.unbound_named_insert,
-                    ordered_receiver,
+                    ordered_receiver.map(OrderedLiteralContext::Ready),
                     Some(construction_context),
                 )
                 .map_err(|error| {
@@ -2033,8 +2031,7 @@ fn parse_head_items(
                             const_values,
                             &ValueMode::ImmutableOwned,
                             head_use,
-                            construction_context
-                                .interpolation_expected_type(type_interner.environment()),
+                            construction_context,
                             string_table,
                             path_fork,
                         );
@@ -2462,6 +2459,23 @@ fn parse_spread_head_item(
     )
 }
 
+/// A receiver in this head owns its entries. Otherwise a fresh spread
+/// head projects the enclosing member just like an ordinary collection.
+fn pending_head_entry(
+    construction: &TemplateConstructionContext,
+    context: &ScopeContext,
+) -> Option<OrderedLiteralContext> {
+    if let Some(cursor) = construction.slot_intake() {
+        return cursor
+            .pending_member(context)
+            .map(OrderedLiteralContext::PendingMember);
+    }
+    let OrderedLiteralContext::PendingMember(member) = construction.ordered_spread_receiver? else {
+        return None;
+    };
+    Some(OrderedLiteralContext::pending_entry(context, member).1)
+}
+
 /// Parses a head operand with no explicit cast target.
 #[allow(
     clippy::too_many_arguments,
@@ -2475,10 +2489,11 @@ fn parse_head_expression(
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
     head_use: StoredTemplateUse,
-    mut expected_type: ExpectedType,
+    construction: &TemplateConstructionContext,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let mut expected_type = construction.interpolation_expected_type(type_interner.environment());
     parse_head_expression_with_resources_and_boundary(
         ExpressionParseResources {
             token_stream,
@@ -2495,7 +2510,7 @@ fn parse_head_expression(
         head_use,
         false,
         false,
-        None,
+        pending_head_entry(construction, context),
         None,
     )
 }
@@ -2557,7 +2572,7 @@ pub(super) fn parse_decorator_operand(
         StoredTemplateUse::TEMPLATE_HEAD,
         true,
         retain_numeric_literals,
-        receiver,
+        receiver.map(OrderedLiteralContext::Ready),
         owner,
     )
 }
@@ -2587,7 +2602,7 @@ fn parse_head_expression_with_resources_and_boundary(
     stored_template_use: StoredTemplateUse,
     stop_at_adjacent_operand: bool,
     retain_numeric_literals: bool,
-    ordered_receiver: Option<OrderedLiteralReceiver>,
+    ordered_receiver: Option<OrderedLiteralContext>,
     construction: Option<&TemplateConstructionContext>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let ExpressionParseResources {
@@ -2623,7 +2638,7 @@ fn parse_head_expression_with_resources_and_boundary(
     }
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
     input.stored_template_use = stored_template_use;
-    input.ordered_literal_receiver = ordered_receiver.map(OrderedLiteralContext::Ready);
+    input.ordered_literal_receiver = ordered_receiver;
     if let Some(construction) = construction {
         let intake = construction.slot_intake();
         if !construction.single_expression_child {
@@ -2658,9 +2673,7 @@ fn parse_head_expression_with_resources_and_boundary(
                 *input.expected_type = ExpectedType::Infer;
             }
         } else if !stop_at_adjacent_operand && ordered_receiver.is_none() {
-            input.ordered_literal_receiver = intake
-                .and_then(|cursor| cursor.pending_member(context))
-                .map(OrderedLiteralContext::PendingMember);
+            input.ordered_literal_receiver = pending_head_entry(construction, context);
         }
     }
 

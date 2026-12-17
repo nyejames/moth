@@ -223,7 +223,7 @@ pub(crate) fn parse_bracket_literal(
     let (ordered, pending_member) = match ordered {
         Some(OrderedLiteralContext::Ready(receiver)) => (Some(receiver), None),
         Some(OrderedLiteralContext::PendingMember(member)) => (None, Some(member)),
-        None => (None, None),
+        Some(OrderedLiteralContext::PendingScalar(_)) | None => (None, None),
     };
     let token_stream = &mut *resources.token_stream;
     let expected = match *resources.expected_type {
@@ -793,7 +793,11 @@ fn parse_literal_entry(
     };
     // A whole bracket operand needs no expression operators or postfix handling.
     // Its receiving literal can keep an incomplete row without a numeric deferral.
-    if (matches!(*resources.expected_type, ExpectedType::Infer) || expectation.ordered.is_some())
+    if (matches!(*resources.expected_type, ExpectedType::Infer)
+        || expectation
+            .ordered
+            .as_ref()
+            .is_some_and(OrderedLiteralContext::accepts_bracket))
         && let Some((opening, end)) = whole_literal_entry(resources.token_stream)
     {
         let start = resources.token_stream.position();
@@ -1990,16 +1994,9 @@ fn parse_collection_entries(
     site: &LiteralSite,
     position: &mut usize,
 ) -> CollectionParseResult<()> {
-    // For a slot of rows, a single fresh row stores and a literal of rows
-    // splices. Only the latter can lend a receiver to another bracket level.
-    let pending = site.pending_member.map(|member| {
-        match resources.scope_context.numeric_state().shape(member) {
-            KnownShape::Collection { element, .. } => {
-                (element, Some(OrderedLiteralContext::PendingMember(element)))
-            }
-            _ => (member, None),
-        }
-    });
+    let pending = site
+        .pending_member
+        .map(|member| OrderedLiteralContext::pending_entry(resources.scope_context, member));
     let mut awaiting_item = true;
 
     while resources.token_stream.position() < resources.token_stream.length() {
@@ -2058,7 +2055,7 @@ fn parse_collection_entries(
                     // before the literal and its receiver finishes before replay.
                     expectation.cast_target_context =
                         CastTargetContext::Target(CastDestination::PendingOrderedEntry(entry));
-                    expectation.ordered = nested;
+                    expectation.ordered = Some(nested);
                 }
                 let parsed_item =
                     parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;

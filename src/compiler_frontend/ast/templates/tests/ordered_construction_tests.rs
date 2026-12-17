@@ -3973,6 +3973,83 @@ fn ordered_heads_store_named_values_without_replaying_their_initializers() {
 }
 
 #[test]
+fn pending_slot_keeps_a_named_generic_result_in_its_numeric_family() {
+    let source = "identity type T {v T -> T: return v}\n\
+                  take {v F32 -> F32: return v}\n\
+                  run {-> I32:\n    value ~= 1.5\n    other = identity(1)\n    output = [[:[value][$slot]]:[other]]\n    seen = take(value)\n    return 1\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.argument_type_mismatch"),
+    );
+    assert_spread_span(ast_error_primary_span(diagnostic), source, "other]", 5);
+}
+
+#[test]
+fn pending_slot_entry_conflicts_use_the_direct_reference_in_source_order() {
+    let program = |before: &str, entries: &str, after: &str| {
+        format!(
+            "take {{v U64 -> U64: return v}}\nsmall {{v I32 -> I32: return v}}\n\
+             run {{-> I32:\n    value ~= 4294967296\n    other ~= 3\n    {before}\
+             \n    output = [[:[value][$slot]]:[[{entries}]]]\n    {after}\n    return 1\n}}\n"
+        )
+    };
+    for (source, first, second) in [
+        (
+            program(
+                "seen = small(other)",
+                "other, ..[]",
+                "observed = take(value)",
+            ),
+            "other)",
+            "other,",
+        ),
+        (
+            program(
+                "",
+                "..[], other",
+                "observed = take(value)\n    seen = small(other)",
+            ),
+            "other]",
+            "other)",
+        ),
+        // The entry, not the later use that established its width, owns the witness.
+        (
+            program(
+                "",
+                "other, 3",
+                "seen = small(other)\n    observed = take(value)",
+            ),
+            "other,",
+            "other)",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        assert_spread_span(ast_error_primary_span(diagnostic), &source, second, 5);
+        let labels = ast_error_label_spans(diagnostic);
+        assert_eq!(labels.len(), 1, "{source}");
+        assert_spread_span(labels[0], &source, first, 5);
+    }
+
+    // An independently typed fill cannot choose its receiver's width.
+    let source = program("", "other, 3", "observed = take(other)");
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0008",
+        Some("invalid_number_literal.outside_fixed_scalar_range"),
+    );
+    assert_spread_span(
+        ast_error_primary_span(diagnostic),
+        &source,
+        "4294967296",
+        10,
+    );
+}
+
+#[test]
 fn empty_rows_cannot_lend_a_sibling_type_back_to_the_slot_receiver() {
     for application in [
         "[[[[value]]:[$slot]]:[[[[]], [[wide]]]]]",

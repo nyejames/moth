@@ -18,7 +18,7 @@ use super::parse_expression_dispatch::{
 };
 use super::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
-    NumericFragmentRetention,
+    NumericFragmentRetention, OrderedLiteralContext,
 };
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -504,15 +504,25 @@ fn create_expression_until_with_seeded_items_inner(
 
 /// Register a retained fragment's exact receiving constraint on the origin it uses directly.
 ///
-/// WHAT: the position's exact literal destination is the receiver. A position with no literal
-///       destination registers nothing here; a non-numeric known parameter is registered by its
-///       call argument owner through the same rule.
+/// A selected slot can still be waiting for its member width. A spread
+/// supplies an entire sequence, not a direct use of its scalar member.
 /// WHY: a direct use constrains its origin before body-root defaults run, and a computed fragment
 ///      never constrains its operands backwards.
 fn register_retained_fragment_witness(
     input: &ExpressionParseInput<'_, '_, '_>,
     nodes: &[ExpressionRpnItem],
 ) -> ConstructionResult<()> {
+    if let Some(
+        OrderedLiteralContext::PendingMember(member) | OrderedLiteralContext::PendingScalar(member),
+    ) = input.ordered_literal_receiver
+        && input.stored_template_use != StoredTemplateUse::SPREAD
+        && let Some(reference) = single_direct_pending_reference(nodes)
+    {
+        input
+            .scope_context
+            .numeric_state_mut()
+            .defer_template_entry_reference(member, reference);
+    }
     let Some(expected_type_id) = input.expected_type.literal_destination_type_id() else {
         return Ok(());
     };

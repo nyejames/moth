@@ -44,8 +44,7 @@ use crate::compiler_frontend::ast::generic_functions::{
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeFrameId;
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId,
-    numeric_classes_join_refused, register_ordered_shape_witness, register_shape_witness,
-    union_shape_classes,
+    numeric_classes_join_refused, register_ordered_shape_witness, union_shape_classes,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, RelationalPatternOp,
@@ -1849,6 +1848,13 @@ impl DetachedContinuations {
 enum TemplateLiteralConstraint {
     Hint(KnownShapeId, TypeId, Option<SourceSpan>),
     Peers(KnownShapeId, KnownShapeId),
+    // A selected member constrains its direct entry, never the reverse.
+    EntryReference {
+        member: NumericClassId,
+        entry: NumericBindingId,
+        span: Option<SourceSpan>,
+        authored_order: u64,
+    },
 }
 
 /// One independent body-owned numeric construction domain.
@@ -1954,6 +1960,29 @@ impl NumericConstructionState {
             .push(TemplateLiteralConstraint::Peers(left, right));
     }
 
+    /// Capture eligibility on the binding, before its class can join a forward origin.
+    /// A stored collection is a sequence, not a direct use of its element binding.
+    pub(crate) fn defer_template_entry_reference(
+        &mut self,
+        member: KnownShapeId,
+        reference: DirectPendingReference,
+    ) {
+        let KnownShape::Numeric(member) = self.shape(member) else {
+            return;
+        };
+        if !direct_reference_eligible(self, reference.binding) {
+            return;
+        }
+        let authored_order = self.take_authored_order();
+        self.template_literal_constraints
+            .push(TemplateLiteralConstraint::EntryReference {
+                member,
+                entry: reference.binding,
+                span: reference.span,
+                authored_order,
+            });
+    }
+
     pub(crate) fn apply_template_literal_constraints(
         &mut self,
         environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
@@ -1961,14 +1990,66 @@ impl NumericConstructionState {
         use crate::compiler_frontend::ast::numeric_known_shape::{
             join_open_template_literal_peers, register_open_literal_shape_hint,
         };
-        for constraint in std::mem::take(&mut self.template_literal_constraints) {
-            match constraint {
+        // Finish ordinary joins before using a class root as a worklist key.
+        let mut constraints = std::mem::take(&mut self.template_literal_constraints);
+        constraints.retain(|constraint| {
+            match *constraint {
                 TemplateLiteralConstraint::Hint(shape, type_id, span) => {
                     register_open_literal_shape_hint(self, environment, shape, type_id, span)
                 }
                 TemplateLiteralConstraint::Peers(left, right) => {
                     join_open_template_literal_peers(self, environment, left, right)
                 }
+                TemplateLiteralConstraint::EntryReference { .. } => return true,
+            }
+            false
+        });
+
+        // Reuse the capture buffer. Each link waits at most once, even in a
+        // cycle. A cycle with no independent witness cannot choose a width.
+        let mut waiting: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        while let Some(
+            link @ TemplateLiteralConstraint::EntryReference {
+                member,
+                entry,
+                span,
+                authored_order,
+            },
+        ) = constraints.pop()
+        {
+            let source = self.find_root(member);
+            let entry_class = match binding_known_shape(self, entry) {
+                Some(shape) => match self.shape(shape) {
+                    KnownShape::Numeric(class) => class,
+                    _ => continue,
+                },
+                None => binding_class(self, entry),
+            };
+            let target = self.find_root(entry_class);
+            if source == target {
+                continue;
+            }
+            let Some((type_id, _)) = self.template_literal_peer_type(source) else {
+                if self.classes[source.as_usize()].first_receiver.is_none() {
+                    waiting.entry(source).or_default().push(link);
+                }
+                continue;
+            };
+            // A pinned generic result may refuse a different numeric family.
+            // Only a witness admitted by the binding can wake its own entries.
+            register_ordered_binding_witness(
+                self,
+                environment,
+                entry,
+                type_id,
+                span,
+                authored_order,
+            );
+            if !waiting.is_empty()
+                && self.template_literal_peer_type(target).is_some()
+                && let Some(mut ready) = waiting.remove(&target)
+            {
+                constraints.append(&mut ready);
             }
         }
     }
@@ -2292,18 +2373,6 @@ impl NumericConstructionState {
             self.classes[winner.as_usize()].rank += 1;
         }
         winner
-    }
-
-    /// Register one exact receiving witness on a class.
-    pub(crate) fn add_receiver_witness(
-        &mut self,
-        class: NumericClassId,
-        type_id: TypeId,
-        span: Option<SourceSpan>,
-        environment: &TypeEnvironment,
-    ) {
-        let authored_order = self.take_authored_order();
-        self.add_ordered_receiver_witness(class, type_id, span, authored_order, environment);
     }
 
     pub(crate) fn take_authored_order(&mut self) -> u64 {
@@ -3278,8 +3347,7 @@ pub(crate) fn register_direct_reference_witness(
     reference: &DirectPendingReference,
     type_id: TypeId,
 ) {
-    let origin = state.binding_origin_queries(reference.binding);
-    if origin.annotation.is_some() || origin.is_forward {
+    if !direct_reference_eligible(state, reference.binding) {
         return;
     }
     register_binding_witness(
@@ -3289,6 +3357,12 @@ pub(crate) fn register_direct_reference_witness(
         type_id,
         reference.span,
     );
+}
+
+/// An annotation fixes the binding; a forward result is determined by its recipe.
+fn direct_reference_eligible(state: &NumericConstructionState, binding: NumericBindingId) -> bool {
+    let origin = state.binding_origin_queries(binding);
+    origin.annotation.is_none() && !origin.is_forward
 }
 
 /// Register one exact receiving witness for a pending binding.
@@ -3305,14 +3379,24 @@ pub(crate) fn register_binding_witness(
     type_id: TypeId,
     span: Option<SourceSpan>,
 ) {
-    match binding_known_shape(state, binding) {
-        Some(shape) => register_shape_witness(state, environment, shape, type_id, span),
-        None => {
-            if let Some(scalar) = numeric_witness_type(type_id, environment) {
-                let class = binding_class(state, binding);
-                state.add_receiver_witness(class, scalar, span, environment);
-            }
-        }
+    let order = state.take_authored_order();
+    register_ordered_binding_witness(state, environment, binding, type_id, span, order);
+}
+
+/// Preserve the original use site when a receiver reaches the binding after parsing.
+fn register_ordered_binding_witness(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    binding: NumericBindingId,
+    type_id: TypeId,
+    span: Option<SourceSpan>,
+    order: u64,
+) {
+    if let Some(shape) = binding_known_shape(state, binding) {
+        register_ordered_shape_witness(state, environment, shape, type_id, span, order);
+    } else if let Some(scalar) = numeric_witness_type(type_id, environment) {
+        let class = binding_class(state, binding);
+        state.add_ordered_receiver_witness(class, scalar, span, order, environment);
     }
 }
 
@@ -3346,12 +3430,7 @@ pub(crate) fn union_pending_binding_with_generic_slot(
         }
         KnownShape::Concrete { type_id, span } => {
             let order = state.shape_authored_order(slot_shape);
-            if let Some(shape) = binding_known_shape(state, binding) {
-                register_ordered_shape_witness(state, environment, shape, type_id, span, order);
-            } else if let Some(scalar) = numeric_witness_type(type_id, environment) {
-                let class = binding_class(state, binding);
-                state.add_ordered_receiver_witness(class, scalar, span, order, environment);
-            }
+            register_ordered_binding_witness(state, environment, binding, type_id, span, order);
         }
         _ => {}
     }

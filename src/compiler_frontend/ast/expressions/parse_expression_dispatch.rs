@@ -988,28 +988,32 @@ fn dispatch_non_group_expression_token(
             let opening = Some(token_stream.current_span());
             // Only a whole slot head receives the empty body-slot rule. An
             // inner literal still needs a peer or annotation to choose its rank.
-            let (ordered, empty_slot) =
-                match (state.ordered_literal_receiver, head.closing_position) {
-                    (Some(OrderedLiteralContext::Ready(receiver)), Some(close))
-                        if head.is_empty
-                            && head.direct_assignment.is_none()
-                            && state
-                                .stored_template_use
-                                .at_operand_boundary(token_stream, close + 1)
-                                == StoredTemplateUse::TEMPLATE_HEAD =>
-                    {
-                        (
-                            None,
-                            Some(receiver.empty_collection_target(type_interner.environment())),
-                        )
-                    }
-                    (Some(receiver), Some(close))
-                        if bracket_supplies_ordered_contribution(token_stream, close) =>
-                    {
-                        (Some(receiver), None)
-                    }
-                    _ => (None, None),
-                };
+            let (ordered, empty_slot) = match (
+                state
+                    .ordered_literal_receiver
+                    .filter(OrderedLiteralContext::accepts_bracket),
+                head.closing_position,
+            ) {
+                (Some(OrderedLiteralContext::Ready(receiver)), Some(close))
+                    if head.is_empty
+                        && head.direct_assignment.is_none()
+                        && state
+                            .stored_template_use
+                            .at_operand_boundary(token_stream, close + 1)
+                            == StoredTemplateUse::TEMPLATE_HEAD =>
+                {
+                    (
+                        None,
+                        Some(receiver.empty_collection_target(type_interner.environment())),
+                    )
+                }
+                (Some(receiver), Some(close))
+                    if bracket_supplies_ordered_contribution(token_stream, close) =>
+                {
+                    (Some(receiver), None)
+                }
+                _ => (None, None),
+            };
             if !head.uses_template_construction() {
                 reject_adjacent_operand(state.expression, opening)?;
                 // Only group markers may precede the literal. Keep its construction

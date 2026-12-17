@@ -1802,7 +1802,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     crate::compiler_frontend::type_coercion::parse_context::cast_target_context_for_type_id(
                         receiver.store, environment, self.string_table, self.path_fork,
                     ),
-                Some(OrderedLiteralContext::PendingMember(member)) =>
+                Some(OrderedLiteralContext::PendingMember(member) | OrderedLiteralContext::PendingScalar(member)) =>
                     CastTargetContext::Target(CastDestination::PendingOrderedEntry(member)),
                 None => CastTargetContext::None,
             };

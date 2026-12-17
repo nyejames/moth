@@ -559,3 +559,23 @@ forward_pair_trace {-> String:
     return [:[loop trace |v|:([v])]/[loop output |v|:([v])]/[loop calls |v|:([v])]]
 }
 ~[:[forward_pair_trace()]]
+
+-- A pending direct numeric origin reaches an independently typed slot width
+-- before defaulting, under either declaration order.
+direct_peer_read {-> String:
+    value ~= 4294967296
+    other ~= 5
+    output = [[:[value][$slot]]:[[other, 3]]]
+    observed = take(value)
+    return [:[loop output |item|:([item])]]
+}
+direct_chain_read {-> String:
+    other ~= 5000000001
+    middle = forward_identity(6000000002)
+    value ~= 4294967300
+    first = [[:[middle][$slot key]]:[$in key:[(other)]]]
+    second = [[:[value][$slot]]:[[..[7], copy middle]]]
+    observed = take(value)
+    return [:[loop first |item|:([item])]/[loop second |item|:([item])]]
+}
+~[:[direct_peer_read()]|[direct_chain_read()]]
