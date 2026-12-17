@@ -17,7 +17,9 @@ use super::parse_expression::{
     create_expression_until, create_expression_with_trailing_newline_policy,
 };
 use super::parse_expression_identifiers::parse_identifier_or_call;
-use super::parse_expression_input::{ExpressionParseInput, ExpressionParseResources};
+use super::parse_expression_input::{
+    ExpressionParseInput, ExpressionParseResources, OrderedLiteralContext,
+};
 use super::parse_expression_literals::{
     LiteralParseState, parse_literal_expression, typed_suffix_follows,
 };
@@ -49,7 +51,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
 };
 use crate::compiler_frontend::ast::statements::collections::{
     BracketLiteral, bracket_supplies_ordered_contribution, classify_value_bracket,
-    missing_literal_type_error, parse_bracket_literal,
+    parse_bracket_literal,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
@@ -86,7 +88,9 @@ use crate::compiler_frontend::syntax_errors::expression_position::{
 };
 use crate::compiler_frontend::tokenizer::line_scanning::tag_continues_into_next_line;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastDestination, CastTargetContext, ExpectedType, cast_destination_for_context,
+};
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 
@@ -128,8 +132,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
     pub(super) head_construction:
         Option<&'a crate::compiler_frontend::ast::templates::tir::TemplateConstructionContext>,
-    pub(super) ordered_literal_receiver:
-        Option<super::parse_expression_input::OrderedLiteralReceiver>,
+    pub(super) ordered_literal_receiver: Option<OrderedLiteralContext>,
     pub(super) structural_insert: Option<(
         crate::compiler_frontend::ast::templates::tir::StructuralInsertOperand,
         Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
@@ -884,9 +887,9 @@ fn dispatch_non_group_expression_token(
         | TokenTag::NONE_LITERAL => {
             let mut literal_expected;
             let expected_type = if token_stream.current_tag() == TokenTag::NONE_LITERAL
-                && let Some(type_id) = state.ordered_literal_receiver.and_then(|receiver| {
-                    receiver.optional_literal_target(type_interner.environment())
-                }) {
+                && let Some(OrderedLiteralContext::Ready(receiver)) = state.ordered_literal_receiver
+                && let Some(type_id) = receiver.optional_literal_target(type_interner.environment())
+            {
                 // `none` needs an optional receiver; the entire operand may still splice.
                 literal_expected = ExpectedType::Known(type_id);
                 &mut literal_expected
@@ -987,7 +990,7 @@ fn dispatch_non_group_expression_token(
             // inner literal still needs a peer or annotation to choose its rank.
             let (ordered, empty_slot) =
                 match (state.ordered_literal_receiver, head.closing_position) {
-                    (Some(receiver), Some(close))
+                    (Some(OrderedLiteralContext::Ready(receiver)), Some(close))
                         if head.is_empty
                             && head.direct_assignment.is_none()
                             && state
@@ -1048,35 +1051,37 @@ fn dispatch_non_group_expression_token(
                     ordered,
                 )?;
                 token_stream.advance();
-                match literal {
-                    BracketLiteral::Ready(value) => push_expression_operand_with_span(
-                        token_stream,
-                        context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        string_table,
-                        state.expression,
-                        state.allow_boundary_catch,
-                        ExpressionOperandInput {
-                            operand: value,
-                            wrapper_span: opening,
-                            stored_template_use: state.stored_template_use,
-                        },
-                        path_fork,
-                    )?,
-                    BracketLiteral::Retained(expression) => {
-                        state
-                            .expression
-                            .push(ExpressionRpnItem::PendingNumericExpression {
-                                expression: Box::new(expression),
-                                span: opening,
-                            });
+                let expression = match literal {
+                    BracketLiteral::Ready(value) => {
+                        push_expression_operand_with_span(
+                            token_stream,
+                            context,
+                            type_interner,
+                            expression_builder,
+                            const_values,
+                            string_table,
+                            state.expression,
+                            state.allow_boundary_catch,
+                            ExpressionOperandInput {
+                                operand: value,
+                                wrapper_span: opening,
+                                stored_template_use: state.stored_template_use,
+                            },
+                            path_fork,
+                        )?;
+                        return Ok(ExpressionTokenStep::Continue);
                     }
+                    BracketLiteral::Retained(expression) => expression,
                     BracketLiteral::Incomplete(literal) => {
-                        return Err(missing_literal_type_error(literal.missing_element_span));
+                        literal.into_ordered_splice(state.mismatch_context, *state.value_mode)?
                     }
-                }
+                };
+                state
+                    .expression
+                    .push(ExpressionRpnItem::PendingNumericExpression {
+                        expression: Box::new(expression),
+                        span: opening,
+                    });
                 return Ok(ExpressionTokenStep::Continue);
             }
 
@@ -2031,9 +2036,10 @@ fn dispatch_is_token(
 
 /// Parses an explicit `cast` or `cast ... catch:` expression at a typed boundary.
 ///
-/// WHAT: validates that `cast` starts the expression and that an explicit builtin target was
-///      supplied by the boundary, parses the operand and any handling suffix, resolves evidence,
-///      and pushes the resolved cast's ID onto the transient expression stack.
+/// WHAT: validates that `cast` starts the expression and that the boundary supplied a target
+///      destination, parses the operand and any handling suffix, resolves evidence when the
+///      target and source are ready, and otherwise retains the cast as one construction-only
+///      operand for body completion.
 /// WHY: cast is a prefix keyword whose meaning depends on the receiver type, so it is handled
 ///      directly by the dispatcher rather than the general operator or call machinery.
 fn parse_cast_expression(
@@ -2052,46 +2058,8 @@ fn parse_cast_expression(
         return Err(unexpected_token_at_current(token_stream, token, string_table)?.into());
     }
 
-    let cast_target_context = *state.cast_target_context;
-    let (target_type_id, target, requires_optional_wrap_after_cast) = match cast_target_context {
-        CastTargetContext::ExplicitBoundary {
-            target_type_id,
-            target,
-            requires_optional_wrap_after_cast,
-        } => (target_type_id, target, requires_optional_wrap_after_cast),
-
-        CastTargetContext::TargetIsGenericParameter { target_type_id } => {
-            return Err(calls_data::invalid_cast(
-                InvalidCastReason::TargetIsGenericParameter,
-                None,
-                Some(target_type_id),
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        CastTargetContext::TargetNotBuiltin { target_type_id } => {
-            return Err(calls_data::invalid_cast(
-                InvalidCastReason::TargetNotBuiltin,
-                None,
-                Some(target_type_id),
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        CastTargetContext::None => {
-            return Err(calls_data::invalid_cast(
-                InvalidCastReason::MissingExplicitTarget,
-                None,
-                None,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-    };
-
     let cast_span = Some(token_stream.current_span());
+    let destination = cast_destination_for_context(*state.cast_target_context, cast_span)?;
     token_stream.advance();
 
     // A bang immediately after the cast keyword is rejected. It remains an ordinary token so the
@@ -2128,25 +2096,43 @@ fn parse_cast_expression(
     } else {
         CastHandling::Implicit
     };
-    let operand = match operand_result {
-        Ok(operand) => operand,
-        Err(error) => {
-            // The operand is a complete bounded fragment: retain its ordered syntax inside the
-            // cast item and resume source resolution and pair classification at the body root.
-            let deferral = error.take_numeric_deferral("the source of an authored `cast`")?;
-            state
-                .expression
-                .push(ExpressionRpnItem::PendingNumericCast {
+    let (operand, target_type_id, target, requires_optional_wrap_after_cast) =
+        match (destination, operand_result) {
+            (
+                CastDestination::Concrete {
                     target_type_id,
                     target,
                     requires_optional_wrap_after_cast,
-                    handling,
-                    source: deferral.items,
-                    span: cast_span,
-                });
-            return Ok(ExpressionTokenStep::Continue);
-        }
-    };
+                },
+                Ok(operand),
+            ) => (
+                operand,
+                target_type_id,
+                target,
+                requires_optional_wrap_after_cast,
+            ),
+            (_, source) => {
+                // Keep one cast operand whether the source, the ordered entry, or both
+                // still need completion. The destination never reaches the source.
+                let source = match source {
+                    Ok(operand) => vec![ExpressionRpnItem::Operand(operand.id())],
+                    Err(error) => {
+                        error
+                            .take_numeric_deferral("the source of an authored `cast`")?
+                            .items
+                    }
+                };
+                state
+                    .expression
+                    .push(ExpressionRpnItem::PendingNumericCast {
+                        destination,
+                        handling,
+                        source,
+                        span: cast_span,
+                    });
+                return Ok(ExpressionTokenStep::Continue);
+            }
+        };
 
     let mut cast_expression = resolve_cast_expression(CastResolutionInput {
         source: operand,

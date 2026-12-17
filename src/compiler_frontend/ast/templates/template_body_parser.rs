@@ -23,7 +23,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
-    OrderedLiteralReceiver,
+    OrderedLiteralContext, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::field_access::{
     StoredTemplateUse, materialize_constant_template_expression,
@@ -82,7 +82,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::CastTargetContext;
+use crate::compiler_frontend::type_coercion::parse_context::{CastDestination, CastTargetContext};
 use crate::compiler_frontend::utilities::token_scan::{
     BodyChildViolation, TemplateBalance, TemplateBodyChildForm, classify_template_body_bracket,
 };
@@ -1788,11 +1788,24 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             } else {
                 construction.interpolation_expected_type(environment)
             };
-            let mut cast_target = receiver.map_or(CastTargetContext::None, |receiver| {
-                crate::compiler_frontend::type_coercion::parse_context::cast_target_context_for_type_id(
-                    receiver.store, environment, self.string_table, self.path_fork,
-                )
+            let receiver = receiver.map(OrderedLiteralContext::Ready).or_else(|| {
+                if structural_insert.is_some() || awaiting_route {
+                    return None;
+                }
+                construction
+                    .slot_intake()?
+                    .pending_member(input.context)
+                    .map(OrderedLiteralContext::PendingMember)
             });
+            let mut cast_target = match receiver {
+                Some(OrderedLiteralContext::Ready(receiver)) =>
+                    crate::compiler_frontend::type_coercion::parse_context::cast_target_context_for_type_id(
+                        receiver.store, environment, self.string_table, self.path_fork,
+                    ),
+                Some(OrderedLiteralContext::PendingMember(member)) =>
+                    CastTargetContext::Target(CastDestination::PendingOrderedEntry(member)),
+                None => CastTargetContext::None,
+            };
             let mut parse = ExpressionParseInput::ordinary(
                 ExpressionParseResources {
                     token_stream: self.token_stream,
@@ -2155,60 +2168,56 @@ pub(super) fn select_inferred_output(
         {
             facts.record_inferred_element(span, parameter.id, environment)?;
         }
-        let output = if element_type == environment.builtins().char {
-            if let Some(family) = construction.weak_numeric_family {
-                if construction.first_spread_witness.is_some()
-                    && let Some((_, char_witness)) = construction.inferred_element
-                    && let Some((numeric_index, numeric)) = construction
-                        .contributions
-                        .iter()
-                        .enumerate()
-                        .find(|(_, entry)| {
-                            matches!(
-                                entry.evidence,
-                                ContributionEvidence::Retained { weak: Some(_), .. }
-                            )
-                        })
-                {
-                    let numeric_before_char = construction
-                        .contributions
-                        .iter()
-                        .skip(numeric_index + 1)
-                        .any(|entry| entry.span == char_witness);
-                    let numeric_type = family.default_type_id();
-                    let (expected, found, primary, related) = if numeric_before_char {
-                        (numeric_type, element_type, char_witness, numeric.span)
-                    } else {
-                        (element_type, numeric_type, numeric.span, char_witness)
-                    };
-                    return Err(with_spread_witness(
-                        types_borrows_targets::type_mismatch(
-                            expected,
-                            found,
-                            TypeMismatchContext::CollectionElement,
-                            primary,
+        if element_type == environment.builtins().char
+            && let Some(family) = construction.weak_numeric_family
+        {
+            if construction.first_spread_witness.is_some()
+                && let Some((_, char_witness)) = construction.inferred_element
+                && let Some((numeric_index, numeric)) = construction
+                    .contributions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, entry)| {
+                        matches!(
+                            entry.evidence,
+                            ContributionEvidence::Retained { weak: Some(_), .. }
                         )
-                        .into(),
-                        related,
-                    ));
-                }
-                return Err(templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::OrderedConstruction {
-                        restriction: OrderedConstructionRestriction::ConflictingEvidence,
-                    },
-                    construction.span(),
-                )
-                .into());
+                    })
+            {
+                let numeric_before_char = construction
+                    .contributions
+                    .iter()
+                    .skip(numeric_index + 1)
+                    .any(|entry| entry.span == char_witness);
+                let numeric_type = family.default_type_id();
+                let (expected, found, primary, related) = if numeric_before_char {
+                    (numeric_type, element_type, char_witness, numeric.span)
+                } else {
+                    (element_type, numeric_type, numeric.span, char_witness)
+                };
+                return Err(with_spread_witness(
+                    types_borrows_targets::type_mismatch(
+                        expected,
+                        found,
+                        TypeMismatchContext::CollectionElement,
+                        primary,
+                    )
+                    .into(),
+                    related,
+                ));
             }
-            ConstructionOutput::Text
-        } else {
-            let collection_type = environment.intern_collection(element_type, None);
-            ConstructionOutput::Ordered {
-                collection_type,
-                element_type,
-            }
-        };
-        construction.set_output(output);
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::OrderedConstruction {
+                    restriction: OrderedConstructionRestriction::ConflictingEvidence,
+                },
+                construction.span(),
+            )
+            .into());
+        }
+        construction.set_output(ConstructionOutput::from_inferred_element(
+            element_type,
+            environment,
+        ));
     }
 
     construction.output().ok_or_else(|| {

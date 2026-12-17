@@ -1,7 +1,7 @@
 //! Applies the single receiver selected by head intake to an authored fill.
 
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
+use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
@@ -164,6 +164,36 @@ impl SlotIntakeCursor {
         part: SlotContributionPart,
     ) -> Option<KnownShapeId> {
         self.pending(self.loose_key(part)?)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn pending_member(
+        &self,
+        scope: &ScopeContext,
+    ) -> Option<KnownShapeId> {
+        let shape = self.pending_argument(SlotContributionPart::Separate)?;
+        match scope.numeric_state().shape(shape) {
+            KnownShape::Collection { element, .. } => Some(element),
+            _ => None,
+        }
+    }
+
+    /// A fresh child of a nested ordered receiver occupies one row. A shared
+    /// control or explicit insert instead borrows the whole argument.
+    pub(in crate::compiler_frontend::ast::templates) fn pending_child(
+        &self,
+        scope: &ScopeContext,
+    ) -> Option<Self> {
+        let member = self.pending_member(scope)?;
+        let mut child = self.for_loose_argument(SlotContributionPart::Separate)?;
+        if let IntakeSchema::Pending { shape, .. } = &mut child.schema
+            && matches!(
+                scope.numeric_state().shape(member),
+                KnownShape::Collection { .. }
+            )
+        {
+            *shape = member;
+        }
+        Some(child)
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn for_loose_argument(

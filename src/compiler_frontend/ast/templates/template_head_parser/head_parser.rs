@@ -36,7 +36,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
-    OrderedLiteralReceiver,
+    OrderedLiteralContext, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_qualified_references::{
     QualifiedPathStatus, qualified_path_status,
@@ -2420,11 +2420,12 @@ fn parse_spread_head_item(
         .map(|output| output.unbounded(input.type_interner.environment_mut_for_derived_types()))
     {
         // Context reaches fresh literals, but never coerces an existing fixed or optional source.
-        input.ordered_literal_receiver = Some(OrderedLiteralReceiver {
-            store: collection_type,
-            splice: collection_type,
-            named_slot: false,
-        });
+        input.ordered_literal_receiver =
+            Some(OrderedLiteralContext::Ready(OrderedLiteralReceiver {
+                store: collection_type,
+                splice: collection_type,
+                named_slot: false,
+            }));
     } else {
         input.ordered_literal_receiver = construction.ordered_spread_receiver;
     }
@@ -2622,7 +2623,7 @@ fn parse_head_expression_with_resources_and_boundary(
     }
     input.stop_at_adjacent_operand = stop_at_adjacent_operand;
     input.stored_template_use = stored_template_use;
-    input.ordered_literal_receiver = ordered_receiver;
+    input.ordered_literal_receiver = ordered_receiver.map(OrderedLiteralContext::Ready);
     if let Some(construction) = construction {
         let intake = construction.slot_intake();
         if !construction.single_expression_child {
@@ -2656,6 +2657,10 @@ fn parse_head_expression_with_resources_and_boundary(
                 });
                 *input.expected_type = ExpectedType::Infer;
             }
+        } else if !stop_at_adjacent_operand && ordered_receiver.is_none() {
+            input.ordered_literal_receiver = intake
+                .and_then(|cursor| cursor.pending_member(context))
+                .map(OrderedLiteralContext::PendingMember);
         }
     }
 

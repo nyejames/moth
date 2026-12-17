@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::slot_layout::IntakeRoot;
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
-use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralContext;
 use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
@@ -134,7 +134,7 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) classified_head:
         Option<super::construction_output::TemplateHeadForm>,
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
-        Option<OrderedLiteralReceiver>,
+        Option<OrderedLiteralContext>,
     pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
     pub(in crate::compiler_frontend::ast::templates) retain_body_operand: bool,
     pub(in crate::compiler_frontend::ast::templates) retain_text_slot_operands: bool,
@@ -545,14 +545,10 @@ impl TemplateConstructionContext {
             && let Some(element_type) =
                 type_id.and_then(|type_id| environment.collection_element_type(type_id))
         {
-            self.spread_hint = Some(if element_type == environment.builtins().char {
-                ConstructionOutput::Text
-            } else {
-                ConstructionOutput::Ordered {
-                    collection_type: environment.intern_collection(element_type, None),
-                    element_type,
-                }
-            });
+            self.spread_hint = Some(ConstructionOutput::from_inferred_element(
+                element_type,
+                environment,
+            ));
         }
     }
 

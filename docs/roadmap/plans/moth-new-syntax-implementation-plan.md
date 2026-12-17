@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.2 | Unannotated numeric receivers retain slot identity through completion. Fresh collection literals and casts still lose the selected slot’s entry target. | Complete pending ordered entry intake and verify its negative controls before simplifying runtime plan traversal. |
+| Active on `feature/wiring-official-handoff` | Phase 6.2 | Pending ordered slots supply cast targets, fresh collection widths and empty splices. A suspended comparison retains its `Bool` result. | Check direct binding witnesses, conditional slots and the annotated outer row before simplifying runtime plan traversal. |
 
 ## Resume here
 

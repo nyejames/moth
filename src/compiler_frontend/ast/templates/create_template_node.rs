@@ -50,7 +50,9 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::parse_expression_templates::retain_template_expression;
+use crate::compiler_frontend::ast::expressions::parse_expression_templates::{
+    retain_template_expression, try_fold_template_expression,
+};
 use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -697,24 +699,17 @@ impl Template {
                 && named_argument.is_none()
                 && pending_insert.is_none();
             build_state.unbound_named_insert = unknown_insert_target;
-            if unknown_insert_target
-            || construction_context.carrier_insert.is_some() && slot_intake.is_some()
-        {
-            // A selected insert establishes its own output; an unknown key is
-            // rejected by routing. A locally stored carrier keeps its declaration's context.
-            construction_context.set_output(ConstructionOutput::Text);
-        } else if entry.is_some()
-            || specialised_inferred_element == Some(type_interner.environment().builtins().char)
-        {
-            construction_context.set_output(ConstructionOutput::Text);
-        } else if let Some(element_type) = specialised_inferred_element {
-            let collection_type = type_interner
-                .environment_mut_for_derived_types()
-                .intern_collection(element_type, None);
-            construction_context.set_output(ConstructionOutput::Ordered {
-                collection_type,
-                element_type,
-            });
+            if entry.is_some() || unknown_insert_target
+                || construction_context.carrier_insert.is_some() && slot_intake.is_some()
+            {
+                // Entry fragments use text. A selected insert establishes its own
+                // output; routing rejects an unknown key. A locally stored carrier
+                // keeps its declaration's context.
+                construction_context.set_output(ConstructionOutput::Text);
+            } else if let Some(element_type) = specialised_inferred_element {
+                construction_context.set_output(ConstructionOutput::from_inferred_element(
+                    element_type, type_interner.environment_mut_for_derived_types(),
+                ));
         } else if let Some(output) = resolve_construction_output(
             &receiving,
             type_interner.environment(),
@@ -852,13 +847,9 @@ impl Template {
                 )
                 && construction_context.output().is_none()
                 && construction_context.head_receiver.is_none()
-                && let Some(cursor) = slot_intake
-                && cursor
-                    .pending_argument(super::tir::SlotContributionPart::Separate)
-                    .is_some()
             {
                 construction_context.inherited_slot_intake =
-                    cursor.for_loose_argument(super::tir::SlotContributionPart::Separate);
+                    slot_intake.and_then(|cursor| cursor.pending_child(context));
             } else if matches!(build_state.kind, TemplateType::Supplied(_)) {
                 // The guard owns its render scratch, not the contract for the slots it declares.
                 construction_context.inherited_slot_output = construction_context
@@ -1179,6 +1170,16 @@ impl Template {
                 }
                 let element =
                     if let Some((type_id, span)) = finish.construction_context.inferred_element {
+                        // A comparison may still await its operands while its Bool
+                        // result is exact. Do not send such slots through a numeric
+                        // forward class or use the fill to infer their element type.
+                        if finish.construction_context.declares_receiver {
+                            let output = ConstructionOutput::from_inferred_element(
+                                type_id,
+                                type_interner.environment_mut_for_derived_types(),
+                            );
+                            finish.construction_context.bind_slot_output(output, false);
+                        }
                         state.intern_shape(KnownShape::Concrete { type_id, span })?
                     } else {
                         forward
@@ -1603,15 +1604,41 @@ pub(crate) fn complete_deferred_template<'env>(
     }
     prepare_template_finish(&finish, &mut session.session_services())?;
     session.resolve_template_intake_positions(&retained_positions)?;
-    let template = finish_prepared_template(finish, session.session_services())?.template;
+    // A closed ordered expression has the same value boundary as one that
+    // never suspended. Structural children and open receivers still need their
+    // TIR; finalisation of a retained expression can fold text, not collections.
+    let ordinary_ordered = !finish.structural_child
+        && output.is_ordered()
+        && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_));
+    let prepared = finish_prepared_template(finish, session.session_services())?;
     let services = session.session_services();
-    let value = retain_template_expression(
-        services.expression_builder,
-        template,
-        type_id,
-        value_mode,
-        services.context,
-    )?;
+    let template = prepared.template;
+    let value = if ordinary_ordered
+        && !services.context.is_const_body()
+        && !prepared.preparation.facts.has_open_slots
+        && let Some(folded) = try_fold_template_expression(
+            &template,
+            template.span,
+            value_mode,
+            services.context,
+            Some(&prepared.preparation),
+            services.context.has_const_functions(),
+            services.expression_builder,
+            services.const_values,
+            services.string_table,
+            services.type_interner.environment(),
+        ).map_err(crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypingError::from)?
+    {
+        folded
+    } else {
+        retain_template_expression(
+            services.expression_builder,
+            template,
+            type_id,
+            value_mode,
+            services.context,
+        )?
+    };
     *replay.borrow_mut() = TemplateReplay::Complete(value.id());
     Ok(value)
 }

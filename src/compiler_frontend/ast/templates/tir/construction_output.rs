@@ -5,7 +5,7 @@
 //! Derived templates carry the resolved contract without rescanning source.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralContext;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
@@ -28,7 +28,7 @@ use crate::compiler_frontend::style_directives::{
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
+    CastDestination, CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
 };
 use crate::compiler_frontend::utilities::token_scan::{
     BracketHead, NestingDepth, classify_ast_bracket_at,
@@ -55,6 +55,22 @@ pub(crate) enum ContributionPosition {
 }
 
 impl ConstructionOutput {
+    /// The same exact element establishes a slot's local shape before replay
+    /// and the final receiver after all contributing operands have been checked.
+    pub(in crate::compiler_frontend::ast::templates) fn from_inferred_element(
+        element_type: TypeId,
+        environment: &mut TypeEnvironment,
+    ) -> Self {
+        if element_type == environment.builtins().char {
+            Self::Text
+        } else {
+            Self::Ordered {
+                collection_type: environment.intern_collection(element_type, None),
+                element_type,
+            }
+        }
+    }
+
     pub(crate) fn is_text(self) -> bool {
         matches!(self, Self::Text | Self::FixedText(_))
     }
@@ -240,7 +256,7 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) expected: ExpectedType,
     pub(crate) text_receiver: bool,
     pub(crate) classified_head: Option<TemplateHeadForm>,
-    pub(crate) ordered_spread_receiver: Option<OrderedLiteralReceiver>,
+    pub(crate) ordered_spread_receiver: Option<OrderedLiteralContext>,
     pub(crate) retain_inferred_output: bool,
     pub(crate) enclosing_output: Option<ConstructionOutput>,
     pub(crate) head_declarations: Option<super::super::template_head_parser::HeadDeclarations>,
@@ -851,10 +867,11 @@ fn directive_establishes_text(spec: &StyleDirectiveSpec) -> bool {
 
 fn is_string_cast_target(cast_target: CastTargetContext, environment: &TypeEnvironment) -> bool {
     let type_id = match cast_target {
-        CastTargetContext::ExplicitBoundary { target_type_id, .. }
+        CastTargetContext::Target(CastDestination::Concrete { target_type_id, .. })
         | CastTargetContext::TargetNotBuiltin { target_type_id }
         | CastTargetContext::TargetIsGenericParameter { target_type_id } => target_type_id,
-        CastTargetContext::None => return false,
+        CastTargetContext::Target(CastDestination::PendingOrderedEntry(_))
+        | CastTargetContext::None => return false,
     };
     unwrap_option_layers(type_id, environment) == environment.builtins().string
 }

@@ -3973,6 +3973,36 @@ fn ordered_heads_store_named_values_without_replaying_their_initializers() {
 }
 
 #[test]
+fn empty_rows_cannot_lend_a_sibling_type_back_to_the_slot_receiver() {
+    for application in [
+        "[[[[value]]:[$slot]]:[[[[]], [[wide]]]]]",
+        "[[[[value]]:[$slot]]:[[[[wide]], [[]]]]]",
+        "[[:[value][$slot]]:[[..[], wide]]]",
+        "[[:[value][$slot]]:[[wide, ..[]]]]",
+    ] {
+        let program = |constraint: &str| {
+            format!(
+                "take {{v U64 -> U64: return v}}\nrun {{wide U64 -> I32:\n    value ~= 4294967296\n    output = {application}\n    {constraint}\n    return 1\n}}\n"
+            )
+        };
+        let source = program("");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0008",
+            Some("invalid_number_literal.outside_fixed_scalar_range"),
+        );
+        assert_spread_span(
+            ast_error_primary_span(diagnostic),
+            &source,
+            "4294967296",
+            10,
+        );
+        parse_single_file_ast(&program("observed = take(value)"));
+    }
+}
+
+#[test]
 fn later_fresh_entries_resolve_an_ambiguous_ordered_splice() {
     for (type_name, literal, expected) in [
         (

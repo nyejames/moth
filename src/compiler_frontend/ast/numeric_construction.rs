@@ -1062,11 +1062,23 @@ pub(crate) struct IncompleteBracketLiteral {
 
 #[derive(Debug, Clone)]
 pub(crate) enum IncompleteBracketEntries {
-    Collection(Vec<DeferredLiteralValue>),
+    Collection {
+        elements: Vec<DeferredLiteralValue>,
+        /// Only an outermost empty operand may consume this fallback.
+        pending_splice: Option<KnownShapeId>,
+    },
     Map {
         key_shape: KnownShapeId,
         entries: Vec<DeferredMapEntry>,
     },
+}
+
+/// A fresh literal has at most one source of ordered entry context.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DeferredCollectionReceiver {
+    Exact(ExpectedCollectionContext),
+    StoreOrSplice([ExpectedCollectionContext; 2]),
+    PendingMember(KnownShapeId),
 }
 
 /// A retained collection literal in source order.
@@ -1075,11 +1087,12 @@ pub(crate) enum IncompleteBracketEntries {
 /// WHY: completion materialises the element type once every leaf constraint across the literal is known.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredCollectionLiteral {
-    pub(crate) shape: KnownShapeId,
+    /// Shape contributed to peers. Empty rows borrow an element at completion
+    /// but supply no shape of their own to inference.
+    pub(crate) shape: Option<KnownShapeId>,
     pub(crate) element_shape: KnownShapeId,
     pub(crate) elements: Vec<DeferredLiteralValue>,
-    pub(crate) collection_context: Option<ExpectedCollectionContext>,
-    pub(crate) collection_candidates: Option<[ExpectedCollectionContext; 2]>,
+    pub(crate) receiver: Option<DeferredCollectionReceiver>,
     /// The receiving boundary that owned this literal when it was parsed.
     pub(crate) mismatch_context: TypeMismatchContext,
     pub(crate) span: Option<SourceSpan>,
@@ -1240,6 +1253,9 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
     /// WHY: a forward result is fixed by its operation; a default chosen first would retype it.
     fn settle_forward_producers(&mut self, shape: KnownShapeId)
     -> Result<(), ExpressionParseError>;
+
+    /// Read a final receiver only after all connected forward results reach it.
+    fn materialise_shape(&mut self, shape: KnownShapeId) -> Result<TypeId, ExpressionParseError>;
 
     /// Take one forward producer's natural result, completing it first while still pending.
     ///
@@ -3537,7 +3553,7 @@ pub(crate) fn retained_known_shape(items: &[ExpressionRpnItem]) -> Option<KnownS
     match single_operand(items)? {
         ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
             match expression.as_ref() {
-                DeferredExpression::Collection(literal) => Some(literal.shape),
+                DeferredExpression::Collection(literal) => literal.shape,
                 DeferredExpression::Map(literal) => Some(literal.shape),
                 DeferredExpression::Template(template) => Some(template.shape),
                 DeferredExpression::CatchHandler(payload) => payload.protected_shape,

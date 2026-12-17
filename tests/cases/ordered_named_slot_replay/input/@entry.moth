@@ -138,6 +138,28 @@ wide_named_structural_receiver_read {-> [U64]:
     observed = take(value)
     return output
 }
+wide_cast_structural_receiver_read {source U8 -> [U64]:
+    value ~= 4294967296
+    output = [[:[value][$slot]]:[cast source][[3, 4]][[..[8, 9]]][[]]]
+    observed = take(value)
+    return output
+}
+wide_cast_named_structural_read {source U8, tail U8 -> [U64]:
+    value ~= 4294967296
+    output = [[:[value][$slot 1][$slot k]], [cast source]:[$in k:[if true:[cast tail]]]]
+    observed = take(value)
+    return output
+}
+bool_cast_receiver_read {source String -> [Bool]:
+    counter ~= 1
+    output = [[:[counter > 0][$slot]]:[[cast source]]]
+    return output
+}
+bool_empty_receiver_read {-> [Bool]:
+    counter ~= 1
+    output = [[:[counter > 0][$slot = [false]]]:[[]]]
+    return output
+}
 pending_receiver_read {-> [I32]:
     value ~= 1
     output = [([:[value][$slot]]), change_then_splice(~value):[3]]
@@ -451,7 +473,7 @@ from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_r
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
 ~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
 ~[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
-~[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]]
+~[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]|[loop wide_cast_structural_receiver_read(5) |item|:([item])]|[loop wide_cast_named_structural_read(6, 7) |item|:([item])]|[loop bool_cast_receiver_read("false") |item|:([item])]|[loop bool_empty_receiver_read() |item|:([item])]]
 ~[:[loop pending_receiver_read() |item|:([item])]|[loop pending_named_read() |item|:([item])]|[loop pending_empty_read() |item|:([item])]]
 ~[:[loop pending_loop_read(2) |item|:([item])]|[loop pending_loop_read(0) |item|:([item])]|[loop pending_guard_read() |item|:([item])]]
 ~[:[loop pending_loop_forward() |item|:([item])]|[loop pending_loop_guard_forward() |item|:([item])]|[loop pending_forward() |item|:([item])]|[loop pending_sealed() |row|:([loop row |n|:[n]])]|[loop pending_named_empty() |item|:([item])]]

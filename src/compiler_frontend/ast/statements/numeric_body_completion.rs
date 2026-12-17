@@ -115,7 +115,9 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastDestination, ExpectedType, cast_destination_for_context, cast_target_context_for_type_id,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// One resolved pending binding: its selected type, the metadata later uses need, and the
@@ -909,39 +911,12 @@ impl Completion<'_, '_> {
                         self.expression_builder,
                     )?
                 }
-                NumericRecipe::CollectionElement { element } => {
-                    // A collection-element loop item has no initializer of its own; its loop
-                    // supplies the value. Its type is the source element shape materialised to a
-                    // `TypeId`; a numeric element shares its leaf class with the source literal.
-                    self.settle_forward_producers(element)?;
-                    let type_id = {
-                        let mut state = self.state.borrow_mut();
-                        materialise_known_shape(
-                            &mut state,
-                            self.type_interner.environment_mut_for_derived_types(),
-                            element,
-                        )?
-                    };
-                    ResolvedBinding::new(
-                        type_id,
-                        absent_declaration(&row, type_id),
-                        self.expression_builder,
-                    )?
-                }
-                NumericRecipe::CaughtError { shape } | NumericRecipe::PatternPayload { shape } => {
-                    // A pending handler's error or pattern payload capture has no initializer: the
-                    // protected call or the matched subject supplies the value. Its type is the shape
-                    // materialised once its forward producers settle, so the binding reads the
-                    // producer's concrete type exactly once.
-                    self.settle_forward_producers(shape)?;
-                    let type_id = {
-                        let mut state = self.state.borrow_mut();
-                        materialise_known_shape(
-                            &mut state,
-                            self.type_interner.environment_mut_for_derived_types(),
-                            shape,
-                        )?
-                    };
+                NumericRecipe::CollectionElement { element: shape }
+                | NumericRecipe::CaughtError { shape }
+                | NumericRecipe::PatternPayload { shape } => {
+                    // The loop, protected call or matched subject supplies the value.
+                    // The binding owns its type but has no initializer to execute.
+                    let type_id = self.materialise_shape(shape)?;
                     ResolvedBinding::new(
                         type_id,
                         absent_declaration(&row, type_id),
@@ -2769,13 +2744,35 @@ impl Completion<'_, '_> {
     ) -> Result<(), ExpressionParseError> {
         match item {
             ExpressionRpnItem::PendingNumericCast {
-                target_type_id,
-                target,
-                requires_optional_wrap_after_cast,
+                destination,
                 handling,
                 source,
                 span,
             } => {
+                let destination = match destination {
+                    CastDestination::PendingOrderedEntry(shape) => {
+                        let type_id = self.materialise_shape(shape)?;
+                        let context = cast_target_context_for_type_id(
+                            type_id,
+                            self.type_interner.environment(),
+                            self.string_table,
+                            self.path_fork,
+                        );
+                        cast_destination_for_context(context, span)?
+                    }
+                    concrete => concrete,
+                };
+                let CastDestination::Concrete {
+                    target_type_id,
+                    target,
+                    requires_optional_wrap_after_cast,
+                } = destination
+                else {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "a concrete receiving type supplied a deferred entry"
+                    )
+                };
                 let source_value = self.complete_items(source, ExpectedType::Infer, value_mode)?;
                 let cast = resolve_cast_expression(CastResolutionInput {
                     source: source_value,
@@ -3248,6 +3245,15 @@ impl<'a, 'env> DeferredExpressionCompletion<'env> for Completion<'a, 'env> {
 
     fn typed_errors_are_protected(&self) -> bool {
         self.protected_typed_errors
+    }
+
+    fn materialise_shape(&mut self, shape: KnownShapeId) -> Result<TypeId, ExpressionParseError> {
+        self.settle_forward_producers(shape)?;
+        materialise_known_shape(
+            &mut self.state.borrow_mut(),
+            self.type_interner.environment_mut_for_derived_types(),
+            shape,
+        )
     }
 
     fn settle_forward_producers(

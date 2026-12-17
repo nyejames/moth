@@ -27,6 +27,7 @@ use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::type_coercion::parse_context::CastDestination;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -1709,13 +1710,14 @@ pub(crate) fn directed_recipe_shape(
 
 /// The construction shape of one retained numeric fragment used as a literal element, key or value.
 ///
-/// WHAT: a retained nested literal keeps its own shape; a final cast keeps its exact target type;
-/// a single operand keeps the known result of its call, field, method or builtin through the
-/// retained owner; a direct pending binding shares its binding's shape or class and pins a bound
-/// origin; a comparison resolves to `Bool`. A literal-only fragment opens one numeric class
-/// seeded with its authored family, or resolves real whole division to `F64`. Named arithmetic
-/// opens one forward class with no authored family: its natural result is registered by
-/// completion, never guessed from operands here.
+/// WHAT: a retained nested literal keeps its own shape; a final cast with a concrete destination
+/// keeps its exact target type; a single operand keeps the known result of its call, field,
+/// method or builtin through the retained owner; a direct pending binding shares its binding's
+/// shape or class and pins a bound origin; a comparison resolves to `Bool`. A literal-only
+/// fragment opens one numeric class seeded with its authored family, or resolves real whole
+/// division to `F64`. Named arithmetic and a pending ordered-entry cast open one forward class
+/// with no authored family: their natural result is registered by completion, never guessed
+/// from operands here, and the pending entry's receiver shape is never exposed to them.
 /// WHY: a fragment's leaf constraints must reach its peers before any default applies, while a
 /// non-numeric or operator-fixed result already has its exact type and must never become a numeric
 /// class. A forward class never carries a family guess, so it cannot default an unrelated slot.
@@ -1731,8 +1733,12 @@ pub(crate) fn fragment_shape(
     }
 
     if let Some(ExpressionRpnItem::PendingNumericCast {
-        target_type_id,
-        requires_optional_wrap_after_cast,
+        destination:
+            CastDestination::Concrete {
+                target_type_id,
+                requires_optional_wrap_after_cast,
+                ..
+            },
         ..
     }) = single_operand(items)
     {
