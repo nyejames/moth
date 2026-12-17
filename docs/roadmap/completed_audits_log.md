@@ -8,6 +8,20 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 7 exit: [AUD-0175 Diagnostics](./audits/closed_audits/AUD-0175-folded-maps-diagnostics.md). `965e9f69da`. Const-function refusals name the unsupported operation and duplicate map keys point at the earlier key.
+
+- Syntax Phase 7 exit: [AUD-0176 Performance](./audits/closed_audits/AUD-0176-folded-maps-performance.md). `965e9f69da`. Folded the const-body check into the content walk. Matched controls moved by -1.9% to +0.4%.
+
+- Syntax Phase 7 exit: [AUD-0177 Redundancy](./audits/closed_audits/AUD-0177-folded-maps-redundancy.md). `965e9f69da`. Public folded maps reuse the generic map entry.
+
+- Syntax Phase 7 exit: [AUD-0178 Tests](./audits/closed_audits/AUD-0178-folded-maps-tests.md). `965e9f69da`. Map order, key mutation, HIR identity, key locations and graph accounting have independent oracles. Two-route identity stays with its existing witness.
+
+- Syntax Phase 7 exit: [AUD-0179 Style](./audits/closed_audits/AUD-0179-folded-maps-style.md). `965e9f69da`. No findings. New map arms sit beside their collection and record equivalents.
+
+- Syntax Phase 7 exit: [AUD-0180 Comments](./audits/closed_audits/AUD-0180-folded-maps-comments.md). `965e9f69da`. Corrected the MON parity explanation of folded maps.
+
+- Syntax Phase 7 exit: [AUD-0181 Documentation](./audits/closed_audits/AUD-0181-folded-maps-documentation.md). `965e9f69da`. The Const functions reference states the map pass-through and construction boundary.
+
 - Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
 
 - Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
