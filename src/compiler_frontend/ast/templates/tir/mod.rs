@@ -197,12 +197,11 @@ pub(crate) use construction_context::{
     ConstructionContribution, ContributionEvidence, TemplateConstructionContext,
 };
 mod capacity_proof;
-pub(super) use construction_output::collection_receiver_output;
 pub(crate) use construction_output::{
     ConstructionOutput, ContributionPosition, StructuralInsertOperand, TemplateReceivingEvidence,
-    complete_structural_insert, construction_establishes_text, control_shares_receiver,
-    head_opens_own_receiver, is_layout_text, named_insert_head_target, resolve_construction_output,
-    spread_operand_error,
+    body_exposes_receiver, collection_receiver_output, complete_structural_insert,
+    construction_establishes_text, control_shares_receiver, head_opens_own_receiver,
+    is_layout_text, named_insert_head_target, resolve_construction_output, spread_operand_error,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};

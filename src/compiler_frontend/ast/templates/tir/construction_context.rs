@@ -538,9 +538,7 @@ impl TemplateConstructionContext {
         }
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn output_hint(
-        &self,
-    ) -> Option<ConstructionOutput> {
+    pub(crate) fn output_hint(&self) -> Option<ConstructionOutput> {
         self.output.or(self.spread_hint)
     }
 

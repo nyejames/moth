@@ -337,7 +337,7 @@ pub(crate) fn resolve_construction_output(
     Ok(None)
 }
 
-pub(in crate::compiler_frontend::ast::templates) fn collection_receiver_output(
+pub(crate) fn collection_receiver_output(
     expected: ExpectedType,
     environment: &TypeEnvironment,
 ) -> Option<ConstructionOutput> {
@@ -619,36 +619,7 @@ fn inline_template_opens_receiver(
         return Ok(true);
     }
     if let Some(body_start) = head.body_start {
-        let mut position = body_start;
-        while position < close {
-            if let Some(child_close) = cursor.bracket_closer_position(position) {
-                if find_head_directive(
-                    cursor,
-                    position + 1,
-                    child_close,
-                    strings,
-                    lookup.context,
-                    |kind| {
-                        matches!(
-                            kind,
-                            CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
-                        )
-                    },
-                )?
-                .is_some()
-                {
-                    return Ok(true);
-                }
-                // Skip the child's head, but continue through its body (including
-                // any control body). Its closer remains inside our outer bound.
-                position = classify_ast_bracket_at(cursor, position)
-                    .body_start
-                    .unwrap_or(child_close + 1);
-            } else {
-                position += 1;
-            }
-        }
-        return Ok(false);
+        return body_exposes_receiver(cursor, body_start, close, strings, lookup.context, true);
     }
     Ok(!head_items_share_receiver(
         cursor,
@@ -659,6 +630,56 @@ fn inline_template_opens_receiver(
         lookup,
         receiver_only,
     )?)
+}
+
+/// A marker beneath another application may be consumed or discarded. It
+/// can block sharing a receiver, but cannot prove an immediate type target.
+pub(crate) fn body_exposes_receiver(
+    cursor: &AstCursor<'_>,
+    mut position: usize,
+    close: usize,
+    strings: &mut StringTable,
+    context: &ScopeContext,
+    through_applications: bool,
+) -> Result<bool, InfrastructureFailure> {
+    while position < close {
+        if let Some(child_close) = cursor.bracket_closer_position(position) {
+            if find_head_directive(
+                cursor,
+                position + 1,
+                child_close,
+                strings,
+                context,
+                |kind| {
+                    matches!(
+                        kind,
+                        CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
+                    )
+                },
+            )?
+            .is_some()
+            {
+                return Ok(true);
+            }
+            let child = classify_ast_bracket_at(cursor, position);
+            // Only an empty head or bare control makes descent independent
+            // of lookup and routing. A loop's bindings don't exist here yet.
+            position = if let Some(start) = child.body_start
+                && (through_applications
+                    || cursor.after_newlines(position + 1)
+                        == child
+                            .control_body
+                            .map_or(start - 1, |control| control.prefix_end))
+            {
+                start
+            } else {
+                child_close + 1
+            };
+        } else {
+            position += 1;
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Clone, Copy, Debug)]

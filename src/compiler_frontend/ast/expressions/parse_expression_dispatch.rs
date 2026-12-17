@@ -62,7 +62,8 @@ use crate::compiler_frontend::ast::templates::template_head_parser::{
     HeadDeclarations, TemplateHeadLookup,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateReceivingEvidence, head_opens_own_receiver,
+    TemplateReceivingEvidence, body_exposes_receiver, collection_receiver_output,
+    head_opens_own_receiver,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
@@ -1104,14 +1105,22 @@ fn dispatch_non_group_expression_token(
                             == StoredTemplateUse::TEMPLATE_HEAD
                     })
             });
-            let head_output = head_construction
-                .filter(|head| state.structural_insert.is_none() && head.slot_intake().is_none())
+            let ordered_head = head_construction
+                .filter(|head| state.structural_insert.is_none() && head.slot_intake().is_none());
+            let head_output = ordered_head
                 .and_then(|head| head.output())
                 .filter(|output| output.is_ordered());
-            // A completed ordered operand may store one element or splice.
-            // An authored wrapper application establishes which value it
-            // produces before the enclosing operand classifies that value.
-            let owns_ordered_operand_output = if (ordered.is_some() || head_output.is_some())
+            let lookup = TemplateHeadLookup {
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+                environment: type_interner.environment(),
+            };
+            let head_hint = ordered_head
+                .and_then(|head| head.output_hint())
+                .filter(|output| output.is_ordered());
+            let owns_ordered_operand_output = if (ordered.is_some() || head_hint.is_some())
                 && let Some(body_start) = head.body_start
             {
                 head_opens_own_receiver(
@@ -1119,22 +1128,34 @@ fn dispatch_non_group_expression_token(
                     token_stream.position(),
                     body_start - 1,
                     string_table,
-                    TemplateHeadLookup {
-                        context,
-                        expression_builder,
-                        const_values,
-                        path_fork,
-                        environment: type_interner.environment(),
-                    },
+                    lookup,
                 )?
             } else {
                 false
             };
-            let receiving_hints = if is_postfix_base
-                || ordered_spread_receiver.is_some()
-                || owns_ordered_operand_output
+            let independent =
+                is_postfix_base || ordered_spread_receiver.is_some() || owns_ordered_operand_output;
+            let inline_receiver = if !independent
+                && let Some(output) = head_hint
+                && collection_receiver_output(*state.expected_type, lookup.environment).is_some()
+                && let (Some(start), Some(close)) = (head.body_start, head.closing_position)
+                && body_exposes_receiver(token_stream, start, close, string_table, context, false)?
             {
+                // An inline receiver owns the aggregate, not one row. Its
+                // application checks the final capacity.
+                Some(
+                    output
+                        .unbounded(type_interner.environment_mut_for_derived_types())
+                        .result_type(),
+                )
+            } else {
+                None
+            };
+            let receiving_hints = if independent {
+                // An application establishes its own output before store or splice.
                 TemplateReceivingEvidence::infer()
+            } else if let Some(receiver) = inline_receiver {
+                TemplateReceivingEvidence::known(receiver)
             } else {
                 TemplateReceivingEvidence::from_parse_hints(
                     state
@@ -1204,6 +1225,17 @@ fn dispatch_non_group_expression_token(
                     path_fork,
                 )?;
                 return Ok(ExpressionTokenStep::Return(parsed_template?));
+            }
+            if inline_receiver.is_some() {
+                // A complete grouped or spread wrapper takes the expression
+                // path. The enclosing head checks it, not the member coercion.
+                let root = state
+                    .group_frames
+                    .first_mut()
+                    .map_or(&mut *state.expected_type, |group| {
+                        &mut group.parent_expected_type
+                    });
+                *root = ExpectedType::Infer;
             }
             let template_expression = match parsed_template {
                 Err(ExpressionParseError::NumericDeferral(deferred)) => {

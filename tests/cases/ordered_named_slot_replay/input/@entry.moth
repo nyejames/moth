@@ -597,3 +597,17 @@ pending_control_trace {start I32 -> String:
     return [:<[loop trace |v|:([v])]>/<[loop result |v|:([v])]>]
 }
 ~[:[pending_control_trace(0)]|[pending_control_trace(2)]]
+
+-- The open operand receives the whole output. A discarded slot leaves one closed row.
+quiet_row #[U64] = [:[$supplied ready:[7]]]
+annotated_row_heads {-> String:
+    value ~U64 = 4294967296
+    absent [[U64]] = [[[value]:[$slot]]:]
+    filled [[U64]] = [[[value]:[$slot]]:[:[3]]]
+    grouped [[U64]] = [(([[value]:[$slot k]])):[$in k:[[4]]]]
+    spread = [..absent, [..[[value]]:[$slot]]:[]]
+    small ~U8 = 5
+    closed [[U64]] = [[value:[cast small][quiet_row:[$in ready:[$slot x]]]]:[[8]]]
+    return [:[loop absent |row|:[loop row |v|:([v])];]/[loop filled |row|:[loop row |v|:([v])];]/[loop grouped |row|:[loop row |v|:([v])];]/[loop spread |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
+}
+~[:[annotated_row_heads()]]

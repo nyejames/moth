@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.2 | Slots and guards in conditional and loop bodies survive numeric header inference. | Check the annotated outer row before simplifying runtime plan traversal. |
+| Active on `feature/wiring-official-handoff` | Phase 6.2 | A nested application can forward or discard a slot. | Check which rank facts survive that application before 6.3. |
 
 ## Resume here
 
