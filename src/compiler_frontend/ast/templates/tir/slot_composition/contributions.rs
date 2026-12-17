@@ -17,7 +17,8 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
+    CompilerStage, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
+    OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -145,27 +146,28 @@ impl TirSlotContributions {
         let mut type_payload = |node, receiving: RoutedSlotArgument| -> ContributionResult<_> {
             typing.leaves_open_occurrences = false;
             let typed = typing.type_node(node, receiving, false)?;
-            // A forwarded occurrence survives only a value-consuming route.
-            self.leaves_open_occurrences |= receiving.consumes_value()
-                && receiving.output().is_ordered()
-                && typing.leaves_open_occurrences;
+            // Even a hidden value consumes its source. Only expansion knows
+            // which of the source's open slots survive into the next receiver.
+            self.leaves_open_occurrences |=
+                receiving.consumes_value() && typing.leaves_open_occurrences;
             Ok(typed)
         };
         for payload in &mut self.authored_nodes {
-            let receiving = payload
-                .argument
-                .expect("the authored route carries its selected contract");
+            let receiving = payload.argument.ok_or_else(|| {
+                internal_infrastructure_failure("An authored payload has no receiving slot.")
+            })?;
             payload.node = type_payload(payload.node, receiving)?;
         }
         // A numeric receiver may not have existed while the loop body was
         // parsed. Its final loose argument is the aggregate marker, not a
         // scalar contribution in the body. Use its selected slot exactly once.
         if let Some(body) = pending_loop_body {
-            let aggregate = self
-                .authored_nodes
-                .last()
-                .expect("a loop appends its aggregate");
-            let argument = aggregate.argument.expect("the aggregate has been routed");
+            let aggregate = self.authored_nodes.last().ok_or_else(|| {
+                internal_infrastructure_failure("A routed loop has no aggregate.")
+            })?;
+            let argument = aggregate.argument.ok_or_else(|| {
+                internal_infrastructure_failure("A loop aggregate has no receiving slot.")
+            })?;
             *body = type_payload(*body, argument)?;
             return Ok(Some((aggregate.node, argument.output())));
         }
@@ -273,13 +275,19 @@ impl RoutedPayloadTyping<'_> {
                 let mut replacement = None;
                 for index in 0..children.len() {
                     let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
-                        unreachable!("the routed sequence remains a sequence");
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "the routed sequence remains a sequence"
+                        );
                     };
                     let child = children[index];
                     let typed = self.type_node(child, argument, false)?;
                     if typed != child && replacement.is_none() {
                         let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
-                            unreachable!("the routed sequence remains a sequence");
+                            crate::compiler_bug!(
+                                CompilerStage::AstConstruction,
+                                "the routed sequence remains a sequence"
+                            );
                         };
                         replacement = Some(children.clone());
                     }
@@ -403,7 +411,10 @@ impl RoutedPayloadTyping<'_> {
                     },
                 ) = &mut self.store.node_mut(id)?.kind
                 else {
-                    unreachable!("the routed intake kind was just checked");
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "the routed intake kind was just checked"
+                    );
                 };
                 *routed_argument = Some(argument);
                 return Ok(id);
@@ -411,10 +422,12 @@ impl RoutedPayloadTyping<'_> {
             TemplateIrNodeKind::Conditional { .. }
             | TemplateIrNodeKind::Loop { .. }
             | TemplateIrNodeKind::RetainedNumericIntake(_) => {
-                let (body, aggregate) = node
-                    .kind
-                    .control_roots()
-                    .expect("retained expressions handled above");
+                let (body, aggregate) = node.kind.control_roots().unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "non-expression control at {id:?} has no body"
+                    )
+                });
                 let typed = self.type_node(body, argument, false)?;
                 let routed = self.routed_loop_aggregate(aggregate, argument)?;
                 if body == typed && aggregate == routed {

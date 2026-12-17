@@ -12,8 +12,12 @@
 //!   validation here leaves generic style-handler parsing and the TIR wrapper
 //!   machinery unchanged.
 
+use super::core_directives::RetainedTemplateOperand;
 use super::directive_args::{reject_attached_call_parenthesis, reject_extra_directive_operand};
-use super::head_parser::{complete_head_operand, parse_decorator_operand};
+use super::head_parser::{
+    PrescannedHeadRole, TemplateHeadLookup, complete_head_operand, complete_receiver_operand,
+    parse_decorator_operand,
+};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -37,13 +41,15 @@ use crate::compiler_frontend::ast::field_access::{
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionServices, DeferredExpressionSuffix, item_is_literal_recipe_shape,
 };
+use crate::compiler_frontend::ast::templates::create_template_node::take_structural_operand;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::template_body_parser::PendingChild;
-use crate::compiler_frontend::ast::templates::template_body_parser::nested_child_receiving;
+use crate::compiler_frontend::ast::templates::template_body_parser::{
+    PendingChild, nested_child_receiving, raw_text_in_ordered_body,
+};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, ContributionPosition, TemplateConstructionContext, TemplateIrId,
@@ -182,7 +188,7 @@ pub(super) fn parse_child_decorator_directive(
         } else if let Some(opening) = opening {
             classify_ast_bracket_at(token_stream, opening).is_structural()
         } else if let Some((reference, _)) = operand {
-            let lookup = super::TemplateHeadLookup {
+            let lookup = TemplateHeadLookup {
                 context: services.context,
                 expression_builder: services.expression_builder,
                 const_values: services.const_values,
@@ -197,17 +203,13 @@ pub(super) fn parse_child_decorator_directive(
                     services.string_table,
                     false
                 )?,
-                super::PrescannedHeadRole::Receiver { .. }
+                PrescannedHeadRole::Receiver { .. }
             )
         } else {
             false
         };
         let span = Some(token_stream.current_span());
-        let source = super::core_directives::RetainedTemplateOperand::capture(
-            token_stream,
-            separator,
-            services.context,
-        )?;
+        let source = RetainedTemplateOperand::capture(token_stream, separator, services.context)?;
         token_stream.set_position(separator)?;
         let result = Rc::new(OnceCell::new());
         construction
@@ -272,7 +274,7 @@ fn operand_separator(cursor: &AstCursor<'_>, start: usize, queued: bool) -> Opti
 
 enum EdgeParse<'a> {
     Interface(&'a TemplateConstructionContext),
-    Declaration(Option<OwnedExpr>),
+    Declaration(Option<InspectedEdge>),
 }
 
 /// Both entry points use the same receiving contract. Interface intake only
@@ -307,7 +309,7 @@ fn parse_edge_expression(
             opening,
             body_start - 1,
             string_table,
-            super::TemplateHeadLookup {
+            TemplateHeadLookup {
                 context,
                 expression_builder,
                 const_values,
@@ -326,7 +328,10 @@ fn parse_edge_expression(
                 element_type,
             } = output
             else {
-                unreachable!("unbounding an ordered construction preserves its lane");
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "unbounding an ordered construction preserves its lane"
+                );
             };
             Some(OrderedLiteralReceiver {
                 store: element_type,
@@ -407,11 +412,11 @@ fn parse_edge_expression(
             }
             EdgeParse::Declaration(parsed) => {
                 super::directive_args::declaration_operand(directive_name, resources, |resources| {
-                    if let Some(expression) = parsed {
-                        resources
-                            .token_stream
-                            .set_position(resources.token_stream.length() - 1)?;
-                        Ok(expression)
+                    if let Some(edge) = parsed {
+                        // Restore the actual parse boundary, just like a suspended
+                        // declaration. The queue still owns trailing-token errors.
+                        resources.token_stream.set_position(edge.end)?;
+                        Ok(edge.expression)
                     } else {
                         parse_decorator_operand(resources, receiver, output.is_none(), None)
                     }
@@ -426,7 +431,7 @@ fn parse_child_decorator_operand(
     token_stream: &mut AstCursor<'_>,
     output: Option<ConstructionOutput>,
     opening: Option<usize>,
-    prepared: Option<OwnedExpr>,
+    prepared: Option<InspectedEdge>,
     mut services: DeferredExpressionServices<'_, '_>,
 ) -> ChildDecoratorResult<ChildDecoratorOperand> {
     let assignment_span = Some(token_stream.current_span());
@@ -563,17 +568,17 @@ enum PendingDeclaration {
     // target. Keep that source error in order, never an operational failure.
     Diagnostic(Option<Box<TemplateError>>),
     RawText(SourceSpan),
-    Operand(
-        TemplateIrNodeId,
-        ContributionPosition,
-        Option<SourceSpan>,
-        Box<super::core_directives::RetainedTemplateOperand>,
-    ),
+    Operand {
+        node: TemplateIrNodeId,
+        position: ContributionPosition,
+        witness: Option<SourceSpan>,
+        source: Box<RetainedTemplateOperand>,
+    },
     Child(TemplateIrNodeId, Box<PendingChild>),
     Default {
         slot: TemplateIrNodeId,
         target: Option<ConstructionOutput>,
-        source: Box<super::core_directives::RetainedTemplateOperand>,
+        source: Box<RetainedTemplateOperand>,
     },
 }
 
@@ -587,16 +592,25 @@ impl PendingDeclaration {
             Self::Child(_, child) => child.prepare(services)?,
             Self::RawText(span) => {
                 if output.is_some_and(ConstructionOutput::is_ordered) {
-                    return Err(
-                        super::super::template_body_parser::raw_text_in_ordered_body(Some(*span)),
-                    );
+                    return Err(raw_text_in_ordered_body(Some(*span)));
                 }
             }
             Self::Diagnostic(error) => {
-                return Err(*error.take().expect("a source diagnostic ends completion"));
+                let Some(error) = error.take() else {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "a retained source diagnostic completed twice"
+                    )
+                };
+                return Err(*error);
             }
-            Self::Operand(node, position, witness, source) => {
-                super::head_parser::complete_receiver_operand(
+            Self::Operand {
+                node,
+                position,
+                witness,
+                source,
+            } => {
+                complete_receiver_operand(
                     *node,
                     *position,
                     *witness,
@@ -612,9 +626,12 @@ impl PendingDeclaration {
             }
             Self::Decorator(edge) => {
                 let operand = edge.resolve(output, services)?;
-                edge.result
-                    .set(operand)
-                    .expect("one result per authored edge");
+                if edge.result.set(operand).is_err() {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "one result per authored edge"
+                    );
+                }
             }
             Self::Default {
                 slot,
@@ -702,12 +719,21 @@ impl HeadDeclarations {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct InspectedEdge {
+    expression: OwnedExpr,
+    end: usize,
+}
+
 #[derive(Debug)]
 enum EdgeInput {
     Syntax,
     Inspect,
-    Child(Box<PendingChild>),
-    Parsed(OwnedExpr),
+    Child {
+        child: Box<PendingChild>,
+        end: usize,
+    },
+    Parsed(InspectedEdge),
 }
 
 #[derive(Debug)]
@@ -715,7 +741,7 @@ struct PendingEdge {
     name: StringId,
     opening_offset: Option<usize>,
     input: EdgeInput,
-    source: super::core_directives::RetainedTemplateOperand,
+    source: RetainedTemplateOperand,
     result: Rc<OnceCell<ChildDecoratorOperand>>,
 }
 
@@ -745,11 +771,10 @@ impl PendingEdge {
                 path_fork: services.path_fork,
             },
         );
+        let end = cursor.position();
         self.input = match parsed {
             Err(ExpressionParseError::NumericDeferral(deferral)) => {
-                let Some(mut child) =
-                    super::super::create_template_node::take_structural_operand(&deferral.items)
-                else {
+                let Some(mut child) = take_structural_operand(&deferral.items) else {
                     return Err(invalid_child_decorator_value(
                         self.name,
                         deferral.span,
@@ -757,7 +782,7 @@ impl PendingEdge {
                     ));
                 };
                 child.expose_edge_slots(owner)?;
-                EdgeInput::Child(child)
+                EdgeInput::Child { child, end }
             }
             Err(error) => return Err(error.into()),
             Ok(expression) => {
@@ -778,7 +803,10 @@ impl PendingEdge {
                 if let ExpressionOperationView::Template(template) = value.operation() {
                     owner.expose_edge_reference(template.tir_reference)?;
                 }
-                EdgeInput::Parsed(services.expression_builder.own(id))
+                EdgeInput::Parsed(InspectedEdge {
+                    expression: services.expression_builder.own(id),
+                    end,
+                })
             }
         };
         Ok(())
@@ -789,14 +817,21 @@ impl PendingEdge {
         output: Option<ConstructionOutput>,
         services: &mut DeferredExpressionServices<'_, '_>,
     ) -> ChildDecoratorResult<ChildDecoratorOperand> {
-        if let EdgeInput::Child(child) = &mut self.input {
+        if let EdgeInput::Child { child, .. } = &mut self.input {
             // A suspended nested default resumes on this same child.
             child.prepare(services)?;
-            let EdgeInput::Child(child) = std::mem::replace(&mut self.input, EdgeInput::Syntax)
+            let EdgeInput::Child { child, end } =
+                std::mem::replace(&mut self.input, EdgeInput::Syntax)
             else {
-                unreachable!()
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "preparing the nested child changed its owning edge"
+                )
             };
-            self.input = EdgeInput::Parsed(child.finish_value(services)?);
+            self.input = EdgeInput::Parsed(InspectedEdge {
+                expression: child.finish_value(services)?,
+                end,
+            });
         }
         let (mut cursor, scope) = self.source.resume(services.context)?;
         let separator = cursor.length() - 1;
@@ -859,14 +894,14 @@ impl PendingDeclarations {
         node: TemplateIrNodeId,
         position: ContributionPosition,
         witness: Option<SourceSpan>,
-        source: super::core_directives::RetainedTemplateOperand,
+        source: RetainedTemplateOperand,
     ) {
-        self.0.borrow_mut().push_back(PendingDeclaration::Operand(
+        self.0.borrow_mut().push_back(PendingDeclaration::Operand {
             node,
             position,
             witness,
-            Box::new(source),
-        ));
+            source: Box::new(source),
+        });
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn retain_child(
@@ -883,7 +918,7 @@ impl PendingDeclarations {
         &self,
         slot: TemplateIrNodeId,
         target: Option<ConstructionOutput>,
-        source: Box<super::core_directives::RetainedTemplateOperand>,
+        source: Box<RetainedTemplateOperand>,
     ) {
         self.0.borrow_mut().push_back(PendingDeclaration::Default {
             slot,
@@ -1129,9 +1164,10 @@ fn bind_edges(
         let ChildDecoratorOperand { value, span, .. } = operand;
         let (value, type_id) = match value {
             ChildDecoratorIntake::Ready { value, type_id } => (value, type_id),
-            ChildDecoratorIntake::Pending(_) => {
-                unreachable!("decorator binding follows operand resolution")
-            }
+            ChildDecoratorIntake::Pending(_) => crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "decorator binding follows operand resolution"
+            ),
             ChildDecoratorIntake::Numeric(deferral) => {
                 let mut expected =
                     output.interpolation_expected_type(services.type_interner.environment());

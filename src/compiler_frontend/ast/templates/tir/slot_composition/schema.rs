@@ -31,6 +31,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateWrapperSetId,
     conditional_wrapper_set_for_contribution, tir_node_is_control_flow_root,
 };
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -570,12 +571,12 @@ fn expand_slot_node_inner(
                         wrapped_nodes.push(*node_id);
                         continue;
                     }
-                    let mut forwarded_node = store
-                        .get_node(*node_id)
-                        .expect("the forwarded slot remains in the store")
-                        .clone();
+                    let mut forwarded_node = store.node_mut(*node_id)?.clone();
                     let TemplateIrNodeKind::Slot { placeholder } = &mut forwarded_node.kind else {
-                        unreachable!("the forwarded node is a slot");
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "forwarding wrapper sets changed a slot into another node kind"
+                        );
                     };
                     placeholder.applied_child_wrapper_set = match inherited {
                         Some(set) => Some(merge_wrapper_sets(store, incoming, set)?),
@@ -833,7 +834,12 @@ pub(super) fn derive_slot_control(
             *aggregate_wrapper = updated_wrapper;
         }
         TemplateIrNodeKind::RetainedNumericIntake(role) => {
-            let (body, unit) = role.control_parts_mut().expect("only controls have roots");
+            let (body, unit) = role.control_parts_mut().unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "deriving a retained control without a body"
+                )
+            });
             *body = updated_body;
             if matches!(unit, Some(RetainedControlFlowRenderUnit::Loop { .. })) {
                 // Routing into an ordered slot removes only the identity wrapper.
@@ -848,7 +854,10 @@ pub(super) fn derive_slot_control(
             store.replicate_pending_numeric_intakes_for_copied_node(source, id)?;
             return Ok(id);
         }
-        _ => unreachable!("only control positions are derived"),
+        _ => crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "only control positions are derived"
+        ),
     }
     Ok(store.push_node(node))
 }
@@ -872,8 +881,8 @@ fn without_ordered_wrappers(
         .wrappers
         .iter()
         .copied()
-        .filter_map(|reference| store.forwarded_text_edge(reference))
-        .collect::<Vec<_>>();
+        .filter_map(|reference| store.forwarded_text_edge(reference).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(if kept == set.wrappers {
         Some(id)
     } else if kept.is_empty() {

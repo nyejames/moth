@@ -93,9 +93,9 @@ pub(super) struct RuntimeWrapperSitePlanBuilder<'a> {
     pub(super) expressions: &'a AstExpressionBuilder,
     pub(super) const_values: &'a ConstValueStore,
     pub(super) string_table: &'a StringTable,
-    /// Prepared wrappers keyed by the exact reference this application receives.
-    /// The builder is scoped to one receiving application, so the plan identity
-    /// and named markers behind every entry are identical.
+    /// References and conditional sets share the same plan-qualified named sources
+    /// across all sites. Render roots remain distinct for every occurrence.
+    pub(super) resolved_wrapper_sets: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
     pub(super) resolved_wrappers: FxHashMap<TemplateWrapperReference, PreparedRuntimeWrapper>,
 }
 
@@ -129,11 +129,6 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let mut fill_roots = Vec::new();
 
-        // Every source of one site replays the same conditional wrapper sets against the
-        // same plan sources, so one resolution per distinct set is enough for this site.
-        let mut resolved_wrapper_sets: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId> =
-            FxHashMap::default();
-
         for source in self.sources {
             if source.source.target != placeholder.key {
                 continue;
@@ -160,10 +155,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                     placeholder.skip_parent_child_wrappers,
                     source.shape,
                 )? {
-                    let wrapper_set_id = self.fill_named_markers_in_wrapper_set(
-                        &mut resolved_wrapper_sets,
-                        wrapper_set_id,
-                    )?;
+                    let wrapper_set_id = self.fill_named_markers_in_wrapper_set(wrapper_set_id)?;
                     attach_conditional_wrapper_set(self.store, source_root, wrapper_set_id)?
                 } else {
                     source_root
@@ -525,15 +517,15 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         self.push_composed_wrapper_child(wrapper_ref, injected.root, summary, wrapper_span)
     }
 
-    /// Resolve each conditional set once per site, while the store is still mutable.
-    /// Each wrapper receives only the names it declares, including in slot-owned
-    /// wrappers and fixed-child overlays. Handoff can only replay these references.
+    /// Resolve each conditional set once per application and plan, while the store is
+    /// still mutable. Each wrapper receives only the names it declares, including in
+    /// slot-owned wrappers and fixed-child overlays. Handoff can only replay these
+    /// references.
     fn fill_named_markers_in_wrapper_set(
         &mut self,
-        resolved_wrapper_sets: &mut FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
         wrapper_set_id: TemplateWrapperSetId,
     ) -> Result<TemplateWrapperSetId, TemplateError> {
-        if let Some(resolved_set_id) = resolved_wrapper_sets.get(&wrapper_set_id) {
+        if let Some(resolved_set_id) = self.resolved_wrapper_sets.get(&wrapper_set_id) {
             return Ok(*resolved_set_id);
         }
 
@@ -594,7 +586,8 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         } else {
             wrapper_set_id
         };
-        resolved_wrapper_sets.insert(wrapper_set_id, resolved_set_id);
+        self.resolved_wrapper_sets
+            .insert(wrapper_set_id, resolved_set_id);
         Ok(resolved_set_id)
     }
 

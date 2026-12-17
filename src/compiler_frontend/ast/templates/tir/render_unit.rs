@@ -264,18 +264,9 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
     )
 }
 
-/// Extracts the head-prefix TIR nodes from the owning template's parser-emitted
-/// root children.
-///
-/// WHAT: returns all root children before the first control-flow node (`Loop`
-///       or `Conditional`). These are the same TIR nodes the parser
-///       materialized from the shared head-prefix atoms, so reusing them
-///       avoids rebuilding TIR from content.
-/// WHY: loop aggregate wrappers and conditional body roots both wrap the
-///      shared head prefix around their respective body output. The
-///      head-prefix nodes are structurally everything before the control-flow
-///      node in the owning template's root sequence, so one extractor serves
-///      both control-flow kinds.
+/// Reuse the shared head prefix up to the first control, including a
+/// retained header that will become a conditional or loop. The control
+/// body and its aggregate wrapper must not become part of that prefix.
 pub(in crate::compiler_frontend::ast::templates) fn head_prefix_tir_nodes<'a>(
     store: &TemplateIrStore,
     root_children: &'a [TemplateIrNodeId],

@@ -27,9 +27,14 @@ use std::hash::Hash;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
@@ -45,6 +50,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplateSlotReason};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -138,7 +145,7 @@ impl TirSlotReceivingType<ConstructionOutput> {
     pub(crate) fn argument_mismatch(
         self,
         key: &SlotKey,
-        contributed: crate::compiler_frontend::datatypes::ids::TypeId,
+        contributed: TypeId,
         text_spread_repair: bool,
         span: Option<SourceSpan>,
     ) -> DiagnosticDraft {
@@ -183,11 +190,8 @@ impl RoutedSlotArgument {
 
     pub(crate) fn literal_receiver(
         self,
-        environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
-    ) -> Option<
-        crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver,
-    > {
-        use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
+        environment: &mut TypeEnvironment,
+    ) -> Option<OrderedLiteralReceiver> {
         let (store, splice) = match self.output() {
             output @ ConstructionOutput::Ordered { element_type, .. } => {
                 (element_type, output.unbounded(environment).result_type())
@@ -224,7 +228,7 @@ impl RoutedSlotArgument {
 
     pub(in crate::compiler_frontend::ast::templates) fn argument_mismatch(
         self,
-        contributed: crate::compiler_frontend::datatypes::ids::TypeId,
+        contributed: TypeId,
         text_spread_repair: bool,
         span: Option<SourceSpan>,
     ) -> DiagnosticDraft {
@@ -234,14 +238,11 @@ impl RoutedSlotArgument {
 
     pub(crate) fn contribution_role(
         self,
-        contributed: crate::compiler_frontend::datatypes::ids::TypeId,
-        environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
-        scope: &crate::compiler_frontend::ast::ScopeContext,
+        contributed: TypeId,
+        environment: &TypeEnvironment,
+        scope: &ScopeContext,
         span: Option<SourceSpan>,
-    ) -> Result<
-        Option<crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole>,
-        crate::compiler_frontend::ast::templates::error::TemplateError,
-    > {
+    ) -> Result<Option<OrderedContributionRole>, TemplateError> {
         if self.output().is_ordered() {
             return self
                 .output()
@@ -255,12 +256,7 @@ impl RoutedSlotArgument {
                 )
                 .map(Some);
         }
-        crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value(
-            contributed,
-            span,
-            environment,
-        )
-        .map_err(|_| {
+        validate_text_body_value(contributed, span, environment).map_err(|_| {
             let text_spread_repair = environment
                 .collection_shape(contributed)
                 .is_some_and(|shape| shape.element_type == environment.builtins().string);
@@ -616,7 +612,11 @@ fn collect_layout_with_context(
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
     collect_layout_from_roots(
         store,
-        [(IntakeRoot::Node(template.root), template.output, false)],
+        [IntakeRootEntry {
+            root: IntakeRoot::Node(template.root),
+            target: template.output,
+            behind_stored_member: false,
+        }],
         context,
         true,
         collect_placeholders,
@@ -639,7 +639,11 @@ pub(crate) fn collect_tir_slot_layout_from_root(
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
     collect_layout_from_roots(
         store,
-        [(IntakeRoot::Node(root_node_id), output, false)],
+        [IntakeRootEntry {
+            root: IntakeRoot::Node(root_node_id),
+            target: output,
+            behind_stored_member: false,
+        }],
         TemplateViewContext::default(),
         true,
         true,
@@ -654,7 +658,11 @@ pub(crate) fn collect_tir_slot_placeholders(
 ) -> Result<Vec<TirSlotPlaceholderRef>, InfrastructureFailure> {
     collect_layout_from_roots(
         store,
-        [(IntakeRoot::Node(root_node_id), output, false)],
+        [IntakeRootEntry {
+            root: IntakeRoot::Node(root_node_id),
+            target: output,
+            behind_stored_member: false,
+        }],
         TemplateViewContext::default(),
         false,
         true,
@@ -692,6 +700,18 @@ pub(super) enum IntakeRoot {
     LeaveGuard,
 }
 
+/// One intake root with the receiving output selected for it.
+///
+/// `target` is the selected output contract when one exists and `None` for a
+/// pending local contract. `behind_stored_member` records that the contract sits
+/// behind a stored member, so a nested slot cannot inherit outer ordered edges.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct IntakeRootEntry<T> {
+    pub(super) root: IntakeRoot,
+    pub(super) target: T,
+    pub(super) behind_stored_member: bool,
+}
+
 /// Only surviving authored occurrences participate in intake. The enclosing
 /// application has not yet installed defaults or composed its receiver.
 ///
@@ -700,7 +720,7 @@ pub(super) enum IntakeRoot {
 /// and projects settled occurrences through [`TirSlotSchema::settled_argument`].
 pub(super) fn collect_intake_schema<T>(
     store: &TemplateIrStore,
-    roots: impl IntoIterator<Item = (IntakeRoot, T, bool)>,
+    roots: impl IntoIterator<Item = IntakeRootEntry<T>>,
 ) -> Result<TirSlotSchema<T>, InfrastructureFailure>
 where
     T: Copy + Eq + Hash + From<ConstructionOutput>,
@@ -719,7 +739,7 @@ where
 
 fn collect_layout_from_roots<T>(
     store: &TemplateIrStore,
-    roots: impl IntoIterator<Item = (IntakeRoot, T, bool)>,
+    roots: impl IntoIterator<Item = IntakeRootEntry<T>>,
     reference_context: TemplateViewContext,
     collect_schema: bool,
     collect_placeholders: bool,
@@ -752,7 +772,12 @@ where
         collect_wrapper_named_slots(store, conditional_wrappers, &mut layout.schema, &mut walk)?;
     }
 
-    for (root, output, behind_stored_member) in roots {
+    for IntakeRootEntry {
+        root,
+        target,
+        behind_stored_member,
+    } in roots
+    {
         layout.behind_stored_member = behind_stored_member;
         match root {
             IntakeRoot::EnterGuard(key) => walk.enter_guard(key),
@@ -761,7 +786,7 @@ where
                 collect_from_node(
                     store,
                     root_node_id,
-                    output,
+                    target,
                     &mut layout,
                     &mut visiting_nodes,
                     &mut visiting_templates,
@@ -785,7 +810,7 @@ where
                     store,
                     id,
                     insert,
-                    output,
+                    target,
                     &mut layout,
                     &mut visiting_templates,
                     &mut walk,
@@ -1007,8 +1032,8 @@ where
                 )?;
             }
             let enclosing_boundary = layout.behind_stored_member;
-            layout.behind_stored_member |= node.ordered_role
-                == Some(crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole::StoreOne);
+            layout.behind_stored_member |=
+                node.ordered_role == Some(OrderedContributionRole::StoreOne);
             let result = collect_from_child_template(
                 store,
                 reference.root,
@@ -1182,13 +1207,18 @@ where
     };
     let output = inherited_output.unwrap_or(wrapper.output.into());
 
-    // An unguarded visit covers every stricter path. A guarded reference can
-    // occur again under a sibling guard, but not recursively on its own path.
-    if template_has_runtime_slot_plan(wrapper)
-        || walk.guard.is_some() && walk.visited.contains(&(reference, output, None))
-        || !walk.visited.insert((reference, output, walk.guard))
-        || walk.guard.is_some() && !walk.active_guarded.insert((reference, output))
-    {
+    if template_has_runtime_slot_plan(wrapper) {
+        return Ok(());
+    }
+    // An unguarded visit covers every stricter path. Record the exact
+    // visit before testing recursion: sibling guards have distinct paths.
+    if walk.guard.is_some() && walk.visited.contains(&(reference, output, None)) {
+        return Ok(());
+    }
+    if !walk.visited.insert((reference, output, walk.guard)) {
+        return Ok(());
+    }
+    if walk.guard.is_some() && !walk.active_guarded.insert((reference, output)) {
         return Ok(());
     }
     collect_reference_context_named_slots(store, reference.context, schema, walk)?;

@@ -224,22 +224,16 @@ impl TirSlotResolutionOverlay {
 
 /// Controls when inherited wrappers apply to a child-template occurrence.
 ///
-/// WHAT: distinguishes ordinary direct children (wrappers always apply) from
-///       control-flow children (wrappers apply only if the child structurally
-///       emitted output).
-/// WHY: the real semantic rule is not "guarded by this condition expression" —
-///      it is "apply wrappers only if this child structurally emitted output."
-///      That rule matters for false `if` branches, no-else branches, zero-
-///      iteration loops, and break/continue behavior.
+/// Inheritance depends on structural emission, not on whether the child
+/// still has a visible control node. A selected empty value emits. A skipped
+/// branch or zero iterations do not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TirWrapperApplicationMode {
     /// Wrappers always apply around this child occurrence.
     #[default]
     Always,
 
-    /// Wrappers apply only when the child occurrence structurally emits output.
-    /// Used for control-flow children where skipped branches or zero-iteration
-    /// loops must not receive wrappers.
+    /// Apply only when the child structurally emits output.
     IfChildEmits,
 }
 

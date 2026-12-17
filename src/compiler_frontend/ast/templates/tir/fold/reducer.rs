@@ -196,11 +196,10 @@ pub(crate) struct FoldedConstTemplatePattern {
 ///
 /// `Members`, `LocalSlot`, `Group` and `Member` belong only to local
 /// reconstruction. They have no portable text encoding.
-/// WHY: `Resource` and `SiteRoot` are hard boundaries for text coalescing, while `Slot` and
-/// `SuppliedGuard` are separate composition boundaries that must remain visible to public
-/// const-template projection. A guard contributes no rendered output until an application
-/// routes content to its key, so it retains its body pieces instead of text. The span is the
-/// authored guard's own span so a projection that must refuse the guard can point at it.
+/// Text coalescing stops at resources and site roots. Public projection keeps
+/// slots, supplied guards and `InsertChild` boundaries: the receiving application
+/// still decides presence and which children inherit its decorators. The guard's
+/// span identifies the authored site if projection must refuse it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FoldedConstTemplatePiece {
     /// A selected ordered run, including a selected empty splice. Replay shares

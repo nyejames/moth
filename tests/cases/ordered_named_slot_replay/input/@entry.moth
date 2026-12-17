@@ -628,3 +628,18 @@ projected_heads {small U8 -> String:
     return [:[loop decorated_projection |word|:([word])]/[loop forwarded |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
 }
 ~[:[projected_heads(5)]]
+
+-- A runtime source does not close new slots. Each occurrence replays the
+-- captured value, including when an empty insert selected the forwarding guard.
+relay #String = [:[$slot]/[$slot]]
+relay_guard #String = [:[$supplied show:[$slot data]]]
+relay_fixed #[4 Char] = [:[$slot][$slot]]
+forward_text {n I32 -> String:
+    trace ~[I32] = []
+    repeated = [[relay:[mark(~trace, n)][$slot k]]:[$in k:X]]
+    guarded = [[relay_guard:[$in data:z[n][$slot k]][$in show:]]:[$in k:Y]]
+    hidden = [relay_guard:[$in data:[mark(~trace, n + 1)][$slot k]]]
+    fixed [4 Char] = [[relay_fixed:[if n > 0:A][$slot k]]:[$in k:B]]
+    return [:[repeated]|[guarded]|[hidden]|[fixed]|[loop trace |item|:([item])]]
+}
+~[:[forward_text(3)]]

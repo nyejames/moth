@@ -166,6 +166,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         expressions,
         const_values,
         string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     }
     .build_slot_sites(scratch_tir_root, output)?;

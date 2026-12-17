@@ -17,10 +17,13 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
+use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
+use crate::compiler_frontend::ast::expressions::parse_expression::{
+    create_expression_with_trailing_newline_policy, register_direct_receiver_witness,
+};
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
     OrderedLiteralContext, OrderedLiteralReceiver,
@@ -30,7 +33,8 @@ use crate::compiler_frontend::ast::field_access::{
 };
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredNumericExpression, merged_receiver_type,
+    DeferredNumericExpression, item_is_literal_recipe_shape, items_contain_unresolvable_numeric,
+    merged_receiver_type,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, exact_shape_type, fragment_shape,
@@ -56,8 +60,9 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
 };
 use crate::compiler_frontend::ast::templates::tir::ContributionPosition;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, InferredStructuralChild, RoutedSlotArgument, TemplateConstructionContext,
-    TemplateIrNodeId, TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
+    ConstructionContribution, ConstructionOutput, ContributionEvidence, InferredStructuralChild,
+    NumericTemplateIntakeSiteId, RoutedSlotArgument, TemplateConstructionContext, TemplateIrNodeId,
+    TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
     complete_structural_insert, construction_establishes_text, format_tir_body_root,
     is_layout_text,
 };
@@ -1306,7 +1311,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         ) {
             Ok(construction) => construction,
             Err(TemplateError::DeferredConstruction(template)) => {
-                use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
                 use crate::compiler_frontend::ast::numeric_construction::{
                     DeferredExpression, DeferredExpressionSuffix,
                 };
@@ -1525,8 +1529,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         .inherited_child_wrappers
                         .iter()
                         .copied()
-                        .filter_map(|reference| store.forwarded_text_edge(reference))
-                        .collect()
+                        .filter_map(|reference| store.forwarded_text_edge(reference).transpose())
+                        .collect::<Result<_, _>>()?
                 };
                 let slot_placeholder = SlotPlaceholder::with_wrappers(
                     slot_declaration.to_owned(),
@@ -2062,9 +2066,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 node,
                 ContributionPosition::Body,
                 contribution_span,
-                crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(
-                    contributed,
-                ),
+                ContributionEvidence::Ready(contributed),
             );
         }
         Ok(())
@@ -2117,7 +2119,7 @@ pub(super) fn empty_body_element(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-) -> BodyParseResult<crate::compiler_frontend::ast::expressions::expression_store::OwnedExpr> {
+) -> BodyParseResult<OwnedExpr> {
     if environment.collection_shape(element_type).is_none() {
         return Err(types_borrows_targets::empty_collection_type_ambiguity(span).into());
     }
@@ -2155,7 +2157,6 @@ pub(super) fn select_inferred_output(
     services: &mut DeferredExpressionServices<'_, '_>,
     mut retained_failure: Option<(usize, ExpressionParseError)>,
 ) -> BodyParseResult<ConstructionOutput> {
-    use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
     let scope = services.context;
     let type_interner = &mut *services.type_interner;
     if construction.output().is_none() {
@@ -2335,19 +2336,14 @@ pub(super) fn complete_declarations(
 pub(super) fn complete_contribution(
     construction: &mut TemplateConstructionContext,
     output: ConstructionOutput,
-    entry: crate::compiler_frontend::ast::templates::tir::ConstructionContribution,
+    entry: ConstructionContribution,
     routed: bool,
-    replayed: Option<(
-        crate::compiler_frontend::ast::templates::tir::NumericTemplateIntakeSiteId,
-        crate::compiler_frontend::ast::expressions::expression_store::ExprId,
-        bool,
-    )>,
+    replayed: Option<(NumericTemplateIntakeSiteId, ExprId, bool)>,
     services: &mut DeferredExpressionServices<'_, '_>,
 ) -> BodyParseResult<()> {
     use crate::compiler_frontend::ast::statements::numeric_body_completion::{
         install_completed_template_expression, install_template_contribution_role,
     };
-    use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
     let environment = services.type_interner.environment();
     let node = entry.node;
     let span = entry.span;
@@ -2479,8 +2475,13 @@ pub(super) fn complete_contribution(
         && let Some(receiver) = expected.literal_destination_type_id()
         && let Some(items) = store.borrow().retained_expression_operand(node)
     {
-        crate::compiler_frontend::ast::expressions::parse_expression::register_direct_receiver_witness(
-            services.context, environment, services.expression_builder, items, receiver, false,
+        register_direct_receiver_witness(
+            services.context,
+            environment,
+            services.expression_builder,
+            items,
+            receiver,
+            false,
         )?;
     }
     let intake = store.borrow_mut().resolve_expression_intake_receiver(
@@ -2692,10 +2693,9 @@ pub(super) fn retain_contribution_evidence(
     scope: &ScopeContext,
     environment: &mut TypeEnvironment,
     expressions: &AstExpressionBuilder,
-    items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+    items: &[ExpressionRpnItem],
     position: ContributionPosition,
-) -> BodyParseResult<crate::compiler_frontend::ast::templates::tir::ContributionEvidence> {
-    use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
+) -> BodyParseResult<ContributionEvidence> {
     let shape = fragment_shape(scope, environment, items, expressions)?;
     let mut state = scope.numeric_state_mut();
     let element_shape = match (position, state.shape(shape)) {
@@ -2708,9 +2708,7 @@ pub(super) fn retain_contribution_evidence(
     let weak = if let KnownShape::Numeric(class) = state.shape(shape)
         && merged_receiver_type(&mut state, class)?.is_none()
         && !state.class_is_forward(class)
-        && items
-            .iter()
-            .all(crate::compiler_frontend::ast::numeric_construction::item_is_literal_recipe_shape)
+        && items.iter().all(item_is_literal_recipe_shape)
     {
         Some(state.class_family(class))
     } else {
@@ -2722,8 +2720,11 @@ pub(super) fn retain_contribution_evidence(
         None
     };
     Ok(ContributionEvidence::Retained {
-        element_shape, exact_type, weak,
-        needs_replay: weak.is_none() && (exact_type.is_none() || crate::compiler_frontend::ast::numeric_construction::items_contain_unresolvable_numeric(items)),
+        element_shape,
+        exact_type,
+        weak,
+        needs_replay: weak.is_none()
+            && (exact_type.is_none() || items_contain_unresolvable_numeric(items)),
     })
 }
 

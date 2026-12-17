@@ -19,7 +19,8 @@ use crate::compiler_frontend::ast::templates::template::{
 };
 use crate::compiler_frontend::ast::templates::template_body_parser::{
     NestedBodyRole, NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
-    intake_nested_body_role, parse_template_body,
+    complete_contribution, complete_declarations, finish_inferred_structural_children,
+    intake_nested_body_role, parse_template_body, select_inferred_output,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -27,20 +28,21 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     validate_runtime_template_control_flow_slot_artifacts,
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
-    ParsedTemplateHead, TemplateHeadParseRequest, finish_child_decorators, parse_template_head,
-    prepare_child_decorators,
+    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, finish_child_decorators,
+    install_receiver, parse_template_head, prepare_child_decorators,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    CapacityProofMode, ConstructionOutput, DerivedTemplateMetadata, RuntimeTemplateReason,
-    TemplateConstructionContext, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, TemplateReceivingEvidence, TemplateTirPhase,
-    TemplateWrapperReference, TirView, WrapperApplicationInputs, apply_head_receiver,
-    attach_wrapper_context_overlay, named_insert_head_target, prepare_tir_view_with_source_scope,
-    prove_fixed_template_capacity, resolve_construction_output,
+    CapacityProofMode, ClaimedTemplateOperand, ConstructionOutput, ContributionEvidence,
+    DerivedTemplateMetadata, NumericTemplateIntakeSiteId, RuntimeTemplateReason,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
+    TemplateTirPhase, TemplateWrapperReference, TirView, WrapperApplicationInputs,
+    apply_head_receiver, attach_wrapper_context_overlay, named_insert_head_target,
+    prepare_tir_view_with_source_scope, prove_fixed_template_capacity, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -49,14 +51,29 @@ use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypingError;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ExpressionRpnItem, single_operand,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
+};
+use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
 use crate::compiler_frontend::ast::expressions::parse_expression_templates::{
     retain_template_expression, try_fold_template_expression,
 };
-use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
+use crate::compiler_frontend::ast::numeric_construction::{
+    BodyDraft, DeferredExpression, DeferredExpressionCompletion, DeferredExpressionServices,
+    DeferredNumericExpression, TypedErrorFact,
+};
+use crate::compiler_frontend::ast::numeric_known_shape::{
+    KnownShape, KnownShapeId, register_shape_witness, shape_has_forward_leaf,
+};
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
@@ -65,6 +82,8 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::value_mode::ValueMode;
 #[cfg(test)]
 use crate::compiler_frontend::{
     datatypes::environment::TypeEnvironment, type_coercion::compatibility::TypeCompatibilityCache,
@@ -125,9 +144,6 @@ impl PreparedTemplateConstruction {
         if context.stages_expression_calls() && self.preparation.facts.has_retained_numeric_intakes
         {
             use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
-            use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
-            use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
-            use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
             let template = &self.template;
             let reference = template.tir_reference;
             let store = context.template_ir_store.borrow();
@@ -250,14 +266,11 @@ impl TemplateFinish {
 
 #[derive(Debug)]
 pub(crate) struct DeferredTemplateConstruction {
-    pub(crate) shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
+    pub(crate) shape: KnownShapeId,
     /// Authored occurrence fact, available before the deferred value exists.
     pub(super) skips_parent_child_wrappers: bool,
     replay: std::cell::RefCell<TemplateReplay>,
-    pub(crate) typed_errors: (
-        Option<crate::compiler_frontend::ast::numeric_construction::TypedErrorFact>,
-        Option<crate::compiler_frontend::ast::numeric_construction::TypedErrorFact>,
-    ),
+    pub(crate) typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
 }
 
 /// Replicated TIR positions share this one source completion. They do not copy its draft.
@@ -271,20 +284,37 @@ enum TemplateReplay {
     /// the installed numeric operands, including any pending loop header.
     Typed {
         template: Template,
-        positions: Vec<super::tir::TemplateIrNodeId>,
+        positions: Vec<TemplateIrNodeId>,
     },
     Resolving,
-    Complete(crate::compiler_frontend::ast::expressions::expression_store::ExprId),
+    Complete(ExprId),
 }
 
 #[derive(Debug)]
 struct TemplateReplayDraft {
     finish: TemplateFinish,
-    intakes: Vec<(
-        usize,
-        crate::compiler_frontend::ast::templates::tir::ClaimedTemplateOperand,
-    )>,
-    retained_positions: Vec<crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId>,
+    intakes: Vec<ReplayOperand>,
+    retained_positions: Vec<TemplateIrNodeId>,
+}
+
+#[derive(Debug)]
+struct ReplayOperand {
+    index: usize,
+    structural_child: bool,
+    value: ReplayValue,
+}
+
+/// Inference consumes only the recipes needed to choose the output. The
+/// contribution pass uses those results without executing the source again.
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // Keep the existing recipe inline, not boxed per operand.
+enum ReplayValue {
+    Pending(ClaimedTemplateOperand),
+    Ready {
+        site: NumericTemplateIntakeSiteId,
+        value: ExprId,
+    },
+    Consumed,
 }
 
 /// Explicit parser facts for a Moth content constant.
@@ -701,7 +731,8 @@ impl Template {
                 && named_argument.is_none()
                 && pending_insert.is_none();
             build_state.unbound_named_insert = unknown_insert_target;
-            if entry.is_some() || unknown_insert_target
+            if entry.is_some()
+                || unknown_insert_target
                 || construction_context.carrier_insert.is_some() && slot_intake.is_some()
             {
                 // Entry fragments use text. A selected insert establishes its own
@@ -710,25 +741,28 @@ impl Template {
                 construction_context.set_output(ConstructionOutput::Text);
             } else if let Some(element_type) = specialised_inferred_element {
                 construction_context.set_output(ConstructionOutput::from_inferred_element(
-                    element_type, type_interner.environment_mut_for_derived_types(),
+                    element_type,
+                    type_interner.environment_mut_for_derived_types(),
                 ));
-        } else if receiving.pending_member.is_none() && let Some(output) = resolve_construction_output(
-            &receiving,
-            type_interner.environment(),
-            token_stream,
-            string_table,
-            crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup {
-                context,
-                expression_builder,
-                const_values,
-                path_fork,
-                environment: type_interner.environment(),
-            },
-        )? {
-            construction_context.set_output(output);
-        } else if construction_context.carrier_insert.is_some() {
-            construction_context.set_output(ConstructionOutput::Text);
-        }
+            } else if receiving.pending_member.is_none()
+                && let Some(output) = resolve_construction_output(
+                    &receiving,
+                    type_interner.environment(),
+                    token_stream,
+                    string_table,
+                    TemplateHeadLookup {
+                        context,
+                        expression_builder,
+                        const_values,
+                        path_fork,
+                        environment: type_interner.environment(),
+                    },
+                )?
+            {
+                construction_context.set_output(output);
+            } else if construction_context.carrier_insert.is_some() {
+                construction_context.set_output(ConstructionOutput::Text);
+            }
 
             construction_context.is_slot_insert_head = insert_target.is_some()
                 || slot_intake.is_none()
@@ -911,8 +945,7 @@ impl Template {
                 || construction_context.pending_declarations.is_some()
                     && construction_context.output().is_some()
             {
-                let mut services =
-                crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
+                let mut services = DeferredExpressionServices {
                     context,
                     type_interner,
                     expression_builder,
@@ -1071,7 +1104,6 @@ impl Template {
             complete_independent_body: context.is_numeric_body_root(),
             structural_child: matches!(position, TemplatePosition::BodyChild { .. }),
         };
-        use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
         let receiver_shape = finish
             .construction_context
             .pending_receiver()
@@ -1097,7 +1129,6 @@ impl Template {
             && (receiver_shape.is_some() || finish.construction_context.output().is_none())
         {
             if preparation_mode == TemplatePreparationMode::ConstRequired {
-                use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeKind;
                 let construction = &finish.construction_context;
                 let store = construction.store();
                 let retained_control = construction
@@ -1129,9 +1160,7 @@ impl Template {
                 // construct another collection around the receiver.
                 forward
             } else {
-                use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
                 let mut state = context.numeric_state_mut();
-                use crate::compiler_frontend::ast::numeric_known_shape::shape_has_forward_leaf;
                 let environment = type_interner.environment();
                 for entry in &finish.construction_context.contributions {
                     let exact = entry.evidence.known_result_type();
@@ -1194,8 +1223,15 @@ impl Template {
                 })?
             };
             let mut retained_positions = Vec::new();
-            let typed_errors = crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands(expression_builder, |visit| {
-                finish.construction_context.visit_authored_operand_fragments(context, expression_builder, &mut retained_positions, visit)
+            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
+                finish
+                    .construction_context
+                    .visit_authored_operand_fragments(
+                        context,
+                        expression_builder,
+                        &mut retained_positions,
+                        visit,
+                    )
             })?;
             let mut store = context.template_ir_store.borrow_mut();
             store.transfer_template_intakes_to_replay(
@@ -1210,7 +1246,15 @@ impl Template {
                 .filter(|(_, entry)| {
                     matches!(entry.evidence, ContributionEvidence::Retained { .. })
                 })
-                .map(|(index, entry)| Ok((index, store.claim_expression_intake(entry.node)?)))
+                .map(|(index, entry)| {
+                    let intake = store.claim_expression_intake(entry.node)?;
+                    // The draft still owns the authored role, even if the child exposes no slots.
+                    let structural_child = deferred_operand(&intake.expression.items).is_some_and(|template| {
+                        matches!(&*template.replay.borrow(), TemplateReplay::Pending(draft)
+                            if draft.finish.structural_child || matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_)))
+                    });
+                    Ok(ReplayOperand { index, structural_child, value: ReplayValue::Pending(intake) })
+                })
                 .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
 
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
@@ -1236,7 +1280,6 @@ impl Template {
                 finish, context,
             ));
             if position == TemplatePosition::Value {
-                use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
                 let shape = context
                     .numeric_state_mut()
                     .intern_shape(KnownShape::Concrete {
@@ -1257,7 +1300,7 @@ impl Template {
         }
         let mut prepared = finish_template(
             finish,
-            crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
+            DeferredExpressionServices {
                 context,
                 type_interner,
                 expression_builder,
@@ -1297,12 +1340,8 @@ impl DeferredTemplateConstruction {
 }
 
 pub(super) fn deferred_operand(
-    items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+    items: &[ExpressionRpnItem],
 ) -> Option<&DeferredTemplateConstruction> {
-    use crate::compiler_frontend::ast::expressions::expression_rpn::{
-        ExpressionRpnItem, single_operand,
-    };
-    use crate::compiler_frontend::ast::numeric_construction::DeferredExpression;
     let ExpressionRpnItem::PendingNumericExpression { expression, .. } = single_operand(items)?
     else {
         return None;
@@ -1314,7 +1353,7 @@ pub(super) fn deferred_operand(
 }
 
 pub(super) fn take_structural_operand(
-    items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+    items: &[ExpressionRpnItem],
 ) -> Option<Box<super::template_body_parser::PendingChild>> {
     let mut replay = deferred_operand(items)?.replay.borrow_mut();
     let TemplateReplay::Structural(child) = &mut *replay else {
@@ -1324,27 +1363,14 @@ pub(super) fn take_structural_operand(
 }
 pub(crate) fn complete_deferred_template<'env>(
     deferred: &DeferredTemplateConstruction,
-    value_mode: crate::compiler_frontend::value_mode::ValueMode,
-    session: &mut impl crate::compiler_frontend::ast::numeric_construction::DeferredExpressionCompletion<
-        'env,
-    >,
-) -> Result<
-    crate::compiler_frontend::ast::expressions::expression_store::OwnedExpr,
-    ExpressionParseError,
-> {
-    use crate::compiler_frontend::ast::numeric_construction::DeferredNumericExpression;
-    use crate::compiler_frontend::ast::templates::template_body_parser::{
-        complete_contribution, complete_declarations, finish_inferred_structural_children,
-        select_inferred_output,
-    };
-    use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
-    use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
-    use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+    value_mode: ValueMode,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
     let DeferredTemplateConstruction { shape, replay, .. } = deferred;
     let shape = *shape;
     let TemplateReplayDraft {
         mut finish,
-        intakes,
+        mut intakes,
         retained_positions,
     } = {
         let mut replay = replay.borrow_mut();
@@ -1395,36 +1421,44 @@ pub(crate) fn complete_deferred_template<'env>(
     let construction = &mut finish.construction_context;
     let pending_payload = construction.pending_payload_shape().is_some();
     let pending_receiver = construction.pending_receiver().map(|(index, _)| {
-        let head = construction
-            .head_receiver
-            .take()
-            .expect("pending boundary belongs to a head");
+        // pending_receiver reads this same head's boundary.
+        let head = construction.head_receiver.take().unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "pending receiver has no head"
+            )
+        });
         (index, head.span)
     });
     let mut retained_failure = None;
-    let mut intakes = intakes
-        .into_iter()
-        .map(|(index, intake)| {
-            // A structural child stays one occurrence even when it exposes no slots.
-            // Capture its authored role before completion consumes the draft.
-            let child = deferred_operand(&intake.expression.items).is_some_and(|template| {
-                matches!(&*template.replay.borrow(), TemplateReplay::Pending(draft)
-                    if draft.finish.structural_child || matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_)))
-            });
-            (index, Some(intake), None, child)
-        })
-        .collect::<Vec<_>>();
-    for (index, intake, replayed, _) in &mut intakes {
+    for operand in &mut intakes {
         if pending_payload {
             break;
         }
-        let entry = &mut construction.contributions[*index];
-        if let Some((boundary, site)) = pending_receiver
-            && *index == boundary
+        let index = operand.index;
+        let entry = &mut construction.contributions[index];
+        let receiver = pending_receiver.filter(|(boundary, _)| index == *boundary);
+        if receiver.is_none()
+            && !matches!(
+                entry.evidence,
+                ContributionEvidence::Retained {
+                    exact_type: None,
+                    weak: None,
+                    ..
+                }
+            )
         {
-            let intake = intake
-                .take()
-                .expect("the numeric receiver retains its operand");
+            continue;
+        }
+        let ReplayValue::Pending(intake) =
+            std::mem::replace(&mut operand.value, ReplayValue::Consumed)
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "replay consumed an operand twice"
+            )
+        };
+        if let Some((_, site)) = receiver {
             let value = session.resolve_template_operand(
                 DeferredNumericExpression {
                     span: entry.span,
@@ -1435,8 +1469,10 @@ pub(crate) fn complete_deferred_template<'env>(
             let node = entry.node;
             let services = session.session_services();
             let expression = services.expression_builder.view_owned(value)?;
-            let crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Template(template) = expression.operation() else {
-                return Err(invalid_template_replay("a retained receiver was not a template"));
+            let ExpressionOperationView::Template(template) = expression.operation() else {
+                return Err(invalid_template_replay(
+                    "a retained receiver was not a template",
+                ));
             };
             let reference = template.tir_reference;
             let (output, schema) = {
@@ -1447,35 +1483,17 @@ pub(crate) fn complete_deferred_template<'env>(
                     })?;
                 let output = store
                     .get_template(reference.root)
-                    .expect("open_receiver_schema validated this root")
+                    .ok_or_else(|| invalid_template_replay("the retained receiver lost its root"))?
                     .output;
                 store.install_completed_numeric_intake(intake.site, value.id(), None)?;
                 store.install_child(node, &reference, false)?;
                 (output, schema)
             };
-            super::template_head_parser::install_receiver(
-                construction,
-                output,
-                template.span,
-                site,
-                schema,
-                |_| Ok(node),
-            )?;
+            install_receiver(construction, output, template.span, site, schema, |_| {
+                Ok(node)
+            })?;
             break;
         }
-        if !matches!(
-            entry.evidence,
-            ContributionEvidence::Retained {
-                exact_type: None,
-                weak: None,
-                ..
-            }
-        ) {
-            continue;
-        }
-        let intake = intake
-            .take()
-            .ok_or_else(|| invalid_template_replay("authored operand lost its replay recipe"))?;
         let value = session
             .resolve_template_operand(
                 DeferredNumericExpression {
@@ -1495,10 +1513,13 @@ pub(crate) fn complete_deferred_template<'env>(
         match value {
             Ok((result_type, value)) => {
                 entry.evidence = ContributionEvidence::Ready(result_type);
-                *replayed = Some((intake.site, value));
+                operand.value = ReplayValue::Ready {
+                    site: intake.site,
+                    value,
+                };
             }
             Err(error) => {
-                retained_failure = Some((*index, error));
+                retained_failure = Some((index, error));
                 break;
             }
         }
@@ -1522,9 +1543,17 @@ pub(crate) fn complete_deferred_template<'env>(
             intakes.next();
             continue;
         }
-        let replayed = match intakes.next_if(|(position, ..)| *position == index) {
-            Some((_, None, Some((site, value)), child)) => Some((site, value, child)),
-            Some((_, Some(intake), None, child)) => {
+        let replayed = match intakes.next_if(|operand| operand.index == index) {
+            Some(ReplayOperand {
+                value: ReplayValue::Ready { site, value },
+                structural_child,
+                ..
+            }) => Some((site, value, structural_child)),
+            Some(ReplayOperand {
+                value: ReplayValue::Pending(intake),
+                structural_child,
+                ..
+            }) => {
                 // A fill borrows the whole contract. An ordinary child can
                 // instead occupy one row of a nested ordered receiver.
                 if let Some(template) = deferred_operand(&intake.expression.items)
@@ -1566,11 +1595,11 @@ pub(crate) fn complete_deferred_template<'env>(
                     },
                     intake.policy,
                 )?;
-                Some((intake.site, value.id(), child))
+                Some((intake.site, value.id(), structural_child))
             }
             Some(_) => {
                 return Err(invalid_template_replay(
-                    "authored operand has an invalid replay state",
+                    "receiver operand reached contribution replay",
                 ));
             }
             None => None,
@@ -1590,7 +1619,7 @@ pub(crate) fn complete_deferred_template<'env>(
     if !pending_payload {
         let services = session.session_services();
         let mut state = services.context.numeric_state_mut();
-        crate::compiler_frontend::ast::numeric_known_shape::register_shape_witness(
+        register_shape_witness(
             &mut state,
             services.type_interner.environment(),
             shape,
@@ -1623,7 +1652,8 @@ pub(crate) fn complete_deferred_template<'env>(
             services.const_values,
             services.string_table,
             services.type_interner.environment(),
-        ).map_err(crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypingError::from)?
+        )
+        .map_err(ExpressionTypingError::from)?
     {
         folded
     } else {
@@ -1645,10 +1675,7 @@ fn invalid_template_replay(message: &str) -> ExpressionParseError {
 
 fn prepare_template_finish(
     finish: &TemplateFinish,
-    services: &mut crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
-        '_,
-        '_,
-    >,
+    services: &mut DeferredExpressionServices<'_, '_>,
 ) -> Result<(), TemplateError> {
     let construction = &finish.construction_context;
     if construction.is_ordered() && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_))
@@ -1677,10 +1704,7 @@ fn prepare_template_finish(
 
 pub(super) fn finish_template(
     finish: TemplateFinish,
-    mut services: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
-        '_,
-        '_,
-    >,
+    mut services: DeferredExpressionServices<'_, '_>,
 ) -> PreparedTemplateConstructionResult {
     prepare_template_finish(&finish, &mut services)?;
     finish_prepared_template(finish, services)
@@ -1688,10 +1712,7 @@ pub(super) fn finish_template(
 
 fn finish_prepared_template(
     finish: TemplateFinish,
-    mut services: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
-        '_,
-        '_,
-    >,
+    mut services: DeferredExpressionServices<'_, '_>,
 ) -> PreparedTemplateConstructionResult {
     let TemplateFinish {
         mut construction_context,
@@ -1709,7 +1730,7 @@ fn finish_prepared_template(
     {
         finish_child_decorators(&mut build_state, output, &mut services)?;
     }
-    let crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
+    let DeferredExpressionServices {
         context,
         type_interner,
         expression_builder,
@@ -1847,8 +1868,10 @@ fn finish_prepared_template(
                     None,
                     conflict.later.span,
                 )
-                .with_local_label_cover(conflict.earlier.span.into(),
-                    crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration)
+                .with_local_label_cover(
+                    conflict.earlier.span.into(),
+                    LabelDraftMessage::PreviousDeclaration,
+                )
                 .into());
             }
             store.remember_completed_slot_schema(tir_reference, std::rc::Rc::new(schema));

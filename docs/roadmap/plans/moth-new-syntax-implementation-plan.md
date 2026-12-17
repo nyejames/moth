@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6 exit | None recorded. | Review the integrated receiver, replay and runtime handoff changes under all eight audit kinds. Verify findings independently before Phase 7. |
+| Active on `feature/wiring-official-handoff` | Phase 6 exit review | [Nested loose slots](../../bug-reports.md) get two parent decorations where named forwarding gets one. | Settle the direct-child boundary before changing established output. Runtime text forwarding and the first audit corrections passed independent verification. Renew affected coverage before Phase 7. |
 
 ## Resume here
 

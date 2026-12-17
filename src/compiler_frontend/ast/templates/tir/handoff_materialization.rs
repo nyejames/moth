@@ -231,7 +231,16 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             .capacity_bound
             .filter(|_| self.active_views.len() == 1);
         let output = template.output;
-        if output.is_ordered() && runtime_slot_plan.is_none() {
+        let body = if let Some(slot_plan_id) = runtime_slot_plan {
+            OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
+                self.materialize_runtime_slot_application_by_parts(
+                    view,
+                    template,
+                    slot_plan_id,
+                    injection,
+                )?,
+            ))
+        } else if output.is_ordered() || !view.store().ordered_slot_fold_sources(id).is_empty() {
             let local_owner = self.capture_execution_boundary.and_then(|start| {
                 let &(owner, serial) = self.capture_owners.get(start..)?.last()?;
                 (owner == id).then_some(serial)
@@ -250,7 +259,8 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 }
                 let body =
                     self.materialize_node_with_injection(view, root, active_slot_plan, injection)?;
-                match conditional_child_wrapper_set {
+                // Text wrappers and fixed bounds enclose the whole application below.
+                match conditional_child_wrapper_set.filter(|_| output.is_ordered()) {
                     Some(set) => {
                         self.apply_conditional_wrappers_from_set(view, set, body, active_slot_plan)
                     }
@@ -259,12 +269,15 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             })();
             // Restore the enclosing scope before propagating a failed body.
             let captures = needs_capture_frame.then(|| {
-                self.ordered_captures
-                    .pop()
-                    .expect("this body pushed a capture frame")
+                self.ordered_captures.pop().unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "missing capture frame for template {id}"
+                    )
+                })
             });
             let wrapper = ordered_slot_root(body?, output, capacity_bound);
-            let body = if let Some(captures) = captures {
+            if let Some(captures) = captures {
                 OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
                     OwnedRuntimeSlotApplicationHandoff {
                         wrapper,
@@ -275,19 +288,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 ))
             } else {
                 OwnedRuntimeTemplateBody::Render(wrapper)
-            };
-            return Ok(OwnedRuntimeTemplateHandoff { body });
-        }
-
-        let body = if let Some(slot_plan_id) = runtime_slot_plan {
-            OwnedRuntimeTemplateBody::RuntimeSlotApplication(Box::new(
-                self.materialize_runtime_slot_application_by_parts(
-                    view,
-                    template,
-                    slot_plan_id,
-                    injection,
-                )?,
-            ))
+            }
         } else {
             OwnedRuntimeTemplateBody::Render(self.materialize_node_with_injection(
                 view,
@@ -297,8 +298,9 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             )?)
         };
 
-        if conditional_child_wrapper_set.is_none()
-            && !matches!(output, ConstructionOutput::FixedText(_))
+        if output.is_ordered() && runtime_slot_plan.is_none()
+            || conditional_child_wrapper_set.is_none()
+                && !matches!(output, ConstructionOutput::FixedText(_))
         {
             return Ok(OwnedRuntimeTemplateHandoff { body });
         }

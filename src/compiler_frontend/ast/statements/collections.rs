@@ -312,7 +312,7 @@ pub(crate) fn parse_bracket_literal(
     result
 }
 
-/// Only a fresh, unconstrained literal leaf can borrow the slot’s numeric
+/// Only a fresh, unconstrained literal leaf can borrow the slot's numeric
 /// width. A row can store or splice, so peel a layer on both sides before
 /// deciding which member receives the leaf. Never join it to the receiver.
 fn receive_ordered_literal<'env>(

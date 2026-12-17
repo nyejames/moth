@@ -294,9 +294,10 @@ fn ordered_named_helpers_keep_their_immediate_target_and_placement_rules() {
 #[test]
 fn typed_receiver_compatibility_precedes_slot_composition() {
     let definition = "wrap #[I32] = [:[$slot = [7]]]\n";
-    for application in [
-        "result #[Bool] = [wrap:]\n",
-        "make {v I32 -> [String]: return [wrap, v:]}\n",
+    for (application, expected) in [
+        ("result #[Bool] = [wrap:]\n", "[Bool]"),
+        ("make {v I32 -> [String]: return [wrap, v:]}\n", "[String]"),
+        ("result #String = [wrap:]\n", "String"),
     ] {
         let source = format!("{definition}{application}");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -304,6 +305,11 @@ fn typed_receiver_compatibility_precedes_slot_composition() {
             &failure,
             "MOTH-RULE-0052",
             Some("invalid_template_slot.receiver_output_mismatch"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains(&format!("Expected `{expected}`, found `[I32]`.")),
+            "{message}"
         );
         assert_eq!(
             ast_error_primary_span(diagnostic),

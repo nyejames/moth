@@ -580,10 +580,11 @@ impl Completion<'_, '_> {
                 validate_completed_typed_errors(expression)?;
             }
             if let Some((_, group)) = intake.range_header {
-                let slot = intake
-                    .position
-                    .range_operand_slot()
-                    .expect("retained range operand slot");
+                let slot = intake.position.range_operand_slot().ok_or_else(|| {
+                    invalid_template_intake(
+                        "a range header grouped a position that is not one of its operands",
+                    )
+                })?;
                 let operands = &mut range_headers[group].1;
                 let operand = match slot {
                     RangeOperandSlot::Start => &mut operands[0],

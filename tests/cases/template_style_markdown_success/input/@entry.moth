@@ -16,9 +16,13 @@ count {n I32 -> I32:
     return n
 }
 
+show_generic type T {values [T] -> String:
+    return [:generic=[values.length()]]
+}
+
 render {-> String:
     n = 1 + 2
-    return [:[$md:[show(n)]]|[$md:[count(n)]]]
+    return [:[$md:[show(n)]]|[$md:[show_generic([n])]]|[$md:[count(n)]]]
 }
 
 fixed_text {-> [3 Char]:

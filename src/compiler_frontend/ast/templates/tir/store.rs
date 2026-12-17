@@ -835,10 +835,10 @@ impl TemplateIrStore {
         &mut self,
         template: TemplateIrId,
         mut sources: Vec<TemplateIrNodeId>,
-        has_retained_calls: bool,
+        retain_sources: bool,
     ) {
         if !sources.is_empty() {
-            let retained_count = if has_retained_calls { sources.len() } else { 0 };
+            let retained_count = if retain_sources { sources.len() } else { 0 };
             // An outer application evaluates its arguments before replaying any
             // sources owned by the wrapper it applies.
             if let Some(inherited) = self.ordered_slot_fold_sources.get(&template) {
@@ -860,7 +860,7 @@ impl TemplateIrStore {
             .map_or(&[], |sources| &sources.nodes)
     }
 
-    /// Preparation and dependency discovery must see the same retained calls.
+    /// Preparation and dependency discovery must see consumed sources even if no replay survives.
     pub(super) fn retained_slot_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
         self.ordered_slot_fold_sources
             .get(&template)
@@ -930,16 +930,18 @@ impl TemplateIrStore {
     pub(in crate::compiler_frontend::ast::templates) fn forwarded_text_edge(
         &self,
         mut reference: TemplateWrapperReference,
-    ) -> Option<TemplateWrapperReference> {
+    ) -> Result<Option<TemplateWrapperReference>, InfrastructureFailure> {
         if self.is_provisional_wrapper(reference.root) {
             reference.text_only_until_settled = true;
-            return Some(reference);
+            return Ok(Some(reference));
         }
-        self.get_template(reference.root)
-            .expect("forwarded slot wrapper exists in the store")
-            .output
-            .is_text()
-            .then_some(reference)
+        let wrapper = self.get_template(reference.root).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A forwarded slot wrapper was missing from the TIR store.",
+            )
+        })?;
+        Ok(wrapper.output.is_text().then_some(reference))
     }
 
     pub(super) fn inherit_provisional_wrapper_origin(

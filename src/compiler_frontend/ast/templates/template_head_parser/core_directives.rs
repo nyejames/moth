@@ -417,7 +417,7 @@ impl RetainedTemplateOperand {
         let missing_bounds = || {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An retained template operand lost its authored token bounds.",
+                "A retained template operand lost its authored token bounds.",
             )
         };
         let start = cursor
@@ -432,7 +432,7 @@ impl RetainedTemplateOperand {
         let owner = cursor.canonical_owner().ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An retained template operand has no canonical token owner.",
+                "A retained template operand has no canonical token owner.",
             )
         })?;
         let range = owner.range(start, end).map_err(|error| {

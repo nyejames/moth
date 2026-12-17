@@ -8,15 +8,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::slot_layout::IntakeRoot;
+use super::slot_layout::{IntakeRoot, IntakeRootEntry};
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
-use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralContext;
 use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
-    NumericConstructionDomainId, StatementExpression,
+    NumericConstructionDomainId, NumericFamily, StatementExpression,
 };
+use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
@@ -44,17 +47,19 @@ use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_r
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ContributionEvidence {
     Ready(TypeId),
     Retained {
-        element_shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
+        element_shape: KnownShapeId,
         exact_type: Option<TypeId>,
-        weak: Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
+        weak: Option<NumericFamily>,
         needs_replay: bool,
     },
     Empty,
@@ -99,7 +104,7 @@ pub(crate) struct TemplateConstructionContext {
     /// Only a conditional operand inside another head needs the interface
     /// before its declaration queue can run. Keep node identities, not a
     /// second schema or a copy of the receiver's consumed placeholders.
-    intake_slots: Vec<(IntakeRoot, Option<ConstructionOutput>, bool)>,
+    intake_slots: Vec<IntakeRootEntry<Option<ConstructionOutput>>>,
     pub(in crate::compiler_frontend::ast::templates) is_slot_insert_head: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
@@ -123,8 +128,7 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) contributions: Vec<ConstructionContribution>,
     pub(in crate::compiler_frontend::ast::templates) inferred_element:
         Option<(TypeId, Option<SourceSpan>)>,
-    pub(in crate::compiler_frontend::ast::templates) weak_numeric_family:
-        Option<crate::compiler_frontend::ast::numeric_construction::NumericFamily>,
+    pub(in crate::compiler_frontend::ast::templates) weak_numeric_family: Option<NumericFamily>,
     // Decorators belong to the sequence that authored the interpolations, even
     // when its evidence is merged into an enclosing construction.
     pub(in crate::compiler_frontend::ast::templates) decorate_interpolations: bool,
@@ -387,10 +391,7 @@ impl TemplateConstructionContext {
 
     pub(in crate::compiler_frontend::ast::templates) fn pending_receiver(
         &self,
-    ) -> Option<(
-        usize,
-        crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
-    )> {
+    ) -> Option<(usize, KnownShapeId)> {
         self.head_receiver.as_ref()?.pending_boundary()
     }
 
@@ -426,7 +427,7 @@ impl TemplateConstructionContext {
 
     pub(in crate::compiler_frontend::ast::templates) fn pending_payload_shape(
         &self,
-    ) -> Option<crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId> {
+    ) -> Option<KnownShapeId> {
         // A fresh body child borrows the argument just as an insert does.
         // Forwarding slots and receiving a type are independent obligations.
         if self.head_receiver.is_some() {
@@ -468,15 +469,14 @@ impl TemplateConstructionContext {
 
     pub(crate) fn interpolation_expected_type(
         &self,
-        environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
-    ) -> crate::compiler_frontend::type_coercion::parse_context::ExpectedType {
+        environment: &TypeEnvironment,
+    ) -> ExpectedType {
         self.slot_argument(super::SlotContributionPart::Separate)
             .map(super::RoutedSlotArgument::output)
             .or(self.output)
-            .map_or(
-                crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
-                |output| output.interpolation_expected_type(environment),
-            )
+            .map_or(ExpectedType::Infer, |output| {
+                output.interpolation_expected_type(environment)
+            })
     }
 
     pub(crate) fn output_is_committed(&self) -> bool {
@@ -534,7 +534,7 @@ impl TemplateConstructionContext {
         &mut self,
         span: SourceSpan,
         type_id: Option<TypeId>,
-        environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+        environment: &mut TypeEnvironment,
     ) {
         self.first_spread_witness.get_or_insert(span);
         if self.spread_hint.is_none()
@@ -563,18 +563,14 @@ impl TemplateConstructionContext {
     /// Read a draft in authored order without consuming any body-root intake.
     pub(in crate::compiler_frontend::ast::templates) fn visit_authored_operand_fragments(
         &self,
-        scope: &crate::compiler_frontend::ast::ScopeContext,
-        expressions: &crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder,
+        scope: &ScopeContext,
+        expressions: &AstExpressionBuilder,
         retained_positions: &mut Vec<TemplateIrNodeId>,
-        visit: &mut dyn FnMut(
-            &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
-        ) -> Result<(), InfrastructureFailure>,
+        visit: &mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
     ) -> Result<(), InfrastructureFailure> {
         use super::expression_overlays::visit_loop_header_expression_sites;
         use super::expression_sites::{TemplatePayload, walk_tir_view_failure_payloads};
         use super::view::TirView;
-        use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
-        use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
         use crate::compiler_frontend::ast::numeric_construction::NumericConstructionState;
         use rustc_hash::FxHashMap;
 
@@ -1118,16 +1114,16 @@ impl TemplateConstructionContext {
         }
     }
 
-    fn expose_source(&mut self, node: IntakeRoot, argument: Option<super::RoutedSlotArgument>) {
+    fn expose_source(&mut self, root: IntakeRoot, argument: Option<super::RoutedSlotArgument>) {
         self.declares_receiver = true;
         if self.needs_intake_slots() {
-            self.intake_slots.push((
-                node,
-                argument.map(|slot| slot.output()),
-                argument.is_some_and(|slot| {
+            self.intake_slots.push(IntakeRootEntry {
+                root,
+                target: argument.map(|slot| slot.output()),
+                behind_stored_member: argument.is_some_and(|slot| {
                     !slot.lends_outer_ordered_edges() && slot.output().is_ordered()
                 }),
-            ));
+            });
         }
     }
 
@@ -1150,11 +1146,17 @@ impl TemplateConstructionContext {
         if let Some(key) = guard
             && !child.intake_slots.is_empty()
         {
-            self.intake_slots
-                .push((IntakeRoot::EnterGuard(key), None, false));
+            self.intake_slots.push(IntakeRootEntry {
+                root: IntakeRoot::EnterGuard(key),
+                target: None,
+                behind_stored_member: false,
+            });
             self.inherit_slots(child);
-            self.intake_slots
-                .push((IntakeRoot::LeaveGuard, None, false));
+            self.intake_slots.push(IntakeRootEntry {
+                root: IntakeRoot::LeaveGuard,
+                target: None,
+                behind_stored_member: false,
+            });
         } else {
             self.inherit_slots(child);
         }
@@ -1182,9 +1184,9 @@ impl TemplateConstructionContext {
         output: ConstructionOutput,
         stored: bool,
     ) {
-        for (_, target, behind_member) in &mut self.intake_slots {
-            target.get_or_insert(output);
-            *behind_member |= stored;
+        for entry in &mut self.intake_slots {
+            entry.target.get_or_insert(output);
+            entry.behind_stored_member |= stored;
         }
     }
 
@@ -1212,9 +1214,11 @@ impl TemplateConstructionContext {
         }
         let schema = super::slot_layout::collect_intake_schema(
             &self.store(),
-            self.intake_slots
-                .iter()
-                .map(|&(node, target, stored)| (node, target.unwrap_or(output), stored)),
+            self.intake_slots.iter().map(|entry| IntakeRootEntry {
+                root: entry.root,
+                target: entry.target.unwrap_or(output),
+                behind_stored_member: entry.behind_stored_member,
+            }),
         )?;
         Ok(schema.has_any_slots().then_some(schema))
     }

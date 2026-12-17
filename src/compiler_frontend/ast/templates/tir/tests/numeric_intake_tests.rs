@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, DeclarationValue, LoopBindings, RangeEndKind, RangeLoopSpec,
 };
@@ -28,14 +29,19 @@ use crate::compiler_frontend::ast::numeric_construction::{
     NumericRecipe, RetainedRangeCounter, StatementExpression,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::Style;
+use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
+use crate::compiler_frontend::ast::templates::template::{
+    SlotKey, Style, TemplateSegmentOrigin, TemplateType,
+};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     NumericTemplateIntakePosition, RetainedNumericIntakeRole, TemplateConstructionContext,
-    TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
+    TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateIrSummary,
+    TemplateTirPhase, TemplateViewContext, TirCopyState, copy_tir_subtree_with_active_slot_plan,
+    format_tir_template, summarize_existing_root,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
@@ -311,7 +317,22 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
     let binding = body.declare_pending_binding("pending_value", "3");
     let domain = body.domain();
     let other_domain = NumericConstructionState::new().domain_id();
-    let loop_body = body.empty_body_node();
+    let guard_body = body.empty_body_node();
+    let loop_body = {
+        let mut store = body.store.borrow_mut();
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let guard = builder.finish_template(
+            guard_body,
+            Style::default(),
+            TemplateType::String,
+            TemplateIrSummary::empty(),
+            None,
+        );
+        let child = builder.push_child_template_node(guard, None);
+        let guard = builder.push_supplied_guard_node(SlotKey::Default, child, None);
+        let slot = builder.push_slot_node(SlotKey::Default, None);
+        builder.push_sequence_node(vec![slot, guard], None)
+    };
     let fragment = body.pending_comparison_fragment(binding);
 
     let mut construction = body.construction();
@@ -333,6 +354,22 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
         },
     )
     .expect("retained control-flow render unit is prepared before header completion");
+
+    let retained = construction
+        .finish(style, TemplateType::String, TemplateTirPhase::Parsed)
+        .expect("retained loop publishes");
+    let published_summary = body
+        .store
+        .borrow()
+        .get_template(retained.root)
+        .expect("retained loop")
+        .summary
+        .clone();
+    assert!(published_summary.has_control_flow());
+    assert_eq!(published_summary.slot_count, 1);
+    assert_eq!(published_summary.closed_slot_count, 0);
+    assert!(published_summary.has_nested_slots_or_guards);
+    assert!(published_summary.has_open_slots_or_guards());
 
     assert!(
         body.store
@@ -379,6 +416,16 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
             TemplateIrNodeKind::Loop { .. }
         ),
         "the position itself must become the concrete loop node"
+    );
+
+    let installed_summary = {
+        let store = body.store.borrow();
+        summarize_existing_root(&store, position)
+            .expect("the installed loop position summarizes its retained body")
+    };
+    assert_eq!(
+        installed_summary, published_summary,
+        "installing the condition must preserve the published retained body facts"
     );
 
     assert!(
@@ -1069,13 +1116,7 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
     let fragment = body.pending_numeric_fragment(binding);
     let mut construction = body.construction();
     construction
-        .record_numeric_expression_intake(
-            domain,
-            fragment,
-            crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin::Head,
-            None,
-            None,
-        )
+        .record_numeric_expression_intake(domain, fragment, TemplateSegmentOrigin::Head, None, None)
         .expect("a pending head intake should register");
     drop(construction);
 
@@ -1415,4 +1456,101 @@ fn copied_collection_header_keeps_its_built_step() {
             "the copy keeps the source header's built step"
         );
     }
+}
+
+#[test]
+fn copied_pending_text_operand_keeps_markdown_inline_code_boundaries() {
+    let mut body = IntakeBody::new();
+    let binding = body.declare_pending_binding("pending", "3");
+    let mut construction = body.construction();
+    let operand = construction
+        .record_numeric_expression_intake(
+            body.domain(),
+            body.pending_numeric_fragment(binding),
+            TemplateSegmentOrigin::Head,
+            None,
+            None,
+        )
+        .expect("pending head operand");
+    // Simulate a head already classified from the declared text result.
+    // Formatting cannot use the eventual numeric argument to decide this.
+    construction
+        .mark_head_text_operand(operand)
+        .expect("text splice");
+    let child = construction
+        .finish(
+            Style::default(),
+            TemplateType::String,
+            TemplateTirPhase::Parsed,
+        )
+        .expect("pending child")
+        .root;
+    let style = Style {
+        formatter: Some(markdown_formatter()),
+        ..Style::default()
+    };
+    let mut store = body.store.borrow_mut();
+    let root = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let before = "before `";
+        let after = "` after";
+        let start = builder.push_text_node(
+            body.string_table.intern(before),
+            before.len(),
+            TemplateSegmentOrigin::Body,
+            None,
+        );
+        let anchor = builder.push_child_template_node(child, None);
+        let end = builder.push_text_node(
+            body.string_table.intern(after),
+            after.len(),
+            TemplateSegmentOrigin::Body,
+            None,
+        );
+        builder.push_sequence_node(vec![start, anchor, end], None)
+    };
+    let copy =
+        copy_tir_subtree_with_active_slot_plan(root, None, &mut store, &mut TirCopyState::new())
+            .expect("copy the parent and its pending child");
+    let summary = summarize_existing_root(&store, copy).expect("copied summary");
+    let parent = TemplateIrBuilder::new(&mut store).finish_template(
+        copy,
+        style.clone(),
+        TemplateType::String,
+        summary,
+        None,
+    );
+    let formatted = format_tir_template(
+        &mut store,
+        &mut body.expressions,
+        &mut body.constants,
+        parent,
+        TemplateTirPhase::Parsed,
+        TemplateViewContext::default(),
+        &style,
+        &mut body.string_table,
+    )
+    .expect("format before numeric completion");
+    let TemplateIrNodeKind::Sequence { children } =
+        &store.get_node(formatted.root).expect("paragraph").kind
+    else {
+        panic!("expected a paragraph around the copied operand")
+    };
+    let mut html = String::new();
+    for id in children {
+        match &store.get_node(*id).expect("paragraph child").kind {
+            TemplateIrNodeKind::Text { text, .. } => {
+                html.push_str(body.string_table.resolve(*text))
+            }
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                assert_ne!(
+                    reference.root, child,
+                    "the anchor must be an independent copy"
+                );
+                html.push_str("{operand}");
+            }
+            other => panic!("unexpected formatted content: {other:?}"),
+        }
+    }
+    assert_eq!(html, "<p>before <code>{operand}</code> after</p>");
 }

@@ -3,7 +3,7 @@
 //! WHAT: owns wrapper-set equivalence, direct-child decorator composites,
 //! conditional slot-wrapper composition, and wrapper-context overlay
 //! construction. The overlays record inherited wrapper sets and `$fresh`
-//! suppression for child-template occurrences on a template’s authoritative
+//! suppression for child-template occurrences on a template's authoritative
 //! structural root. A named insert is transparent at routing, so its
 //! decoration travels with each routed child rather than the carrier.
 //!
@@ -15,6 +15,7 @@
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -315,8 +316,8 @@ pub(crate) fn attach_insert_edges(
     store: &mut TemplateIrStore,
     insert: &mut TemplateTirReference,
     wrappers: &[TemplateWrapperReference],
-    fresh: bool,
-) -> Result<(), crate::compiler_frontend::ast::templates::error::TemplateError> {
+    insert_skips_parent: bool,
+) -> Result<(), TemplateError> {
     use super::slot_composition::schema::contribution_boundary;
     let root = store.template_mut(insert.root)?.root;
     let mut children = match &store.node_mut(root)?.kind {
@@ -333,22 +334,29 @@ pub(crate) fn attach_insert_edges(
         };
         let content = guard.map_or(*child, |(_, body)| body);
         let control = content == root;
-        let skip_edges = match store.node_mut(content)?.kind {
+        let child_skips_parent = match store.node_mut(content)?.kind {
             TemplateIrNodeKind::ChildTemplate { reference, .. } => {
                 child_skips_parent_wrappers(store, &reference)?
             }
             _ if control || guard.is_some() => false,
             _ => continue,
         };
-        let edges = if wrappers.is_empty() || skip_edges {
+        let edges = if wrappers.is_empty() || child_skips_parent {
             None
         } else {
             Some(*set.get_or_insert_with(|| store.push_or_reuse_wrapper_set(wrappers)))
         };
-        if !control && edges.is_none() && fresh == skip_edges {
+        // Without an edge, only a change of opt-out needs a new boundary.
+        if !control && edges.is_none() && insert_skips_parent == child_skips_parent {
             continue;
         }
-        let edge = contribution_boundary(store, content, ConstructionOutput::Text, edges, fresh)?;
+        let edge = contribution_boundary(
+            store,
+            content,
+            ConstructionOutput::Text,
+            edges,
+            insert_skips_parent,
+        )?;
         if control {
             store.node_mut(edge)?.inherits_slot_contract = true;
         }

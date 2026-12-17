@@ -588,6 +588,17 @@ fn inferred_guard_bodies_share_the_output_without_using_the_routed_payload() {
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
 }
 
+#[track_caller]
+fn assert_head_overflow(source: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.integer_overflow"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "+", 1);
+}
+
 #[test]
 fn const_head_effects_begin_on_entry_even_without_emission() {
     for head in [
@@ -597,11 +608,7 @@ fn const_head_effects_begin_on_entry_even_without_emission() {
         let source = format!(
             "run #{{n I32 -> [I32]: return [{head}, loop 0 to n:[if false:[n]]] }}\nitems #= run(1)\nresult = items\n"
         );
-        let failure = parse_single_file_ast_diagnostic(&source);
-        assert!(
-            ast_first_error_rendered_message(&failure).contains("integer overflow"),
-            "{head}"
-        );
+        assert_head_overflow(&source);
         let skipped = source
             .replace("run(1)", "run(0)")
             .replace("2147483647 + n", "2147483647 + (1 - n)");
@@ -613,8 +620,7 @@ fn const_head_effects_begin_on_entry_even_without_emission() {
 #[test]
 fn const_character_head_argument_runs_on_entry_not_emission() {
     let source = "run #{n I32 -> [32 Char]: return [[:A[$slot 1][$slot]], 2147483647 + n, loop 0 to 1:[if false:x]]}\nitems #= run(1)\nresult = items\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert!(ast_first_error_rendered_message(&failure).contains("integer overflow"));
+    assert_head_overflow(source);
     let skipped = source.replace("loop 0 to 1", "loop 0 to 0");
     let (ast, _, _) = parse_single_file_ast(&skipped);
     assert!(folded_collection(&ast, &skipped).is_empty());
@@ -626,6 +632,5 @@ fn const_guard_only_insert_discards_the_loop_but_owning_guard_runs_it() {
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[6, 7]);
     let owning = "run #{n I32 -> [I32]: return [[:[6][$supplied:[7]]], loop 0 to n:[2147483647 + n]]}\nitems #= run(1)\n";
-    let failure = parse_single_file_ast_diagnostic(owning);
-    assert!(ast_first_error_rendered_message(&failure).contains("integer overflow"));
+    assert_head_overflow(owning);
 }

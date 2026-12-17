@@ -8,6 +8,20 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 6: [AUD-0161 Diagnostics](./audits/closed_audits/AUD-0161-template-receiver-replay-diagnostics.md). `267827cb9a`. All three receiver mismatches report both types. The typed reason, primary range and declaration label are unchanged.
+
+- Syntax Phase 6: [AUD-0162 Performance](./audits/closed_audits/AUD-0162-template-receiver-replay-performance.md). `267827cb9a`. Distinct slot sites reuse the resolved conditional set, not source attachments. Matched traversal and copy counts are unchanged.
+
+- Syntax Phase 6: [AUD-0164 Tests](./audits/closed_audits/AUD-0164-template-receiver-replay-tests.md). `267827cb9a`. Copied pending text, retained control summaries, generic Markdown calls and overflow sites have independent oracles.
+
+- Syntax Phase 6: [AUD-0165 Style](./audits/closed_audits/AUD-0165-template-receiver-replay-style.md). `267827cb9a`. Seven fixes cover failure lanes, signature clarity, named intake and replay state, guard order, declaration cursors and prose. Three proposed extractions were rejected.
+
+- Syntax Phase 6: [AUD-0166 Comments](./audits/closed_audits/AUD-0166-template-receiver-replay-comments.md). `267827cb9a`. Verified insert-child projection, retained prefix boundaries and inherited wrapper emission.
+
+- Syntax Phase 6: [AUD-0167 Documentation](./audits/closed_audits/AUD-0167-template-receiver-replay-documentation.md). `267827cb9a`. Verified rendered code markup, application versus child decoration and explicit freshness qualifiers.
+
+- Syntax Phase 6: [AUD-0163 Redundancy](./audits/closed_audits/AUD-0163-template-receiver-replay-redundancy.md). `267827cb9a`. No findings. One retained operand owner and shared control-root traversal replace the parallel paths. Pending schemas and completed layouts serve different decisions.
+
 - Syntax Phase 5: [AUD-0155 Tests](./audits/closed_audits/AUD-0155-discarded-operands-tests.md). `45bade7668`. The first unbounded argument wins at column 36. Making only that receiver fit selects its sibling at column 54 in both schedules.
 - Syntax Phase 5: [AUD-0157 Comments](./audits/closed_audits/AUD-0157-discarded-operands-comments.md). `45bade7668`. Removed the unconditional eligibility claim from the accessor. The retained field contract distinguishes ordinary and required checks.
 - Syntax Phase 5: [AUD-0159 Tests](./audits/closed_audits/AUD-0159-discarded-validation-tests.md). `45bade7668`. No findings. Confirmed sibling-order regression protection.

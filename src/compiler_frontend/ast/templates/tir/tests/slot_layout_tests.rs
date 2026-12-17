@@ -12,8 +12,9 @@ use super::super::overlays::{
 };
 use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
 use super::super::slot_layout::{
-    IntakeRoot, collect_intake_schema, collect_tir_slot_layout, collect_tir_slot_layout_from_root,
-    collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
+    IntakeRoot, IntakeRootEntry, collect_intake_schema, collect_tir_slot_layout,
+    collect_tir_slot_layout_from_root, collect_tir_slot_layout_with_context,
+    collect_tir_slot_schema_with_context,
 };
 use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
 use super::super::store::{MalformedTirStore, TemplateIrStore};
@@ -526,9 +527,15 @@ fn layout_types_keys_at_their_enclosing_construction() {
     // of its key still supplies the exact child contract, in either order.
     let fixed_guard = b.push_supplied_guard_node(fixed_key, empty, None);
     for roots in [[fixed_guard, root], [root, fixed_guard]] {
-        let pending =
-            collect_intake_schema(&store, roots.map(|id| (IntakeRoot::Node(id), None, false)))
-                .unwrap();
+        let pending = collect_intake_schema(
+            &store,
+            roots.map(|id| IntakeRootEntry {
+                root: IntakeRoot::Node(id),
+                target: None,
+                behind_stored_member: false,
+            }),
+        )
+        .unwrap();
         assert!(pending.conflict().is_none());
         assert!(pending.has_value_consumer(&positional));
         assert!(pending.settled_argument(positional).is_none());
@@ -685,8 +692,15 @@ fn layout_guard_ancestry_tracks_live_consumers() {
     assert!(schema.replays_slot(child_key, |key| key == outer));
     assert!(!schema.replays_slot(child_key, |_| false));
 
-    let pending: super::super::TirSlotSchema<Option<ConstructionOutput>> =
-        collect_intake_schema(&store, [(IntakeRoot::Node(root), None, false)]).unwrap();
+    let pending: super::super::TirSlotSchema<Option<ConstructionOutput>> = collect_intake_schema(
+        &store,
+        [IntakeRootEntry {
+            root: IntakeRoot::Node(root),
+            target: None,
+            behind_stored_member: false,
+        }],
+    )
+    .unwrap();
     assert!(pending.has_guarded_consumers());
     assert!(pending.has_value_consumer(&nested_key));
     assert!(!pending.has_value_consumer(&guard_only));
@@ -814,12 +828,36 @@ fn pending_intake_guard_markers_track_ancestry_without_synthesizing_slots() {
     let schema: super::super::TirSlotSchema<Option<ConstructionOutput>> = collect_intake_schema(
         &store,
         [
-            (IntakeRoot::EnterGuard(outer), None, false),
-            (IntakeRoot::EnterGuard(inner), None, false),
-            (IntakeRoot::Node(slot), None, false),
-            (IntakeRoot::LeaveGuard, None, false),
-            (IntakeRoot::Node(after_slot), None, false),
-            (IntakeRoot::LeaveGuard, None, false),
+            IntakeRootEntry {
+                root: IntakeRoot::EnterGuard(outer),
+                target: None,
+                behind_stored_member: false,
+            },
+            IntakeRootEntry {
+                root: IntakeRoot::EnterGuard(inner),
+                target: None,
+                behind_stored_member: false,
+            },
+            IntakeRootEntry {
+                root: IntakeRoot::Node(slot),
+                target: None,
+                behind_stored_member: false,
+            },
+            IntakeRootEntry {
+                root: IntakeRoot::LeaveGuard,
+                target: None,
+                behind_stored_member: false,
+            },
+            IntakeRootEntry {
+                root: IntakeRoot::Node(after_slot),
+                target: None,
+                behind_stored_member: false,
+            },
+            IntakeRootEntry {
+                root: IntakeRoot::LeaveGuard,
+                target: None,
+                behind_stored_member: false,
+            },
         ],
     )
     .unwrap();

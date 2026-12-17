@@ -31,7 +31,8 @@ use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, TemplateType};
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionPosition, HeadReceiver, TemplateConstructionContext,
+    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver,
+    SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TirSlotSchema,
     collect_tir_slot_schema_with_context, open_receiver_schema, spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -57,6 +58,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::rc::Rc;
 
 pub(super) struct TemplateHeadExpressionContext<'a> {
     pub(super) context: &'a ScopeContext,
@@ -170,9 +172,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     construction_context: &mut TemplateConstructionContext,
     authored_name: Option<StringId>,
     site: SourceSpanCover,
-    retained_schema: Option<
-        std::rc::Rc<crate::compiler_frontend::ast::templates::tir::TirSlotSchema>,
-    >,
+    retained_schema: Option<Rc<TirSlotSchema>>,
 ) -> HeadExpressionResult<bool> {
     let span = site.anchor;
     let (template_kind, output, declaration_span, has_insert_contributions) = {
@@ -287,10 +287,8 @@ pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
     output: ConstructionOutput,
     declaration_span: Option<SourceSpan>,
     site: SourceSpanCover,
-    schema: impl Into<std::rc::Rc<super::super::tir::TirSlotSchema>>,
-    record: impl FnOnce(
-        &mut TemplateConstructionContext,
-    ) -> HeadExpressionResult<super::super::tir::TemplateIrNodeId>,
+    schema: impl Into<Rc<TirSlotSchema>>,
+    record: impl FnOnce(&mut TemplateConstructionContext) -> HeadExpressionResult<TemplateIrNodeId>,
 ) -> HeadExpressionResult<()> {
     let span = site.anchor;
     check_receiver_site(construction_context, site)?;
@@ -318,10 +316,12 @@ pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
             _ => caller.is_text() != output.is_text(),
         }
     {
-        return Err(templates::invalid_template_slot(
+        return Err(templates::invalid_template_slot_with_types(
             InvalidTemplateSlotReason::ReceiverOutputMismatch,
             None,
             None,
+            Some(caller.result_type()),
+            Some(output.result_type()),
             span,
         )
         .with_local_primary_span_end(site.end)
@@ -399,7 +399,7 @@ fn retain_template_head_numeric_deferral(
                 node,
                 ContributionPosition::Head,
                 at,
-                super::super::tir::ContributionEvidence::Ready(output.result_type()),
+                ContributionEvidence::Ready(output.result_type()),
             );
         }
         return Ok(());
@@ -429,7 +429,7 @@ fn retain_template_head_numeric_deferral(
         .then(|| {
             target
                 .construction_context
-                .slot_argument(super::super::tir::SlotContributionPart::Separate)
+                .slot_argument(SlotContributionPart::Separate)
         })
         .flatten();
 
@@ -440,7 +440,7 @@ fn retain_template_head_numeric_deferral(
     };
     let authored_span = spread_span.or(span).or(deferral.span);
     let evidence = if let Some((element_shape, _)) = &pending {
-        Some(super::super::tir::ContributionEvidence::Retained {
+        Some(ContributionEvidence::Retained {
             element_shape: *element_shape,
             exact_type: None,
             weak: None,
@@ -680,7 +680,7 @@ pub(super) fn push_template_head_expression(
                     ContributionPosition::Head
                 },
                 authored_span,
-                crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(type_id),
+                ContributionEvidence::Ready(type_id),
             );
         }
     }

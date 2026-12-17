@@ -261,10 +261,8 @@ pub(super) fn compose_wrapper_application(
     // whether this application needs a runtime plan. The dropped nodes are kept beside the
     // composed application so const preparation still validates them.
     let presence_only_payloads = routed.discard_presence_only_payloads(schema);
-
-    // An ordered contribution may declare an outer receiver's occurrences.
-    // Keep those sources in the structural tree until that receiver settles them.
-    // Ordered capture still evaluates each routed source once at runtime.
+    // A plan seals all occurrences. Expand structurally while a routed
+    // source can still expose a slot to the next application.
     let needs_runtime = inputs.allow_runtime_plans
         && !routed.leaves_open_occurrences
         && tir_contributions_need_runtime(
@@ -294,9 +292,12 @@ pub(super) fn compose_wrapper_application(
         // contributions as plan source markers.
         (runtime_template_id, rebased_context)
     } else {
-        // Test the consumed sources, not the expanded occurrences: an absent
-        // guard can erase the last occurrence of a different key's argument.
-        let retained_calls = if routed.check_required_calls {
+        // An absent guard can erase the last use of a consumed argument.
+        // Prepare captured runtime sources even when no required call remains:
+        // otherwise a closed result can fold past a hidden runtime effect.
+        let retain_sources = if inputs.allow_runtime_plans && routed.leaves_open_occurrences {
+            true
+        } else if routed.check_required_calls {
             let child = wrapper_reference.into_composed_child_reference(wrapper_reference.root);
             let view = TirView::new(store, child.root, child.phase, child.context)?;
             sources_have_required_call(
@@ -313,19 +314,20 @@ pub(super) fn compose_wrapper_application(
         // Keep one authored order across both slot kinds. A shared const loop
         // captures all arguments on entry, even if it never emits output.
         let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
+        let capture_text = loop_entry || retain_sources;
         let mut ordered_sources = Vec::new();
         for (key, node) in routed.authored_nodes() {
             let Some(receiving) = schema.receiving_type(key) else {
                 continue;
             };
-            if receiving.output.is_text() && !loop_entry && !retained_calls {
+            if receiving.output.is_text() && !capture_text {
                 continue;
             }
             let source = store.node_mut(node)?;
             match source.kind {
                 TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
                 TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
-                    if retained_calls && receiving.output.is_text() =>
+                    if receiving.output.is_text() && !loop_entry =>
                 {
                     continue;
                 }
@@ -371,7 +373,7 @@ pub(super) fn compose_wrapper_application(
         store.record_ordered_slot_fold_sources(
             composed_template_id,
             ordered_sources,
-            retained_calls,
+            retain_sources,
         );
 
         (composed_template_id, composed_context)

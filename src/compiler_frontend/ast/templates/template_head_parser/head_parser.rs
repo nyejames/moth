@@ -11,8 +11,8 @@
 
 use super::control_flow_suffix::{parse_if_suffix, parse_loop_suffix};
 use super::core_directives::{
-    mark_template_body_whitespace_style_controlled, maybe_parse_structural_helper_directive,
-    parse_core_style_directive,
+    RetainedTemplateOperand, mark_template_body_whitespace_style_controlled,
+    maybe_parse_structural_helper_directive, parse_core_style_directive,
 };
 use super::handler_directives::apply_handler_style_directive;
 use super::head_expressions::{
@@ -48,7 +48,10 @@ use crate::compiler_frontend::ast::file_value_resolution::{
     FileContentSource, file_content_source,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
-use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix;
+use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredExpressionServices, DeferredExpressionSuffix, DeferredNumericExpression,
+};
+use crate::compiler_frontend::ast::statements::numeric_body_completion::install_template_contribution_role;
 use crate::compiler_frontend::ast::templates::create_template_node::{
     TemplatePosition, deferred_operand,
 };
@@ -56,7 +59,9 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::whitespace::{
     TemplateWhitespacePassProfile, is_template_body_boundary_layout,
 };
-use crate::compiler_frontend::ast::templates::template::{BodyWhitespacePolicy, Style, Template};
+use crate::compiler_frontend::ast::templates::template::{
+    BodyWhitespacePolicy, Style, Template, TemplateSegmentOrigin,
+};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateControlFlowValidationMode,
@@ -64,7 +69,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateConstructionContext, reject_direct_slot_spread,
+    ContributionPosition, TemplateConstructionContext, TemplateIrNodeId, reject_direct_slot_spread,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -81,7 +86,7 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticToken, InvalidExpressionReason, InvalidTemplateDirectiveReason,
     InvalidTemplateStructureReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
     TemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
-    TemplateHeadItemName,
+    TemplateHeadItemName, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
@@ -1811,14 +1816,10 @@ fn parse_head_items(
                     && construction_context.slot_intake().is_none()
                     && let Some(end) = fresh_operand_end(token_stream)
                 {
-                    let source = super::core_directives::RetainedTemplateOperand::capture(
-                        token_stream,
-                        end,
-                        context,
-                    )?;
+                    let source = RetainedTemplateOperand::capture(token_stream, end, context)?;
                     construction_context.retain_operand(
                         source,
-                        super::super::tir::ContributionPosition::Head,
+                        ContributionPosition::Head,
                         item_span,
                     );
                     token_stream.set_position(end)?;
@@ -1841,7 +1842,8 @@ fn parse_head_items(
                         token_stream.advance();
                         token_stream.skip_newlines();
                         token_stream.advance();
-                        construction_context.record_unresolved_empty_child(crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin::Head, value_span);
+                        construction_context
+                            .record_unresolved_empty_child(TemplateSegmentOrigin::Head, value_span);
                         apply_head_compatibility(
                             head_state,
                             &meaningful_item_compatibility,
@@ -2396,20 +2398,13 @@ fn fresh_operand_end(cursor: &AstCursor<'_>) -> Option<usize> {
 /// Complete an ordinary value in place. The fill that chooses the target
 /// can be later in the body, so the original lexical cut owns this parse.
 pub(super) fn complete_receiver_operand(
-    node: super::super::tir::TemplateIrNodeId,
-    position: super::super::tir::ContributionPosition,
+    node: TemplateIrNodeId,
+    position: ContributionPosition,
     witness: Option<SourceSpan>,
-    source: &super::core_directives::RetainedTemplateOperand,
+    source: &RetainedTemplateOperand,
     output: ConstructionOutput,
-    services: &mut crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
-        '_,
-        '_,
-    >,
+    services: &mut DeferredExpressionServices<'_, '_>,
 ) -> TemplateHeadResult<()> {
-    use super::super::template::TemplateSegmentOrigin;
-    use super::super::tir::ContributionPosition;
-    use crate::compiler_frontend::ast::numeric_construction::DeferredNumericExpression;
-    use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
     let (mut cursor, scope) = source.resume(services.context)?;
     let body = position == ContributionPosition::Body;
     let spread = position == ContributionPosition::Spread;
@@ -2422,7 +2417,12 @@ pub(super) fn complete_receiver_operand(
         .template_ir_store
         .borrow()
         .get_node(node)
-        .expect("reserved operand")
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "The reserved receiver operand is missing from the TIR store.",
+            )
+        })?
         .span;
     if body {
         cursor.advance();
@@ -2507,8 +2507,21 @@ pub(super) fn complete_receiver_operand(
                 origin,
                 expression.id(),
             )?;
-            crate::compiler_frontend::ast::statements::numeric_body_completion::install_template_contribution_role(
-                &scope, services.type_interner.environment(), node, ty, output, position, if spread {span} else {expression.span().or(span)}, witness, body,
+            let value_span = if spread {
+                span
+            } else {
+                expression.span().or(span)
+            };
+            install_template_contribution_role(
+                &scope,
+                services.type_interner.environment(),
+                node,
+                ty,
+                output,
+                position,
+                value_span,
+                witness,
+                body,
             )?;
             if !body {
                 super::head_expressions::validate_constant_head_value(
@@ -2587,16 +2600,8 @@ fn parse_spread_head_item(
         && construction.output().is_none()
         && let Some(end) = fresh_operand_end(token_stream)
     {
-        let source = super::core_directives::RetainedTemplateOperand::capture(
-            token_stream,
-            end,
-            scope_context,
-        )?;
-        construction.retain_operand(
-            source,
-            super::super::tir::ContributionPosition::Spread,
-            spread,
-        );
+        let source = RetainedTemplateOperand::capture(token_stream, end, scope_context)?;
+        construction.retain_operand(source, ContributionPosition::Spread, spread);
         construction.note_spread(
             spread,
             None,
