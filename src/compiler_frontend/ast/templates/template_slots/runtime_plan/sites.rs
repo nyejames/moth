@@ -30,7 +30,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     conditional_wrapper_set_for_contribution, copy_tir_subtree_with_active_slot_plan,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, push_runtime_slot_contribution_source,
-    summarize_existing_root,
+    rewrite_slot_control, summarize_existing_root,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -870,21 +870,16 @@ fn collect_fill_paths(
             collect_fill_paths(store, child_template.root, target_key, paths)?
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            collect_fill_paths(store, *body, target_key, paths)?
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let body_contains = collect_fill_paths(store, *body, target_key, paths)?;
-            let aggregate_contains = match aggregate_wrapper {
-                Some(wrapper_id) => collect_fill_paths(store, *wrapper_id, target_key, paths)?,
-                None => false,
-            };
-            body_contains || aggregate_contains
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let mut found = false;
+            if let Some((body, wrapper)) = node.kind.control_roots() {
+                for child in std::iter::once(body).chain(wrapper) {
+                    found |= collect_fill_paths(store, child, target_key, paths)?;
+                }
+            }
+            found
         }
 
         _ => false,
@@ -1103,106 +1098,31 @@ fn inject_runtime_slot_fill(
             })
         }
 
-        TemplateIrNodeKind::Conditional {
-            selector,
-            selector_site_id,
-            body,
-        } => {
-            let injected_body = inject_runtime_slot_fill(
-                body,
-                injections,
-                slot_wrappers,
-                preserve_key,
-                fill_paths,
-                store,
-                copy_state,
-            )?;
-
-            if !injected_body.changed {
-                return Ok(RuntimeSlotInjectionResult {
-                    root: wrapper_root,
-                    changed: false,
-                    summary_delta: RuntimeFillSummaryDelta::default(),
-                });
-            }
-
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
             let mut summary_delta = RuntimeFillSummaryDelta::default();
-            summary_delta.merge_structural_child(injected_body.summary_delta)?;
-            copy_state.record_control_flow();
-            Ok(RuntimeSlotInjectionResult {
-                root: store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::Conditional {
-                        selector,
-                        selector_site_id,
-                        body: injected_body.root,
-                    },
-                    span,
-                )),
-                changed: true,
-                summary_delta,
-            })
-        }
-
-        TemplateIrNodeKind::Loop {
-            header,
-            header_sites,
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let injected_body = inject_runtime_slot_fill(
-                body,
-                injections,
-                slot_wrappers,
-                preserve_key,
-                fill_paths,
-                store,
-                copy_state,
-            )?;
-            let mut changed = injected_body.changed;
-            let mut summary_delta = RuntimeFillSummaryDelta::default();
-            if injected_body.changed {
-                summary_delta.merge_structural_child(injected_body.summary_delta)?;
-            }
-            let injected_aggregate = match aggregate_wrapper {
-                Some(wrapper_id) => {
-                    let injected_aggregate = inject_runtime_slot_fill(
-                        wrapper_id,
-                        injections,
-                        slot_wrappers,
-                        preserve_key,
-                        fill_paths,
-                        store,
-                        copy_state,
-                    )?;
-                    changed |= injected_aggregate.changed;
-                    if injected_aggregate.changed {
-                        summary_delta.merge_structural_child(injected_aggregate.summary_delta)?;
-                    }
-                    Some(injected_aggregate.root)
+            let derived = rewrite_slot_control(store, wrapper_root, node, |store, child| {
+                let injected = inject_runtime_slot_fill(
+                    child,
+                    injections,
+                    slot_wrappers,
+                    preserve_key,
+                    fill_paths,
+                    store,
+                    copy_state,
+                )?;
+                if injected.changed {
+                    summary_delta.merge_structural_child(injected.summary_delta)?;
                 }
-                None => None,
-            };
-            if !changed {
-                return Ok(RuntimeSlotInjectionResult {
-                    root: wrapper_root,
-                    changed: false,
-                    summary_delta: RuntimeFillSummaryDelta::default(),
-                });
+                Ok(injected.root)
+            })?;
+            if derived.is_some() {
+                copy_state.record_control_flow();
             }
-
-            copy_state.record_control_flow();
             Ok(RuntimeSlotInjectionResult {
-                root: store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::Loop {
-                        header,
-                        header_sites,
-                        body: injected_body.root,
-                        aggregate_wrapper: injected_aggregate,
-                    },
-                    span,
-                )),
-                changed: true,
+                root: derived.unwrap_or(wrapper_root),
+                changed: derived.is_some(),
                 summary_delta,
             })
         }

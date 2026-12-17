@@ -105,28 +105,18 @@ fn validate_runtime_tir_view_node(
             validate_runtime_tir_view_node(view, *body, expressions, visiting)?;
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            let body = *body;
-            let node_span = node.span;
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            if let Some((body, aggregate_wrapper)) = node.kind.control_roots() {
+                let node_span = node.span;
 
-            validate_runtime_tir_view_control_flow_body(view, body, node_span, expressions)?;
-            validate_runtime_tir_view_node(view, body, expressions, visiting)?;
-        }
+                validate_runtime_tir_view_control_flow_body(view, body, node_span, expressions)?;
+                validate_runtime_tir_view_node(view, body, expressions, visiting)?;
 
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let body = *body;
-            let aggregate_wrapper = *aggregate_wrapper;
-            let node_span = node.span;
-
-            validate_runtime_tir_view_control_flow_body(view, body, node_span, expressions)?;
-            validate_runtime_tir_view_node(view, body, expressions, visiting)?;
-
-            if let Some(wrapper_id) = aggregate_wrapper {
-                validate_runtime_tir_view_node(view, wrapper_id, expressions, visiting)?;
+                if let Some(wrapper_id) = aggregate_wrapper {
+                    validate_runtime_tir_view_node(view, wrapper_id, expressions, visiting)?;
+                }
             }
         }
 
@@ -166,12 +156,6 @@ fn validate_runtime_tir_view_node(
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
-        TemplateIrNodeKind::RetainedNumericIntake(role) => {
-            if let Some(body) = role.control_body() {
-                validate_runtime_tir_view_control_flow_body(view, body, node.span, expressions)?;
-                validate_runtime_tir_view_node(view, body, expressions, visiting)?;
-            }
-        }
         TemplateIrNodeKind::Provenance(_) => {}
     }
 
@@ -261,17 +245,12 @@ fn tir_view_subtree_first_escaped_insert(
             Ok(None)
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            tir_view_subtree_first_escaped_insert(view, *body, expressions, visiting)
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let body = *body;
-            let aggregate_wrapper = *aggregate_wrapper;
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let Some((body, aggregate_wrapper)) = node.kind.control_roots() else {
+                return Ok(None);
+            };
 
             if let Some(site) =
                 tir_view_subtree_first_escaped_insert(view, body, expressions, visiting)?
@@ -334,13 +313,6 @@ fn tir_view_subtree_first_escaped_insert(
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(None),
-        TemplateIrNodeKind::RetainedNumericIntake(role) => {
-            if let Some(body) = role.control_body() {
-                tir_view_subtree_first_escaped_insert(view, body, expressions, visiting)
-            } else {
-                Ok(None)
-            }
-        }
         TemplateIrNodeKind::Provenance(_) => Ok(None),
     }
 }

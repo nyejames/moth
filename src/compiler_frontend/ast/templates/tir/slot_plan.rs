@@ -285,32 +285,22 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             child_converted
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            convert_tir_tree_to_active_slot_plan(body, slot_plan_id, slot_sites, store, copy_state)?
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let mut any_converted = convert_tir_tree_to_active_slot_plan(
-                body,
-                slot_plan_id,
-                slot_sites,
-                store,
-                copy_state,
-            )?;
-            if let Some(aggregate_wrapper_id) = aggregate_wrapper {
-                any_converted |= convert_tir_tree_to_active_slot_plan(
-                    aggregate_wrapper_id,
-                    slot_plan_id,
-                    slot_sites,
-                    store,
-                    copy_state,
-                )?;
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let mut converted = false;
+            if let Some((body, wrapper)) = node_kind.control_roots() {
+                for root in std::iter::once(body).chain(wrapper) {
+                    converted |= convert_tir_tree_to_active_slot_plan(
+                        root,
+                        slot_plan_id,
+                        slot_sites,
+                        store,
+                        copy_state,
+                    )?;
+                }
             }
-            any_converted
+            converted
         }
 
         TemplateIrNodeKind::Text { .. }
@@ -319,8 +309,7 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         | TemplateIrNodeKind::InsertContribution { .. }
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => false,
-        // A retained position has no children to convert and keeps its authored position.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => false,
+        TemplateIrNodeKind::Provenance(_) => false,
     };
 
     Ok(converted)

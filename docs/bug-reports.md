@@ -35,8 +35,11 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 - The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
 - Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.
 - A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
-- A slot inside a conditional can disappear from pending head intake. In a function returning `[Bool]`, `counter ~= 1`, `output = [[:[if counter > 0:[false][$slot]]]:[true]]`, then `return output` reports `MOTH-SYNTAX-0022`. Either `counter ~I32` or moving just `[$slot]` outside the `if` succeeds. Neither casts nor fresh collections are needed.
 - A result annotation can narrow an inline wrapper to one row before the application sees its slots. In `run {-> [[U64]]: ... }` use `value ~U64 = 4294967296`, `output [[U64]] = [[[value]:[$slot]]:]`, then `return output`. This reports `MOTH-TYPE-0001` at `[value]`: expected `U64`, found `[U64]`. Removing just `[[U64]]` from the binding succeeds. This also happens with a `[:[3]]` child. No pending numeric origin or forwarded slot is required.
+
+### Deferred return mismatches can lose the receiving context
+
+- In `run {-> [String]: ... }` write `counter ~= 2`, `output = [:[if counter > 0:A]]`, then `return output`. With an unrelated `Record = |value I32|` and `number #{this Record -> I32: return this.value}`, `MOTH-TYPE-0001` changes from “in return value” to “in general” at `output`. The span and types agree. `counter ~I32 = 2` preserves the return context on both schedules. No slots are needed. `numeric_body_completion.rs` evaluates retained expressions with `General` before the return boundary can apply `ReturnValue`.
 
 ### Unmatched integration filters have different list and run exit statuses
 

@@ -535,14 +535,47 @@ impl RetainedNumericIntakeRole {
         }
     }
 
-    /// The authored body is available even while the control header waits for completion.
-    pub(crate) fn control_body(self) -> Option<TemplateIrNodeId> {
+    /// Header inference defers the selector or loop operands, not the authored body.
+    pub(super) fn control_parts(
+        &self,
+    ) -> Option<(TemplateIrNodeId, Option<RetainedControlFlowRenderUnit>)> {
         match self {
             Self::Expression { .. } => None,
-            Self::ConditionalLoopCondition { body, .. }
-            | Self::LoopRange { body, .. }
-            | Self::LoopCollection { body, .. }
-            | Self::ConditionalSelector { body, .. } => Some(body),
+            Self::ConditionalLoopCondition {
+                body, render_unit, ..
+            }
+            | Self::LoopRange {
+                body, render_unit, ..
+            }
+            | Self::LoopCollection {
+                body, render_unit, ..
+            }
+            | Self::ConditionalSelector {
+                body, render_unit, ..
+            } => Some((*body, *render_unit)),
+        }
+    }
+
+    pub(super) fn control_parts_mut(
+        &mut self,
+    ) -> Option<(
+        &mut TemplateIrNodeId,
+        &mut Option<RetainedControlFlowRenderUnit>,
+    )> {
+        match self {
+            Self::Expression { .. } => None,
+            Self::ConditionalLoopCondition {
+                body, render_unit, ..
+            }
+            | Self::LoopRange {
+                body, render_unit, ..
+            }
+            | Self::LoopCollection {
+                body, render_unit, ..
+            }
+            | Self::ConditionalSelector {
+                body, render_unit, ..
+            } => Some((body, render_unit)),
         }
     }
 
@@ -552,13 +585,35 @@ impl RetainedNumericIntakeRole {
     ///      must treat a retained control-flow position exactly like the `Loop`/`Conditional` node
     ///      it becomes, before body-root completion installs that node.
     pub(crate) fn completes_into_control_flow(&self) -> bool {
-        matches!(
-            self,
-            Self::ConditionalLoopCondition { .. }
-                | Self::LoopRange { .. }
-                | Self::LoopCollection { .. }
-                | Self::ConditionalSelector { .. }
-        )
+        self.control_parts().is_some()
+    }
+}
+
+impl TemplateIrNodeKind {
+    /// Visit the body before the aggregate, regardless of header readiness.
+    /// Supplied guards have a separate presence policy; expressions are leaves.
+    pub(in crate::compiler_frontend::ast::templates) fn control_roots(
+        &self,
+    ) -> Option<(TemplateIrNodeId, Option<TemplateIrNodeId>)> {
+        match self {
+            Self::Conditional { body, .. } => Some((*body, None)),
+            Self::Loop {
+                body,
+                aggregate_wrapper,
+                ..
+            } => Some((*body, *aggregate_wrapper)),
+            Self::RetainedNumericIntake(role) => {
+                let (body, render_unit) = role.control_parts()?;
+                let aggregate_wrapper = match render_unit {
+                    Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
+                        Some(aggregate_wrapper)
+                    }
+                    _ => None,
+                };
+                Some((body, aggregate_wrapper))
+            }
+            _ => None,
+        }
     }
 }
 

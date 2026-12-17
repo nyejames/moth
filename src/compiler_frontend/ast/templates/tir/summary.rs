@@ -279,7 +279,7 @@ pub(crate) fn summarize_runtime_slot_representation(
 
 // `visiting_nodes` is the active DFS path, so it is a Vec used as a stack: entry pushes, normal
 // exit pops. Errors return through `?` without reaching the pop, which is safe because an error
-// aborts the whole summary. The path holds only the nested sequence, conditional and loop bodies
+// aborts the whole summary. The path holds only the nested sequence and control bodies
 // above this node: construction flattens body sequences and turns nested templates into child
 // templates, which start a fresh path. A linear `contains` over that short path avoids a hash
 // probe per node; a pathologically deep path would already be bounded by this walk's own
@@ -374,45 +374,25 @@ fn accumulate_nodes(
                 summary.record_insert_contribution();
             }
 
-            TemplateIrNodeKind::Conditional { body, .. } => {
-                summary.record_control_flow();
-                accumulate_nodes(
-                    store,
-                    std::slice::from_ref(body),
-                    child_depth(depth)?,
-                    summary,
-                    visiting_nodes,
-                    visiting_templates,
-                    completed_templates,
-                )?;
-            }
-
-            TemplateIrNodeKind::Loop {
-                body,
-                aggregate_wrapper,
-                ..
-            } => {
-                summary.record_control_flow();
-
-                accumulate_nodes(
-                    store,
-                    std::slice::from_ref(body),
-                    child_depth(depth)?,
-                    summary,
-                    visiting_nodes,
-                    visiting_templates,
-                    completed_templates,
-                )?;
-                if let Some(wrapper_id) = aggregate_wrapper {
-                    accumulate_nodes(
-                        store,
-                        std::slice::from_ref(wrapper_id),
-                        child_depth(depth)?,
-                        summary,
-                        visiting_nodes,
-                        visiting_templates,
-                        completed_templates,
-                    )?;
+            TemplateIrNodeKind::Conditional { .. }
+            | TemplateIrNodeKind::Loop { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                if let Some((body, wrapper)) = node.kind.control_roots() {
+                    summary.record_control_flow();
+                    let depth = child_depth(depth)?;
+                    for root in std::iter::once(body).chain(wrapper) {
+                        accumulate_nodes(
+                            store,
+                            std::slice::from_ref(&root),
+                            depth,
+                            summary,
+                            visiting_nodes,
+                            visiting_templates,
+                            completed_templates,
+                        )?;
+                    }
+                } else {
+                    summary.record_dynamic_expression();
                 }
             }
 
@@ -432,16 +412,7 @@ fn accumulate_nodes(
 
             TemplateIrNodeKind::AggregateOutput => {}
 
-            // A retained position completes into the shape its role names: an expression splice
-            // counts as one dynamic expression, a retained loop condition as one control-flow node.
             TemplateIrNodeKind::Provenance(_) => {}
-            TemplateIrNodeKind::RetainedNumericIntake(role) => {
-                if role.completes_into_control_flow() {
-                    summary.record_control_flow();
-                } else {
-                    summary.record_dynamic_expression();
-                }
-            }
         }
 
         visiting_nodes.pop();

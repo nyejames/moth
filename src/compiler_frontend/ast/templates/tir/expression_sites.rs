@@ -381,16 +381,17 @@ where
         TemplateIrNodeKind::Slot { placeholder } => {
             walk_slot(state, view, placeholder, active_slot_plan, injection)?;
         }
-        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+        kind @ TemplateIrNodeKind::RetainedNumericIntake(_) => {
             (state.visitor)(TemplatePayload::Retained(node))?;
-            use super::node::RetainedNumericIntakeRole;
-            match role {
-                RetainedNumericIntakeRole::Expression { .. } => {}
-                RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
-                | RetainedNumericIntakeRole::LoopRange { body, .. }
-                | RetainedNumericIntakeRole::LoopCollection { body, .. }
-                | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
-                    walk_node(state, view, *body, active_slot_plan, injection)?
+            if let Some((body, aggregate)) = kind.control_roots() {
+                for root in std::iter::once(body).chain(aggregate) {
+                    walk_node(
+                        state,
+                        view,
+                        root,
+                        active_slot_plan,
+                        injection.as_deref_mut(),
+                    )?;
                 }
             }
         }

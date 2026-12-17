@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.2 | A pending ordered slot passes an independently established numeric width to a direct binding before defaults, including through chained uses. | Check slots inside pending controls and the annotated outer row before simplifying runtime plan traversal. |
+| Active on `feature/wiring-official-handoff` | Phase 6.2 | Slots and guards in conditional and loop bodies survive numeric header inference. | Check the annotated outer row before simplifying runtime plan traversal. |
 
 ## Resume here
 

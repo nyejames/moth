@@ -180,7 +180,7 @@ pub(crate) use slot_layout::{
 
 pub(super) use slot_composition::{
     HeadReceiver, WrapperApplicationInputs, apply_head_receiver, open_receiver_schema,
-    reject_direct_slot_spread,
+    reject_direct_slot_spread, rewrite_slot_control,
 };
 pub(crate) use slot_composition::{
     SlotContributionPart, SlotIntakeCursor, TirSlotContributions,

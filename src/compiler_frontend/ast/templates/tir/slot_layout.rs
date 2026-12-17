@@ -842,6 +842,23 @@ impl<T> LayoutWalk<T> {
     }
 }
 
+/// A typed loop head receives the body into its aggregate. Its wrapper
+/// still contributes to the enclosing output, in both layout walks.
+fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
+    store: &TemplateIrStore,
+    kind: &TemplateIrNodeKind,
+    output: T,
+) -> impl Iterator<Item = (TemplateIrNodeId, T)> {
+    kind.control_roots()
+        .into_iter()
+        .flat_map(move |(body, wrapper)| {
+            let body_output = wrapper
+                .and_then(|root| store.loop_head(root))
+                .map_or(output, |head| head.aggregate.into());
+            std::iter::once((body, body_output)).chain(wrapper.map(|root| (root, output)))
+        })
+}
+
 fn collect_from_node<T>(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
@@ -1008,45 +1025,20 @@ where
             result
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => collect_from_node(
-            store,
-            *body,
-            output,
-            layout,
-            visiting_nodes,
-            visiting_templates,
-            walk,
-        ),
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            collect_from_node(
-                store,
-                *body,
-                aggregate_wrapper
-                    .and_then(|root| store.loop_head(root))
-                    .map_or(output, |head| head.aggregate.into()),
-                layout,
-                visiting_nodes,
-                visiting_templates,
-                walk,
-            )?;
-
-            if let Some(aggregate_wrapper_id) = aggregate_wrapper {
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            for (root, receiving) in control_slot_roots(store, &node.kind, output) {
                 collect_from_node(
                     store,
-                    *aggregate_wrapper_id,
-                    output,
+                    root,
+                    receiving,
                     layout,
                     visiting_nodes,
                     visiting_templates,
                     walk,
                 )?;
             }
-
             Ok(())
         }
 
@@ -1071,9 +1063,7 @@ where
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(()),
-        // A retained position is a leaf for slot layout: it holds no placeholders yet and keeps
-        // its authored document position until completion installs its value.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => Ok(()),
+        TemplateIrNodeKind::Provenance(_) => Ok(()),
     };
 
     visiting_nodes.remove(&node_id);
@@ -1348,30 +1338,14 @@ where
                 walk,
             )
         }
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            collect_named_slots_from_node(store, *body, output, schema, visiting_nodes, walk)
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            collect_named_slots_from_node(
-                store,
-                *body,
-                aggregate_wrapper
-                    .and_then(|root| store.loop_head(root))
-                    .map_or(output, |head| head.aggregate.into()),
-                schema,
-                visiting_nodes,
-                walk,
-            )?;
-            if let Some(aggregate_wrapper_id) = aggregate_wrapper {
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            for (root, receiving) in control_slot_roots(store, &node.kind, output) {
                 collect_named_slots_from_node(
                     store,
-                    *aggregate_wrapper_id,
-                    output,
+                    root,
+                    receiving,
                     schema,
                     visiting_nodes,
                     walk,

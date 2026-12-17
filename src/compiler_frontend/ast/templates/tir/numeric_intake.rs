@@ -738,37 +738,20 @@ impl TemplateIrStore {
             ));
         }
 
-        let node = self.node_mut(node_id)?;
-        let (body, stored_render_unit, needs_loop) = match &mut node.kind {
-            TemplateIrNodeKind::RetainedNumericIntake(
-                RetainedNumericIntakeRole::ConditionalLoopCondition {
-                    body, render_unit, ..
-                },
+        let wrong_position = || {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!(
+                    "render-unit preparation targeted non-control-flow retained position {node_id}."
+                ),
             )
-            | TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::LoopRange {
-                body,
-                render_unit,
-                ..
-            })
-            | TemplateIrNodeKind::RetainedNumericIntake(
-                RetainedNumericIntakeRole::LoopCollection {
-                    body, render_unit, ..
-                },
-            ) => (body, render_unit, true),
-            TemplateIrNodeKind::RetainedNumericIntake(
-                RetainedNumericIntakeRole::ConditionalSelector {
-                    body, render_unit, ..
-                },
-            ) => (body, render_unit, false),
-            _ => {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "render-unit preparation targeted non-control-flow retained position {node_id}."
-                    ),
-                ));
-            }
         };
+        let TemplateIrNodeKind::RetainedNumericIntake(role) = &mut self.node_mut(node_id)?.kind
+        else {
+            return Err(wrong_position());
+        };
+        let needs_loop = !matches!(role, RetainedNumericIntakeRole::ConditionalSelector { .. });
+        let (body, stored_render_unit) = role.control_parts_mut().ok_or_else(wrong_position)?;
 
         if stored_render_unit.is_some() {
             return Err(InfrastructureFailure::internal(
@@ -2043,18 +2026,12 @@ fn require_retained_control_flow_render_unit(
     role: RetainedNumericIntakeRole,
     node_id: TemplateIrNodeId,
 ) -> Result<RetainedControlFlowRenderUnit, InfrastructureFailure> {
-    let render_unit = match role {
-        RetainedNumericIntakeRole::ConditionalLoopCondition { render_unit, .. }
-        | RetainedNumericIntakeRole::LoopRange { render_unit, .. }
-        | RetainedNumericIntakeRole::LoopCollection { render_unit, .. }
-        | RetainedNumericIntakeRole::ConditionalSelector { render_unit, .. } => render_unit,
-        RetainedNumericIntakeRole::Expression { .. } => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("non-control-flow retained position {node_id} requested a render unit."),
-            ));
-        }
-    };
+    let (_, render_unit) = role.control_parts().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("non-control-flow retained position {node_id} requested a render unit."),
+        )
+    })?;
 
     let Some(render_unit) = render_unit else {
         return Err(InfrastructureFailure::internal(

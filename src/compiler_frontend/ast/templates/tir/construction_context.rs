@@ -152,20 +152,6 @@ pub(in crate::compiler_frontend::ast::templates) struct InferredStructuralChild 
     pub(in crate::compiler_frontend::ast::templates) boundary_style: Option<Style>,
 }
 
-/// True when this node is (or will complete into) a control-flow owner root.
-///
-/// WHAT: a built `Conditional`/`Loop` node, or a retained position whose role completes into a
-///       conditional `loop` node.
-/// WHY: `finish` uses a single control-flow child directly as the template root; a retained loop
-///      condition is such a child before completion installs its `Loop` node.
-fn is_control_flow_root_node(node: &TemplateIrNode) -> bool {
-    match &node.kind {
-        TemplateIrNodeKind::Conditional { .. } | TemplateIrNodeKind::Loop { .. } => true,
-        TemplateIrNodeKind::RetainedNumericIntake(role) => role.completes_into_control_flow(),
-        _ => false,
-    }
-}
-
 impl TemplateConstructionContext {
     pub(crate) fn new(store: Rc<RefCell<TemplateIrStore>>, span: Option<SourceSpan>) -> Self {
         Self {
@@ -680,24 +666,18 @@ impl TemplateConstructionContext {
                         self.node(*body)?;
                         self.nodes(aggregate_wrapper.as_slice())
                     }
-                    TemplateIrNodeKind::RetainedNumericIntake(role) => {
+                    kind @ TemplateIrNodeKind::RetainedNumericIntake(_) => {
                         self.retained_positions.push(id);
                         self.store.visit_retained_operand_fragments(
                             id,
                             self.numeric,
                             self.visit,
                         )?;
-                        match role {
-                            RetainedNumericIntakeRole::Expression { .. } => Ok(()),
-                            RetainedNumericIntakeRole::ConditionalLoopCondition {
-                                body, ..
-                            }
-                            | RetainedNumericIntakeRole::LoopRange { body, .. }
-                            | RetainedNumericIntakeRole::LoopCollection { body, .. }
-                            | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
-                                self.node(*body)
-                            }
+                        if let Some((body, aggregate)) = kind.control_roots() {
+                            self.node(body)?;
+                            self.nodes(aggregate.as_slice())?;
                         }
+                        Ok(())
                     }
                     TemplateIrNodeKind::ChildTemplate { reference, .. } => {
                         let view = TirView::new(
@@ -1929,7 +1909,7 @@ impl TemplateConstructionContext {
             [child_id]
                 if store
                     .get_node(*child_id)
-                    .is_some_and(is_control_flow_root_node) =>
+                    .is_some_and(|node| node.kind.control_roots().is_some()) =>
             {
                 *child_id
             }

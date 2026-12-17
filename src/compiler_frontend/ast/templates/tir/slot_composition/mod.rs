@@ -30,6 +30,7 @@ pub(crate) use contributions::TirSlotContributions;
 pub(crate) use helpers::stored_insert_contribution_templates;
 #[cfg(test)]
 pub(crate) use schema::fill_named_slot_placeholders_into;
+pub(in crate::compiler_frontend::ast::templates) use schema::rewrite_slot_control;
 pub(crate) use schema::{
     apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,

@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
+    RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
@@ -293,45 +293,14 @@ impl RoutedPayloadTyping<'_> {
                     Ok(id)
                 };
             }
-            TemplateIrNodeKind::Loop {
-                body,
-                aggregate_wrapper,
-                ..
-            } => {
-                let (body, aggregate_wrapper) = (*body, *aggregate_wrapper);
-                let typed = self.type_node(body, argument, false)?;
-                let aggregate = self.routed_loop_aggregate(aggregate_wrapper, argument)?;
-                if typed == body && aggregate == aggregate_wrapper {
-                    return Ok(id);
-                }
-                let mut node = self.node(id)?.clone();
-                let TemplateIrNodeKind::Loop {
-                    body,
-                    aggregate_wrapper,
-                    ..
-                } = &mut node.kind
-                else {
-                    unreachable!("the routed loop remains a loop");
+            TemplateIrNodeKind::SuppliedGuard { key, body } => {
+                let (key, body) = (*key, *body);
+                let typed = self.type_node(body, argument, true)?;
+                return if body == typed {
+                    Ok(id)
+                } else {
+                    self.replace_kind(id, TemplateIrNodeKind::SuppliedGuard { key, body: typed })
                 };
-                *body = typed;
-                *aggregate_wrapper = aggregate;
-                return Ok(self.store.push_node(node));
-            }
-            TemplateIrNodeKind::Conditional { body, .. }
-            | TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-                let body = *body;
-                let guard = matches!(node.kind, TemplateIrNodeKind::SuppliedGuard { .. });
-                let typed = self.type_node(body, argument, guard)?;
-                if body == typed {
-                    return Ok(id);
-                }
-                let mut node = self.node(id)?.clone();
-                match &mut node.kind {
-                    TemplateIrNodeKind::Conditional { body, .. }
-                    | TemplateIrNodeKind::SuppliedGuard { body, .. } => *body = typed,
-                    _ => unreachable!("the routed control remains a control"),
-                }
-                return Ok(self.store.push_node(node));
             }
             TemplateIrNodeKind::ChildTemplate {
                 reference,
@@ -439,50 +408,20 @@ impl RoutedPayloadTyping<'_> {
                 *routed_argument = Some(argument);
                 return Ok(id);
             }
-            TemplateIrNodeKind::RetainedNumericIntake(role) => {
-                let body = role.control_body().expect("this position owns a control");
-                let former_render_unit = match role {
-                    RetainedNumericIntakeRole::ConditionalLoopCondition { render_unit, .. }
-                    | RetainedNumericIntakeRole::LoopRange { render_unit, .. }
-                    | RetainedNumericIntakeRole::LoopCollection { render_unit, .. }
-                    | RetainedNumericIntakeRole::ConditionalSelector { render_unit, .. } => {
-                        *render_unit
-                    }
-                    _ => unreachable!("this position owns a control"),
-                };
+            TemplateIrNodeKind::Conditional { .. }
+            | TemplateIrNodeKind::Loop { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                let (body, aggregate) = node
+                    .kind
+                    .control_roots()
+                    .expect("retained expressions handled above");
                 let typed = self.type_node(body, argument, false)?;
-                if let Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) =
-                    former_render_unit
-                    && self
-                        .routed_loop_aggregate(Some(aggregate_wrapper), argument)?
-                        .is_none()
-                {
-                    self.store.record_retained_control_flow_render_unit(
-                        id,
-                        typed,
-                        RetainedControlFlowRenderUnit::Ordered,
-                    )?;
+                let routed = self.routed_loop_aggregate(aggregate, argument)?;
+                if body == typed && aggregate == routed {
                     return Ok(id);
                 }
-                if body != typed {
-                    let TemplateIrNodeKind::RetainedNumericIntake(role) =
-                        &mut self.store.node_mut(id)?.kind
-                    else {
-                        unreachable!("the routed intake kind was just checked");
-                    };
-                    match role {
-                        RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
-                        | RetainedNumericIntakeRole::LoopRange { body, .. }
-                        | RetainedNumericIntakeRole::LoopCollection { body, .. }
-                        | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
-                            *body = typed
-                        }
-                        RetainedNumericIntakeRole::Expression { .. } => {
-                            unreachable!("this position owns a control")
-                        }
-                    }
-                }
-                return Ok(id);
+                let node = self.node(id)?.clone();
+                return super::schema::derive_slot_control(self.store, id, node, typed, routed);
             }
             TemplateIrNodeKind::InsertContribution { .. } => {
                 return Err(templates::invalid_template_structure(

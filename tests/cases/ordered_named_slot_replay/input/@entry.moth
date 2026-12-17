@@ -579,3 +579,21 @@ direct_chain_read {-> String:
     return [:[loop first |item|:([item])]/[loop second |item|:([item])]]
 }
 ~[:[direct_peer_read()]|[direct_chain_read()]]
+
+-- A pending control still exposes the slots in its body.
+bool_control_slots {start I32 -> String:
+    counter ~= 2
+    branch = [[:[if counter > start:[false][$slot]]]:[true]]
+    control_rows = [[:[loop start to counter:[false][$slot item]]]:[$in item:[true]]]
+    return [:<[loop branch |v|:([v])]>/<[loop control_rows |v|:([v])]>]
+}
+~[:[bool_control_slots(0)]|[bool_control_slots(2)]]
+
+-- The empty fill selects the guard. The repeated value is captured even at zero iterations.
+pending_control_trace {start I32 -> String:
+    counter ~= 2
+    trace ~[I32] = []
+    result = [[:[loop start to counter |i|:[i][$supplied gate:[1]][$slot item][$slot item]]]:[$in gate:][$in item:[mark(~trace, 7)]]]
+    return [:<[loop trace |v|:([v])]>/<[loop result |v|:([v])]>]
+}
+~[:[pending_control_trace(0)]|[pending_control_trace(2)]]

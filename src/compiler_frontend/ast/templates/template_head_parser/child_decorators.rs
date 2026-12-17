@@ -1549,23 +1549,18 @@ fn validate_named_only_slots_in_node(
             }
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            validate_named_only_slots_in_node(store, *body, visited_templates, visited_nodes)?;
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            validate_named_only_slots_in_node(store, *body, visited_templates, visited_nodes)?;
-            if let Some(aggregate_wrapper_id) = aggregate_wrapper {
-                validate_named_only_slots_in_node(
-                    store,
-                    *aggregate_wrapper_id,
-                    visited_templates,
-                    visited_nodes,
-                )?;
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            if let Some((body, wrapper)) = node.kind.control_roots() {
+                for child in std::iter::once(body).chain(wrapper) {
+                    validate_named_only_slots_in_node(
+                        store,
+                        child,
+                        visited_templates,
+                        visited_nodes,
+                    )?;
+                }
             }
         }
 
@@ -1574,7 +1569,6 @@ fn validate_named_only_slots_in_node(
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_)
         | TemplateIrNodeKind::Provenance(_) => {}
     }
 
