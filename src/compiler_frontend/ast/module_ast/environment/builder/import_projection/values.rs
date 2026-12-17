@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
+use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
@@ -702,6 +703,45 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
             const_values.insert_value(
                 node(ConstValueKind::Composite),
                 ConstValuePayload::Collection(items),
+            )
+        }
+        PublicFoldedValue::Map(entries) => {
+            let shape = materialiser
+                .type_environment()
+                .map_shape(expected_type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        M::IMPORT_STAGE,
+                        "Imported folded map value has a non-map canonical type",
+                    )
+                })?;
+            let mut imported = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let key = import_folded_occurrence(
+                    materialiser,
+                    &entry.key,
+                    shape.key_type,
+                    const_values,
+                    string_table,
+                    span,
+                    ImportedRootMetadata::default(),
+                    allocations,
+                )?;
+                let value = import_folded_occurrence(
+                    materialiser,
+                    &entry.value,
+                    shape.value_type,
+                    const_values,
+                    string_table,
+                    span,
+                    ImportedRootMetadata::default(),
+                    allocations,
+                )?;
+                imported.push(MapEntry { key, value });
+            }
+            const_values.insert_value(
+                node(ConstValueKind::Composite),
+                ConstValuePayload::Map(imported),
             )
         }
         PublicFoldedValue::Record(fields) => {

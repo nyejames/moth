@@ -33,6 +33,8 @@ pub(crate) enum LabelDraftMessage {
     PreviousDeclaration,
     ConflictingAccess,
     MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]
@@ -132,6 +134,7 @@ impl LabelMessageCode {
     pub(super) const CONST_INVALIDATING_WRITE: Self = Self(37);
     pub(super) const MAP_KEY_USE: Self = Self(38);
     pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
+    pub(super) const EARLIER_MAP_KEY: Self = Self(40);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -181,6 +184,7 @@ impl LabelMessageCode {
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
             Self::TEMPLATE_INSERT_APPLICATION => "TEMPLATE_INSERT_APPLICATION",
+            Self::EARLIER_MAP_KEY => "EARLIER_MAP_KEY",
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
             Self::UNCLOSED_DELIMITER_STARTS_HERE => "UNCLOSED_DELIMITER_STARTS_HERE",
             Self::INNER_BLOCK_CLOSER => "INNER_BLOCK_CLOSER",
@@ -268,6 +272,7 @@ pub(super) fn encode_label(
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
         LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
+        LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
         LabelDraftMessage::ConstReferenceAcquired => {
             plain(LabelMessageCode::CONST_REFERENCE_ACQUIRED)
         }
@@ -456,6 +461,7 @@ impl LabelWord {
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
             LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
+            LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
             LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
                 DurableLabelMessage::ConstReferenceAcquired
             }
@@ -599,6 +605,8 @@ pub(crate) enum DurableLabelMessage<'a> {
     PreviousDeclaration,
     ConflictingAccess,
     MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
+use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 
 fn metadata() -> ConstValueMetadata {
@@ -45,6 +46,22 @@ fn expanded_occurrences_counts_an_ordinary_tree() -> Result<(), ConstantFoldErro
             candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![range, side]))?;
         // One root reference, four child references and five distinct definitions.
         assert_expansion(candidate, &[root], 10, 5);
+        Ok::<_, ConstantFoldError>(Some(root))
+    })?;
+    Ok(())
+}
+
+#[test]
+fn expanded_occurrences_counts_map_keys_and_values() -> Result<(), ConstantFoldError> {
+    ConstValueStore::default().stage_values(|candidate| {
+        let key = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+        let value = candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+        let root = candidate.insert_value(
+            metadata(),
+            ConstValuePayload::Map(vec![MapEntry { key, value }]),
+        )?;
+        // One root reference, both entry edges and three distinct definitions.
+        assert_expansion(candidate, &[root], 6, 3);
         Ok::<_, ConstantFoldError>(Some(root))
     })?;
     Ok(())
@@ -138,6 +155,82 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
                     if exhaustion.unit == ConstBudgetUnit::RetainedValues
             ));
             assert_eq!(store.value_count(), 3);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn const_freeze_publishes_map_entries_inside_the_shared_graph() -> Result<(), ConstantFoldError> {
+    use super::super::budget::MAX_RETAINED_VALUES;
+
+    // Three definitions plus one row edge, two map edges and two root edges.
+    for slots in [8, 7] {
+        let mut store = ConstValueStore::default();
+        let insert = |store: &mut ConstValueStore, payload| {
+            store.insert_resolved(builtin_type_ids::BOOL, payload, None)
+        };
+        let key = insert(&mut store, ConstValuePayload::Bool(true))?;
+        let row_shape = insert(&mut store, ConstValuePayload::Collection(vec![key]))?;
+        let map_shape = insert(
+            &mut store,
+            ConstValuePayload::Map(vec![MapEntry {
+                key,
+                value: row_shape,
+            }]),
+        )?;
+        let root_shape = insert(
+            &mut store,
+            ConstValuePayload::Collection(vec![map_shape, row_shape]),
+        )?;
+        let published = store.value_count();
+        let mut budget = ExecutionBudget::new(store.execution_meter());
+        let mut storage = LiveStorage::default();
+        let leaf = LiveValue::leaf(key, Permission::Writable);
+        let row = storage.allocate(row_shape, [leaf].into_iter(), &mut budget)?;
+        let map = storage.allocate(map_shape, [leaf, row].into_iter(), &mut budget)?;
+        let root = storage.allocate(root_shape, [map, row].into_iter(), &mut budget)?;
+        budget.retained_values = MAX_RETAINED_VALUES - slots;
+        let before_bytes = budget.retained_memory_bytes();
+        let result = budget.with_scratch(|execution, scratch| {
+            let mut publication = PublicationBudget { execution, scratch };
+            store.stage_values_with_budget(&mut publication, |candidate, publication| {
+                let mut memo = FreezeMemo::default();
+                let root = freeze_staged(candidate, &storage, publication, root, 0, &mut memo);
+                let memo_bytes = memo.scratch_bytes;
+                drop(memo);
+                publication.execution.release_memory_bytes(memo_bytes);
+                root.map(|root| Some(root.root))
+            })
+        });
+        if slots == 8 {
+            let root = result.expect("exact slot allowance").expect("one root");
+            let Some(ConstValuePayload::Collection(items)) = store.payload(root) else {
+                panic!("the frozen root should stay a collection");
+            };
+            let Some(ConstValuePayload::Map(entries)) = store.payload(items[0]) else {
+                panic!("the frozen map should keep its entries");
+            };
+            assert_eq!(entries[0].key, key);
+            // The entry value and the sibling element name one frozen row.
+            assert_eq!(entries[0].value, items[1]);
+            assert_ne!(items[1], row_shape);
+            assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
+            // Growing four rows to eight keeps three new rows and one spare. Three collection
+            // edges and the one map entry are owned backing.
+            assert_eq!(
+                budget.retained_memory_bytes() - before_bytes,
+                4 * std::mem::size_of::<ConstValue>()
+                    + 3 * std::mem::size_of::<ConstValueId>()
+                    + std::mem::size_of::<MapEntry<ConstValueId>>()
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::RetainedValues
+            ));
+            assert_eq!(store.value_count(), published);
         }
     }
     Ok(())

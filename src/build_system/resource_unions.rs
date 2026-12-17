@@ -258,6 +258,12 @@ pub(crate) fn append_public_folded_value(
                 append_public_folded_value(union, value);
             }
         }
+        PublicFoldedValue::Map(entries) => {
+            for entry in entries {
+                append_public_folded_value(union, &entry.key);
+                append_public_folded_value(union, &entry.value);
+            }
+        }
         PublicFoldedValue::Record(fields) => {
             for PublicFoldedField { value, .. } in fields {
                 append_public_folded_value(union, value);

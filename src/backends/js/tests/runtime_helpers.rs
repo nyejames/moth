@@ -597,6 +597,29 @@ fn map_remove_returns_removed_and_deletes_key() {
     );
 }
 
+/// Verifies insertion order through replacement, removal and reinsertion. [map]
+#[test]
+fn map_helpers_keep_replacement_position_and_append_reinsertion() {
+    let source = lower_minimal_map_module("main");
+    let script = format!(
+        "{source}
+        const map = __moth_map_new([[\"Priya\", 7], [\"Rob\", 3], [\"Emmy\", 5]]);
+        const order = () => [...map.map.keys()].join(\",\");
+        const seen = [order()];
+        __moth_map_set(map, \"Rob\", 30);
+        seen.push(order());
+        __moth_map_remove(map, \"Priya\");
+        seen.push(order());
+        __moth_map_set(map, \"Priya\", 70);
+        seen.push(order());
+        console.log(seen.join(\"|\"));"
+    );
+    assert_eq!(
+        run_javascript(&script).trim(),
+        "Priya,Rob,Emmy|Priya,Rob,Emmy|Rob,Emmy|Rob,Emmy,Priya"
+    );
+}
+
 /// Verifies that `__moth_map_contains` is an infallible plain helper. [map]
 #[test]
 fn map_contains_is_plain_infallible_helper() {

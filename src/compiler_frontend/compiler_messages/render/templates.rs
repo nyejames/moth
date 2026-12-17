@@ -233,9 +233,7 @@ pub(crate) fn compile_time_evaluation_error_message(
             format!("Const function body cannot use runtime-only operation {operation_text}.")
         }
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
-            format!(
-                "Const function {operation_text} cannot be executed with the operations supported so far."
-            )
+            format!("Const function execution does not support {operation_text}.")
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
@@ -276,9 +274,10 @@ pub(crate) fn compile_time_evaluation_error_message(
                 "Constant initializer references same-file constant {operation_text} before it is declared."
             )
         }
-        CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable => {
-            format!("Constant {operation_text} is not compile-time resolvable.")
-        }
+        CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable => match operation {
+            Some(_) => format!("Constant {operation_text} is not compile-time resolvable."),
+            None => "This constant expression is not compile-time resolvable.".to_owned(),
+        },
         CompileTimeEvaluationErrorReason::ExternalNonScalarConstantInConstantContext => {
             format!(
                 "External constant {operation_text} is not a scalar value and cannot be used in a constant context."
@@ -349,7 +348,7 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
             "Use compile-time values, constants and const function calls, or move this operation into an ordinary function."
         }
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
-            "Use a literal return, parameter arithmetic or another supported const body until the remaining executor forms are implemented."
+            "Move this work into an ordinary function, or build the value outside the const function and pass it in."
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
             "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."

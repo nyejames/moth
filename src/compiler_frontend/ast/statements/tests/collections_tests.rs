@@ -528,13 +528,36 @@ fn const_collection_siblings_complete_in_their_owner() {
 }
 
 #[test]
-fn const_maps_with_inferred_empty_values_are_not_foldable() {
-    let failure = parse_single_file_ast_diagnostic("rows #= [1 = [], 2 = [3]]\n");
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0053",
-        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
-    );
+fn const_map_values_complete_in_their_owner() {
+    for (rows, empty_index) in [("[1 = [], 2 = [3]]", 0), ("[1 = [3], 2 = []]", 1)] {
+        let source = format!("rows #= {rows}\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let rows = ast
+            .const_values
+            .iter_module_constant_views()
+            .next()
+            .expect("expected the folded map binding");
+        let Some(ConstValuePayload::Map(entries)) = ast.const_values.payload(rows.id) else {
+            panic!("expected one folded map for {source}");
+        };
+        let keys = entries
+            .iter()
+            .map(|entry| match ast.const_values.payload(entry.key) {
+                Some(ConstValuePayload::FixedScalar(value)) => *value,
+                _ => panic!("expected an exact key for {source}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [i32_value(1), i32_value(2)]);
+        let rows = entries
+            .iter()
+            .map(|entry| match ast.const_values.payload(entry.value) {
+                Some(ConstValuePayload::Collection(items)) => items.len(),
+                _ => panic!("expected a folded row value for {source}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows[empty_index], 0);
+        assert_eq!(rows[1 - empty_index], 1);
+    }
 }
 
 #[test]

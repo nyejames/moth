@@ -9,7 +9,8 @@
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
 use crate::compiler_frontend::ast::const_values::const_execution::{
-    publish_eager_ordered, standalone_template_budget,
+    ConstBodyRejection, ConstExpressionSafety, classify_const_expression,
+    const_body_rejection_diagnostic, publish_eager_ordered, standalone_template_budget,
 };
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValuePayload,
@@ -36,7 +37,11 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::{
+    CompileTimeEvaluationErrorReason, DiagnosticDraft,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
@@ -65,24 +70,58 @@ pub(crate) struct ProjectedConstTemplateValue {
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
+/// Collect templates in authored order and return the first authored operation that content
+/// ingestion must refuse.
+///
+/// WHY: ingestion replaces the authored composite with stored content, so a later body walk sees
+///      only the constant. A body-local constant or record field in a const body would otherwise
+///      construct a value, such as a map, that the body cannot construct directly. Ingestion
+///      never executes a builtin call, which a const-call argument classifier can still admit.
 fn collect_expression_templates(
     root: ExprId,
     builder: &AstExpressionBuilder,
-    visited: &mut FxHashSet<ExprId>,
+    const_body: bool,
     templates: &mut Vec<Template>,
-) -> Result<(), InfrastructureFailure> {
+    strings: &mut StringTable,
+) -> Result<Option<DiagnosticDraft>, InfrastructureFailure> {
+    let mut visited = FxHashSet::default();
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
         }
         let view = builder.view(id)?;
+        if const_body
+            && let ConstExpressionSafety::Unsupported(operation) =
+                classify_const_expression(view.operation())
+        {
+            let rejection = ConstBodyRejection {
+                operation,
+                span: view.span(),
+            };
+            return Ok(Some(const_body_rejection_diagnostic(
+                &rejection, None, strings,
+            )));
+        }
+        if matches!(
+            view.operation(),
+            ExpressionOperationView::CollectionBuiltin { .. }
+                | ExpressionOperationView::MapBuiltin { .. }
+        ) {
+            return Ok(Some(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+                None,
+                view.span(),
+            )));
+        }
         if let ExpressionOperationView::Template(template) = view.operation() {
             templates.push(template.clone());
         }
+        let children = pending.len();
         view.visit_child_ids(&mut |child| pending.push(child))?;
+        pending[children..].reverse();
     }
-    Ok(())
+    Ok(None)
 }
 
 fn const_template_view<'a>(
@@ -109,7 +148,15 @@ pub(crate) fn resolve_const_expression_content(
     strings: &mut StringTable,
 ) -> Result<ConstValueId, ConstValueStoreError> {
     let mut templates = Vec::new();
-    collect_expression_templates(root, builder, &mut FxHashSet::default(), &mut templates)?;
+    if let Some(refusal) = collect_expression_templates(
+        root,
+        builder,
+        scope.is_const_body(),
+        &mut templates,
+        strings,
+    )? {
+        return Err(refusal.into());
+    }
     let store = scope.template_ir_store.borrow();
     let resources = scope
         .file_value_resolution

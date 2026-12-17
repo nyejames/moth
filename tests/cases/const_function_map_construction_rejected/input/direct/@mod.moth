@@ -1,0 +1,4 @@
+$export
+direct #{-> [String = I32]:
+    return ["Rob" = 1]
+}

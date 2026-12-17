@@ -139,6 +139,7 @@ fn check_depth(depth: usize, span: Option<SourceSpan>) -> Result<(), ConstantFol
 fn child_count(payload: &ConstValuePayload) -> usize {
     match payload {
         ConstValuePayload::Collection(items) => items.len(),
+        ConstValuePayload::Map(entries) => entries.len() * 2,
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.len()
         }
@@ -150,6 +151,14 @@ fn child_count(payload: &ConstValuePayload) -> usize {
 fn child_at(payload: &ConstValuePayload, index: usize) -> Option<ConstValueId> {
     match payload {
         ConstValuePayload::Collection(items) => items.get(index).copied(),
+        // Entries flatten to key, value, key, value, matching store ingestion.
+        ConstValuePayload::Map(entries) => entries.get(index / 2).map(|entry| {
+            if index.is_multiple_of(2) {
+                entry.key
+            } else {
+                entry.value
+            }
+        }),
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.get(index).map(|field| field.value)
         }
@@ -170,6 +179,18 @@ fn replace_children(
                 return Err(value_invariant());
             }
             items.copy_from_slice(children);
+        }
+        ConstValuePayload::Map(entries) => {
+            let (pairs, []) = children.as_chunks::<2>() else {
+                return Err(value_invariant());
+            };
+            if entries.len() != pairs.len() {
+                return Err(value_invariant());
+            }
+            for (entry, &[key, value]) in entries.iter_mut().zip(pairs) {
+                entry.key = key;
+                entry.value = value;
+            }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             if fields.len() != children.len() {
@@ -391,6 +412,7 @@ fn freeze_staged(
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => fields
             .len()
             .saturating_mul(std::mem::size_of::<ConstValueField>()),
+        ConstValuePayload::Map(entries) => std::mem::size_of_val(entries.as_slice()),
         _ => 0,
     };
     budget.retain_values(1, budget.span)?;

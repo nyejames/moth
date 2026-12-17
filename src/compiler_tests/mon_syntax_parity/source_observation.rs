@@ -112,8 +112,8 @@ struct ObservationContext<'a> {
 
 /// Observe the `data` value from its folded module constant or its start-body declaration.
 ///
-/// The latter path is needed only for source fixtures whose runtime map literal cannot enter the
-/// compiler's folded-constant store. Both paths read existing typed compiler structures.
+/// A module constant is read from the folded store and a runtime declaration from its authored
+/// initializer. Both paths read existing typed compiler structures.
 pub(super) fn observe_data_value(
     build_result: &AstBuildResult,
     path_fork: &PathInternerFork,
@@ -839,6 +839,17 @@ fn observe_stored_value(
             values
                 .iter()
                 .map(|value| observe_stored_value(store, *value, context))
+                .collect(),
+        ),
+        ConstValuePayload::Map(entries) => ObservedSourceKind::Map(
+            entries
+                .iter()
+                .map(|entry| {
+                    (
+                        observe_stored_value(store, entry.key, context),
+                        observe_stored_value(store, entry.value, context),
+                    )
+                })
                 .collect(),
         ),
         ConstValuePayload::Record(fields) => ObservedSourceKind::Record {

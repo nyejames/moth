@@ -14,6 +14,7 @@ use crate::compiler_frontend::ast::const_eval::{
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     CoercionOperation, ConstructorFieldView, ExprId, ExpressionOperationView, ExpressionView,
+    MapEntry,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
@@ -343,6 +344,8 @@ pub(crate) enum ConstValuePayload {
     Char(char),
     String(ConstStringValue),
     Collection(Vec<ConstValueId>),
+    /// Insertion-ordered entries. Source key validation has already rejected duplicate keys.
+    Map(Vec<MapEntry<ConstValueId>>),
     Record(Vec<ConstValueField>),
     Choice {
         nominal_path: PathId,
@@ -403,6 +406,7 @@ impl ConstValuePayload {
             self,
             Self::String(_)
                 | Self::Collection(_)
+                | Self::Map(_)
                 | Self::Record(_)
                 | Self::Choice { .. }
                 | Self::Coerced(_)
@@ -511,6 +515,7 @@ pub(crate) enum ConstValueVisit<'a, T> {
     Char(char),
     String(&'a ConstStringValue),
     Collection(Vec<T>),
+    Map(Vec<MapEntry<T>>),
     Record(Vec<ConstValueFieldVisit<'a, T>>),
     Choice {
         nominal_path: &'a PathId,
@@ -978,6 +983,12 @@ pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
                 visitor(value)?;
             }
         }
+        ConstValuePayload::Map(entries) => {
+            for entry in entries {
+                visitor(entry.key)?;
+                visitor(entry.value)?;
+            }
+        }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             for field in fields {
                 visitor(field.value)?;
@@ -1030,6 +1041,12 @@ fn remap_payload_children(
         ConstValuePayload::Collection(values) => {
             for value in values {
                 remap(value);
+            }
+        }
+        ConstValuePayload::Map(entries) => {
+            for entry in entries {
+                remap(&mut entry.key);
+                remap(&mut entry.value);
             }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
@@ -1116,6 +1133,7 @@ enum IngestFrame<'a> {
 /// Node data captured before its children run and consumed once they are complete.
 enum IngestPending {
     Collection,
+    Map,
     Record,
     Choice { nominal_path: PathId, tag: u32 },
     Range,
@@ -1246,6 +1264,16 @@ fn child_start(results: &[ConstValueId], count: usize) -> Result<usize, ConstVal
         .len()
         .checked_sub(count)
         .ok_or_else(|| ingest_invariant("Constant ingestion lost a child value."))
+}
+
+/// Pair completed children that were visited in key, value order.
+fn drain_map_entries<T>(results: &mut Vec<T>, start: usize) -> Vec<MapEntry<T>> {
+    let mut values = results.drain(start..);
+    let mut entries = Vec::with_capacity(values.len() / 2);
+    while let (Some(key), Some(value)) = (values.next(), values.next()) {
+        entries.push(MapEntry { key, value });
+    }
+    entries
 }
 
 fn pop_child(results: &mut Vec<ConstValueId>) -> Result<ConstValueId, ConstValueStoreError> {
@@ -1864,6 +1892,7 @@ impl ConstValueStore {
     ) -> Result<ConstValueId, ConstValueStoreError> {
         let value_kind = match &payload {
             ConstValuePayload::Collection(_)
+            | ConstValuePayload::Map(_)
             | ConstValuePayload::Record(_)
             | ConstValuePayload::Choice { .. }
             | ConstValuePayload::Range { .. }
@@ -2198,6 +2227,17 @@ impl IngestDestination<'_, '_> {
                 )?;
                 Ok(None)
             }
+            ExpressionOperationView::Map(entries) => {
+                self.queue_children(
+                    work,
+                    IngestFrame::Finish {
+                        expression,
+                        pending: IngestPending::Map,
+                    },
+                    entries.keys_and_values(),
+                )?;
+                Ok(None)
+            }
             ExpressionOperationView::Struct { fields } => {
                 self.queue_children(
                     work,
@@ -2330,6 +2370,14 @@ impl IngestDestination<'_, '_> {
                     self.charge(items.len() * std::mem::size_of::<ConstValueId>())?;
                     ConstValuePayload::Collection(results.drain(start..).collect())
                 }
+            }
+            IngestPending::Map => {
+                let ExpressionOperationView::Map(entries) = expression.operation() else {
+                    return Err(ingest_invariant("Map row lost its expression.").into());
+                };
+                let start = child_start(results, entries.len() * 2)?;
+                self.charge(entries.len() * std::mem::size_of::<MapEntry<ConstValueId>>())?;
+                ConstValuePayload::Map(drain_map_entries(results, start))
             }
             IngestPending::Record => {
                 let ExpressionOperationView::Struct { fields } = expression.operation() else {
@@ -2560,20 +2608,27 @@ impl ConstValueStore {
         Some(provenance)
     }
 
-    /// Reads one expression's folded `Bool` value from the authoritative constant graph.
+    /// Reads one expression's folded payload from the authoritative constant graph.
     ///
     /// WHAT: resolves a folded constant and a named constant reference to the same payload row.
-    /// WHY: exit analysis and assertion-message validation both need the one "is this Bool
-    /// expression already decided" fact. Centralising it here keeps literal-only classifiers out
-    /// of consumers and makes a module constant and its literal equivalent behave identically.
-    pub(crate) fn folded_bool_value(&self, expression: ExpressionView<'_>) -> Option<bool> {
+    /// WHY: decided conditions, assertion messages and known map keys must treat a named constant
+    /// and its literal equivalent identically, without literal-only classifiers in consumers.
+    pub(crate) fn folded_payload(
+        &self,
+        expression: ExpressionView<'_>,
+    ) -> Option<&ConstValuePayload> {
         let value_id = match expression.operation() {
             ExpressionOperationView::Constant(id) => id,
             ExpressionOperationView::Reference(path) => self.value_for_path(&path)?,
             _ => return None,
         };
+        self.payload(value_id)
+    }
 
-        match self.payload(value_id) {
+    /// Reads one expression's folded `Bool` value. Exit analysis and assertion-message
+    /// validation share this one "is this Bool expression already decided" fact.
+    pub(crate) fn folded_bool_value(&self, expression: ExpressionView<'_>) -> Option<bool> {
+        match self.folded_payload(expression) {
             Some(ConstValuePayload::Bool(value)) => Some(*value),
             _ => None,
         }
@@ -2794,6 +2849,12 @@ impl ConstValueStore {
                             }
                             ConstValueVisit::Collection(results.drain(result_start..).collect())
                         }
+                        ConstValuePayload::Map(entries) => {
+                            if results.len().checked_sub(result_start) != Some(entries.len() * 2) {
+                                return Err(fold_stack_error::<E>());
+                            }
+                            ConstValueVisit::Map(drain_map_entries(results, result_start))
+                        }
                         ConstValuePayload::Record(fields) => ConstValueVisit::Record(
                             self.drain_fold_fields::<T, E>(fields, results, result_start)?,
                         ),
@@ -2933,6 +2994,18 @@ impl ConstValueStore {
                                 result_start,
                             });
                             work.extend(items.iter().rev().copied().map(FoldFrame::Visit));
+                            next = work.pop();
+                            continue;
+                        }
+                        ConstValuePayload::Map(entries) => {
+                            work.push(FoldFrame::Finish {
+                                value,
+                                payload,
+                                result_start,
+                            });
+                            work.extend(entries.iter().rev().flat_map(|entry| {
+                                [FoldFrame::Visit(entry.value), FoldFrame::Visit(entry.key)]
+                            }));
                             next = work.pop();
                             continue;
                         }

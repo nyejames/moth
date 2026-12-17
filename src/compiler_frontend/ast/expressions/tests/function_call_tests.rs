@@ -468,24 +468,23 @@ fn positional_only_without_signature_rejects_named_arguments() {
 
 #[test]
 fn anonymous_const_record_arguments_reuse_expression_const_classification() {
-    let args = parse_args_with_syntax(
-        "record(value = 1 + 2)",
-        super::CallArgumentSyntax::AnonymousConstRecord,
-    )
-    .expect("constant arguments should parse");
+    for source in ["record(value = 1 + 2)", "record(value = [1 = 2])"] {
+        let args = parse_args_with_syntax(source, super::CallArgumentSyntax::AnonymousConstRecord)
+            .expect("constant arguments should parse");
 
-    assert_eq!(args.len(), 1);
-    assert!(args[0].target_param.is_some());
-    assert!(args[0].parameter_slot.is_none());
+        assert_eq!(args.len(), 1);
+        assert!(args[0].target_param.is_some());
+        assert!(args[0].parameter_slot.is_none());
+    }
 }
 
 #[test]
 fn anonymous_const_record_arguments_reject_non_constant_values() {
     let error = parse_args_with_syntax(
-        "record(value = [1 = 2])",
+        "record(value = [1, 2].length())",
         super::CallArgumentSyntax::AnonymousConstRecord,
     )
-    .expect_err("const-required arguments must reject map literals");
+    .expect_err("const-required arguments must reject runtime operations");
 
     let ExpressionParseError::Diagnostic(diagnostic) = error else {
         panic!("expected a user diagnostic for a non-constant argument");

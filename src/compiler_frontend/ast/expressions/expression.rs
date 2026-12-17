@@ -1216,6 +1216,18 @@ impl ExpressionView<'_> {
                 }
                 ConstValueKind::Composite
             }
+            V::Map(entries) => {
+                for value in entries.keys_and_values() {
+                    if value.is_const_record_value()
+                        || !value
+                            .const_value_kind_with_template_classifier(constants, classify)?
+                            .is_compile_time_value()
+                    {
+                        return Ok(ConstValueKind::NonConst);
+                    }
+                }
+                ConstValueKind::Composite
+            }
             V::Struct { fields } | V::Choice { fields, .. } => {
                 for field in fields.iter() {
                     if !field

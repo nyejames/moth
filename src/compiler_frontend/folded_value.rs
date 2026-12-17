@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata,
     ConstValuePayload, ConstValueStore, ConstValueVisit,
 };
+use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     GenericParameterOriginResolver, project_type_id_to_canonical_identity,
@@ -201,6 +202,8 @@ pub(crate) enum PublicFoldedValue {
     },
     /// An ordered homogeneous collection of folded values.
     Collection(Vec<PublicFoldedValue>),
+    /// Insertion-ordered map entries. The declared map type supplies every key and value type.
+    Map(Vec<MapEntry<PublicFoldedValue>>),
     /// A const record: ordered owned field names with recursively owned field values.
     Record(Vec<PublicFoldedField>),
     /// A choice variant with a stable variant name, the boxed choice type identity and
@@ -263,6 +266,12 @@ impl PublicFoldedValue {
             Self::Collection(values) => {
                 for value in values {
                     value.visit_type_identities(visitor);
+                }
+            }
+            Self::Map(entries) => {
+                for entry in entries {
+                    entry.key.visit_type_identities(visitor);
+                    entry.value.visit_type_identities(visitor);
                 }
             }
             Self::Record(fields) => {
@@ -739,6 +748,7 @@ fn project_folded_value(
             ConstValueVisit::Char(value) => Ok(PublicFoldedValue::Char(value)),
             ConstValueVisit::String(value) => Ok(PublicFoldedValue::String(owned_string(value)?)),
             ConstValueVisit::Collection(values) => Ok(PublicFoldedValue::Collection(values)),
+            ConstValueVisit::Map(entries) => Ok(PublicFoldedValue::Map(entries)),
             ConstValueVisit::Record(fields) => Ok(PublicFoldedValue::Record(
                 fields
                     .into_iter()

@@ -1244,6 +1244,7 @@ fn is_supported_open_field(value: &PublicFoldedValue) -> bool {
             .iter()
             .all(|field| is_supported_open_field(&field.value)),
         PublicFoldedValue::Number(_)
+        | PublicFoldedValue::Map(_)
         | PublicFoldedValue::Choice { .. }
         | PublicFoldedValue::AllocationDefinition { .. }
         | PublicFoldedValue::AllocationReference { .. }

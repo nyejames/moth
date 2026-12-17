@@ -298,6 +298,7 @@ pub(crate) fn compact_label_message_text(
         DurableLabelMessage::PreviousDeclaration => "previous declaration here".to_owned(),
         DurableLabelMessage::ConflictingAccess => "earlier conflicting access here".to_owned(),
         DurableLabelMessage::MapKeyUse => "the map uses the retained key here".to_owned(),
+        DurableLabelMessage::EarlierMapKey => "the same key appears here first".to_owned(),
         DurableLabelMessage::ConstReferenceAcquired => "reference acquired here".to_owned(),
         DurableLabelMessage::ConstInvalidatingWrite => "invalidating write here".to_owned(),
         #[cfg(test)]

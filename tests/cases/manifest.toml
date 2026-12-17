@@ -4761,6 +4761,13 @@ contract = "backend.html_wasm.hashmap_construction_rejected"
 role = "backend"
 
 [[case]]
+id = "hashmap_wasm_folded_constant_rejected"
+path = "hashmap_wasm_folded_constant_rejected"
+tags = ["integration", "wasm-backend", "hashmaps"]
+contract = "backend.html_wasm.hashmap_construction_rejected"
+role = "backend"
+
+[[case]]
 id = "hashmap_wasm_reachable_operation_rejected"
 path = "hashmap_wasm_reachable_operation_rejected"
 tags = ["integration", "wasm-backend", "hashmaps"]
@@ -4801,6 +4808,13 @@ path = "hashmap_duplicate_key_rejected"
 tags = ["integration", "diagnostics", "hashmaps"]
 contract = "language.maps.duplicate_key_rejected"
 role = "primary"
+
+[[case]]
+id = "hashmap_named_key_duplicate_rejected"
+path = "hashmap_named_key_duplicate_rejected"
+tags = ["integration", "diagnostics", "hashmaps"]
+contract = "language.maps.duplicate_key_rejected"
+role = "boundary"
 
 [[case]]
 id = "hashmap_duplicate_fixed_i8_rejected"
@@ -4915,11 +4929,25 @@ contract = "language.maps.fixed_capacity_rejected"
 role = "primary"
 
 [[case]]
-id = "hashmap_const_literal_rejected"
-path = "hashmap_const_literal_rejected"
-tags = ["integration", "diagnostics", "hashmaps"]
-contract = "language.maps.const_literal_rejected"
+id = "hashmap_const_folded_runtime"
+path = "hashmap_const_folded_runtime"
+tags = ["integration", "js-backend", "hashmaps"]
+contract = "language.maps.const_folded_values"
 role = "primary"
+
+[[case]]
+id = "hashmap_body_local_operation_rejected"
+path = "hashmap_body_local_operation_rejected"
+tags = ["integration", "language", "hashmaps", "constants", "diagnostics"]
+contract = "language.maps.const_folded_values"
+role = "boundary"
+
+[[case]]
+id = "hashmap_const_folded_key_mutation_rejected"
+path = "hashmap_const_folded_key_mutation_rejected"
+tags = ["integration", "language", "borrow", "hashmaps", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
 
 [[case]]
 id = "hashmap_equality_rejected"
@@ -16493,6 +16521,13 @@ contract = "language.paths.compile_time_map_resource_key_rejected"
 role = "boundary"
 
 [[case]]
+id = "map_staged_resource_key_rejected"
+path = "map_staged_resource_key_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values", "hashmaps", "const"]
+contract = "language.paths.compile_time_map_resource_key_rejected"
+role = "boundary"
+
+[[case]]
 id = "anonymous_const_record_success"
 path = "anonymous_const_record_success"
 tags = ["const-records"]
@@ -21431,6 +21466,13 @@ id = "const_function_runtime_call_rejected"
 path = "const_function_runtime_call_rejected"
 tags = ["integration", "functions", "const", "diagnostics"]
 contract = "language.functions.const_body_rejects_runtime_calls_in_unreachable_branches"
+role = "primary"
+
+[[case]]
+id = "const_function_map_construction_rejected"
+path = "const_function_map_construction_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "hashmaps"]
+contract = "language.functions.const_body_rejects_map_construction_and_operations"
 role = "primary"
 
 [[case]]

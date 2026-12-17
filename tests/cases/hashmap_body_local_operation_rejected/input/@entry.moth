@@ -1,0 +1,10 @@
+-- A body-local constant binds without executing its initialiser, so a map
+-- operation is not compile-time resolvable there, as at module level.
+scores #[String = I32] = ["Priya" = 7]
+
+count {-> I32:
+    n #I32 = scores.length
+    return n
+}
+
+~[:[count()]]

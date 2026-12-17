@@ -330,7 +330,7 @@ pub(crate) fn require_concrete_text(
     };
     concrete_payload_text(payload, value.span(), requirement, strings)
 }
-pub(super) fn concrete_payload_text(
+pub(crate) fn concrete_payload_text(
     payload: &ConstValuePayload,
     span: Option<SourceSpan>,
     requirement: ConstStringRequirement,
@@ -787,6 +787,15 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     items.iter().map(|item| item.id()),
                 );
             }
+            Operation::Map(entries) if self.boundary.folds_composites() => {
+                walk.defer(
+                    FoldStep::Complete {
+                        expression: expression.id(),
+                        base,
+                    },
+                    entries.keys_and_values().map(|child| child.id()),
+                );
+            }
             Operation::Struct { fields } if self.boundary.folds_composites() => {
                 walk.defer(
                     FoldStep::Complete {
@@ -1053,6 +1062,45 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 return self.insert(
                     expression,
                     ConstValuePayload::Collection(values),
+                    ConstValueKind::Composite,
+                    None,
+                );
+            }
+            Operation::Map(authored) if self.boundary.folds_composites() => {
+                let Some(entries) = children
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[key, value]| {
+                        Some(MapEntry {
+                            key: key?,
+                            value: value?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Ok(None);
+                };
+                // Authored keys were checked by the literal, but a staged call can
+                // complete as resource text after that check.
+                for (entry, authored) in entries.iter().zip(authored.iter()) {
+                    let Some(key) = self.values.payload(entry.key) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "Folded map key has no stored payload.",
+                        )
+                        .into());
+                    };
+                    concrete_payload_text(
+                        key,
+                        authored.key().span(),
+                        ConstStringRequirement::CompileTimeMapKey,
+                        self.strings,
+                    )?;
+                }
+                return self.insert(
+                    expression,
+                    ConstValuePayload::Map(entries),
                     ConstValueKind::Composite,
                     None,
                 );

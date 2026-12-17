@@ -322,9 +322,9 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         [data:
             [: Hash maps]
             [: Partial]
-            [$md: Broad frontend, HIR, borrow, JS and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_map_keys_runtime (aggregate_late_u64_map_keys_runtime) and duplicate-key fixtures cover numeric key inference. Float-key fixtures cover target rejection.]
+            [$md: Broad frontend, HIR, borrow, JS and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_map_keys_runtime (aggregate_late_u64_map_keys_runtime) and duplicate-key fixtures cover numeric key inference. @https://github.com/nyejames/moth/tree/main/tests/cases/hashmap_named_key_duplicate_rejected (hashmap_named_key_duplicate_rejected) covers named and imported constant keys. @https://github.com/nyejames/moth/tree/main/tests/cases/hashmap_const_folded_runtime (hashmap_const_folded_runtime) covers folded map constants across imports, defaults, body-local bindings and runtime copies. Float-key fixtures cover target rejection.]
             [: JS / HTML / backend validation for other targets]
-            [$md: HTML-JS supports insertion-ordered map literals with fixed integer, Byte and String keys, exact typed lookup and duplicate rejection. Write [$html:<code>&#91;=&#93;</code>] with a known key and value type for an empty map. F16/F32/F64 and Dec keys remain unsupported. Numeric leaves follow @../collections/#hash-maps (Hash maps). HTML-Wasm rejects map lowering.]
+            [$md: HTML-JS supports insertion-ordered map literals with fixed integer, Byte and String keys, exact typed lookup and duplicate rejection. A named constant key collides with an equal literal key. Write [$html:<code>&#91;=&#93;</code>] with a known key and value type for an empty map. Map constants fold, export and import as ordinary values, including field and parameter defaults and body-local constants. Const functions can pass an existing map value through but cannot construct one or call a map operation. F16/F32/F64 and Dec keys remain unsupported. Numeric leaves follow @../collections/#hash-maps (Hash maps). HTML-Wasm rejects map lowering.]
         ]
 
         [data:

@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::const_eval::{ConstStringRequirement, require_concrete_text};
+use crate::compiler_frontend::ast::const_eval::{
+    ConstStringRequirement, concrete_payload_text, require_concrete_text,
+};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
@@ -2098,23 +2100,20 @@ enum KnownMapKey {
 type KnownMapKeys = HashMap<KnownMapKey, Option<SourceSpan>>;
 
 /// Attempt to extract a `KnownMapKey` from a coerced key view so duplicate-key detection runs
-/// for literal scalars without cloning declaration content.
+/// for folded and named constant keys without cloning declaration content.
 fn try_extract_known_map_key(
     key: ExpressionView<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
 ) -> Option<KnownMapKey> {
-    let ExpressionOperationView::Constant(id) = key.operation() else {
-        return None;
-    };
-    let known_key = match const_values.payload(id) {
-        Some(ConstValuePayload::String(_)) => {
+    let known_key = match const_values.folded_payload(key) {
+        Some(payload @ ConstValuePayload::String(_)) => {
             // A key whose final text is still unresolved is simply not knowable here, exactly like
             // a runtime operand. The constant-context check above owns the refusal, so duplicate
             // detection must not raise a second one from this collector.
-            let Ok(Some(id)) = require_concrete_text(
-                key,
-                const_values,
+            let Ok(Some(id)) = concrete_payload_text(
+                payload,
+                key.span(),
                 ConstStringRequirement::DuplicateKeyValidation,
                 string_table,
             ) else {
@@ -2172,11 +2171,13 @@ fn record_known_map_key(
         return Ok(());
     };
 
-    if known_keys.insert(known_key, key.span()).is_some() {
+    if let Some(earlier) = known_keys.insert(known_key, key.span()) {
+        // A named or imported key does not show its value, so point at the entry it repeats.
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::DuplicateKnownKey,
             key.span(),
-        ));
+        )
+        .with_label(earlier, Some(LabelDraftMessage::EarlierMapKey)));
     }
     Ok(())
 }

@@ -934,6 +934,9 @@ pub(super) fn value_payload_allocation(
             items.len() * std::mem::size_of::<ConstValueId>(),
             items.len(),
         ),
+        ConstValuePayload::Map(entries) => {
+            (std::mem::size_of_val(entries.as_slice()), entries.len() * 2)
+        }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => (
             fields.len() * std::mem::size_of::<ConstValueField>(),
             fields.len(),
@@ -973,6 +976,9 @@ pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usi
         }
         ConstValuePayload::Collection(items) => {
             (std::mem::size_of_val(items.as_slice()), items.len())
+        }
+        ConstValuePayload::Map(entries) => {
+            (std::mem::size_of_val(entries.as_slice()), entries.len() * 2)
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             (std::mem::size_of_val(fields.as_slice()), fields.len())

@@ -917,10 +917,7 @@ fn const_composite_argument_kind(
             }
         }
         ExpressionOperationView::Map(entries) => {
-            let mut values = entries
-                .iter()
-                .flat_map(|entry| [entry.key(), entry.value()]);
-            if all_constant(&mut values)? {
+            if all_constant(&mut entries.keys_and_values())? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)

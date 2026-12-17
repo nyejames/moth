@@ -1,0 +1,13 @@
+-- A runtime copy of a folded map retains an inserted key like any runtime map.
+named #[String = I32] = ["Huw" = 4]
+
+run {-> Bool:
+    key ~= "Rob"
+    table ~= copy named
+    ~table.set(key, 5) catch:
+    ;
+    ~key.push('!')
+    return table.contains("Rob")
+}
+
+~[:[run()]]

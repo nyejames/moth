@@ -798,7 +798,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid map literal",
         facts: [reason: UnitFact<InvalidMapLiteralReason>],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_MAP_KEY],
         extra: None,
         ctor: manual,
         reason_key: reason,

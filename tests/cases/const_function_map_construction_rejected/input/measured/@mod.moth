@@ -1,0 +1,6 @@
+scores #[String = I32] = ["Priya" = 7]
+
+$export
+measured #{-> I32:
+    return scores.length
+}

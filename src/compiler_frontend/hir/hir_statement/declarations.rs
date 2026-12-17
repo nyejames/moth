@@ -32,7 +32,8 @@ use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirVariantFieldRange;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX,
+    ValueKind,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -290,6 +291,24 @@ impl<'a> HirBuilder<'a> {
                 value_kind = self.const_payload_value_kind(may_load, values.iter().copied());
                 HirExpressionKind::Collection(
                     self.module.expressions.append_values(&values, *span)?,
+                )
+            }
+            Value::Map(entries) => {
+                value_kind = self.const_payload_value_kind(
+                    may_load,
+                    entries.iter().flat_map(|entry| [entry.key, entry.value]),
+                );
+                let entries = entries
+                    .into_iter()
+                    .map(|entry| HirMapEntry {
+                        key: entry.key,
+                        value: entry.value,
+                    })
+                    .collect::<Vec<_>>();
+                HirExpressionKind::MapLiteral(
+                    self.module
+                        .expressions
+                        .append_map_entries(&entries, *span)?,
                 )
             }
             Value::Record(fields) => {

@@ -1,0 +1,3 @@
+ranked #[String = Bool] = ["Priya" = true]
+reached = ranked
+~[:hashmap folded constant]

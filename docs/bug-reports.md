@@ -10,6 +10,14 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 `docs/docs/progress/@entry.moth:257` uses backticks for both occurrences of `if`. The rendered progress page shows the literal delimiters. Check the other constant-control notes against the page’s inline code convention when updating that section.
 
+### Retained map key conflicts point at the map declaration
+
+- Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
+
+### HIR lowering of a wide folded constant grows faster than its width
+
+Measured lead, cause unverified. With release `timers` builds, `frontend.hir` for a module constant of 1,024 and 4,096 strings rises from 0.5 to 4.5 ms on both `fe87d5d5a` and the Phase 7 candidate. A folded map of 1,024 and 4,096 entries rises from 1.7 to 15.7 ms. Constant payload lowering in `hir_statement/declarations.rs` is linear, so profile the rest of HIR construction for that module before changing it.
+
 ### Nested ordinary calls can revisit an already dynamic prefix
 
 Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.
@@ -18,11 +26,6 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 
 - With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.
 - `constant_local_mutated_text_head_rejected` correctly reports `MOTH-RULE-0053` on `text`, but the recommendation to add `#` would invalidate the mutation. Check guidance for non-constant references without assuming an immutable binding.
-
-### Duplicate map key checks differ for a named constant
-
-- On `2070a3cc4` and the saved S14 baseline, `label #String = "Hi"` followed by `scores [String = I32] = ["Hi" = 1, label = 2]` passes `moth check`. On the reviewed tree, using a second quote, a character list, a completed template or a const call instead of `label` reports `MOTH-SYNTAX-0033`. Making `scores` a constant also diagnoses the named duplicate.
-- Check the completed-key policy and timing at `ast/statements/collections.rs::try_extract_known_map_key`. Compare imported and local constants before deciding which expression paths need correction. Unknown runtime keys remain distinct from values available to the compiler.
 
 ### Timer tests can report `CollectorBusy` under the parallel gate
 
@@ -271,27 +274,6 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
 - Observed: `capacity_a #I32 = calculate()`, then `calculate #|| -> I32:` with `cell = Cell({1, 2, 3})` and `return cell.items.length()`, then `k #I32 = 2` and `Cell = |items {k I32}|`. `moth check` is clean and the built page renders `3`, exceeding the fixed capacity. With `k` and `Cell` declared first, the constructor argument reports `MOTH-TYPE-0001`, expecting `{2 I32}`.
 - Investigate: the early constructor reads the struct shell before its exact field contract exists. Post-syntax preparation Task 3 requires early and late construction to receive the same exact contract. Add this late-declaration control there.
-
-### Folded map literals fail before publication
-
-- On `8b5243c8b0`, `scores #[String = I32] = ["Priya" = 7]`, the explicitly typed empty `[=]` and `Board = |scores [String = I32] = ["Priya" = 7]|` each report `MOTH-RULE-0053`. Exporting `scores` fails at its provider. `hashmap_const_literal_rejected` currently expects rejection rather than the folded values required by the hash map reference.
-- Check ordinary constant folding, storage, publication, import and materialisation together. Keep the separate const-function bans on map construction and operations.
-
-### A body-local map constant fails during constant ingestion
-
-- Found: V4.4 audit r7. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
-- Observed: `moth check` reports `MOTH-INFRA-0001` during constant evaluation: “Unfolded operation reached constant ingestion.”
-
-```moth
-read {-> [String = I32]:
-    value #[String = I32] = ["a" = 4, "b" = 5]
-    return value
-}
-
-result [String = I32] = read()
-```
-
-- Investigate: publish supported folded map values from body-local initialisers through the constant store. On `2070a3cc4`, the empty `[=]` also reaches this failure in both an ordinary function and a const function. Keep the const-function construction refusal on the source diagnostic path. Report unsupported source at the initialiser rather than as an infrastructure failure.
 
 ### One exported constant loses allocation identity through two public routes
 
