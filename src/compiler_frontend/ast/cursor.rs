@@ -239,14 +239,30 @@ impl<'a> AstCursor<'a> {
         position
     }
 
-    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
-        let opening = self.token_ref_at(opening_position)?.index();
+    /// Returns the canonical closer and its parser position, if visible.
+    /// Start bodies and signature defaults keep each bracket pair in one run.
+    /// A narrower view can omit the closer: it still bounds lookahead, not cursor movement.
+    pub(crate) fn bracket_closer_at(
+        &self,
+        opening_position: usize,
+    ) -> Option<(TokenIndex, Option<usize>)> {
+        let opening = self.token_ref_at(opening_position)?;
+        if opening.tag() != TokenTag::TEMPLATE_HEAD {
+            return None;
+        }
+        let opening = opening.index();
         let closing = self.source_tokens().bracket_closer(opening)?;
         let position = opening_position + (closing.index() - opening.index());
-        // A bounded or segmented view need not contain the retained closer.
-        self.token_ref_at(position)
+        let visible = self
+            .token_ref_at(position)
             .filter(|token| token.index() == closing)
-            .map(|_| position)
+            .map(|_| position);
+        Some((closing, visible))
+    }
+
+    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
+        let (_, visible) = self.bracket_closer_at(opening_position)?;
+        visible
     }
 
     /// Skip a lexically complete child bracket, leaving its inner delimiters to its parser.

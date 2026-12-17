@@ -1,9 +1,12 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<h1 id=\"docs\">Docs</h1><p>Hello from markdown. Soft line break continues here.</p>"
+rendered_output_exact = "<h1 id=\"docs\">Docs</h1><p>Hello from markdown. Soft line break continues here.</p>\n<p>value</p><p>value</p>child\n<p>decorated:label</p>\n<p><code>decorated:label</code></p>\n<p>value=3</p>\n<p>value=3</p>|3\n4\n<p><code>abc</code></p>\n<p>abc</p>\nabc"
 
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = ["<p>Const soft line starts here. and continues here.</p>"]
+must_contain = [
+    "<p>Const soft line starts here. and continues here.</p>",
+    "<p>value</p><p>value</p>child<p>decorated:label</p><p><code>decorated:label</code></p>",
+]

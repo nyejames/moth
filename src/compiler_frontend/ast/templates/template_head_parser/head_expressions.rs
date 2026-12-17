@@ -16,12 +16,15 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValuePayload};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_rpn::single_operand;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::field_access::{RetainedOperandResult, retained_operand_result};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
+use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -67,6 +70,29 @@ pub(super) struct TemplateHeadExpressionContext<'a> {
     /// WHY: a retained numeric intake resumes the ordinary typed expression intake with the
     ///      same access classification the head used, so the metadata must travel with it.
     pub(super) value_mode: ValueMode,
+}
+
+impl TemplateHeadExpressionContext<'_> {
+    // A formatter can run before call completion. Read only an existing character
+    // collection result, never resolve a numeric origin from the text receiver.
+    fn is_text_splice(&self, result: RetainedOperandResult) -> bool {
+        let ty = match result {
+            RetainedOperandResult::Type(ty) => ty,
+            RetainedOperandResult::Shape(shape) => {
+                let state = self.context.numeric_state();
+                match state.shape(shape) {
+                    KnownShape::Concrete { type_id, .. } => type_id,
+                    KnownShape::Collection { element, .. } => {
+                        return matches!(state.shape(element), KnownShape::Concrete { type_id, .. }
+                            if type_id == self.type_environment.builtins().char);
+                    }
+                    _ => return false,
+                }
+            }
+        };
+        self.type_environment.collection_element_type(ty)
+            == Some(self.type_environment.builtins().char)
+    }
 }
 
 /// Typed result shared by head-expression insertion helpers.
@@ -438,6 +464,23 @@ fn retain_template_head_numeric_deferral(
     } else {
         None
     };
+    let head_text = spread_span.is_none()
+        && target.construction_context.text_body_interpolation
+        && target
+            .construction_context
+            .output()
+            .is_some_and(ConstructionOutput::is_text)
+        && single_operand(&deferral.items)
+            .and_then(|item| {
+                retained_operand_result(
+                    item,
+                    target.context,
+                    target.type_environment,
+                    false,
+                    target.expression_builder,
+                )
+            })
+            .is_some_and(|result| target.is_text_splice(result));
     let node = target
         .construction_context
         .record_numeric_expression_intake(
@@ -453,6 +496,9 @@ fn retain_template_head_numeric_deferral(
             spread_span,
             routed_argument,
         )?;
+    if head_text {
+        target.construction_context.mark_head_text_operand(node)?;
+    }
     if let Some((shape, schema)) = pending {
         let head = &mut *target.construction_context;
         head.head_receiver = Some(HeadReceiver::pending(
@@ -569,19 +615,21 @@ pub(super) fn push_template_head_expression(
         )?;
     }
 
-    // Text nodes carry no provenance, so a constant reference that already folded to a
-    // `StringSlice` must stay a dynamic expression when it bears provenance. The dynamic
-    // fold path merges the selected payload's provenance into the template output, while
-    // ordinary provenance-free literals keep the text fast path.
+    let head_text = spread_span.is_none()
+        && text_body_value
+        && output.is_some_and(ConstructionOutput::is_text)
+        && matches!(expression.success_types(), [ty]
+            if target.is_text_splice(RetainedOperandResult::Type(*ty)))
+        && !target
+            .construction_context
+            .store()
+            .is_skipped_inline_fold(expression.id());
+    // Text nodes cannot carry selected-value provenance. Keep such constants
+    // dynamic without changing their inline formatting boundary.
     let plain_text = match expression.operation() {
         ExpressionOperationView::Constant(value)
-            if spread_span.is_none()
-                && text_body_value
-                && output.is_some_and(ConstructionOutput::is_text)
-                && !target
-                    .construction_context
-                    .store()
-                    .is_skipped_inline_fold(expression.id())
+            if head_text
+                && !target.construction_context.retain_body_operand
                 && expression
                     .occurrence_facts()
                     .is_none_or(|facts| facts.provenance.is_empty()) =>
@@ -598,7 +646,7 @@ pub(super) fn push_template_head_expression(
         }
         _ => None,
     };
-    if let Some(text) = plain_text.filter(|_| !target.construction_context.retain_body_operand) {
+    if let Some(text) = plain_text {
         let byte_len = string_table.resolve(text).len();
         target
             .construction_context
@@ -612,7 +660,7 @@ pub(super) fn push_template_head_expression(
             authored_span,
             spread_span.is_some(),
         );
-        if plain_text.is_some() {
+        if head_text {
             target.construction_context.mark_head_text_operand(node)?;
         }
         if output.is_none() && !unresolved_constant {

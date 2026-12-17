@@ -131,7 +131,11 @@ pub(super) fn interpolation_shape(
                 .or(*output)
                 .is_some_and(|output| output.is_ordered()) =>
         {
-            store.expression_intake_skips_parent_child_wrappers(node_id)
+            // A grouped template keeps its authored wrapper choice while its value is pending.
+            store
+                .retained_expression_operand(node_id)
+                .and_then(super::super::create_template_node::deferred_operand)
+                .is_some_and(|template| template.skips_parent_child_wrappers)
         }
         _ => return ContributionShape::Other,
     };

@@ -186,7 +186,7 @@ pub(crate) struct TemplateIrNode {
     /// An ordinary head stores a completed member. Head arguments after
     /// a receiver are routed contributions, like body interpolations.
     pub(crate) ordinary_head_item: bool,
-    /// A retained String operand whose ordinary text view is a head-text splice.
+    /// A head expression that composes text, even if its value is not yet folded.
     pub(crate) is_head_text_operand: bool,
     pub(crate) is_head_receiver_application: bool,
     /// A control or guard body owns its scratch, but its slots receive into the parent's output.

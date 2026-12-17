@@ -252,7 +252,7 @@ impl TemplateFinish {
 pub(crate) struct DeferredTemplateConstruction {
     pub(crate) shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
     /// Authored occurrence fact, available before the deferred value exists.
-    pub(crate) skips_parent_child_wrappers: bool,
+    pub(super) skips_parent_child_wrappers: bool,
     replay: std::cell::RefCell<TemplateReplay>,
     pub(crate) typed_errors: (
         Option<crate::compiler_frontend::ast::numeric_construction::TypedErrorFact>,
@@ -2136,5 +2136,5 @@ fn reject_ordered_lane_restrictions(
 mod create_template_node_tests;
 
 #[cfg(test)]
-#[path = "tests/ordered_construction_tests.rs"]
+#[path = "tests/ordered_construction/mod.rs"]
 mod ordered_construction_tests;

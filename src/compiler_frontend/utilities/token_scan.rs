@@ -922,16 +922,15 @@ fn classify_ast_head<'a>(
     body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
 ) -> BracketHead {
     let source = token_stream.source_tokens();
-    let opening = token_stream.token_ref_at(position);
-    let closing = opening.and_then(|token| source.bracket_closer(token.index()));
+    let closer = token_stream.bracket_closer_at(position);
     let mut head = scan_bracket_head(
         source,
-        closing,
+        closer.map(|(index, _)| index),
         position + 1,
         |index| token_stream.token_ref_at(index),
         body_directive,
     );
-    head.closing_position = token_stream.bracket_closer_position(position);
+    head.closing_position = closer.and_then(|(_, position)| position);
     head.is_empty &= head.closing_position.is_some();
     head
 }

@@ -628,8 +628,7 @@ fn inline_template_opens_receiver(
     Ok(!head_items_share_receiver(
         cursor,
         opening + 1,
-        head.control_body
-            .map_or(head_end, |control| control.prefix_end),
+        close,
         strings,
         lookup,
         receiver_only,
