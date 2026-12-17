@@ -383,7 +383,6 @@ fn folded_template_output_with_style_directives(
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
@@ -460,7 +459,6 @@ fn template_parse_rendered_error_with_style_directives(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -578,7 +576,6 @@ fn template_warnings_with_style_directives(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

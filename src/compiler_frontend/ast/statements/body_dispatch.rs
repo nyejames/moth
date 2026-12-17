@@ -162,7 +162,6 @@ fn parse_statement_template(
         type_interner,
         expression_builder,
         const_values,
-        vec![],
         position,
         receiving,
         string_table,

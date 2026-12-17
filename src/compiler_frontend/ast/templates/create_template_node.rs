@@ -18,9 +18,9 @@ use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_body_parser::{
-    NestedBodyRole, NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
+    NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
     complete_contribution, complete_declarations, finish_inferred_structural_children,
-    intake_nested_body_role, parse_template_body, select_inferred_output,
+    parse_template_body, select_inferred_output,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -40,9 +40,9 @@ use crate::compiler_frontend::ast::templates::tir::{
     DerivedTemplateMetadata, NumericTemplateIntakeSiteId, RuntimeTemplateReason,
     TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation,
     TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
-    TemplateTirPhase, TemplateWrapperReference, TirView, WrapperApplicationInputs,
-    apply_head_receiver, attach_wrapper_context_overlay, named_insert_head_target,
-    prepare_tir_view_with_source_scope, prove_fixed_template_capacity, resolve_construction_output,
+    TemplateTirPhase, TirView, WrapperApplicationInputs, apply_head_receiver,
+    attach_wrapper_context_overlay, named_insert_head_target, prepare_tir_view_with_source_scope,
+    prove_fixed_template_capacity, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -104,7 +104,6 @@ pub(crate) struct PreparedTemplateConstruction {
     pub(crate) preparation: TemplatePreparation,
     pub(super) retained_slot_default:
         Option<Box<super::template_head_parser::core_directives::RetainedTemplateOperand>>,
-    pub(super) parent_body_role: Option<NestedBodyRole>,
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
@@ -114,10 +113,7 @@ type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, T
 #[derive(Debug)]
 pub(super) enum NestedTemplate {
     Prepared(PreparedTemplateConstruction),
-    Waiting(
-        Box<super::template_body_parser::PendingChild>,
-        Option<NestedBodyRole>,
-    ),
+    Waiting(Box<super::template_body_parser::PendingChild>),
 }
 
 impl NestedTemplate {
@@ -223,8 +219,6 @@ enum TemplateStage {
 }
 
 struct BodyStart {
-    role: Option<NestedBodyRole>,
-    lend: bool,
     style: Option<Style>,
     end: TemplateBodyEndPolicy,
 }
@@ -349,7 +343,6 @@ pub(crate) struct TemplatePathTables<'a> {
 /// The parser cursor and scope services stay as direct parameters, while these values travel
 /// together from the ordinary and Moth-content entry points into the shared constructor.
 struct NestedTemplateConstruction<'a> {
-    direct_child_wrappers: &'a [TemplateWrapperReference],
     parse_options: NestedTemplateParseOptions<'a>,
     tables: TemplatePathTables<'a>,
     entry: Option<MothContentTemplateEntry>,
@@ -394,7 +387,6 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
         position: TemplatePosition,
         receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
@@ -409,7 +401,6 @@ impl Template {
             type_interner,
             expression_builder,
             const_values,
-            &direct_child_wrappers,
             NestedTemplateParseOptions {
                 default_style,
                 position,
@@ -440,7 +431,6 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
         position: TemplatePosition,
         receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
@@ -455,7 +445,6 @@ impl Template {
             type_interner,
             expression_builder,
             const_values,
-            &direct_child_wrappers,
             NestedTemplateParseOptions {
                 default_style,
                 position,
@@ -471,17 +460,12 @@ impl Template {
     }
 
     #[cfg(test)]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the interner is built here, so stream, scope, builders and tables stay separate"
-    )]
     pub(crate) fn new(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        templates_inherited: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> Result<Template, TemplateError> {
@@ -496,7 +480,6 @@ impl Template {
             &mut type_interner,
             expression_builder,
             const_values,
-            templates_inherited,
             TemplatePosition::Value,
             TemplateReceivingEvidence::infer(),
             string_table,
@@ -506,17 +489,12 @@ impl Template {
     }
 
     #[cfg(test)]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the interner is built here, so stream, scope, builders and tables stay separate"
-    )]
     pub(crate) fn new_const_required(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        templates_inherited: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
@@ -531,7 +509,6 @@ impl Template {
             &mut type_interner,
             expression_builder,
             const_values,
-            templates_inherited,
             TemplatePosition::Value,
             TemplateReceivingEvidence::infer(),
             string_table,
@@ -540,12 +517,9 @@ impl Template {
     }
 
     /// Construct a const-required template whose body is borrowed from a Moth source header.
-    ///
-    /// This crate boundary mirrors the independent source, scope, type, wrapper, table and
-    /// provenance inputs used by the retained-header caller.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Moth-content construction keeps cursor, source path and scope, mutable type/expression/constant/string/path owners, child wrappers and outer provenance span separate"
+        reason = "Moth-content construction keeps cursor, source path and scope, mutable type/expression/constant/string/path owners and outer provenance span separate"
     )]
     pub(crate) fn new_moth_content_constant_with_type_interner(
         token_stream: &mut AstCursor<'_>,
@@ -554,7 +528,6 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
         outer_span: Option<SourceSpan>,
@@ -567,7 +540,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateConstruction {
-                direct_child_wrappers: &direct_child_wrappers,
                 parse_options: NestedTemplateParseOptions::const_required(),
                 tables: TemplatePathTables {
                     string_table,
@@ -591,7 +563,6 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: &[TemplateWrapperReference],
         parse_options: NestedTemplateParseOptions<'_>,
         tables: TemplatePathTables<'_>,
     ) -> Result<NestedTemplate, TemplateError> {
@@ -603,7 +574,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateConstruction {
-                direct_child_wrappers,
                 parse_options,
                 tables,
                 entry: None,
@@ -621,7 +591,6 @@ impl Template {
         construction: NestedTemplateConstruction<'_>,
     ) -> Result<NestedTemplate, TemplateError> {
         let NestedTemplateConstruction {
-            direct_child_wrappers,
             parse_options,
             tables,
             entry,
@@ -1007,50 +976,9 @@ impl Template {
                 )?;
             }
 
-            // Once the child has a committed receiver, body intake can settle its ordinary
-            // contribution role here. The slot author and the enclosing node share this decision;
-            // unresolved children complete at the enclosing body instead.
-            let (parent_body_role, lend_ordered_child_wrappers) = match build_state.kind {
-                // A named helper is transparent. The selected occurrence's path,
-                // not the helper's scratch type, decides whether outer edges pass through.
-                TemplateType::SlotInsert(_) => (
-                    None,
-                    named_argument
-                        .is_some_and(super::tir::RoutedSlotArgument::lends_outer_ordered_edges),
-                ),
-                TemplateType::Comment | TemplateType::SlotDefinition(_) => (None, false),
-                _ => {
-                    let role = parent_body
-                        .filter(|_| !direct_child_wrappers.is_empty())
-                        .filter(|parent| parent.output().is_some())
-                        .zip(construction_context.output())
-                        .and_then(|(parent, child)| {
-                            intake_nested_body_role(
-                                parent,
-                                child,
-                                context,
-                                type_interner.environment(),
-                                construction_span,
-                            )
-                        });
-                    // For an undecided inline member, only a surviving slot can
-                    // forward the edge. In that case the parent is necessarily
-                    // the aggregate: edges stop at an exact stored member.
-                    let lend = parent_body.is_some_and(|parent| {
-                        parent.output().is_none() && !matches!(
-                            (parent.pending_member, construction_context.output()),
-                            (Some(member), Some(child)) if member.result_type() == child.result_type()
-                        )
-                    }) || role.as_ref().is_some_and(NestedBodyRole::lends_ordered_wrappers);
-                    (role, lend)
-                }
-            };
-
             (
                 body_mode,
                 BodyStart {
-                    role: parent_body_role,
-                    lend: lend_ordered_child_wrappers,
                     style: default_style,
                     end: end_policy,
                 },
@@ -1072,8 +1000,6 @@ impl Template {
                 expression_builder,
                 const_values,
                 body_mode,
-                direct_child_wrappers,
-                lend_ordered_child_wrappers: start.lend,
                 control_flow_validation,
                 string_table,
                 default_style: start.style.clone(),
@@ -1093,7 +1019,6 @@ impl Template {
             }
             result => result?,
         }
-        let parent_body_role = start.role;
 
         let mut finish = TemplateFinish {
             construction_context,
@@ -1211,7 +1136,7 @@ impl Template {
                                 type_id,
                                 type_interner.environment_mut_for_derived_types(),
                             );
-                            finish.construction_context.bind_slot_output(output, false);
+                            finish.construction_context.bind_slot_output(output);
                         }
                         state.intern_shape(KnownShape::Concrete { type_id, span })?
                     } else {
@@ -1296,9 +1221,9 @@ impl Template {
                     },
                 )));
             }
-            return Ok(NestedTemplate::Waiting(child, parent_body_role));
+            return Ok(NestedTemplate::Waiting(child));
         }
-        let mut prepared = finish_template(
+        finish_template(
             finish,
             DeferredExpressionServices {
                 context,
@@ -1308,9 +1233,8 @@ impl Template {
                 string_table,
                 path_fork,
             },
-        )?;
-        prepared.parent_body_role = parent_body_role;
-        Ok(NestedTemplate::Prepared(prepared))
+        )
+        .map(NestedTemplate::Prepared)
     }
 }
 impl DeferredTemplateConstruction {
@@ -2060,7 +1984,6 @@ fn finish_prepared_template(
         template,
         preparation: template_preparation,
         retained_slot_default: build_state.retained_slot_default,
-        parent_body_role: None,
     })
 }
 

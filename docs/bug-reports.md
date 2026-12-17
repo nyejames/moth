@@ -6,12 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### A loose slot inside a direct child receives its parent’s text decorator twice
-
-`base #String = [:[$slot]]`, `outer #String = [$before "B", $after "b":[base:[$slot]]]`, `[outer:["x"]]` renders `BBxbb` in folded and runtime applications. `[:[$slot]]` in place of `[base:[$slot]]` does the same. Named forwarding through `[$in key:[$slot key]]` and `[base, $before "B", $after "b":[$slot]]` give `Bxb`. A selected empty string gives `BBbb` versus `Bb`. A named prefix slot also replays twice. With `outer #[3 Char]` and an argument of type `Char`, the loose case fails with `MOTH-SYNTAX-0016` (bound 5). Named and shared-head variants fit and render `Bxb`. This predates the exit corrections. `forwarded_text_decorators_preserve_canonical_values` and `template_children_named_slot_wrapper_fixed_child` explicitly preserve the split, including across multiple receiver depths.
-
-[Direct-child scope](./docs/templates/child-wrappers.mtf) makes the selected child opaque. The rule for a shared head is settled. Does filling a nested loose slot also make the incoming value a direct child of the outer application? Prefer one enclosing pair, as for named forwarding. Check `BodyParseInput::inherited_child_wrappers` at slot construction separately from the child occurrence overlay. Keep decorators declared by the inner receiver, immediate `$fresh`, grouped absence, selected empty output and named prefix defaults. Resolve the ownership of this second edge before changing the accepted expectations.
-
 ### Literal punctuation in the module-constant progress note
 
 `docs/docs/progress/@entry.moth:257` uses backticks for both occurrences of `if`. The rendered progress page shows the literal delimiters. Check the other constant-control notes against the page’s inline code convention when updating that section.

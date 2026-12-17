@@ -486,7 +486,6 @@ impl ConstantResolutionSession {
                     type_interner,
                     expression_builder,
                     const_values,
-                    vec![],
                     string_table,
                     path_fork,
                     None,

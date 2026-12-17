@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
+    TemplateIrStore, TemplateTirPhase, TemplateTirReference,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
@@ -136,46 +136,6 @@ impl StoredTemplateKind {
         match self {
             Self::OpenWrapper => OpenHeadWrapperRequiresBody,
             Self::Insert => HelperOutsideWrapperSlot,
-        }
-    }
-}
-
-// -------------------------
-//  Slot Placeholder
-// -------------------------
-
-/// Parser-side slot metadata converted immediately into a TIR placeholder.
-#[derive(Clone, Debug)]
-pub struct SlotPlaceholder {
-    pub key: SlotKey,
-    /// Compile-time default in the receiving slot's type.
-    ///
-    /// The ID is module-local. Only portable text defaults can be projected
-    /// as folded strings across a module boundary.
-    pub default: Option<ConstValueId>,
-    pub applied_child_wrappers: Vec<TemplateWrapperReference>,
-    pub child_wrappers: Vec<TemplateWrapperReference>,
-    pub skip_parent_child_wrappers: bool,
-    #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
-    pub span: Option<SourceSpan>,
-}
-
-impl SlotPlaceholder {
-    pub fn with_wrappers(
-        declaration: SlotDeclaration,
-        applied_child_wrappers: Vec<TemplateWrapperReference>,
-        child_wrappers: Vec<TemplateWrapperReference>,
-        skip_parent_child_wrappers: bool,
-        span: Option<SourceSpan>,
-    ) -> Self {
-        let SlotDeclaration { key, default } = declaration;
-        Self {
-            key,
-            default,
-            applied_child_wrappers,
-            child_wrappers,
-            skip_parent_child_wrappers,
-            span,
         }
     }
 }

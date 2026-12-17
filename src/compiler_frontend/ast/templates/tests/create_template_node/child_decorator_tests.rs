@@ -38,7 +38,6 @@ fn parse_decorator_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -82,66 +81,14 @@ fn fresh_marks_template_to_skip_parent_child_wrappers() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let wrapper_file_tokens = template_tokens_from_source(
-        "[: inherited]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let wrapper_source_path = wrapper_file_tokens.source_path;
-    let canonical_owner = wrapper_file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut wrapper_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    wrapper_tokens
-        .set_position(wrapper_file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-    let context = new_constant_context(wrapper_source_path, &path_fork);
-    let wrapper = Template::new(
-        &mut wrapper_tokens,
-        wrapper_source_path,
-        &context,
-        &mut expression_builder,
-        &mut const_values,
-        vec![],
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("inherited wrapper should parse");
-    let inherited_wrapper =
-        wrapper_reference_for_template(&wrapper, &context.template_ir_store.borrow())
-            .expect("inherited wrapper belongs to the template's store");
-
-    let file_tokens = template_tokens_from_source(
+    let (template, context) = parse_decorator_template(
         "[$fresh, $md:\n# Hello\n]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let source_path = file_tokens.source_path;
-    let canonical_owner = file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut token_stream = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    token_stream
-        .set_position(file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-
-    let template = Template::new(
-        &mut token_stream,
-        source_path,
-        &context,
         &mut expression_builder,
         &mut const_values,
-        vec![inherited_wrapper],
         &mut string_table,
         &mut path_fork,
-    )
-    .expect("template should parse");
+        &mut span_builder,
+    );
 
     let effective_style = effective_tir_style(&template, &context);
     assert!(effective_style.formatter.is_some());
@@ -271,7 +218,6 @@ fn before_directive_accepts_const_string_reference() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -370,7 +316,6 @@ fn before_directive_resolves_stored_constant_wrapper_in_runtime_template() {
         &prefix_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -435,7 +380,6 @@ fn before_directive_resolves_stored_constant_wrapper_in_runtime_template() {
         &consumer_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -531,7 +475,6 @@ fn before_directive_rejects_runtime_values() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -581,7 +524,6 @@ fn decorator_directive_diagnostic(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -693,7 +635,6 @@ fn parse_decorator_diagnostic(source: &str) -> (CompactDiagnosticBagForTest, Ext
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

@@ -55,8 +55,6 @@ pub(crate) struct TemplateWrapperReference {
     pub(crate) root: TemplateIrId,
     pub(crate) phase: TemplateTirPhase,
     pub(crate) context: TemplateViewContext,
-    /// This provisional edge crossed a StoreOne boundary as text.
-    pub(crate) text_only_until_settled: bool,
 }
 
 impl TemplateWrapperReference {
@@ -69,7 +67,6 @@ impl TemplateWrapperReference {
             root,
             phase,
             context,
-            text_only_until_settled: false,
         }
     }
 

@@ -23,7 +23,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, SlotPlaceholder, Style, TemplateSegmentOrigin, TemplateType,
+    SlotDeclaration, SlotKey, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
@@ -33,14 +33,14 @@ use crate::compiler_frontend::ast::templates::tir::construction_output::Construc
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
-    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
+    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotPlaceholder,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     NumericTemplateIntakePosition, RangeOperandSlot,
 };
 use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
 use crate::compiler_frontend::ast::templates::tir::refs::{
-    TemplateTirChildReference, TemplateTirReference,
+    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
 };
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_root;
@@ -1097,7 +1097,7 @@ impl TemplateConstructionContext {
             .is_some_and(|schema| !schema.named_slots.is_empty())
         {
             self.expose_source(
-                IntakeRoot::Wrapper(super::TemplateWrapperReference::new(
+                IntakeRoot::Wrapper(TemplateWrapperReference::new(
                     reference.root,
                     reference.phase,
                     reference.context,
@@ -1120,9 +1120,6 @@ impl TemplateConstructionContext {
             self.intake_slots.push(IntakeRootEntry {
                 root,
                 target: argument.map(|slot| slot.output()),
-                behind_stored_member: argument.is_some_and(|slot| {
-                    !slot.lends_outer_ordered_edges() && slot.output().is_ordered()
-                }),
             });
         }
     }
@@ -1149,13 +1146,11 @@ impl TemplateConstructionContext {
             self.intake_slots.push(IntakeRootEntry {
                 root: IntakeRoot::EnterGuard(key),
                 target: None,
-                behind_stored_member: false,
             });
             self.inherit_slots(child);
             self.intake_slots.push(IntakeRootEntry {
                 root: IntakeRoot::LeaveGuard,
                 target: None,
-                behind_stored_member: false,
             });
         } else {
             self.inherit_slots(child);
@@ -1182,11 +1177,9 @@ impl TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) fn bind_slot_output(
         &mut self,
         output: ConstructionOutput,
-        stored: bool,
     ) {
         for entry in &mut self.intake_slots {
             entry.target.get_or_insert(output);
-            entry.behind_stored_member |= stored;
         }
     }
 
@@ -1217,7 +1210,6 @@ impl TemplateConstructionContext {
             self.intake_slots.iter().map(|entry| IntakeRootEntry {
                 root: entry.root,
                 target: entry.target.unwrap_or(output),
-                behind_stored_member: entry.behind_stored_member,
             }),
         )?;
         Ok(schema.has_any_slots().then_some(schema))
@@ -1311,12 +1303,23 @@ impl TemplateConstructionContext {
 
     pub(crate) fn record_slot(
         &mut self,
-        slot: SlotPlaceholder,
+        slot: &SlotDeclaration,
+        child_wrappers: &[TemplateWrapperReference],
+        skip_parent_child_wrappers: bool,
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
-            let placeholder = store.tir_slot_placeholder_from_ast(&slot);
+            let child_wrapper_set = (!child_wrappers.is_empty())
+                .then(|| store.push_or_reuse_wrapper_set(child_wrappers));
+            let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+                slot.key,
+                store.next_slot_occurrence_id(),
+                slot.default,
+                None,
+                child_wrapper_set,
+                skip_parent_child_wrappers,
+            );
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,

@@ -532,7 +532,6 @@ fn layout_types_keys_at_their_enclosing_construction() {
             roots.map(|id| IntakeRootEntry {
                 root: IntakeRoot::Node(id),
                 target: None,
-                behind_stored_member: false,
             }),
         )
         .unwrap();
@@ -697,7 +696,6 @@ fn layout_guard_ancestry_tracks_live_consumers() {
         [IntakeRootEntry {
             root: IntakeRoot::Node(root),
             target: None,
-            behind_stored_member: false,
         }],
     )
     .unwrap();
@@ -831,32 +829,26 @@ fn pending_intake_guard_markers_track_ancestry_without_synthesizing_slots() {
             IntakeRootEntry {
                 root: IntakeRoot::EnterGuard(outer),
                 target: None,
-                behind_stored_member: false,
             },
             IntakeRootEntry {
                 root: IntakeRoot::EnterGuard(inner),
                 target: None,
-                behind_stored_member: false,
             },
             IntakeRootEntry {
                 root: IntakeRoot::Node(slot),
                 target: None,
-                behind_stored_member: false,
             },
             IntakeRootEntry {
                 root: IntakeRoot::LeaveGuard,
                 target: None,
-                behind_stored_member: false,
             },
             IntakeRootEntry {
                 root: IntakeRoot::Node(after_slot),
                 target: None,
-                behind_stored_member: false,
             },
             IntakeRootEntry {
                 root: IntakeRoot::LeaveGuard,
                 target: None,
-                behind_stored_member: false,
             },
         ],
     )

@@ -138,7 +138,6 @@ pub(crate) struct TirSlotReceivingType<T = ConstructionOutput> {
     pub(crate) output: T,
     pub(crate) span: Option<SourceSpan>,
     consumes_value: bool,
-    behind_stored_member: bool,
 }
 
 impl TirSlotReceivingType<ConstructionOutput> {
@@ -182,10 +181,6 @@ impl RoutedSlotArgument {
 
     pub(in crate::compiler_frontend::ast::templates) fn consumes_value(self) -> bool {
         self.receiving.consumes_value
-    }
-
-    pub(crate) fn lends_outer_ordered_edges(self) -> bool {
-        self.output().is_ordered() && !self.receiving.behind_stored_member
     }
 
     pub(crate) fn literal_receiver(
@@ -372,23 +367,11 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
         span: Option<SourceSpan>,
         consumes_value: bool,
     ) {
-        self.record_key_with_member_boundary(key, output, span, consumes_value, false);
-    }
-
-    fn record_key_with_member_boundary(
-        &mut self,
-        key: &SlotKey,
-        output: T,
-        span: Option<SourceSpan>,
-        consumes_value: bool,
-        behind_stored_member: bool,
-    ) {
         use std::collections::hash_map::Entry;
         let occurrence: TirSlotReceivingType<T> = TirSlotReceivingType {
             output,
             span,
             consumes_value,
-            behind_stored_member,
         };
         match self.keys.entry(*key) {
             Entry::Occupied(mut entry) => {
@@ -406,8 +389,6 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
                 } else if consumes_value && !first.consumes_value {
                     *first = occurrence;
                     self.guard_conflicts.remove(key);
-                } else if first.consumes_value == consumes_value {
-                    first.behind_stored_member |= behind_stored_member;
                 }
                 return;
             }
@@ -468,8 +449,7 @@ impl TirSlotSchema<Option<ConstructionOutput>> {
     /// Projects an existing occurrence that already has a concrete receiving output.
     ///
     /// A pending local contract (`None`) has no settled concrete contract to project,
-    /// so it yields no argument. Key, span, value-consumer and stored-member facts are
-    /// preserved from the recorded row.
+    /// so it yields no argument. Keep the original key, span and value-consumer flag.
     pub(in crate::compiler_frontend::ast::templates) fn settled_argument(
         &self,
         key: SlotKey,
@@ -482,7 +462,6 @@ impl TirSlotSchema<Option<ConstructionOutput>> {
                 output,
                 span: receiving.span,
                 consumes_value: receiving.consumes_value,
-                behind_stored_member: receiving.behind_stored_member,
             },
         })
     }
@@ -531,7 +510,6 @@ pub(crate) struct TirSlotLayout<T = ConstructionOutput> {
     pub(crate) placeholders: Vec<TirSlotPlaceholderRef<T>>,
     collect_schema: bool,
     collect_placeholders: bool,
-    behind_stored_member: bool,
 }
 
 impl<T> Default for TirSlotLayout<T> {
@@ -541,7 +519,6 @@ impl<T> Default for TirSlotLayout<T> {
             placeholders: Vec::new(),
             collect_schema: false,
             collect_placeholders: false,
-            behind_stored_member: false,
         }
     }
 }
@@ -615,7 +592,6 @@ fn collect_layout_with_context(
         [IntakeRootEntry {
             root: IntakeRoot::Node(template.root),
             target: template.output,
-            behind_stored_member: false,
         }],
         context,
         true,
@@ -642,7 +618,6 @@ pub(crate) fn collect_tir_slot_layout_from_root(
         [IntakeRootEntry {
             root: IntakeRoot::Node(root_node_id),
             target: output,
-            behind_stored_member: false,
         }],
         TemplateViewContext::default(),
         true,
@@ -661,7 +636,6 @@ pub(crate) fn collect_tir_slot_placeholders(
         [IntakeRootEntry {
             root: IntakeRoot::Node(root_node_id),
             target: output,
-            behind_stored_member: false,
         }],
         TemplateViewContext::default(),
         false,
@@ -703,13 +677,11 @@ pub(super) enum IntakeRoot {
 /// One intake root with the receiving output selected for it.
 ///
 /// `target` is the selected output contract when one exists and `None` for a
-/// pending local contract. `behind_stored_member` records that the contract sits
-/// behind a stored member, so a nested slot cannot inherit outer ordered edges.
+/// pending local contract.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct IntakeRootEntry<T> {
     pub(super) root: IntakeRoot,
     pub(super) target: T,
-    pub(super) behind_stored_member: bool,
 }
 
 /// Only surviving authored occurrences participate in intake. The enclosing
@@ -772,13 +744,7 @@ where
         collect_wrapper_named_slots(store, conditional_wrappers, &mut layout.schema, &mut walk)?;
     }
 
-    for IntakeRootEntry {
-        root,
-        target,
-        behind_stored_member,
-    } in roots
-    {
-        layout.behind_stored_member = behind_stored_member;
+    for IntakeRootEntry { root, target } in roots {
         match root {
             IntakeRoot::EnterGuard(key) => walk.enter_guard(key),
             IntakeRoot::LeaveGuard => walk.leave_guard()?,
@@ -929,15 +895,7 @@ where
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             if layout.collect_schema {
                 layout.schema.has_supplied_guards = true;
-                layout.schema.record_key_with_member_boundary(
-                    key,
-                    output,
-                    node.span,
-                    false,
-                    layout.behind_stored_member,
-                );
-            }
-            if layout.collect_schema {
+                layout.schema.record_key(key, output, node.span, false);
                 walk.enter_guard(*key);
             }
             collect_from_node(
@@ -959,13 +917,9 @@ where
             if !placeholder.closed {
                 if layout.collect_schema {
                     walk.record_consumer(&layout.schema, placeholder.key);
-                    layout.schema.record_key_with_member_boundary(
-                        &placeholder.key,
-                        output,
-                        node.span,
-                        true,
-                        layout.behind_stored_member,
-                    );
+                    layout
+                        .schema
+                        .record_key(&placeholder.key, output, node.span, true);
 
                     // A wrapper set applied at this placeholder is part of the slot's receiving
                     // interface. Its named slots are addressable by the enclosing application and
@@ -1031,10 +985,7 @@ where
                     walk,
                 )?;
             }
-            let enclosing_boundary = layout.behind_stored_member;
-            layout.behind_stored_member |=
-                node.ordered_role == Some(OrderedContributionRole::StoreOne);
-            let result = collect_from_child_template(
+            collect_from_child_template(
                 store,
                 reference.root,
                 child_template,
@@ -1046,9 +997,7 @@ where
                 layout,
                 visiting_templates,
                 walk,
-            );
-            layout.behind_stored_member = enclosing_boundary;
-            result
+            )
         }
 
         TemplateIrNodeKind::Conditional { .. }

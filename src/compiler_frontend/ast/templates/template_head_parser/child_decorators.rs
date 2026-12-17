@@ -1062,7 +1062,6 @@ fn prepare_inferred_child_decorators(
     build_state.provisional_text_decorators = ready;
     let mut store = services.context.template_ir_store.borrow_mut();
     let reference = compose_child_decorator_wrapper(&mut store, before, after, output, None)?;
-    store.register_provisional_wrapper(reference.root);
     build_state.child_wrappers.push(reference);
     Ok(())
 }
@@ -1130,11 +1129,6 @@ pub(crate) fn finish_child_decorators(
     }
 
     if output.is_text() && build_state.provisional_text_decorators {
-        services
-            .context
-            .template_ir_store
-            .borrow_mut()
-            .settle_provisional_wrapper(build_state.child_wrappers[0].root, output);
         return Ok(());
     }
     let provisional = build_state

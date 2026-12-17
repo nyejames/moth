@@ -111,7 +111,6 @@ fn template_head_unknown_symbol_reports_unknown_value_name_not_unexpected_token(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -436,7 +435,6 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -536,7 +534,6 @@ fn template_head_extensionless_path_retains_exact_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -620,7 +617,6 @@ fn single_item_template_head_with_close_is_foldable() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -671,7 +667,6 @@ fn parsed_template_tir_reference_carries_empty_view_context() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -718,7 +713,6 @@ fn template_control_flow_suffix_requires_comma_after_head_items() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -790,7 +784,6 @@ fn template_if_suffix_separator_retains_exact_multibyte_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -884,7 +877,6 @@ fn parse_template_failure(
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )

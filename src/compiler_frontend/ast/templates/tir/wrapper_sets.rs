@@ -43,26 +43,6 @@ use crate::compiler_frontend::instrumentation::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Returns true when two wrapper template ref vectors are equivalent.
-///
-/// WHAT: compares the two vectors element-wise using `TemplateWrapperReference`
-/// equality. Two sets are equivalent exactly when the effective references and
-/// their pending text-only conditions match in the same order.
-///
-/// Empty wrapper vectors are always equivalent, so control-flow children that
-/// receive no inherited wrappers share one side-table entry.
-///
-/// WHY: wrapper-set reuse must never merge wrappers that differ in dynamic
-/// behavior, formatter output, slot routing, or conditional semantics. Identity
-/// comparison on all three fields is the safe, precise reuse authority; no
-/// intermediate content representation is inspected.
-pub(crate) fn wrapper_sets_are_equivalent(
-    left: &[TemplateWrapperReference],
-    right: &[TemplateWrapperReference],
-) -> bool {
-    left.len() == right.len() && left.iter().zip(right.iter()).all(|(l, r)| l == r)
-}
-
 /// Combines the placeholder wrapper sets that apply if a contribution emits output.
 ///
 /// The child wrapper set respects `$fresh` on the contribution. The applied
@@ -257,7 +237,6 @@ pub(crate) fn compose_child_decorator_wrapper(
     template.output = output;
     let template_id = if let Some(id) = provisional {
         *store.template_mut(id)? = template;
-        store.settle_provisional_wrapper(id, output);
         id
     } else {
         store.push_template(template)

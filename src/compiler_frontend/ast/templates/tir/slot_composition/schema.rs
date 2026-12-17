@@ -9,7 +9,6 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::classify_tir_contribution_node;
 use crate::compiler_frontend::ast::templates::tir::node::{
@@ -54,8 +53,6 @@ struct SlotFillServices<'a> {
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
     string_table: &'a StringTable,
-    // Traversal from the receiver root has crossed a completed-member boundary.
-    inside_stored_member: bool,
 }
 
 /// Which slot occurrences one expansion pass resolves.
@@ -163,7 +160,6 @@ pub(crate) fn expand_tir_slot_placeholders_into(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
 
     let root = expand_tir_slot_placeholders_from_node(
@@ -203,7 +199,6 @@ pub(crate) fn resolve_supplied_guards_in_wrapper_tree(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
 
     expand_tir_slot_placeholders_from_node(
@@ -235,7 +230,6 @@ pub(crate) fn fill_named_slot_placeholders_into(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
     fill_named_slot_placeholders_into_with_guard(
         store,
@@ -552,13 +546,7 @@ fn expand_slot_node_inner(
                 {
                     let applied = forwarded.applied_child_wrapper_set;
                     let skips_parent_child_wrappers = forwarded.skip_parent_child_wrappers;
-                    let incoming = if services.inside_stored_member {
-                        without_ordered_wrappers(store, applied)?
-                    } else {
-                        applied
-                    };
-                    let changed = incoming != applied;
-                    let inherited = conditional_wrapper_set_for_contribution(
+                    let Some(inherited) = conditional_wrapper_set_for_contribution(
                         store,
                         placeholder.child_wrapper_set,
                         placeholder.applied_child_wrapper_set,
@@ -566,11 +554,11 @@ fn expand_slot_node_inner(
                         super::super::contribution_shape::ContributionShape::Child {
                             skips_parent_child_wrappers,
                         },
-                    )?;
-                    if inherited.is_none() && !changed {
+                    )?
+                    else {
                         wrapped_nodes.push(*node_id);
                         continue;
-                    }
+                    };
                     let mut forwarded_node = store.node_mut(*node_id)?.clone();
                     let TemplateIrNodeKind::Slot { placeholder } = &mut forwarded_node.kind else {
                         crate::compiler_bug!(
@@ -578,10 +566,8 @@ fn expand_slot_node_inner(
                             "forwarding wrapper sets changed a slot into another node kind"
                         );
                     };
-                    placeholder.applied_child_wrapper_set = match inherited {
-                        Some(set) => Some(merge_wrapper_sets(store, incoming, set)?),
-                        None => incoming,
-                    };
+                    placeholder.applied_child_wrapper_set =
+                        Some(merge_wrapper_sets(store, applied, inherited)?);
                     placeholder.occurrence_id = store.next_slot_occurrence_id();
                     wrapped_nodes.push(store.push_node(forwarded_node));
                     continue;
@@ -673,11 +659,7 @@ fn expand_slot_node_inner(
 
             let expanded_child_root = expand_tir_slot_placeholders_from_node(
                 store,
-                SlotFillServices {
-                    inside_stored_member: services.inside_stored_member
-                        || role == Some(OrderedContributionRole::StoreOne),
-                    ..services
-                },
+                services,
                 child_root,
                 named_fill,
                 named_filled_wrapper_sets,
@@ -862,36 +844,6 @@ pub(super) fn derive_slot_control(
     Ok(store.push_node(node))
 }
 
-/// Keep text forwarding across StoreOne, but leave ordered edges outside the
-/// member. A provisional edge can still settle to either lane: register its
-/// occurrence in this set, without touching the receiving slot's own edges.
-fn without_ordered_wrappers(
-    store: &mut TemplateIrStore,
-    set: Option<TemplateWrapperSetId>,
-) -> SlotSchemaResult<Option<TemplateWrapperSetId>> {
-    let Some(id) = set else {
-        return Ok(None);
-    };
-    let Some(set) = store.get_wrapper_set(id) else {
-        return Err(internal_infrastructure_failure(
-            "Missing forwarded slot wrapper set.",
-        ));
-    };
-    let kept = set
-        .wrappers
-        .iter()
-        .copied()
-        .filter_map(|reference| store.forwarded_text_edge(reference).transpose())
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(if kept == set.wrappers {
-        Some(id)
-    } else if kept.is_empty() {
-        None
-    } else {
-        Some(store.push_or_reuse_wrapper_set(&kept))
-    })
-}
-
 /// Returns a defaulted slot node whose occurrence is fixed by the current application.
 ///
 /// WHAT: marks the copied placeholder closed and keeps its fallback and wrapper
@@ -1022,9 +974,6 @@ fn fill_named_slots_in_wrapper_set_inner(
         }
 
         changed = true;
-        if let Some(root) = filled_root {
-            store.inherit_provisional_wrapper_origin(wrapper_reference.root, root);
-        }
         filled_references.push(TemplateWrapperReference {
             root: filled_root.unwrap_or(wrapper_reference.root),
             context: filled_context,
@@ -1070,7 +1019,6 @@ pub(crate) fn fill_named_slots_in_wrapper_template(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
     fill_wrapper_template_named_content(
         store,
@@ -1112,7 +1060,6 @@ pub(crate) fn fill_named_slots_in_wrapper_root(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
     fill_named_slot_placeholders_into_with_guard(
         store,
@@ -1401,7 +1348,6 @@ pub(crate) fn fill_direct_child_wrapper_names_into(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
     fill_direct_child_wrapper_names_inner(
         store,
@@ -1439,7 +1385,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
     let filled_root = expand_tir_slot_placeholders_from_node(
         store,
@@ -1548,7 +1493,6 @@ pub(crate) fn apply_slot_wrapper_sets_to_deferred_fill(
         expressions,
         const_values,
         string_table,
-        inside_stored_member: false,
     };
 
     if let Some(wrapper_set_id) = placeholder.child_wrapper_set {

@@ -34,7 +34,6 @@ fn markdown_formats_only_template_body_content() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

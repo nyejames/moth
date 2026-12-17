@@ -446,10 +446,7 @@ impl RoutedPayloadTyping<'_> {
             _ => return Ok(id),
         };
         let (span, original_role) = (node.span, node.ordered_role);
-        let role = match self.store.take_routed_child_role(id, argument) {
-            Some(intake) => intake?,
-            None => argument.contribution_role(contributed, self.environment, self.scope, span)?,
-        };
+        let role = argument.contribution_role(contributed, self.environment, self.scope, span)?;
         if role == original_role {
             return Ok(id);
         }

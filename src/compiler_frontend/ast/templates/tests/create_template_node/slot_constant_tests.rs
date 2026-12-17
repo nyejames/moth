@@ -126,7 +126,6 @@ fn slot_wrappers_remain_compile_time_templates_until_filled() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -204,7 +203,6 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -246,7 +244,6 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -303,7 +300,6 @@ fn wrapper_templates_with_runtime_references_are_not_compile_time_constants() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -541,7 +537,6 @@ fn assert_slot_is_tir_only_and_const(source: &str, slot_name: &str) {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

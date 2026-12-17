@@ -60,7 +60,6 @@ fn docs_style_data_wrapper_keeps_tir_node_count_bounded_for_many_rows() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -124,7 +123,6 @@ fn docs_style_table_and_data_declarations(
         &header_row_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -154,7 +152,6 @@ fn docs_style_table_and_data_declarations(
         &table_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -184,7 +181,6 @@ fn docs_style_table_and_data_declarations(
         &data_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -259,7 +255,6 @@ fn child_wrapper_composition_marks_template_tir_reference_composed() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

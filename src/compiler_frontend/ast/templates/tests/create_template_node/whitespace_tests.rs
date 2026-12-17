@@ -94,7 +94,6 @@ fn escape_html_preserves_runtime_head_references() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

@@ -99,9 +99,18 @@ containing `Mothdocs`. The grouping survives compile-time folding.
 
 Literal body text is not individually wrapped.
 
-A selected child becomes an opaque contribution to its parent.
+A parent wraps its direct child once. Filling a loose slot inside that child
+does not give the value another copy of the parent's wrapper. This holds
+whether the child contributes one value or splices several elements.
 
-The parent's wrapper does not descend into that child's nested templates.
+[codeblock, $code "moth":
+    base #String = [:[$slot]]
+    outer #[3 Char] = [$before "B", $after "b":[base:[$slot]]]
+    result #[3 Char] = [outer:['x']]    -- Bxb
+]
+
+The child's own decorators still apply. If `base` declares its own prefix,
+that prefix appears inside `B` and `b` and counts towards the required capacity.
 
 When a decorator and an open receiver share a head, the decorator wraps the
 application once. It does not also wrap the arguments or the slots they

@@ -130,7 +130,6 @@ fn assert_stale_template_directive_argument_is_infrastructure(source: &str) {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -289,7 +288,6 @@ fn parse_template_error(source: &str) -> CompactDiagnosticBagForTest {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -328,7 +326,6 @@ fn parse_control_flow_template_after_composition(
         &mut type_interner,
         expression_builder,
         const_values,
-        &[],
         NestedTemplateParseOptions::runtime_capable(),
         TemplatePathTables {
             string_table: &mut string_table,
@@ -374,7 +371,6 @@ fn parse_control_flow_template_after_composition_error(
             &mut type_interner,
             &mut expression_builder,
             &mut const_values,
-            &[],
             NestedTemplateParseOptions::runtime_capable(),
             TemplatePathTables {
                 string_table: &mut string_table,
@@ -449,8 +445,6 @@ fn parse_runtime_template_without_validation(
             expression_builder,
             const_values,
             body_mode: parsed_head.body_mode,
-            direct_child_wrappers: &[],
-            lend_ordered_child_wrappers: false,
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             string_table: &mut string_table,
             path_fork: &mut path_fork,
@@ -548,7 +542,6 @@ fn const_required_construction(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -582,7 +575,6 @@ fn parse_const_required_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -618,7 +610,6 @@ fn parse_const_required_template_error(source: &str) -> CompactDiagnosticBagForT
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )

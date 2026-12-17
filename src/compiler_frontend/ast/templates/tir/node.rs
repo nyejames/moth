@@ -621,16 +621,10 @@ impl TemplateIrNodeKind {
 //  TIR Slot Placeholder
 // -------------------------
 
-/// TIR-owned payload for an unresolved slot occurrence.
-///
-/// WHAT: records the slot key, stable occurrence ID, and the
-/// TIR-owned wrapper-set IDs needed by the remaining runtime slot planner.
-/// WHY: the AST `SlotPlaceholder` stores recursive `Template` values. TIR must
-/// not own those templates directly; wrapper sets store module-local
-/// `TemplateIrId`s instead, keeping wrapper routing in the store-owned plan.
+/// One authored slot occurrence with its own fallback and wrapper identities.
 #[derive(Clone, Debug)]
 pub(crate) struct TirSlotPlaceholder {
-    /// Slot key (name and source span from the original placeholder).
+    /// Routing key shared by occurrences with the same name or position.
     pub(crate) key: SlotKey,
 
     /// Stable occurrence ID for this slot placeholder.
@@ -645,29 +639,13 @@ pub(crate) struct TirSlotPlaceholder {
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
     pub(crate) default: Option<ConstValueId>,
 
-    /// Wrappers already applied around this slot's fallback content.
-    ///
-    /// WHAT: references a `TemplateWrapperSet` that was already resolved and
-    /// applied to the placeholder's fallback children in the AST path.
-    /// WHY: TIR does not own recursive wrapper templates; it stores the
-    /// module-local wrapper-set ID so folding can replay the applied wrappers.
+    /// Receiver edges accumulated when this occurrence was forwarded through another slot.
     pub(crate) applied_child_wrapper_set: Option<TemplateWrapperSetId>,
 
-    /// Wrappers to apply around this slot's resolved children.
-    ///
-    /// WHAT: references a `TemplateWrapperSet` that must wrap any children
-    /// contributed into this slot during composition.
-    /// WHY: this captures the wrapper context from the AST placeholder so
-    /// composition can apply the correct wrappers without re-parsing the
-    /// original template expression.
+    /// Decorators declared on the construction that owns this occurrence.
     pub(crate) child_wrapper_set: Option<TemplateWrapperSetId>,
 
-    /// Whether parent-provided child wrappers should be skipped for this slot.
-    ///
-    /// WHAT: when true, the slot explicitly overrides the inherited wrapper
-    /// context and only uses its own `child_wrapper_set`.
-    /// WHY: some slot directives suppress outer wrappers to avoid double-wrapping
-    /// or to force raw child insertion.
+    /// `$fresh` skips the immediate parent, not the occurrence's own decorators.
     pub(crate) skip_parent_child_wrappers: bool,
 
     /// Whether this exact occurrence is fixed by the application that composed it.

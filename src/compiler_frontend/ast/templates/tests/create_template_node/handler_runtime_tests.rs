@@ -58,7 +58,6 @@ fn truncated_template_head_stream_returns_missing_closing_delimiter() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     );
@@ -159,7 +158,6 @@ fn const_required_template_head_folds_const_record_instance_field() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -326,7 +324,6 @@ fn const_required_template_if_inlines_same_file_source_const_bool() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -390,7 +387,6 @@ fn const_required_template_if_inlines_imported_source_const_bool() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -440,7 +436,6 @@ fn const_required_template_if_false_without_else_skips_shared_head_output() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -490,7 +485,6 @@ fn const_required_template_if_false_without_else_skips_shared_head_output() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -735,7 +729,6 @@ fn const_required_template_loop_body_if_can_use_source_const_condition() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -875,7 +868,6 @@ fn const_required_template_zero_iteration_loop_skips_shared_head_output() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -922,7 +914,6 @@ fn const_required_template_zero_iteration_loop_skips_shared_head_output() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -974,7 +965,6 @@ fn const_required_template_loop_wraps_aggregate_once() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1020,7 +1010,6 @@ fn const_required_template_loop_wraps_aggregate_once() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1129,7 +1118,6 @@ fn const_required_template_conditional_loop_reports_runtime_condition() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -1200,7 +1188,6 @@ fn const_required_template_loop_reports_non_const_collection_source() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -1250,7 +1237,6 @@ fn const_required_template_parent_joined_context_keeps_retained_collection_rejec
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1317,7 +1303,6 @@ fn const_required_template_loop_reports_non_const_body() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -1413,7 +1398,6 @@ fn const_required_construction_preparation_is_reused_by_folding() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1694,7 +1678,6 @@ fn const_required_template_option_capture_inlines_present_source_const() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -1763,7 +1746,6 @@ fn const_required_template_option_capture_reports_runtime_scrutinee_diagnostic()
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
@@ -1825,7 +1807,6 @@ fn const_required_template_if_rejects_runtime_local_condition() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

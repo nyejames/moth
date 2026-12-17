@@ -63,3 +63,8 @@ guard_fold #String = [guarded:[$in key:["5"]]]
 guard_run {value String -> String: return [guarded:[$in key:[value]]]}
 cast_edge #= [$before [cast 65]:[:x]]
 ~[:[guard_fold]|[guard_run("5")]|[cast_edge]]
+
+fixed_char #[3 Char] = [$before "B", $after "b":[pass:[$slot]]]
+fixed_char_fold #[3 Char] = [fixed_char:['x']]
+fixed_char_run {value Char -> [3 Char]: return [fixed_char:[value]]}
+~[:[loop fixed_char_fold |c|:[c]]|[loop fixed_char_run('x') |c|:[c]]|[forwarded:[""]]|[forwarded_runtime("")]]

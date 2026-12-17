@@ -1206,7 +1206,6 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1288,7 +1287,6 @@ fn non_formatter_and_formatter_directives_can_coexist() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1330,7 +1328,6 @@ fn css_without_argument_uses_css_formatter() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1374,7 +1371,6 @@ fn css_inline_argument_parses_correctly() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1606,7 +1602,6 @@ fn runtime_templates_with_code_format_only_static_body_strings() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

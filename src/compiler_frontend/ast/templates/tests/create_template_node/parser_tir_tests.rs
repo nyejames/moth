@@ -49,7 +49,6 @@ fn parse_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -86,7 +85,6 @@ fn parse_const_required_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -727,7 +725,6 @@ fn parser_tir_bounds_head_spread_and_body_for_fixed_char_receiver() {
         &mut interner,
         &mut expressions,
         &mut constants,
-        vec![],
         TemplatePosition::Value,
         TemplateReceivingEvidence::known(collection),
         &mut strings,
@@ -919,7 +916,6 @@ fn formatter_inline_code_preserves_span_for_authored_body_head_insert_anchor() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1584,7 +1580,6 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1620,7 +1615,6 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1693,7 +1687,6 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
@@ -1732,7 +1725,6 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1823,7 +1815,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1860,7 +1851,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &insert_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1922,7 +1912,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2312,7 +2301,6 @@ fn parser_tir_records_completed_template_valued_body_child() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2354,7 +2342,6 @@ fn parser_tir_records_completed_template_valued_body_child() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2756,7 +2743,6 @@ fn composed_wrapper_application_fixture(
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2792,7 +2778,6 @@ fn composed_wrapper_application_fixture(
         &application_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

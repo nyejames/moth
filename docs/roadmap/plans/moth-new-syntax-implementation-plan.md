@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6 exit review | [Nested loose slots](../../bug-reports.md) get two parent decorations where named forwarding gets one. | Settle the direct-child boundary before changing established output. Runtime text forwarding and the first audit corrections passed independent verification. Renew affected coverage before Phase 7. |
+| Active on `feature/wiring-official-handoff` | Phase 6 exit review | None awaiting a decision. | Renew the affected audit coverage and complete independent review before Phase 7. |
 
 ## Resume here
 
@@ -89,6 +89,7 @@ Use B19-26 and inspect cumulative changes since activation. Complete this review
   - Routing reads only the layout it needs. Expansion borrows unchanged sequences and rebuilds from the first changed edge. Normalisation reuses the overlay payload buffer. Keep separate copies for mutable replay, occurrence identity and expression-site remapping.
 - [x] **6.4 Organise by responsibility.** Separate mixed parsing, routing and replay work where it improves local reasoning. Split `ast/templates/tests/ordered_construction_tests.rs` by behaviour using existing test owners. Consolidate repeated setup and preserve every distinct failure, execution-count and output assertion. Compare the production diff and repeat the matched measurements. Keep slot-free splice alias and borrow-scaling findings with their own owner.
   - [Ordered tests](../../../src/compiler_frontend/ast/templates/tests/ordered_construction/) retain the same cases and both schedules. Head classification shares the retained closer, not the style registry or receiver decision. Pending operands share one decoder; publication stays with the template constructor.
+- [x] **6.5 Keep the parent decorator on its direct child.** A loose fill inside a nested child does not receive a second copy. Preserve the inner receiver's own decorators. Check typed and inferred wrappers, multiple elements, selected empty values and fixed capacities against named and shared-head controls.
 
 **Exit.** Document what disappeared, what must remain separate and why. Run `moth tests --tag templates --terse` and verify diagnostics, capacities, captured permissions and runtime output against the intended changes. Run the integration gate before crossing the public boundary.
 

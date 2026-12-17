@@ -26,12 +26,12 @@ mod store_support;
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
-use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotPlaceholder, StoredTemplateKind, TemplateSegmentOrigin, TemplateType,
+    StoredTemplateKind, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId,
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
@@ -54,8 +54,6 @@ use crate::compiler_frontend::ast::templates::tir::refs::{
 use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
 };
-use crate::compiler_frontend::ast::templates::tir::wrapper_sets::wrapper_sets_are_equivalent;
-use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, RoutedSlotArgument};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -92,18 +90,6 @@ pub(crate) struct TemplateWrapperSet {
 struct SlotFoldSources {
     nodes: Rc<[TemplateIrNodeId]>,
     retained_count: usize,
-}
-
-#[derive(Debug)]
-struct RoutedChildRole {
-    argument: RoutedSlotArgument,
-    result: Result<Option<OrderedContributionRole>, TemplateError>,
-}
-
-#[derive(Debug, Default)]
-struct ProvisionalWrapperUses {
-    sets: Vec<TemplateWrapperSetId>,
-    derived_roots: Vec<TemplateIrId>,
 }
 
 /// Half-open range of one template's entries in `presence_only_payload_nodes`.
@@ -146,10 +132,6 @@ pub(crate) struct TemplateIrStore {
     >,
     nodes: Vec<TemplateIrNode>,
     wrapper_sets: Vec<TemplateWrapperSet>,
-    // Only sets containing a provisional edge lent through a StoreOne boundary
-    // need adjustment when that edge's authored construction settles.
-    provisional_wrapper_uses: FxHashMap<TemplateIrId, ProvisionalWrapperUses>,
-    provisional_wrapper_origins: FxHashMap<TemplateIrId, TemplateIrId>,
     slot_plans: Vec<SlotPlanSlot>,
     expression_overlays: Vec<TirExpressionOverlay>,
     slot_resolution_overlays: Vec<TirSlotResolutionOverlay>,
@@ -214,9 +196,6 @@ pub(crate) struct TemplateIrStore {
     // authored source prefix executes on first entry; inherited sources replay
     // later, when the aggregate exists.
     loop_heads: FxHashMap<TemplateIrId, LoopHeadContract>,
-    // Only decorated children that need to lend edges before their head
-    // application routes keep an intake result here.
-    routed_child_roles: FxHashMap<TemplateIrNodeId, RoutedChildRole>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -246,8 +225,6 @@ impl TemplateIrStore {
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
             wrapper_sets: Vec::new(),
-            provisional_wrapper_uses: FxHashMap::default(),
-            provisional_wrapper_origins: FxHashMap::default(),
             slot_plans: Vec::new(),
             expression_overlays: Vec::new(),
             slot_resolution_overlays: Vec::new(),
@@ -266,7 +243,6 @@ impl TemplateIrStore {
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
             loop_heads: FxHashMap::default(),
-            routed_child_roles: FxHashMap::default(),
         }
     }
 
@@ -287,8 +263,6 @@ impl TemplateIrStore {
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
             wrapper_sets: Vec::with_capacity(side_capacity),
-            provisional_wrapper_uses: FxHashMap::default(),
-            provisional_wrapper_origins: FxHashMap::default(),
             slot_plans: Vec::with_capacity(side_capacity),
             expression_overlays: Vec::with_capacity(side_capacity),
             slot_resolution_overlays: Vec::with_capacity(side_capacity),
@@ -307,7 +281,6 @@ impl TemplateIrStore {
             presence_only_payload_nodes: Vec::new(),
             ordered_slot_fold_sources: FxHashMap::default(),
             loop_heads: FxHashMap::default(),
-            routed_child_roles: FxHashMap::default(),
         }
     }
 
@@ -886,122 +859,11 @@ impl TemplateIrStore {
         }
     }
 
-    pub(in crate::compiler_frontend::ast::templates) fn record_routed_child_role(
-        &mut self,
-        node: TemplateIrNodeId,
-        argument: RoutedSlotArgument,
-        result: Result<Option<OrderedContributionRole>, TemplateError>,
-    ) {
-        self.routed_child_roles
-            .insert(node, RoutedChildRole { argument, result });
-    }
-
-    pub(super) fn take_routed_child_role(
-        &mut self,
-        node: TemplateIrNodeId,
-        selected: RoutedSlotArgument,
-    ) -> Option<Result<Option<OrderedContributionRole>, TemplateError>> {
-        let intake = self.routed_child_roles.remove(&node)?;
-        (intake.argument.key == selected.key && intake.argument.output() == selected.output())
-            .then_some(intake.result)
-    }
-
-    pub(in crate::compiler_frontend::ast::templates) fn register_provisional_wrapper(
-        &mut self,
-        root: TemplateIrId,
-    ) {
-        self.provisional_wrapper_uses.entry(root).or_default();
-    }
-
-    fn provisional_wrapper_origin(&self, root: TemplateIrId) -> TemplateIrId {
-        self.provisional_wrapper_origins
-            .get(&root)
-            .copied()
-            .unwrap_or(root)
-    }
-
-    pub(super) fn is_provisional_wrapper(&self, root: TemplateIrId) -> bool {
-        self.provisional_wrapper_uses
-            .contains_key(&self.provisional_wrapper_origin(root))
-    }
-
-    /// A stored member inherits text edges only. Unsettled edges register
-    /// their use when the filtered set enters the store.
-    pub(in crate::compiler_frontend::ast::templates) fn forwarded_text_edge(
-        &self,
-        mut reference: TemplateWrapperReference,
-    ) -> Result<Option<TemplateWrapperReference>, InfrastructureFailure> {
-        if self.is_provisional_wrapper(reference.root) {
-            reference.text_only_until_settled = true;
-            return Ok(Some(reference));
-        }
-        let wrapper = self.get_template(reference.root).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "A forwarded slot wrapper was missing from the TIR store.",
-            )
-        })?;
-        Ok(wrapper.output.is_text().then_some(reference))
-    }
-
-    pub(super) fn inherit_provisional_wrapper_origin(
-        &mut self,
-        source: TemplateIrId,
-        derived: TemplateIrId,
-    ) {
-        let origin = self.provisional_wrapper_origin(source);
-        if let Some(uses) = self.provisional_wrapper_uses.get_mut(&origin) {
-            uses.derived_roots.push(derived);
-            self.provisional_wrapper_origins.insert(derived, origin);
-        }
-    }
-
-    pub(in crate::compiler_frontend::ast::templates) fn settle_provisional_wrapper(
-        &mut self,
-        root: TemplateIrId,
-        output: ConstructionOutput,
-    ) {
-        let Some(uses) = self.provisional_wrapper_uses.remove(&root) else {
-            return;
-        };
-        let origins = &self.provisional_wrapper_origins;
-        for id in uses.sets {
-            self.wrapper_sets[id.index()]
-                .wrappers
-                .retain_mut(|reference| {
-                    if !reference.text_only_until_settled
-                        || origins
-                            .get(&reference.root)
-                            .copied()
-                            .unwrap_or(reference.root)
-                            != root
-                    {
-                        return true;
-                    }
-                    reference.text_only_until_settled = false;
-                    output.is_text()
-                });
-        }
-        for derived in uses.derived_roots {
-            self.provisional_wrapper_origins.remove(&derived);
-        }
-    }
-
     pub(crate) fn push_wrapper_set(
         &mut self,
         wrapper_set: TemplateWrapperSet,
     ) -> TemplateWrapperSetId {
         let id = TemplateWrapperSetId::new(self.wrapper_sets.len());
-        for reference in &wrapper_set.wrappers {
-            if reference.text_only_until_settled {
-                let origin = self.provisional_wrapper_origin(reference.root);
-                if let Some(uses) = self.provisional_wrapper_uses.get_mut(&origin)
-                    && uses.sets.last() != Some(&id)
-                {
-                    uses.sets.push(id);
-                }
-            }
-        }
         self.wrapper_sets.push(wrapper_set);
         id
     }
@@ -1011,7 +873,7 @@ impl TemplateIrStore {
         wrappers: &[TemplateWrapperReference],
     ) -> TemplateWrapperSetId {
         for (index, existing) in self.wrapper_sets.iter().enumerate() {
-            if wrapper_sets_are_equivalent(&existing.wrappers, wrappers) {
+            if existing.wrappers == wrappers {
                 increment_ast_counter(AstCounter::TirWrapperSetReuseHits);
                 return TemplateWrapperSetId::new(index);
             }
@@ -1021,37 +883,6 @@ impl TemplateIrStore {
         self.push_wrapper_set(TemplateWrapperSet {
             wrappers: wrappers.to_vec(),
         })
-    }
-
-    fn push_or_reuse_optional_wrapper_set(
-        &mut self,
-        wrappers: &[TemplateWrapperReference],
-    ) -> Option<TemplateWrapperSetId> {
-        if wrappers.is_empty() {
-            return None;
-        }
-
-        Some(self.push_or_reuse_wrapper_set(wrappers))
-    }
-
-    pub(crate) fn tir_slot_placeholder_from_ast(
-        &mut self,
-        placeholder: &SlotPlaceholder,
-    ) -> TirSlotPlaceholder {
-        let occurrence_id = self.next_slot_occurrence_id();
-        let applied_child_wrapper_set =
-            self.push_or_reuse_optional_wrapper_set(&placeholder.applied_child_wrappers);
-        let child_wrapper_set =
-            self.push_or_reuse_optional_wrapper_set(&placeholder.child_wrappers);
-
-        TirSlotPlaceholder::with_wrapper_sets(
-            placeholder.key,
-            occurrence_id,
-            placeholder.default,
-            applied_child_wrapper_set,
-            child_wrapper_set,
-            placeholder.skip_parent_child_wrappers,
-        )
     }
 
     pub(crate) fn get_template(&self, id: TemplateIrId) -> Option<&TemplateIr> {

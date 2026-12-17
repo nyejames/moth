@@ -470,7 +470,6 @@ fn parse_template_diagnostic(source: &str) -> (CompactDiagnosticBagForTest, Exte
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -521,7 +520,6 @@ fn parse_template_diagnostic_with_replaced_body_token(
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )

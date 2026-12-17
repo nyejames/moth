@@ -25,16 +25,17 @@ fn inferred_text_child_decorators_preserve_canonical_values() {
                 "value #String = [wrap:[$in key:[\"5\"]]]\n",
                 "result = value\n",
             ),
-            "BGB5bbBzb",
+            "BG5bBzb",
         ),
         (
             concat!(
                 "pass #String = [:[$slot]]\n",
-                "wrap #= [$before \"{\", $after \"}\":[pass:[$slot]]]\n",
-                "value #String = [wrap:[\"v\"]]\n",
+                "inner #String = [$before \"<\", $after \">\":[pass:[$slot]]]\n",
+                "outer #= [$before \"B\", $after \"b\":[inner:[$slot]]]\n",
+                "value #String = [outer:[\"v\"]]\n",
                 "result = value\n",
             ),
-            "{{v}}",
+            "B<v>b",
         ),
     ] {
         let (ast, _, strings) = parse_single_file_ast(source);
@@ -46,15 +47,10 @@ fn inferred_text_child_decorators_preserve_canonical_values() {
 }
 
 #[test]
-fn forwarded_text_decorators_preserve_canonical_values() {
-    for (slot, forwarded, argument, expected) in [
-        ("[$slot]", "[$slot]", "[\"x\"]", "BBxbb"),
-        (
-            "[$slot key]",
-            "[$in key:[$slot key]]",
-            "[$in key:[\"x\"]]",
-            "Bxb",
-        ),
+fn nested_loose_and_named_fills_receive_one_parent_decoration() {
+    for (slot, forwarded, argument) in [
+        ("[$slot]", "[$slot]", "[\"x\"]"),
+        ("[$slot key]", "[$in key:[$slot key]]", "[$in key:[\"x\"]]"),
     ] {
         let mut passes = format!("pass0 #String = [:{slot}]\n");
         for depth in 0..3 {
@@ -68,7 +64,7 @@ fn forwarded_text_decorators_preserve_canonical_values() {
                 else {
                     panic!("expected canonical text: {source}");
                 };
-                assert_eq!(strings.resolve(*value), expected, "{source}");
+                assert_eq!(strings.resolve(*value), "Bxb", "{source}");
             }
             if depth < 2 {
                 use std::fmt::Write;
@@ -407,6 +403,14 @@ fn ordered_decoration_proves_the_parent_and_independent_edge_bounds() {
             format!(
                 "{declaration}wrap #[I32] = {wrapper}\nitems #= [wrap:[$in key:[[2, 3, 4]]][1]]\n"
             ),
+            2,
+            3,
+        ),
+        (
+            "base #String = [:[$slot]]\n\
+             outer #[2 Char] = [$before \"B\", $after \"b\":[base:[$slot]]]\n\
+             run {v Char -> [2 Char]: return [outer:[v]]}\n"
+                .into(),
             2,
             3,
         ),

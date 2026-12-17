@@ -1831,7 +1831,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut type_interner,
             &mut self.context.expression_builder,
             &mut self.context.const_values,
-            vec![],
             if self.context.builder_root_slots.is_some() {
                 TemplatePosition::BuilderRoot
             } else {
