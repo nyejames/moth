@@ -62,8 +62,8 @@ use crate::compiler_frontend::ast::templates::template_head_parser::{
     HeadDeclarations, TemplateHeadLookup,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateReceivingEvidence, body_exposes_receiver, collection_receiver_output,
-    head_opens_own_receiver,
+    BodyReceiverEvidence, TemplateReceivingEvidence, body_receiver_evidence,
+    collection_receiver_output, head_opens_own_receiver,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
@@ -1135,27 +1135,35 @@ fn dispatch_non_group_expression_token(
             };
             let independent =
                 is_postfix_base || ordered_spread_receiver.is_some() || owns_ordered_operand_output;
+            // A routed argument and an application of a pending head own
+            // their own receiver. Neither can borrow this operand draft.
             let inline_receiver = if !independent
                 && let Some(output) = head_hint
-                && collection_receiver_output(*state.expected_type, lookup.environment).is_some()
+                && let Some(member) =
+                    collection_receiver_output(*state.expected_type, lookup.environment)
                 && let (Some(start), Some(close)) = (head.body_start, head.closing_position)
-                && body_exposes_receiver(token_stream, start, close, string_table, context, false)?
+                && let Some(evidence) =
+                    body_receiver_evidence(token_stream, start, close, string_table, context)?
             {
-                // An inline receiver owns the aggregate, not one row. Its
-                // application checks the final capacity.
-                Some(
-                    output
-                        .unbounded(type_interner.environment_mut_for_derived_types())
-                        .result_type(),
-                )
+                Some((output, member, evidence))
             } else {
                 None
             };
             let receiving_hints = if independent {
                 // An application establishes its own output before store or splice.
                 TemplateReceivingEvidence::infer()
-            } else if let Some(receiver) = inline_receiver {
-                TemplateReceivingEvidence::known(receiver)
+            } else if let Some((output, member, evidence)) = inline_receiver {
+                match evidence {
+                    BodyReceiverEvidence::Direct => TemplateReceivingEvidence::known(
+                        output
+                            .unbounded(type_interner.environment_mut_for_derived_types())
+                            .result_type(),
+                    ),
+                    BodyReceiverEvidence::Conditional => TemplateReceivingEvidence {
+                        pending_member: Some(member),
+                        ..TemplateReceivingEvidence::infer()
+                    },
+                }
             } else {
                 TemplateReceivingEvidence::from_parse_hints(
                     state
@@ -1168,7 +1176,11 @@ fn dispatch_non_group_expression_token(
             let receiving = TemplateReceivingEvidence {
                 classified_head: Some((&head).into()),
                 retain_inferred_output: true,
-                enclosing_output: head_output,
+                enclosing_output: if receiving_hints.pending_member.is_some() {
+                    head_hint
+                } else {
+                    head_output
+                },
                 head_declarations: head_construction.and_then(|head| {
                     if state.structural_insert.is_some() {
                         head.child_declarations()

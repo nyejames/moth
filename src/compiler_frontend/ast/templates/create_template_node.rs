@@ -84,7 +84,7 @@ pub(crate) struct PreparedTemplateConstruction {
     pub(crate) template: Template,
     pub(crate) preparation: TemplatePreparation,
     pub(super) retained_slot_default:
-        Option<Box<super::template_head_parser::core_directives::RetainedDirectiveOperand>>,
+        Option<Box<super::template_head_parser::core_directives::RetainedTemplateOperand>>,
     pub(super) parent_body_role: Option<NestedBodyRole>,
 }
 
@@ -656,9 +656,11 @@ impl Template {
             )
             .with_numeric_policy(context.numeric_policy.get());
 
+            construction_context.pending_member = receiving.pending_member;
             construction_context.head_declarations = receiving.head_declarations.clone();
             if construction_context.head_declarations.is_none()
-                && let Some(parent) = parent_body.filter(|parent| parent.output().is_none())
+                && let Some(parent) = parent_body
+                    .filter(|parent| parent.output().is_none() && parent.pending_member.is_none())
             {
                 construction_context.pending_declarations = parent.pending_declarations.clone();
             }
@@ -710,7 +712,7 @@ impl Template {
                 construction_context.set_output(ConstructionOutput::from_inferred_element(
                     element_type, type_interner.environment_mut_for_derived_types(),
                 ));
-        } else if let Some(output) = resolve_construction_output(
+        } else if receiving.pending_member.is_none() && let Some(output) = resolve_construction_output(
             &receiving,
             type_interner.environment(),
             token_stream,
@@ -998,13 +1000,15 @@ impl Template {
                                 construction_span,
                             )
                         });
-                    // An inferred body takes its element from this child, so a
-                    // collection contributes by splice. A declared parent may
-                    // store the same child as a row and must use its routed role.
-                    let lend = parent_body.is_some_and(|parent| parent.output().is_none())
-                        || role
-                            .as_ref()
-                            .is_some_and(NestedBodyRole::lends_ordered_wrappers);
+                    // For an undecided inline member, only a surviving slot can
+                    // forward the edge. In that case the parent is necessarily
+                    // the aggregate: edges stop at an exact stored member.
+                    let lend = parent_body.is_some_and(|parent| {
+                        parent.output().is_none() && !matches!(
+                            (parent.pending_member, construction_context.output()),
+                            (Some(member), Some(child)) if member.result_type() == child.result_type()
+                        )
+                    }) || role.as_ref().is_some_and(NestedBodyRole::lends_ordered_wrappers);
                     (role, lend)
                 }
             };

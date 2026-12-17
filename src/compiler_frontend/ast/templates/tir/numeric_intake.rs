@@ -33,6 +33,7 @@ use crate::compiler_frontend::ast::statements::loop_headers::{
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
@@ -433,6 +434,45 @@ pub(crate) fn is_pending_numeric_intake_item(item: &ExpressionRpnItem) -> bool {
 }
 
 impl TemplateIrStore {
+    pub(in crate::compiler_frontend::ast::templates) fn numeric_expression_kind(
+        &mut self,
+        origin: TemplateSegmentOrigin,
+        output: Option<ConstructionOutput>,
+        routed_argument: Option<super::RoutedSlotArgument>,
+        receiver_witness: Option<SourceSpan>,
+        text_body_interpolation: bool,
+    ) -> TemplateIrNodeKind {
+        TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+            expression_site: self.next_expression_site_id(),
+            origin,
+            output,
+            routed_argument,
+            receiver_witness,
+            text_body_interpolation: text_body_interpolation
+                || origin == TemplateSegmentOrigin::Body,
+        })
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_projected_expression(
+        &mut self,
+        node: TemplateIrNodeId,
+        origin: TemplateSegmentOrigin,
+        output: ConstructionOutput,
+        witness: Option<SourceSpan>,
+        expression: DeferredNumericExpression,
+        scope: &crate::compiler_frontend::ast::ScopeContext,
+    ) -> Result<(), InfrastructureFailure> {
+        let kind = self.numeric_expression_kind(origin, Some(output), None, witness, false);
+        self.node_mut(node)?.kind = kind;
+        self.register_pending_numeric_template_intake(
+            scope.numeric_domain_id(),
+            NumericTemplateIntakePosition::Expression(node),
+            expression,
+            scope.numeric_policy.get(),
+        )?;
+        Ok(())
+    }
+
     /// Registers one retained numeric intake for a payload-free TIR position.
     ///
     /// WHAT: takes the owning numeric body domain, the authored position, the retained fragment

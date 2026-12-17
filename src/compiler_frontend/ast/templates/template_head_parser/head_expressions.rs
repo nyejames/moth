@@ -72,6 +72,41 @@ pub(super) struct TemplateHeadExpressionContext<'a> {
 /// Typed result shared by head-expression insertion helpers.
 type HeadExpressionResult<T> = Result<T, TemplateError>;
 
+pub(super) fn validate_constant_head_value(
+    expression: ExpressionView<'_>,
+    span: Option<SourceSpan>,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+) -> HeadExpressionResult<()> {
+    if !context.kind.is_constant_context() {
+        return Ok(());
+    }
+    let source_kind =
+        expression.const_value_kind_with_template_classifier(const_values, &mut |template| {
+            classify_template_from_effective_tir(
+                template,
+                &context.template_ir_store,
+                expression_builder,
+                const_values,
+                Some(context.external_package_registry.as_ref()),
+            )
+        })?;
+    if !source_kind.is_compile_time_value()
+        && !has_deferred_required_call(expression.id(), expression_builder, context)?
+    {
+        return Err(with_source_span(
+            templates::invalid_template_structure(
+                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead,
+                span,
+            ),
+            span,
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn is_unresolved_constant_placeholder_reference(
     expression: ExpressionView<'_>,
     context: &ScopeContext,
@@ -464,18 +499,6 @@ pub(super) fn push_template_head_expression(
     let unresolved_constant =
         is_unresolved_constant_placeholder_reference(expression, target.context, target.path_fork);
 
-    let source_kind = expression.const_value_kind_with_template_classifier(
-        target.const_values,
-        &mut |template| {
-            classify_template_from_effective_tir(
-                template,
-                &target.context.template_ir_store,
-                target.expression_builder,
-                target.const_values,
-                Some(target.context.external_package_registry.as_ref()),
-            )
-        },
-    )?;
     if let Some(spread) = spread_span
         && spread_source_needs_application(expression, &target)?
     {
@@ -536,19 +559,14 @@ pub(super) fn push_template_head_expression(
         }
     }
 
-    if target.context.kind.is_constant_context()
-        && !source_kind.is_compile_time_value()
-        && !has_deferred_required_call(expression.id(), target.expression_builder, target.context)?
-        && !unresolved_constant
-    {
-        return Err(with_source_span(
-            templates::invalid_template_structure(
-                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead,
-                span,
-            ),
+    if !unresolved_constant {
+        validate_constant_head_value(
+            expression,
             span,
-        )
-        .into());
+            target.context,
+            target.expression_builder,
+            target.const_values,
+        )?;
     }
 
     // Text nodes carry no provenance, so a constant reference that already folded to a

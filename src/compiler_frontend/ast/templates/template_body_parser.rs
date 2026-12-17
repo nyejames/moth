@@ -375,6 +375,24 @@ pub(crate) fn parse_template_body(
         // The receiver, not a slot argument or a later use, owns this shape.
         return Ok(());
     }
+    if let Some(member) = construction_context.pending_member.take()
+        && construction_context.output().is_none()
+    {
+        let output = if construction_context.declares_receiver {
+            head_receiver_output
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "A projected member lost the whole head receiver.",
+                    )
+                })?
+                .unbounded(parser.type_interner.environment_mut_for_derived_types())
+        } else {
+            member
+        };
+
+        construction_context.set_output(output);
+    }
     if construction_context.output().is_none() && construction_context.raw_body_text {
         construction_context.set_output(ConstructionOutput::Text);
     }
@@ -715,19 +733,21 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     }
                     if construction_context.is_ordered() && !routed && !awaiting_route {
                         if !layout {
-                            return Err(templates::invalid_template_structure(
-                                InvalidTemplateStructureReason::OrderedConstruction {
-                                    restriction: OrderedConstructionRestriction::RawText,
-                                },
-                                last_known_span,
-                            )
-                            .into());
+                            return Err(raw_text_in_ordered_body(last_known_span));
                         }
                         self.token_stream.advance();
                         continue;
                     }
                     let text = self.string_table.resolve(content);
-                    construction_context.raw_body_text |= !layout && !routed;
+                    if !layout && !routed && !construction_context.raw_body_text {
+                        if construction_context.pending_member.is_some() && !awaiting_route {
+                            construction_context
+                                .pending_declarations
+                                .get_or_insert_default()
+                                .retain_raw_text(self.token_stream.current_span());
+                        }
+                        construction_context.raw_body_text = true;
+                    }
                     let byte_len = text.len();
                     #[cfg(feature = "detailed_timers")]
                     {
@@ -1096,18 +1116,60 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 };
                 return Err(templates::invalid_template_structure(reason, Some(span)).into());
             }
+            if construction_context.pending_member.is_some()
+                && receiving_output.is_none()
+                && argument.is_none()
+                && !input.build_state.unbound_named_insert
+                && structural_insert.is_none()
+                && let Some(close) = head.closing_position
+                && !head.is_empty
+                && self.needs_receiver(opening + 1)
+            {
+                let source =
+                    super::template_head_parser::core_directives::RetainedTemplateOperand::capture(
+                        self.token_stream,
+                        close,
+                        input.context,
+                    )?;
+                construction_context.retain_operand(
+                    source,
+                    ContributionPosition::Body,
+                    self.token_stream.current_span(),
+                );
+                self.token_stream.set_position(close)?;
+                self.token_stream.advance();
+                return Ok(());
+            }
             if structural_insert.is_some()
                 || input.build_state.unbound_named_insert
                 || !receiving_output.is_some_and(ConstructionOutput::is_text)
                 || routed_fixed_text
             {
-                return self.parse_body_interpolation(
+                let result = self.parse_body_interpolation(
                     input,
                     construction_context,
                     head.is_empty,
                     argument.filter(|_| structural_insert.is_none()),
                     structural_insert,
                 );
+                // Continue only to the known child boundary. Later slots can
+                // still determine which earlier draft is the first failure.
+                if construction_context.pending_member.is_some()
+                    && let Some(queue) = &construction_context.pending_declarations
+                    && queue.has_pending()
+                    && let Some(close) = head.closing_position
+                    && let Err(
+                        error @ (TemplateError::Diagnostic(_)
+                        | TemplateError::Diagnostics(_)
+                        | TemplateError::NonConstantReferenceInConstant(_)),
+                    ) = result
+                {
+                    queue.retain_diagnostic(error);
+                    self.token_stream.set_position(close)?;
+                    self.token_stream.advance();
+                    return Ok(());
+                }
+                return result;
             }
         }
         let slot_output = argument
@@ -1463,13 +1525,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         .inherited_child_wrappers
                         .iter()
                         .copied()
-                        .filter(|wrapper| {
-                            store
-                                .get_template(wrapper.root)
-                                .expect("an inherited wrapper belongs to the construction store")
-                                .output
-                                .is_text()
-                        })
+                        .filter_map(|reference| store.forwarded_text_edge(reference))
                         .collect()
                 };
                 let slot_placeholder = SlotPlaceholder::with_wrappers(
@@ -1520,6 +1576,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             child.inherited_slot_intake = parent.slot_intake().and_then(|cursor| {
                 cursor.for_loose_argument(super::tir::SlotContributionPart::Separate)
             });
+            child.pending_member = parent.pending_member;
             child.pending_declarations = parent.pending_declarations.clone();
             child.head_declarations = parent.head_declarations.clone();
             (child, TemplateBuildState::new(), ChildStage::Head)
@@ -1711,6 +1768,23 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             );
         }
         Ok(())
+    }
+
+    // Only fresh values can use a later receiver. References and structural
+    // applications must expose their own type and slot facts during intake.
+    fn needs_receiver(&self, mut start: usize) -> bool {
+        loop {
+            start = self.token_stream.after_newlines(start);
+            let Some(token) = self.token_stream.token_ref_at(start) else {
+                return false;
+            };
+            match token.tag() {
+                TokenTag::OPEN_PARENTHESIS => start += 1,
+                TokenTag::CAST | TokenTag::NONE_LITERAL | TokenTag::NUMERIC_LITERAL => return true,
+                TokenTag::TEMPLATE_HEAD => return !crate::compiler_frontend::utilities::token_scan::classify_ast_bracket_at(self.token_stream, start).is_structural(),
+                _ => return false,
+            }
+        }
     }
 
     fn parse_body_interpolation(
@@ -1995,6 +2069,16 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         }
         Ok(())
     }
+}
+
+pub(super) fn raw_text_in_ordered_body(span: Option<SourceSpan>) -> TemplateError {
+    templates::invalid_template_structure(
+        InvalidTemplateStructureReason::OrderedConstruction {
+            restriction: OrderedConstructionRestriction::RawText,
+        },
+        span,
+    )
+    .into()
 }
 
 pub(super) fn body_payload_role(
@@ -2549,6 +2633,7 @@ fn inherit_control_body_output(
     parent: &TemplateConstructionContext,
     body: &mut TemplateConstructionContext,
 ) {
+    body.pending_member = parent.pending_member;
     body.head_declarations = parent.head_declarations.clone();
     body.pending_declarations = parent.pending_declarations.clone();
     body.inherited_slot_output = parent.inherited_slot_output;

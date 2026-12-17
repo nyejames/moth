@@ -258,6 +258,7 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) classified_head: Option<TemplateHeadForm>,
     pub(crate) ordered_spread_receiver: Option<OrderedLiteralContext>,
     pub(crate) retain_inferred_output: bool,
+    pub(crate) pending_member: Option<ConstructionOutput>,
     pub(crate) enclosing_output: Option<ConstructionOutput>,
     pub(crate) head_declarations: Option<super::super::template_head_parser::HeadDeclarations>,
     pub(crate) inherited_slot_output: Option<ConstructionOutput>,
@@ -274,6 +275,7 @@ impl TemplateReceivingEvidence {
             classified_head: None,
             ordered_spread_receiver: None,
             retain_inferred_output: false,
+            pending_member: None,
             enclosing_output: None,
             head_declarations: None,
             inherited_slot_output: None,
@@ -619,7 +621,9 @@ fn inline_template_opens_receiver(
         return Ok(true);
     }
     if let Some(body_start) = head.body_start {
-        return body_exposes_receiver(cursor, body_start, close, strings, lookup.context, true);
+        return Ok(
+            body_receiver_evidence(cursor, body_start, close, strings, lookup.context)?.is_some(),
+        );
     }
     Ok(!head_items_share_receiver(
         cursor,
@@ -632,54 +636,79 @@ fn inline_template_opens_receiver(
     )?)
 }
 
-/// A marker beneath another application may be consumed or discarded. It
-/// can block sharing a receiver, but cannot prove an immediate type target.
-pub(crate) fn body_exposes_receiver(
+/// Where a receiving body's slot marker becomes available to the receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BodyReceiverEvidence {
+    /// The receiver's own traversal sees the marker before any later projection.
+    Direct,
+    /// The marker sits below a nontransparent child head and needs projection.
+    Conditional,
+}
+
+/// Keep the outermost application boundary until its closer. A direct
+/// sibling after that boundary still establishes the receiver immediately.
+pub(crate) fn body_receiver_evidence(
     cursor: &AstCursor<'_>,
     mut position: usize,
     close: usize,
     strings: &mut StringTable,
     context: &ScopeContext,
-    through_applications: bool,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<Option<BodyReceiverEvidence>, InfrastructureFailure> {
+    let mut conditional_closer: Option<usize> = None;
+    let mut conditional = false;
     while position < close {
-        if let Some(child_close) = cursor.bracket_closer_position(position) {
-            if find_head_directive(
-                cursor,
-                position + 1,
-                child_close,
-                strings,
-                context,
-                |kind| {
-                    matches!(
-                        kind,
-                        CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
-                    )
-                },
-            )?
-            .is_some()
-            {
-                return Ok(true);
-            }
-            let child = classify_ast_bracket_at(cursor, position);
-            // Only an empty head or bare control makes descent independent
-            // of lookup and routing. A loop's bindings don't exist here yet.
-            position = if let Some(start) = child.body_start
-                && (through_applications
-                    || cursor.after_newlines(position + 1)
-                        == child
-                            .control_body
-                            .map_or(start - 1, |control| control.prefix_end))
-            {
-                start
-            } else {
-                child_close + 1
-            };
-        } else {
-            position += 1;
+        if conditional_closer.is_some_and(|closer| position >= closer) {
+            conditional_closer = None;
         }
+        let Some(child_close) = cursor.bracket_closer_position(position) else {
+            position += 1;
+            continue;
+        };
+        if find_head_directive(
+            cursor,
+            position + 1,
+            child_close,
+            strings,
+            context,
+            |kind| {
+                matches!(
+                    kind,
+                    CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
+                )
+            },
+        )?
+        .is_some()
+        {
+            if let Some(closer) = conditional_closer {
+                conditional = true;
+                position = closer + 1;
+                conditional_closer = None;
+                continue;
+            }
+            return Ok(Some(BodyReceiverEvidence::Direct));
+        }
+        let child = classify_ast_bracket_at(cursor, position);
+        let Some(start) = child.body_start else {
+            position = child_close + 1;
+            continue;
+        };
+        // Only an empty head or bare control traverses this body without a
+        // later projection. A loop's bindings don't exist here yet.
+        let direct_head = cursor.after_newlines(position + 1)
+            == child
+                .control_body
+                .map_or(start - 1, |control| control.prefix_end);
+        if !direct_head {
+            if conditional {
+                // Only a direct sibling can strengthen the evidence now.
+                position = child_close + 1;
+                continue;
+            }
+            conditional_closer.get_or_insert(child_close);
+        }
+        position = start;
     }
-    Ok(false)
+    Ok(conditional.then_some(BodyReceiverEvidence::Conditional))
 }
 
 #[derive(Clone, Copy, Debug)]

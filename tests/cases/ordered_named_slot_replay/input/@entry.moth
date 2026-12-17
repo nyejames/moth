@@ -611,3 +611,20 @@ annotated_row_heads {-> String:
     return [:[loop absent |row|:[loop row |v|:([v])];]/[loop filled |row|:[loop row |v|:([v])];]/[loop grouped |row|:[loop row |v|:([v])];]/[loop spread |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
 }
 ~[:[annotated_row_heads()]]
+
+-- A later fill decides whether the earlier entry belongs to a wrapper or a row.
+forward_word #String = [:[$supplied show:[$slot 1]]]
+word_number #I32 = 65
+forwarded_words #[String] = [[:[cast word_number][forward_word:[$in show:][$slot]]]:["B"]]
+closed_words #[String] = [[:["A"][forward_word:[$slot]]]:["B"]]
+~[:[loop forwarded_words |word|:([word])]/[loop closed_words |word|:([word])]]
+conditional_row #[U64] = [:[$supplied show:[$slot 1]]]
+projected_heads {small U8 -> String:
+    projected_label String = "A"
+    decorated_projection [String] = [[$before "X":[projected_label][forward_word:[$in show:][$slot]]]:["B"]]
+    value ~U64 = 4294967296
+    forwarded [[U64]] = [[[value]:[conditional_row:[$in show:][$slot x]]]:[$in x:[8]]]
+    closed [[U64]] = [[value:[cast small][conditional_row:[$slot x]]]:[[8]]]
+    return [:[loop decorated_projection |word|:([word])]/[loop forwarded |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
+}
+~[:[projected_heads(5)]]

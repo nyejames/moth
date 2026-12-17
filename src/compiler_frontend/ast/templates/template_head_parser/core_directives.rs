@@ -175,7 +175,7 @@ pub(crate) fn parse_slot_declaration(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     receiving: (Option<ConstructionOutput>, Option<usize>),
-) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedDirectiveOperand>)> {
+) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedTemplateOperand>)> {
     reject_parenthesized_slot_syntax(directive_name, token_stream)?;
 
     let key = parse_slot_target_key(
@@ -193,7 +193,7 @@ pub(crate) fn parse_slot_declaration(
         if let (None, Some(close)) = receiving
             && token_stream.position() < close
         {
-            retained = Some(RetainedDirectiveOperand::capture(
+            retained = Some(RetainedTemplateOperand::capture(
                 token_stream,
                 close,
                 context,
@@ -390,26 +390,26 @@ fn reject_parenthesized_slot_syntax(
     Ok(())
 }
 
-/// A default or child edge cannot select its own receiver. Retain the canonical syntax
+/// An operand cannot select its own receiver. Retain the canonical syntax
 /// and lexical scope until the receiving construction has settled.
-pub(crate) struct RetainedDirectiveOperand {
+pub(crate) struct RetainedTemplateOperand {
     owner: Arc<SourceTokens>,
     donor_strings: Option<Arc<FrozenStringTable>>,
     range: TokenRange,
     scope: ScopeContext<(), ()>,
 }
 
-impl std::fmt::Debug for RetainedDirectiveOperand {
+impl std::fmt::Debug for RetainedTemplateOperand {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("RetainedDirectiveOperand")
+            .debug_struct("RetainedTemplateOperand")
             .field("range", &self.range)
             .finish_non_exhaustive()
     }
 }
 
-impl RetainedDirectiveOperand {
-    pub(super) fn capture(
+impl RetainedTemplateOperand {
+    pub(in crate::compiler_frontend::ast::templates) fn capture(
         cursor: &AstCursor<'_>,
         close: usize,
         scope: &ScopeContext,
@@ -417,7 +417,7 @@ impl RetainedDirectiveOperand {
         let missing_bounds = || {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An inferred directive operand lost its authored token bounds.",
+                "An retained template operand lost its authored token bounds.",
             )
         };
         let start = cursor
@@ -432,11 +432,11 @@ impl RetainedDirectiveOperand {
         let owner = cursor.canonical_owner().ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "An inferred directive operand has no canonical token owner.",
+                "An retained template operand has no canonical token owner.",
             )
         })?;
         let range = owner.range(start, end).map_err(|error| {
-            InfrastructureFailure::malformed_token_projection("inferred directive operand", error)
+            InfrastructureFailure::malformed_token_projection("retained template operand", error)
         })?;
         Ok(Self {
             owner: Arc::clone(owner),
@@ -446,7 +446,7 @@ impl RetainedDirectiveOperand {
         })
     }
 
-    pub(super) fn resume(
+    pub(in crate::compiler_frontend::ast::templates) fn resume(
         &self,
         context: &ScopeContext,
     ) -> CoreDirectiveResult<(AstCursor<'_>, ScopeContext)> {

@@ -203,7 +203,7 @@ pub(super) fn parse_child_decorator_directive(
             false
         };
         let span = Some(token_stream.current_span());
-        let source = super::core_directives::RetainedDirectiveOperand::capture(
+        let source = super::core_directives::RetainedTemplateOperand::capture(
             token_stream,
             separator,
             services.context,
@@ -559,11 +559,21 @@ pub(crate) struct PendingDeclarations(Rc<RefCell<VecDeque<PendingDeclaration>>>)
 #[derive(Debug)]
 enum PendingDeclaration {
     Decorator(Box<PendingEdge>),
+    // A later interpolation may fail before an earlier operand has a
+    // target. Keep that source error in order, never an operational failure.
+    Diagnostic(Option<Box<TemplateError>>),
+    RawText(SourceSpan),
+    Operand(
+        TemplateIrNodeId,
+        ContributionPosition,
+        Option<SourceSpan>,
+        Box<super::core_directives::RetainedTemplateOperand>,
+    ),
     Child(TemplateIrNodeId, Box<PendingChild>),
     Default {
         slot: TemplateIrNodeId,
         target: Option<ConstructionOutput>,
-        source: Box<super::core_directives::RetainedDirectiveOperand>,
+        source: Box<super::core_directives::RetainedTemplateOperand>,
     },
 }
 
@@ -575,6 +585,31 @@ impl PendingDeclaration {
     ) -> ChildDecoratorResult<()> {
         match self {
             Self::Child(_, child) => child.prepare(services)?,
+            Self::RawText(span) => {
+                if output.is_some_and(ConstructionOutput::is_ordered) {
+                    return Err(
+                        super::super::template_body_parser::raw_text_in_ordered_body(Some(*span)),
+                    );
+                }
+            }
+            Self::Diagnostic(error) => {
+                return Err(*error.take().expect("a source diagnostic ends completion"));
+            }
+            Self::Operand(node, position, witness, source) => {
+                super::head_parser::complete_receiver_operand(
+                    *node,
+                    *position,
+                    *witness,
+                    source,
+                    output.ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "An ordinary operand lost its projected receiver.",
+                        )
+                    })?,
+                    services,
+                )?;
+            }
             Self::Decorator(edge) => {
                 let operand = edge.resolve(output, services)?;
                 edge.result
@@ -680,7 +715,7 @@ struct PendingEdge {
     name: StringId,
     opening_offset: Option<usize>,
     input: EdgeInput,
-    source: super::core_directives::RetainedDirectiveOperand,
+    source: super::core_directives::RetainedTemplateOperand,
     result: Rc<OnceCell<ChildDecoratorOperand>>,
 }
 
@@ -804,6 +839,36 @@ impl PendingEdge {
 }
 
 impl PendingDeclarations {
+    pub(in crate::compiler_frontend::ast::templates) fn retain_raw_text(&self, span: SourceSpan) {
+        self.0
+            .borrow_mut()
+            .push_back(PendingDeclaration::RawText(span));
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_diagnostic(
+        &self,
+        error: TemplateError,
+    ) {
+        self.0
+            .borrow_mut()
+            .push_back(PendingDeclaration::Diagnostic(Some(Box::new(error))));
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_operand(
+        &self,
+        node: TemplateIrNodeId,
+        position: ContributionPosition,
+        witness: Option<SourceSpan>,
+        source: super::core_directives::RetainedTemplateOperand,
+    ) {
+        self.0.borrow_mut().push_back(PendingDeclaration::Operand(
+            node,
+            position,
+            witness,
+            Box::new(source),
+        ));
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn retain_child(
         &self,
         node: TemplateIrNodeId,
@@ -818,7 +883,7 @@ impl PendingDeclarations {
         &self,
         slot: TemplateIrNodeId,
         target: Option<ConstructionOutput>,
-        source: Box<super::core_directives::RetainedDirectiveOperand>,
+        source: Box<super::core_directives::RetainedTemplateOperand>,
     ) {
         self.0.borrow_mut().push_back(PendingDeclaration::Default {
             slot,
@@ -888,7 +953,9 @@ impl PendingDeclarations {
             queue.pop_front()
         } {
             if let Err(error) = declaration.complete(output, services) {
-                self.0.borrow_mut().push_front(declaration);
+                if matches!(error, TemplateError::DirectiveOperand(_)) {
+                    self.0.borrow_mut().push_front(declaration);
+                }
                 return Err(error);
             }
             if let PendingDeclaration::Child(node, child) = declaration {

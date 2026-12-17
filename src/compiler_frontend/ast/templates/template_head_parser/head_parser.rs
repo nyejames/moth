@@ -1805,6 +1805,32 @@ fn parse_head_items(
                     item_span,
                 )?;
                 let output = construction_context.output();
+                if construction_context.pending_member.is_some()
+                    && output.is_none()
+                    && !single_expression_child
+                    && construction_context.slot_intake().is_none()
+                    && let Some(end) = fresh_operand_end(token_stream)
+                {
+                    let source = super::core_directives::RetainedTemplateOperand::capture(
+                        token_stream,
+                        end,
+                        context,
+                    )?;
+                    construction_context.retain_operand(
+                        source,
+                        super::super::tir::ContributionPosition::Head,
+                        item_span,
+                    );
+                    token_stream.set_position(end)?;
+                    apply_head_compatibility(
+                        head_state,
+                        &meaningful_item_compatibility,
+                        TemplateHeadItemName::Expression,
+                        item_span,
+                    );
+                    separator_state = TemplateHeadSeparatorState::ExpectSeparatorOrBody;
+                    continue;
+                }
                 if output.is_none() && !single_expression_child && token == TokenTag::TEMPLATE_HEAD
                 {
                     let child =
@@ -2353,6 +2379,170 @@ fn parse_style_directive_from_spec(
     Ok(operand_consumed)
 }
 
+/// Only a complete fresh bracket can borrow the projected head type. An
+/// applied or structural operand must establish its own interface now.
+fn fresh_operand_end(cursor: &AstCursor<'_>) -> Option<usize> {
+    let (operand, end) = complete_head_operand(cursor, cursor.position())?;
+    let opening = *operand.start();
+    if cursor.token_ref_at(opening)?.tag() != TokenTag::TEMPLATE_HEAD
+        || crate::compiler_frontend::utilities::token_scan::classify_ast_bracket_at(cursor, opening)
+            .is_structural()
+    {
+        return None;
+    }
+    Some(cursor.after_newlines(end + 1))
+}
+
+/// Complete an ordinary value in place. The fill that chooses the target
+/// can be later in the body, so the original lexical cut owns this parse.
+pub(super) fn complete_receiver_operand(
+    node: super::super::tir::TemplateIrNodeId,
+    position: super::super::tir::ContributionPosition,
+    witness: Option<SourceSpan>,
+    source: &super::core_directives::RetainedTemplateOperand,
+    output: ConstructionOutput,
+    services: &mut crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices<
+        '_,
+        '_,
+    >,
+) -> TemplateHeadResult<()> {
+    use super::super::template::TemplateSegmentOrigin;
+    use super::super::tir::ContributionPosition;
+    use crate::compiler_frontend::ast::numeric_construction::DeferredNumericExpression;
+    use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
+    let (mut cursor, scope) = source.resume(services.context)?;
+    let body = position == ContributionPosition::Body;
+    let spread = position == ContributionPosition::Spread;
+    let origin = if body {
+        TemplateSegmentOrigin::Body
+    } else {
+        TemplateSegmentOrigin::Head
+    };
+    let span = scope
+        .template_ir_store
+        .borrow()
+        .get_node(node)
+        .expect("reserved operand")
+        .span;
+    if body {
+        cursor.advance();
+        cursor.skip_newlines();
+    }
+    let mut expected = ExpectedType::Infer;
+    let mut cast_target = CastTargetContext::None;
+    let mut ordered = None;
+    if let ConstructionOutput::Ordered { element_type, .. } = output {
+        let environment = services.type_interner.environment();
+        if body {
+            expected = output.interpolation_expected_type(environment);
+            cast_target = cast_target_context_for_type_id(
+                element_type,
+                environment,
+                services.string_table,
+                services.path_fork,
+            );
+        } else if !spread {
+            expected = parse_expectation_for_type_id(element_type, environment);
+        }
+        if body || spread {
+            let splice = output
+                .unbounded(services.type_interner.environment_mut_for_derived_types())
+                .result_type();
+            ordered = Some(OrderedLiteralContext::Ready(OrderedLiteralReceiver {
+                store: if spread { splice } else { element_type },
+                splice,
+                named_slot: false,
+            }));
+        }
+    }
+    let role = match position {
+        ContributionPosition::Head => StoredTemplateUse::TEMPLATE_HEAD,
+        ContributionPosition::Body => StoredTemplateUse::BODY_INTERPOLATION,
+        ContributionPosition::Spread => StoredTemplateUse::SPREAD,
+    };
+    let expression = parse_head_expression_with_resources_and_boundary(
+        ExpressionParseResources {
+            token_stream: &mut cursor,
+            scope_context: &scope,
+            type_interner: services.type_interner,
+            expression_builder: services.expression_builder,
+            const_values: services.const_values,
+            expected_type: &mut expected,
+            cast_target_context: &mut cast_target,
+            value_mode: &ValueMode::ImmutableOwned,
+            string_table: services.string_table,
+            path_fork: services.path_fork,
+        },
+        role,
+        false,
+        false,
+        ordered,
+        None,
+    );
+    let expression = match expression {
+        Ok(value) => Ok(value),
+        Err(error) => Err(error.take_numeric_deferral("a projected template operand")?),
+    };
+    cursor.skip_newlines();
+    if cursor.position() + 1 != cursor.length() {
+        return Err(templates::missing_closing_bracket(Some(cursor.current_span()), span).into());
+    }
+    match expression {
+        Ok(value) => {
+            let value = if body || spread || output.is_ordered() {
+                resolve_eager_ordered_constant_reference(
+                    value,
+                    &scope,
+                    services.expression_builder,
+                    services.const_values,
+                    services.path_fork,
+                )?
+            } else {
+                value
+            };
+            let expression = services.expression_builder.view_owned(value)?;
+            let ty = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+            scope.template_ir_store.borrow_mut().install_expression(
+                node,
+                origin,
+                expression.id(),
+            )?;
+            crate::compiler_frontend::ast::statements::numeric_body_completion::install_template_contribution_role(
+                &scope, services.type_interner.environment(), node, ty, output, position, if spread {span} else {expression.span().or(span)}, witness, body,
+            )?;
+            if !body {
+                super::head_expressions::validate_constant_head_value(
+                    expression,
+                    span,
+                    &scope,
+                    services.expression_builder,
+                    services.const_values,
+                )?;
+            }
+        }
+        Err(deferred) => {
+            scope
+                .template_ir_store
+                .borrow_mut()
+                .retain_projected_expression(
+                    node,
+                    origin,
+                    output,
+                    witness,
+                    DeferredNumericExpression {
+                        items: deferred.items,
+                        expected: deferred.expected,
+                        value_mode: ValueMode::ImmutableOwned,
+                        suffix: deferred.suffix,
+                        span: if spread { span } else { deferred.span.or(span) },
+                    },
+                    &scope,
+                )?;
+        }
+    }
+    Ok(())
+}
+
 /// Parse the spread operand once with the ordinary expression owner.
 fn parse_spread_head_item(
     resources: ExpressionParseResources<'_, '_, '_>,
@@ -2393,6 +2583,28 @@ fn parse_spread_head_item(
     }
     // Check the structural role before an unrelated operand type error can hide it.
     reject_direct_slot_spread(construction.receiver_site(), spread)?;
+    if construction.pending_member.is_some()
+        && construction.output().is_none()
+        && let Some(end) = fresh_operand_end(token_stream)
+    {
+        let source = super::core_directives::RetainedTemplateOperand::capture(
+            token_stream,
+            end,
+            scope_context,
+        )?;
+        construction.retain_operand(
+            source,
+            super::super::tir::ContributionPosition::Spread,
+            spread,
+        );
+        construction.note_spread(
+            spread,
+            None,
+            type_interner.environment_mut_for_derived_types(),
+        );
+        token_stream.set_position(end)?;
+        return Ok(());
+    }
     let mut input = ExpressionParseInput::ordinary(
         ExpressionParseResources {
             token_stream,

@@ -382,6 +382,60 @@ fn decorator_cast_uses_child_type_before_mandatory_defaults() {
 }
 
 #[test]
+fn projected_member_preserves_cast_target_and_authored_order() {
+    let hidden = "echo #String = [:[$slot]]\n\
+        masked #String = [:[$supplied show:[$slot 1][$slot 2]]]\n\
+        n #I32 = 65\nout #[String] = [[:[cast n][masked:[echo:y][$slot]]]:[\"B\"]]\n";
+    let failure = parse_single_file_ast_diagnostic(hidden);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0083",
+        Some("invalid_cast.missing_explicit_target"),
+    );
+
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for (body, code, reason) in [
+            (
+                "[[cast source]][unknown][masked:[$in show:][$slot k]]",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+            ),
+            (
+                "A[[cast source]][masked:[$in show:][$slot k]]",
+                "MOTH-SYNTAX-0022",
+                "invalid_template_structure.ordered_construction",
+            ),
+            (
+                "[[cast source]][unknown]A[masked:[$in show:][$slot k]]",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+            ),
+            (
+                "[[cast source]][masked:[$in show:][$slot k = [narrow(0)]]]",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+            ),
+            (
+                "[masked:[$in show:][$slot k = [narrow(0)]]][[cast source]]",
+                "MOTH-RULE-0053",
+                "compile_time_evaluation_error.divide_by_zero",
+            ),
+        ] {
+            let source = format!(
+                "{methods}divide #{{n I32 -> I32: return 6 // n}}\nsource #I32 = 300\nmember #U8 = 1\n\
+                narrow #{{n I32 -> U8: return cast divide(n)}}\nmasked #[U8] = [:[$supplied show:[$slot 1]]]\n\
+                out #[[U8]] = [[:{body}]:[$in k:[member]]]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(&failure, code, Some(reason));
+        }
+    }
+}
+
+#[test]
 fn deferred_edges_do_not_see_later_locals_during_numeric_completion() {
     for annotation in ["", " [I32]"] {
         let source = format!(
@@ -3493,6 +3547,10 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
 
     for (source, expected) in [
         ("numbers #[I32] = [:hello]\n", RawText),
+        (
+            "quiet #[I32] = [:[$supplied ready:[7]]]\nrows #[[I32]] = [[1:A[quiet:[$in ready:[$slot x]]]]:[[8]]]\n",
+            RawText,
+        ),
         ("numbers #[I32] = [$md:[0]]\n", Formatter),
         ("items #[I32] = [$raw:[0]]\n", RawFormatter),
         ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),

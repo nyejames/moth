@@ -108,6 +108,9 @@ pub(crate) struct TemplateConstructionContext {
     policy: NumericPolicy,
     /// Unresolved output is local to construction, never a completed TIR contract.
     output: Option<ConstructionOutput>,
+    /// A nested application may forward a slot or consume it. Do not commit
+    /// this member type until projection has settled the enclosing role.
+    pub(in crate::compiler_frontend::ast::templates) pending_member: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) enclosing_output: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) inherited_slot_output:
         Option<ConstructionOutput>,
@@ -170,6 +173,7 @@ impl TemplateConstructionContext {
             span,
             policy: NumericPolicy::default(),
             output: None,
+            pending_member: None,
             enclosing_output: None,
             inherited_slot_output: None,
             inherited_slot_intake: None,
@@ -451,6 +455,12 @@ impl TemplateConstructionContext {
     pub(crate) fn child_declarations(
         &self,
     ) -> Option<super::super::template_head_parser::HeadDeclarations> {
+        if self.pending_member.is_some() {
+            // A descendant can expose slots, but cannot settle this draft.
+            let mut prefix = super::super::template_head_parser::HeadDeclarations::for_head(self)?;
+            prefix.carries_slots = false;
+            return Some(prefix);
+        }
         self.head_declarations
             .as_ref()
             .map(|prefix| prefix.through_body(self))
@@ -772,18 +782,55 @@ impl TemplateConstructionContext {
     //  Recording — expressions
     // -------------------------
 
+    fn reserve_operand(
+        &mut self,
+        origin: TemplateSegmentOrigin,
+        span: Option<SourceSpan>,
+        spread: bool,
+    ) -> TemplateIrNodeId {
+        let mut node = TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: Vec::new(),
+            },
+            span,
+        );
+        node.authored_spread = spread;
+        node.ordinary_head_item =
+            origin == TemplateSegmentOrigin::Head && self.slot_intake().is_none();
+        let node = self.store.borrow_mut().push_node(node);
+        self.children.push(node);
+        self.note_head_origin(origin);
+        self.record_loose_argument();
+        node
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn retain_operand(
+        &mut self,
+        source: super::super::template_head_parser::core_directives::RetainedTemplateOperand,
+        position: super::ContributionPosition,
+        span: SourceSpan,
+    ) {
+        let origin = if position == super::ContributionPosition::Body {
+            TemplateSegmentOrigin::Body
+        } else {
+            TemplateSegmentOrigin::Head
+        };
+        let node = self.reserve_operand(
+            origin,
+            Some(span),
+            position == super::ContributionPosition::Spread,
+        );
+        self.pending_declarations
+            .get_or_insert_default()
+            .retain_operand(node, position, self.first_spread_witness, source);
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn record_unresolved_empty_child(
         &mut self,
         origin: TemplateSegmentOrigin,
         span: Option<SourceSpan>,
     ) {
-        let node = self.store.borrow_mut().push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Sequence {
-                children: Vec::new(),
-            },
-            span,
-        ));
-        self.children.push(node);
+        let node = self.reserve_operand(origin, span, false);
         self.record_contribution(
             node,
             match origin {
@@ -793,8 +840,6 @@ impl TemplateConstructionContext {
             span,
             ContributionEvidence::Empty,
         );
-        self.note_head_origin(origin);
-        self.record_loose_argument();
     }
 
     pub(crate) fn record_head_dynamic_expression(
@@ -873,17 +918,14 @@ impl TemplateConstructionContext {
             .is_some_and(|template| template.forward_slots(self));
         let node_id = {
             let mut store = self.store.borrow_mut();
-            let expression_site = store.next_expression_site_id();
             let mut node = TemplateIrNode::new(
-                TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
-                    expression_site,
+                store.numeric_expression_kind(
                     origin,
-                    output: self.output,
+                    self.output,
                     routed_argument,
-                    receiver_witness: self.first_spread_witness,
-                    text_body_interpolation: self.text_body_interpolation
-                        || origin == TemplateSegmentOrigin::Body,
-                }),
+                    self.first_spread_witness,
+                    self.text_body_interpolation,
+                ),
                 spread_span.or(deferred.span),
             );
             node.authored_spread = spread_span.is_some();

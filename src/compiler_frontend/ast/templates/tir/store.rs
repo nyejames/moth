@@ -925,6 +925,23 @@ impl TemplateIrStore {
             .contains_key(&self.provisional_wrapper_origin(root))
     }
 
+    /// A stored member inherits text edges only. Unsettled edges register
+    /// their use when the filtered set enters the store.
+    pub(in crate::compiler_frontend::ast::templates) fn forwarded_text_edge(
+        &self,
+        mut reference: TemplateWrapperReference,
+    ) -> Option<TemplateWrapperReference> {
+        if self.is_provisional_wrapper(reference.root) {
+            reference.text_only_until_settled = true;
+            return Some(reference);
+        }
+        self.get_template(reference.root)
+            .expect("forwarded slot wrapper exists in the store")
+            .output
+            .is_text()
+            .then_some(reference)
+    }
+
     pub(super) fn inherit_provisional_wrapper_origin(
         &mut self,
         source: TemplateIrId,

@@ -842,17 +842,7 @@ fn without_ordered_wrappers(
         .wrappers
         .iter()
         .copied()
-        .filter_map(|mut reference| {
-            if store.is_provisional_wrapper(reference.root) {
-                reference.text_only_until_settled = true;
-                return Some(reference);
-            }
-            let output = store
-                .get_template(reference.root)
-                .expect("forwarded slot wrapper exists in the store")
-                .output;
-            output.is_text().then_some(reference)
-        })
+        .filter_map(|reference| store.forwarded_text_edge(reference))
         .collect::<Vec<_>>();
     Ok(if kept == set.wrappers {
         Some(id)
