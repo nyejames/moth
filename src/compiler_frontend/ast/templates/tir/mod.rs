@@ -196,6 +196,7 @@ pub(crate) use construction_context::{
     ConstructionContribution, ContributionEvidence, TemplateConstructionContext,
 };
 mod capacity_proof;
+pub(super) use construction_output::collection_receiver_output;
 pub(crate) use construction_output::{
     ConstructionOutput, ContributionPosition, StructuralInsertOperand, TemplateReceivingEvidence,
     complete_structural_insert, construction_establishes_text, control_shares_receiver,

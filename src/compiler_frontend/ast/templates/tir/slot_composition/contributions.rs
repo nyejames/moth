@@ -132,7 +132,8 @@ impl TirSlotContributions {
         environment: &mut TypeEnvironment,
         scope: &ScopeContext,
         strings: &StringTable,
-    ) -> ContributionResult<()> {
+        pending_loop_body: Option<&mut TemplateIrNodeId>,
+    ) -> ContributionResult<Option<(TemplateIrNodeId, super::super::ConstructionOutput)>> {
         let mut typing = RoutedPayloadTyping {
             store,
             expressions,
@@ -141,19 +142,34 @@ impl TirSlotContributions {
             strings,
             leaves_open_occurrences: false,
         };
+        let mut type_payload = |node, receiving: RoutedSlotArgument| -> ContributionResult<_> {
+            typing.leaves_open_occurrences = false;
+            let typed = typing.type_node(node, receiving, false)?;
+            // A forwarded occurrence survives only a value-consuming route.
+            self.leaves_open_occurrences |= receiving.consumes_value()
+                && receiving.output().is_ordered()
+                && typing.leaves_open_occurrences;
+            Ok(typed)
+        };
         for payload in &mut self.authored_nodes {
             let receiving = payload
                 .argument
                 .expect("the authored route carries its selected contract");
-            typing.leaves_open_occurrences = false;
-            payload.node = typing.type_node(payload.node, receiving, false)?;
-            // Forwarded occurrences prevent runtime planning of an ordered
-            // fill, not declaration-time execution of its authored siblings.
-            if receiving.consumes_value() && typing.leaves_open_occurrences {
-                self.leaves_open_occurrences |= receiving.output().is_ordered();
-            }
+            payload.node = type_payload(payload.node, receiving)?;
         }
-        Ok(())
+        // A numeric receiver may not have existed while the loop body was
+        // parsed. Its final loose argument is the aggregate marker, not a
+        // scalar contribution in the body. Use its selected slot exactly once.
+        if let Some(body) = pending_loop_body {
+            let aggregate = self
+                .authored_nodes
+                .last()
+                .expect("a loop appends its aggregate");
+            let argument = aggregate.argument.expect("the aggregate has been routed");
+            *body = type_payload(*body, argument)?;
+            return Ok(Some((aggregate.node, argument.output())));
+        }
+        Ok(None)
     }
 
     /// Build per-key buckets only for structural expansion. Runtime sites use the

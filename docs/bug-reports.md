@@ -32,10 +32,12 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 
 ### Receiver-dependent template operands need an operand draft
 
-- In `output = [[:[value][$slot]], change(~value):]` with `value ~= 1`, the inline receiver is a pending numeric construction. With neither an enclosing output nor a settled local type it can be mistaken for an ordinary head member, producing a redundant-colon diagnostic. Here `change` increments its mutable `I32` argument and returns `[9]`. The typed-local control produces `[2, 9]`.
+- With `source #U8 = 5` and `value ~= 1`, `output = [[:[value][$slot]]:[cast source]]` reports `MOTH-RULE-0083`. The same happens with `[$slot k]` and `[$in k:[cast source]]`. Either `value ~I32 = 1` or `output [I32] = ...` produces `[1, 5]`. The selected slot must supply its own entry target, not a later consumer or the cast source. Plain text interpolation supplies no target.
+- With `value ~= 4294967296` and a later direct `take(value)` for `take {v U64 -> U64: return v}`, `output = [[:[value][$slot]]:[[3]]]` defaults `[3]` to `[I32]` and reports `MOTH-RULE-0052`. The named `[$in k:[[3]]]` form also fails. With `value ~U64` or `output [U64]` both produce `[4294967296, 3]`. A fresh collection entry needs its ordered receiver without retyping a stored value.
 - The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
 - Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.
 - A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
+- A result annotation can narrow an inline wrapper to one row before the application sees its slots. In `run {-> [[U64]]: ... }` use `value ~U64 = 4294967296`, `output [[U64]] = [[[value]:[$slot]]:]`, then `return output`. This reports `MOTH-TYPE-0001` at `[value]`: expected `U64`, found `[U64]`. Removing just `[[U64]]` from the binding succeeds. This also happens with a `[:[3]]` child. No pending numeric origin or forwarded slot is required.
 
 ### Unmatched integration filters have different list and run exit statuses
 
@@ -62,6 +64,7 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 - With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.
 - The slot-free equivalent also fails on base `d67d73cfb`. Replace the wrapper and `get` with a `get` body that defines `captured [[I32]] = [:[if flag:[row]]]` and returns `[..captured, ..captured, [6]]`. Repeated replay legitimately retains the members once. Fix the shared splice and alias reasoning in the borrow validator rather than re-evaluating the control or copying its rows.
+- A loop producing rows can also trigger `MOTH-BORROW-0007` on a generated temporary. In `run {-> [[U64]]: ... }` set `value ~U64 = 4294967296`, `output = [[[value]:[$slot]]:[loop 0 to 2:[:[3]]]]` and `return output`. Consume with `~[:[loop run() |row|:([loop row |v|:([v])])]]`. Replacing the loop with two `[:[3]]` siblings permits the read. Whether this shares the splice cause is unverified.
 
 ### Runtime borrow validation slows sharply with nested ordered constructions
 

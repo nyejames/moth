@@ -5445,6 +5445,103 @@ fn typed_control_heads_check_the_complete_wrapped_bound() {
     );
 }
 
+#[test]
+fn pending_inline_receiver_duplicate_spans_include_mixed_settled_states() {
+    const INLINE_RECEIVER: &str = "[:[value][$slot]]";
+    const GROUPED_RECEIVER: &str = "([:[value][$slot]])";
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for annotation in ["", "[I32] "] {
+            for (earlier, later) in [
+                (INLINE_RECEIVER, INLINE_RECEIVER),
+                ("frame", INLINE_RECEIVER),
+                (INLINE_RECEIVER, "frame"),
+                ("[[:[value][$slot]]:[:[value][$slot x]]]", "frame"),
+                (GROUPED_RECEIVER, "frame"),
+                ("frame", GROUPED_RECEIVER),
+            ] {
+                let source = format!(
+                    "{methods}frame #[I32] = [:[$slot]]\nrun {{-> [I32]:\n    value ~= 1\n    output {annotation}= [{earlier}, {later}:]\n    return output\n}}\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_eq!(ast_error_count(&failure), 1, "{source}");
+                let diagnostic = assert_ast_diagnostic(
+                    &failure,
+                    "MOTH-SYNTAX-0022",
+                    Some("invalid_template_structure.second_head_receiver"),
+                );
+                assert_spread_span(
+                    ast_error_primary_span(diagnostic),
+                    &source,
+                    &format!("{later}:]"),
+                    later.len(),
+                );
+                let labels = ast_error_label_spans(diagnostic);
+                assert_eq!(labels.len(), 1, "{source}");
+                assert_spread_span(labels[0], &source, &format!("{earlier},"), earlier.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_inline_receiver_slot_diagnostics_keep_typed_reasons_and_sites() {
+    for methods in [
+        "",
+        "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    ] {
+        for annotation in ["", "[I32] "] {
+            for (head, code, reason, primary, primary_length, label, message) in [
+                (
+                    "= [[:[value][$slot]], ..[9]:]",
+                    "MOTH-SYNTAX-0022",
+                    "invalid_template_structure.spread_in_slot_argument",
+                    "..[9]",
+                    "..".len(),
+                    None,
+                    None,
+                ),
+                (
+                    "= [[:[value][$slot]]:[\"x\"]]",
+                    "MOTH-RULE-0052",
+                    "invalid_template_slot.argument_type_mismatch",
+                    "\"x\"",
+                    "\"x\"".len(),
+                    Some(("[$slot]", 1)),
+                    Some("Expected `[I32]`, found `String`"),
+                ),
+            ] {
+                let source = format!(
+                    "{methods}run {{-> [I32]:\n    value ~= 1\n    output {annotation}{head}\n    return output\n}}\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                assert_eq!(ast_error_count(&failure), 1, "{source}");
+                let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+                assert_spread_span(
+                    ast_error_primary_span(diagnostic),
+                    &source,
+                    primary,
+                    primary_length,
+                );
+                let labels = ast_error_label_spans(diagnostic);
+                match label {
+                    Some((marker, length)) => {
+                        assert_eq!(labels.len(), 1, "{source}");
+                        assert_spread_span(labels[0], &source, marker, length);
+                    }
+                    None => assert!(labels.is_empty(), "{source}"),
+                }
+                if let Some(message) = message {
+                    let rendered = ast_first_error_rendered_message(&failure);
+                    assert!(rendered.contains(message), "{rendered}");
+                }
+            }
+        }
+    }
+}
+
 fn assert_spread_span(span: Option<SourceSpan>, source: &str, marker: &str, length: usize) {
     let range = span
         .expect("authored diagnostic span")

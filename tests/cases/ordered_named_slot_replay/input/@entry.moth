@@ -125,6 +125,109 @@ wide_receiver_read {-> [U64]:
     value ~= 4294967296
     return [[:[value][$slot]]:[9]]
 }
+take {v U64 -> U64: return v}
+wide_structural_receiver_read {-> [U64]:
+    value ~= 4294967296
+    output = [[:[value][$slot]]:[:[:[3]]][:[4]]]
+    observed = take(value)
+    return output
+}
+wide_named_structural_receiver_read {-> [U64]:
+    value ~= 4294967296
+    output = [[:[value][$slot k]]:[$in k:[if true:[:[4294967296]]]]]
+    observed = take(value)
+    return output
+}
+pending_receiver_read {-> [I32]:
+    value ~= 1
+    output = [([:[value][$slot]]), change_then_splice(~value):[3]]
+    return output
+}
+pending_named_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][$slot k]]:[$in k:[9]]]
+    return output
+}
+pending_empty_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][$slot]], []:]
+    return output
+}
+pending_loop_read {n I32 -> [I32]:
+    value ~= 1
+    trace ~[I32] = []
+    output = [[:[value][$slot]], loop 0 to n |i|:[mark(~trace, i)]]
+    return [..output, 8, ..trace]
+}
+pending_loop_forward {-> [I32]:
+    value ~= 1
+    output [I32] = [[[:[value][$slot]], loop 0 to 2 |i|:[i][$slot x]]:[$in x:[2]]]
+    return output
+}
+pending_loop_guard_forward {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][$supplied 1:[7]]], loop 0 to 2:[change_then_splice(~value)][$slot x]]:[$in x:[2]]]
+    return output
+}
+pending_forward {-> [I32]:
+    value ~= 1
+    output = [[[:[value][$slot k]]:[$in k:[$slot x]]]:[$in x:[2]]]
+    return output
+}
+pending_sealed {-> [[I32]]:
+    value ~= 1
+    output = [[[:[value][$supplied 1:[3]]]:[$slot x]]:[[[4]]]]
+    return output
+}
+pending_named_empty {-> [I32]:
+    value ~= 1
+    output = [[:[value][$slot k = [8]]]:[$in k:[]]]
+    return output
+}
+pending_guard_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][$supplied k:[7]]]:[$in k:[change_then_splice(~value)]]]
+    return output
+}
+pending_child_forward {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][$slot]]:[:[value][$slot x]]]:[$in x:[2]]]
+    return output
+}
+pending_child_forward_known {
+    -> [I32]
+:
+    value ~= 1
+    output [I32] = [[[:[value][$slot]]:[:[value][$slot x]]]:[$in x:[2]]]
+    return output
+}
+pending_control_positions {
+    -> String
+:
+    value ~= 1
+    by_loop = [[:[value][$slot 2][$slot 1]]:[loop 0 to 1:[2]][loop 0 to 1:[3]]]
+    by_if = [[:[value][$slot 2][$slot 1]]:[if true:[2]][if true:[3]]]
+    known [I32] = [[:[value][$slot 2][$slot 1]]:[loop 0 to 1:[2]][loop 0 to 1:[3]]]
+    return [:[loop by_loop |n|:[n]]/[loop by_if |n|:[n]]/[loop known |n|:[n]]]
+}
+pending_guard_absent {
+    -> [[I32]]
+:
+    value ~= 1
+    output = [[[:[value][$supplied show:[$slot 1]]]:[$slot x]]:[[[4]]]]
+    return output
+}
+pending_guard_present {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][$supplied show:[$slot 1]]]:[$slot x][$in show:[1]]]:[$in x:[4]]]
+    return output
+}
 -- A slot in a discarded payload does not turn a closed value into a receiver.
 quiet_member #String = [:[$supplied ready:Y]]
 sealed_members #[String] = [[quiet_member:[$in ready:[$slot inner]]], ([quiet_member:[$in ready:[$slot inner]]]):["tail"]]
@@ -348,6 +451,11 @@ from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_r
 ~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
 ~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
 ~[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
+~[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]]
+~[:[loop pending_receiver_read() |item|:([item])]|[loop pending_named_read() |item|:([item])]|[loop pending_empty_read() |item|:([item])]]
+~[:[loop pending_loop_read(2) |item|:([item])]|[loop pending_loop_read(0) |item|:([item])]|[loop pending_guard_read() |item|:([item])]]
+~[:[loop pending_loop_forward() |item|:([item])]|[loop pending_loop_guard_forward() |item|:([item])]|[loop pending_forward() |item|:([item])]|[loop pending_sealed() |row|:([loop row |n|:[n]])]|[loop pending_named_empty() |item|:([item])]]
+~[:[loop pending_child_forward() |n|:[n]]/[loop pending_child_forward_known() |n|:[n]]|[pending_control_positions()]|[loop pending_guard_absent() |row|:([loop row |n|:[n]])]|[loop pending_guard_present() |n|:[n]]]
 ~[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
 message Error = cast "ignored"
 ~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]

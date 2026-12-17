@@ -135,6 +135,7 @@ fn compose_conditional_body_tir_root(
         &mut store,
         candidate_root,
         construction.head_receiver.as_ref(),
+        None,
         &WrapperApplicationInputs {
             expressions: expression_builder,
             const_values,
@@ -196,7 +197,7 @@ fn prepare_loop_render_unit_roots(
         string_table,
         environment,
     } = request;
-    let body = format_tir_body_root(
+    let mut body = format_tir_body_root(
         body,
         style,
         context,
@@ -208,6 +209,7 @@ fn prepare_loop_render_unit_roots(
     let aggregate_wrapper = prepare_loop_aggregate_wrapper(
         construction_context.root_children(),
         construction_context.head_receiver.as_ref(),
+        &mut body,
         &mut store,
         &WrapperApplicationInputs {
             expressions: expression_builder,

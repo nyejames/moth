@@ -204,7 +204,24 @@ pub(super) fn try_handle_template_value_in_template_head(
     Ok(true)
 }
 
-fn install_receiver(
+fn check_receiver_site(
+    construction_context: &TemplateConstructionContext,
+    site: SourceSpanCover,
+) -> HeadExpressionResult<()> {
+    if construction_context.single_expression_child {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
+            site.anchor,
+        )
+        .into());
+    }
+    if let Some(first) = construction_context.receiver_site() {
+        return Err(HeadReceiver::second_receiver_error(first, site));
+    }
+    Ok(())
+}
+
+pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
     construction_context: &mut TemplateConstructionContext,
     output: ConstructionOutput,
     declaration_span: Option<SourceSpan>,
@@ -215,16 +232,7 @@ fn install_receiver(
     ) -> HeadExpressionResult<super::super::tir::TemplateIrNodeId>,
 ) -> HeadExpressionResult<()> {
     let span = site.anchor;
-    if construction_context.single_expression_child {
-        return Err(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
-            span,
-        )
-        .into());
-    }
-    if let Some(first) = construction_context.head_receiver.as_ref() {
-        return Err(first.second_receiver_error(site));
-    }
+    check_receiver_site(construction_context, site)?;
     if construction_context.is_ordered() && !output.is_ordered() {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::OrderedConstruction {
@@ -335,6 +343,26 @@ fn retain_template_head_numeric_deferral(
         }
         return Ok(());
     }
+    let pending = if let Some(template) =
+        super::super::create_template_node::deferred_operand(&deferral.items)
+        && matches!(
+            deferral.suffix,
+            crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix::None
+        )
+        && let Some(schema) = template.receiver_schema()?
+    {
+        if let Some(spread) = spread_span {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SpreadRequiresCompletedValue,
+                deferral.span.or(Some(spread)),
+            )
+            .into());
+        }
+        check_receiver_site(target.construction_context, site)?;
+        Some((template.shape, schema))
+    } else {
+        None
+    };
     let routed_argument = spread_span
         .is_none()
         .then(|| {
@@ -350,7 +378,14 @@ fn retain_template_head_numeric_deferral(
         ContributionPosition::Head
     };
     let authored_span = spread_span.or(span).or(deferral.span);
-    let evidence = if target.construction_context.output().is_none() {
+    let evidence = if let Some((element_shape, _)) = &pending {
+        Some(super::super::tir::ContributionEvidence::Retained {
+            element_shape: *element_shape,
+            exact_type: None,
+            weak: None,
+            needs_replay: true,
+        })
+    } else if target.construction_context.retains_contributions() {
         let evidence = super::super::template_body_parser::retain_contribution_evidence(
             target.context,
             target.type_environment,
@@ -383,6 +418,16 @@ fn retain_template_head_numeric_deferral(
             spread_span,
             routed_argument,
         )?;
+    if let Some((shape, schema)) = pending {
+        let head = &mut *target.construction_context;
+        head.head_receiver = Some(HeadReceiver::pending(
+            node,
+            schema,
+            shape,
+            head.contributions.len(),
+            site,
+        ));
+    }
     if let Some(evidence) = evidence {
         target
             .construction_context

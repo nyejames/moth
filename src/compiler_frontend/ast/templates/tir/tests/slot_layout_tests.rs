@@ -6,13 +6,13 @@
 
 use super::super::construction_output::ConstructionOutput;
 use super::super::ids::{TemplateIrId, TemplateIrNodeId};
-use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind};
+use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
 use super::super::overlays::{
     TemplateViewContext, TirWrapperApplicationMode, TirWrapperContext, TirWrapperContextOverlay,
 };
 use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
 use super::super::slot_layout::{
-    collect_tir_slot_layout, collect_tir_slot_layout_from_root,
+    IntakeRoot, collect_intake_schema, collect_tir_slot_layout, collect_tir_slot_layout_from_root,
     collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
@@ -522,6 +522,30 @@ fn layout_types_keys_at_their_enclosing_construction() {
     let fixed_id = b.store.push_template(fixed_template);
     let fixed_child = b.push_child_template_node(fixed_id, None);
     let root = b.push_sequence_node(vec![one, two, guard_body, text_child, fixed_child], None);
+    // The guard borrows the unresolved output. An independent value consumer
+    // of its key still supplies the exact child contract, in either order.
+    let fixed_guard = b.push_supplied_guard_node(fixed_key, empty, None);
+    for roots in [[fixed_guard, root], [root, fixed_guard]] {
+        let pending =
+            collect_intake_schema(&store, roots.map(|id| (IntakeRoot::Node(id), None, false)))
+                .unwrap();
+        assert!(pending.conflict().is_none());
+        assert!(pending.has_value_consumer(&positional));
+        assert!(pending.settled_argument(positional).is_none());
+        assert_eq!(
+            pending.receiving_type(&positional).unwrap().span,
+            first_span
+        );
+        assert!(!pending.has_value_consumer(&guard));
+        assert_eq!(pending.loose_target_at(1), Some(guard));
+        let selected = pending.settled_argument(fixed_key).unwrap();
+        assert!(selected.consumes_value());
+        assert_eq!(selected.output(), fixed);
+        assert_eq!(
+            pending.settled_argument(text_key).unwrap().output(),
+            ConstructionOutput::Text
+        );
+    }
     let schema = collect_tir_slot_layout_from_root(&store, root, ordered)
         .unwrap()
         .schema;
@@ -573,4 +597,247 @@ fn value_consumers_set_the_contract_regardless_of_guard_output_or_order() {
     slot_first.record_key(&key, text, None, false);
     assert!(slot_first.conflict().is_none());
     assert_eq!(slot_first.receiving_type(&key).unwrap().output, fixed);
+}
+
+#[test]
+fn layout_guard_ancestry_tracks_live_consumers() {
+    let mut string_table = StringTable::new();
+    let outer = SlotKey::Named(string_table.intern("outer"));
+    let inner = SlotKey::Named(string_table.intern("inner"));
+    let branch_a = SlotKey::Named(string_table.intern("branch_a"));
+    let branch_b = SlotKey::Named(string_table.intern("branch_b"));
+    let nested_key = SlotKey::Named(string_table.intern("nested_key"));
+    let outer_key = SlotKey::Named(string_table.intern("outer_key"));
+    let either_key = SlotKey::Named(string_table.intern("either_key"));
+    let mixed_key = SlotKey::Named(string_table.intern("mixed_key"));
+    let unconditional_key = SlotKey::Named(string_table.intern("unconditional_key"));
+    let guard_only = SlotKey::Named(string_table.intern("guard_only"));
+    let same_guard_key = SlotKey::Named(string_table.intern("same_guard_key"));
+    let child_key = SlotKey::Named(string_table.intern("child_key"));
+    let unconsumed = SlotKey::Named(string_table.intern("unconsumed"));
+
+    let mut store = TemplateIrStore::new();
+    let mut builder = TemplateIrBuilder::new(&mut store);
+    let empty = builder.push_sequence_node(Vec::new(), None);
+    let guard_only_node = builder.push_supplied_guard_node(guard_only, empty, None);
+
+    let nested_slot = builder.push_slot_node(nested_key, None);
+    let inner_guard = builder.push_supplied_guard_node(inner, nested_slot, None);
+    let outer_slot = builder.push_slot_node(outer_key, None);
+    let same_guard_slot = builder.push_slot_node(same_guard_key, None);
+    let repeated_outer_guard = builder.push_supplied_guard_node(outer, same_guard_slot, None);
+    let outer_body =
+        builder.push_sequence_node(vec![inner_guard, outer_slot, repeated_outer_guard], None);
+    let outer_guard = builder.push_supplied_guard_node(outer, outer_body, None);
+
+    let either_a_slot = builder.push_slot_node(either_key, None);
+    let either_a_guard = builder.push_supplied_guard_node(branch_a, either_a_slot, None);
+    let either_b_slot = builder.push_slot_node(either_key, None);
+    let either_b_guard = builder.push_supplied_guard_node(branch_b, either_b_slot, None);
+
+    let mixed_guarded_slot = builder.push_slot_node(mixed_key, None);
+    let mixed_guard = builder.push_supplied_guard_node(outer, mixed_guarded_slot, None);
+    let mixed_slot = builder.push_slot_node(mixed_key, None);
+    let unconditional_slot = builder.push_slot_node(unconditional_key, None);
+
+    let child_slot = builder.push_slot_node(child_key, None);
+    let child_template = finish_string_template(&mut builder, child_slot);
+    let child_node = builder.push_child_template_node(child_template, None);
+    let child_guard = builder.push_supplied_guard_node(outer, child_node, None);
+
+    let root = builder.push_sequence_node(
+        vec![
+            guard_only_node,
+            outer_guard,
+            either_a_guard,
+            either_b_guard,
+            mixed_guard,
+            mixed_slot,
+            unconditional_slot,
+            child_guard,
+        ],
+        None,
+    );
+    let template = finish_string_template(&mut builder, root);
+    let schema = collect_tir_slot_layout(&store, template).unwrap().schema;
+
+    assert!(schema.has_guarded_consumers());
+    assert!(schema.has_value_consumer(&nested_key));
+    assert!(schema.has_value_consumer(&child_key));
+    assert!(!schema.has_value_consumer(&guard_only));
+    assert!(schema.receiving_type(&guard_only).is_some());
+    assert!(!schema.replays_slot(unconsumed, |_| true));
+    assert!(!schema.replays_slot(guard_only, |_| true));
+    assert!(schema.replays_slot(unconditional_key, |_| false));
+    assert!(schema.replays_slot(mixed_key, |_| false));
+    assert!(!schema.replays_slot(nested_key, |_| false));
+    assert!(!schema.replays_slot(nested_key, |key| key == outer));
+    assert!(schema.replays_slot(nested_key, |key| key == outer || key == inner));
+    assert!(schema.replays_slot(outer_key, |key| key == outer));
+    assert!(!schema.replays_slot(outer_key, |_| false));
+    assert!(!schema.replays_slot(outer_key, |key| key == inner));
+    assert!(schema.replays_slot(same_guard_key, |key| key == outer));
+    assert!(!schema.replays_slot(same_guard_key, |_| false));
+    assert!(!schema.replays_slot(either_key, |_| false));
+    assert!(schema.replays_slot(either_key, |key| key == branch_a));
+    assert!(schema.replays_slot(either_key, |key| key == branch_b));
+    assert!(!schema.replays_slot(either_key, |key| key == outer));
+    assert!(schema.replays_slot(child_key, |key| key == outer));
+    assert!(!schema.replays_slot(child_key, |_| false));
+
+    let pending: super::super::TirSlotSchema<Option<ConstructionOutput>> =
+        collect_intake_schema(&store, [(IntakeRoot::Node(root), None, false)]).unwrap();
+    assert!(pending.has_guarded_consumers());
+    assert!(pending.has_value_consumer(&nested_key));
+    assert!(!pending.has_value_consumer(&guard_only));
+    assert!(!pending.replays_slot(nested_key, |_| false));
+    assert!(pending.replays_slot(nested_key, |key| key == outer || key == inner));
+    assert!(pending.replays_slot(unconditional_key, |_| false));
+    assert!(!pending.replays_slot(guard_only, |_| true));
+    assert!(pending.replays_slot(child_key, |key| key == outer));
+    assert!(pending.settled_argument(nested_key).is_none());
+}
+
+#[test]
+fn layout_without_guarded_value_consumers_reports_no_guarded_consumers() {
+    let mut string_table = StringTable::new();
+    let flag = SlotKey::Named(string_table.intern("flag"));
+    let plain = SlotKey::Named(string_table.intern("plain"));
+
+    let mut store = TemplateIrStore::new();
+    let mut builder = TemplateIrBuilder::new(&mut store);
+    let empty = builder.push_sequence_node(Vec::new(), None);
+    let guard = builder.push_supplied_guard_node(flag, empty, None);
+    let slot = builder.push_slot_node(plain, None);
+    let root = builder.push_sequence_node(vec![guard, slot], None);
+    let template = finish_string_template(&mut builder, root);
+    let schema = collect_tir_slot_layout(&store, template).unwrap().schema;
+
+    assert!(!schema.has_guarded_consumers());
+    assert!(!schema.has_value_consumer(&flag));
+    assert!(!schema.replays_slot(flag, |_| true));
+    assert!(schema.replays_slot(plain, |_| false));
+}
+
+#[test]
+fn layout_replays_named_slots_after_a_guarded_wrapper_reference() {
+    let mut string_table = StringTable::new();
+    let row_key = SlotKey::Named(string_table.intern("row"));
+    let deep_key = SlotKey::Named(string_table.intern("deep"));
+    let inner = SlotKey::Named(string_table.intern("inner"));
+    let outer = SlotKey::Named(string_table.intern("outer"));
+
+    let mut store = TemplateIrStore::new();
+    // The wrapper's guarded self-reference also checks that overlapping wrapper
+    // references stop at the active visit instead of recursing.
+    let wrapper_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let row = builder.push_slot_node(row_key, None);
+        let deep = builder.push_slot_node(deep_key, None);
+        let self_child = builder.push_child_template_node_with_reference(
+            TemplateTirChildReference::new(
+                TemplateIrId::new(0),
+                TemplateTirPhase::Composed,
+                TemplateViewContext::default(),
+            ),
+            None,
+        );
+        let body = builder.push_sequence_node(vec![deep, self_child], None);
+        let inner_guard = builder.push_supplied_guard_node(inner, body, None);
+        let root = builder.push_sequence_node(vec![row, inner_guard], None);
+        finish_string_template(&mut builder, root)
+    };
+    assert_eq!(wrapper_template, TemplateIrId::new(0));
+
+    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        wrapper_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let [guarded_placeholder, unguarded_placeholder] = std::array::from_fn(|_| {
+        let occurrence_id = store.next_slot_occurrence_id();
+        let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+            SlotKey::Default,
+            occurrence_id,
+            None,
+            None,
+            Some(wrapper_set),
+            false,
+        );
+        store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Slot { placeholder },
+            None,
+        ))
+    });
+    let template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let guarded = builder.push_supplied_guard_node(outer, guarded_placeholder, None);
+        let root = builder.push_sequence_node(vec![guarded, unguarded_placeholder], None);
+        finish_string_template(&mut builder, root)
+    };
+    let schema = collect_tir_slot_layout(&store, template).unwrap().schema;
+
+    assert!(schema.has_guarded_consumers());
+    assert!(schema.has_value_consumer(&row_key));
+    assert!(schema.has_value_consumer(&deep_key));
+    assert!(
+        schema.replays_slot(row_key, |_| false),
+        "the later unguarded wrapper occurrence must not be suppressed by the guarded visit"
+    );
+    assert!(!schema.replays_slot(deep_key, |_| false));
+    assert!(!schema.replays_slot(deep_key, |key| key == outer));
+    assert!(
+        schema.replays_slot(deep_key, |key| key == inner),
+        "the unguarded wrapper occurrence replays its inner guard without the outer guard"
+    );
+}
+
+#[test]
+fn pending_intake_guard_markers_track_ancestry_without_synthesizing_slots() {
+    use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+
+    let mut string_table = StringTable::new();
+    let outer = SlotKey::Named(string_table.intern("outer"));
+    let inner = SlotKey::Named(string_table.intern("inner"));
+    let key = SlotKey::Named(string_table.intern("key"));
+    let after_key = SlotKey::Named(string_table.intern("after_key"));
+    let slot_span = Some(SourceSpan::new(
+        SourceId::from_index(1),
+        LocalSpan::exact_inline(10, 4).unwrap(),
+    ));
+
+    let mut store = TemplateIrStore::new();
+    let mut builder = TemplateIrBuilder::new(&mut store);
+    let slot = builder.push_slot_node(key, slot_span);
+    let after_slot = builder.push_slot_node(after_key, None);
+
+    let schema: super::super::TirSlotSchema<Option<ConstructionOutput>> = collect_intake_schema(
+        &store,
+        [
+            (IntakeRoot::EnterGuard(outer), None, false),
+            (IntakeRoot::EnterGuard(inner), None, false),
+            (IntakeRoot::Node(slot), None, false),
+            (IntakeRoot::LeaveGuard, None, false),
+            (IntakeRoot::Node(after_slot), None, false),
+            (IntakeRoot::LeaveGuard, None, false),
+        ],
+    )
+    .unwrap();
+
+    assert!(schema.has_guarded_consumers());
+    assert!(schema.has_value_consumer(&key));
+    assert!(schema.receiving_type(&key).is_some());
+    assert_eq!(schema.receiving_type(&key).unwrap().span, slot_span);
+    assert!(schema.settled_argument(key).is_none());
+    assert!(
+        schema.receiving_type(&outer).is_none() && schema.receiving_type(&inner).is_none(),
+        "guard markers must not synthesize guard slot declarations"
+    );
+    assert!(!schema.replays_slot(key, |_| false));
+    assert!(!schema.replays_slot(key, |key| key == outer));
+    assert!(schema.replays_slot(key, |key| key == outer || key == inner));
+    assert!(!schema.replays_slot(key, |key| key == inner));
+    assert!(schema.replays_slot(after_key, |key| key == outer));
+    assert!(!schema.replays_slot(after_key, |_| false));
+    assert!(!schema.replays_slot(after_key, |key| key == inner));
 }

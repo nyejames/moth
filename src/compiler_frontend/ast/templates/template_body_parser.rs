@@ -107,7 +107,7 @@ pub(crate) enum TemplateBodyEndPolicy {
 /// A child lends its result or visible slots while its enclosing head
 /// still might expose a receiver. Keep composition behind its declarations.
 pub(super) struct PendingChild {
-    finish: TemplateFinish,
+    pub(super) finish: TemplateFinish,
     scope: ScopeContext<(), ()>,
 }
 
@@ -127,34 +127,6 @@ impl PendingChild {
         Self {
             finish,
             scope: scope.retain_directive_scope(),
-        }
-    }
-
-    pub(super) fn forward_slots(&mut self, parent: &mut TemplateConstructionContext) {
-        let child = &mut self.finish.construction_context;
-        if !child.declares_receiver {
-            return;
-        }
-        let part = match self.finish.build_state.kind {
-            TemplateType::SlotInsert(key) => {
-                if parent
-                    .named_argument(key)
-                    .is_some_and(|slot| slot.consumes_value())
-                {
-                    parent.inherit_slots(child);
-                }
-                return;
-            }
-            TemplateType::Supplied(_) => super::tir::SlotContributionPart::Run,
-            _ if child.carrier_insert.is_some() => {
-                // Its sole insert has already consulted the retained named key.
-                parent.inherit_slots(child);
-                return;
-            }
-            _ => super::tir::SlotContributionPart::Separate,
-        };
-        if parent.keeps_slots(part) {
-            parent.inherit_slots(child);
         }
     }
 
@@ -396,6 +368,13 @@ pub(crate) fn parse_template_body(
             parser.parse_loop_body(build_state, construction_context, *input, suspended.take())
         }
     }?;
+    construction_context.project_slots();
+    if construction_context.pending_receiver().is_some()
+        || construction_context.pending_payload_shape().is_some()
+    {
+        // The receiver, not a slot argument or a later use, owns this shape.
+        return Ok(());
+    }
     if construction_context.output().is_none() && construction_context.raw_body_text {
         construction_context.set_output(ConstructionOutput::Text);
     }
@@ -526,7 +505,7 @@ fn body_wrappers<'a>(
     build: &'a TemplateBuildState,
     construction: &TemplateConstructionContext,
 ) -> &'a [TemplateWrapperReference] {
-    if construction.head_receiver.is_some() {
+    if construction.receiver_site().is_some() {
         &[]
     } else {
         &build.child_wrappers
@@ -824,6 +803,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             body_construction_context.inherited_slot_intake =
                 construction_context.inherited_slot_intake.clone();
             body_construction_context.head_receiver = construction_context.head_receiver.take();
+            if body_construction_context.head_receiver.is_some() {
+                body_construction_context.inherit_slots(construction_context);
+            }
             body_construction_context
         });
         let parse_input = BodyParseInput {
@@ -849,6 +831,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         }
         construction_context.head_receiver = body_construction_context.head_receiver.take();
         let body_node_id = body_construction_context.take_control_body();
+        construction_context.inherit_slots(&mut body_construction_context);
         merge_control_evidence(construction_context, &mut body_construction_context);
         match input.selector {
             TemplateBranchSelectorDraft::Concrete(selector) => {
@@ -898,12 +881,13 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             if let Some(receiver) = &mut construction_context.head_receiver {
                 // The aggregate fills one argument. Every iteration borrows its shape,
                 // not the receiver's remaining positional or named slots.
+                body_construction_context.inherited_slot_intake = receiver
+                    .intake
+                    .for_loose_argument(super::tir::SlotContributionPart::Separate);
                 if let Some(argument) = receiver
                     .intake
                     .argument(super::tir::SlotContributionPart::Separate)
                 {
-                    body_construction_context.inherited_slot_intake =
-                        Some(receiver.intake.for_argument(argument));
                     body_construction_context.inherited_slot_output = Some(argument.output());
                     body_construction_context.set_output(
                         argument
@@ -946,6 +930,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             result => result?,
         }
         let body_node_id = body_construction_context.take_control_body();
+        construction_context.record_loose_argument();
+        construction_context.inherit_slots(&mut body_construction_context);
         merge_control_evidence(construction_context, &mut body_construction_context);
 
         match input.header {
@@ -1267,7 +1253,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     expression: Box::new(DeferredExpression::Template(template)),
                     span: child_span,
                 }];
-                let evidence = if construction_context.output().is_none() {
+                let evidence = if construction_context.retains_contributions() {
                     Some(retain_contribution_evidence(
                         input.context,
                         self.type_interner.environment_mut_for_derived_types(),
@@ -1531,6 +1517,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             *saved
         } else {
             let mut child = tir_only_body_construction_context(span, scope);
+            child.inherited_slot_intake = parent.slot_intake().and_then(|cursor| {
+                cursor.for_loose_argument(super::tir::SlotContributionPart::Separate)
+            });
             child.pending_declarations = parent.pending_declarations.clone();
             child.head_declarations = parent.head_declarations.clone();
             (child, TemplateBuildState::new(), ChildStage::Head)
@@ -1709,12 +1698,14 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 ),
             );
         } else {
+            parent.inherit_child_slots(&mut child, guard);
             merge_control_evidence(parent, &mut child);
             parent.append_inferred_structural_child(
                 guard,
                 child,
                 authored_empty,
-                (!parent_input.child_wrappers.is_empty()
+                (guard.is_none() && parent.head_receiver.is_some()
+                    || !parent_input.child_wrappers.is_empty()
                     || !parent_input.inherited_child_wrappers.is_empty())
                 .then_some(build_state.style),
             );
@@ -1868,7 +1859,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     );
                     return Ok(());
                 }
-                let evidence = if output.is_none() {
+                let evidence = if construction.retains_contributions() {
                     Some(retain_contribution_evidence(
                         input.context,
                         self.type_interner.environment_mut_for_derived_types(),
@@ -2057,7 +2048,7 @@ pub(super) fn complete_inference(
     }
     complete_declarations(construction, Some(output), &mut services)?;
     for entry in std::mem::take(&mut construction.contributions) {
-        complete_contribution(construction, output, entry, None, &mut services)?;
+        complete_contribution(construction, output, entry, false, None, &mut services)?;
     }
     finish_inferred_structural_children(construction, output, services)
 }
@@ -2252,9 +2243,11 @@ pub(super) fn complete_contribution(
     construction: &mut TemplateConstructionContext,
     output: ConstructionOutput,
     entry: crate::compiler_frontend::ast::templates::tir::ConstructionContribution,
+    routed: bool,
     replayed: Option<(
         crate::compiler_frontend::ast::templates::tir::NumericTemplateIntakeSiteId,
         crate::compiler_frontend::ast::expressions::expression_store::ExprId,
+        bool,
     )>,
     services: &mut DeferredExpressionServices<'_, '_>,
 ) -> BodyParseResult<()> {
@@ -2266,11 +2259,25 @@ pub(super) fn complete_contribution(
     let node = entry.node;
     let span = entry.span;
     if matches!(entry.evidence, ContributionEvidence::Empty) {
-        let ConstructionOutput::Ordered { element_type, .. } = output else {
+        let ConstructionOutput::Ordered {
+            element_type,
+            collection_type,
+        } = output
+        else {
             return Err(types_borrows_targets::empty_collection_type_ambiguity(span).into());
         };
+        let target = if routed {
+            OrderedLiteralReceiver {
+                store: element_type,
+                splice: collection_type,
+                named_slot: false,
+            }
+            .empty_collection_target(environment)
+        } else {
+            element_type
+        };
         let value = empty_body_element(
-            element_type,
+            target,
             span,
             environment,
             services.expression_builder,
@@ -2287,6 +2294,9 @@ pub(super) fn complete_contribution(
             .template_ir_store
             .borrow_mut()
             .install_expression(node, origin, value.id())?;
+        if routed {
+            return Ok(());
+        }
         install_template_contribution_role(
             services.context,
             environment,
@@ -2298,6 +2308,46 @@ pub(super) fn complete_contribution(
             construction.first_spread_witness,
             false,
         )?;
+        return Ok(());
+    }
+    if let Some((site, value, true)) = replayed {
+        let expression = services.expression_builder.view(value)?;
+        let ExpressionOperationView::Template(template) = expression.operation() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "a structural child did not complete to a template",
+            )
+            .into());
+        };
+        let mut store = services.context.template_ir_store.borrow_mut();
+        store.install_completed_numeric_intake(site, value, None)?;
+        store.install_child(node, &template.tir_reference, false)?;
+        drop(store);
+        if !routed {
+            install_template_contribution_role(
+                services.context,
+                environment,
+                node,
+                expression.value_type_id()?,
+                output,
+                entry.position,
+                span,
+                construction.first_spread_witness,
+                true,
+            )?;
+        }
+        return Ok(());
+    }
+    if routed {
+        // The completed slot schema owns compatibility and store/splice
+        // selection, even for an unused presence-only argument.
+        if let Some((site, value, _)) = replayed {
+            services
+                .context
+                .template_ir_store
+                .borrow_mut()
+                .install_completed_numeric_intake(site, value, None)?;
+        }
         return Ok(());
     }
     let witness = construction.first_spread_witness;
@@ -2347,8 +2397,8 @@ pub(super) fn complete_contribution(
         witness,
         text_body_interpolation,
     )?;
-    let (site, expression) = if let Some(replayed) = replayed {
-        replayed
+    let (site, expression) = if let Some((site, value, _)) = replayed {
+        (site, value)
     } else if let Some(mut intake) = intake {
         let value = evaluate_expression(
             services.context,
@@ -2440,7 +2490,7 @@ pub(super) fn finish_inferred_structural_children(
             construction.install_formatted_inferred_body(root, formatted)?;
         }
         if let Some(style) = boundary_style {
-            construction.retain_inferred_control_boundary(root, output, is_guard, style)?;
+            construction.retain_inferred_control_boundary(root, output, style)?;
         }
     }
     Ok(())
@@ -2504,7 +2554,6 @@ fn merge_control_evidence(
     body: &mut TemplateConstructionContext,
 ) {
     parent.raw_body_text |= body.raw_body_text;
-    parent.inherit_slots(body);
     body.head_declarations = None;
     parent.contributions.append(&mut body.contributions);
     // Shared controls borrow the parent's queue. The first pending

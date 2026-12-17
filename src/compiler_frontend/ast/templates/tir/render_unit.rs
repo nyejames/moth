@@ -275,6 +275,7 @@ pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
 pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapper(
     root_children: &[TemplateIrNodeId],
     receiver: Option<&HeadReceiver>,
+    body: &mut TemplateIrNodeId,
     template_ir_store: &mut TemplateIrStore,
     inputs: &WrapperApplicationInputs<'_>,
     environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
@@ -294,6 +295,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
         template_ir_store,
         aggregate_root,
         receiver,
+        Some(body),
         inputs,
         environment,
         scope,

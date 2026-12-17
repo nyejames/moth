@@ -1,8 +1,9 @@
 //! Applies the single receiver selected by head intake to an authored fill.
 
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::TemplateType;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, RoutedSlotArgument, TirSlotSchema, collect_tir_slot_schema_with_context,
@@ -18,7 +19,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 use super::contributions::route_tir_fill_nodes_against_schema;
@@ -65,39 +66,127 @@ impl LooseSlotCursor {
     }
 }
 
+/// The intake walk can settle slot identities before its enclosing numeric
+/// output is concrete. A nested, independently typed slot keeps its own type.
+#[derive(Clone, Debug)]
+enum IntakeSchema {
+    Ready(Rc<TirSlotSchema>),
+    Pending {
+        schema: Rc<TirSlotSchema<Option<ConstructionOutput>>>,
+        shape: KnownShapeId,
+        boundary: usize,
+    },
+}
+
 /// A receiver's schema and current boundary, also lent to an immediate structural body.
 #[derive(Clone, Debug)]
 pub(crate) struct SlotIntakeCursor {
-    schema: Rc<TirSlotSchema>,
+    schema: IntakeSchema,
     loose: LooseSlotCursor,
-    inherited: Option<RoutedSlotArgument>,
+    inherited: Option<SlotKey>,
 }
 
 impl SlotIntakeCursor {
-    pub(crate) fn argument(&self, part: SlotContributionPart) -> Option<RoutedSlotArgument> {
+    fn loose_key(&self, part: SlotContributionPart) -> Option<SlotKey> {
         self.inherited.or_else(|| {
             let mut loose = self.loose;
-            LooseSlotCursor::argument_at(&self.schema, loose.select(part))
+            let index = loose.select(part);
+            match &self.schema {
+                IntakeSchema::Ready(schema) => schema.loose_target_at(index),
+                IntakeSchema::Pending { schema, .. } => schema.loose_target_at(index),
+            }
         })
     }
 
-    pub(crate) fn named(
+    fn settled(&self, key: SlotKey) -> Option<RoutedSlotArgument> {
+        match &self.schema {
+            IntakeSchema::Ready(schema) => schema.routed_argument(key),
+            IntakeSchema::Pending { schema, .. } => schema.settled_argument(key),
+        }
+    }
+
+    pub(crate) fn argument(&self, part: SlotContributionPart) -> Option<RoutedSlotArgument> {
+        self.settled(self.loose_key(part)?)
+    }
+
+    fn consumes(&self, key: SlotKey) -> bool {
+        match &self.schema {
+            IntakeSchema::Ready(schema) => schema.has_value_consumer(&key),
+            IntakeSchema::Pending { schema, .. } => schema.has_value_consumer(&key),
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn consumes_named(
         &self,
-        key: crate::compiler_frontend::ast::templates::template::SlotKey,
-    ) -> Option<RoutedSlotArgument> {
+        key: SlotKey,
+    ) -> bool {
+        self.inherited.is_none() && self.consumes(key)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn keeps_loose_slots(
+        &self,
+        part: SlotContributionPart,
+    ) -> bool {
+        self.loose_key(part).is_none_or(|key| self.consumes(key))
+    }
+
+    pub(crate) fn named(&self, key: SlotKey) -> Option<RoutedSlotArgument> {
         // A lent argument supplies its payload type, not the outer schema.
         if self.inherited.is_some() {
             return None;
         }
-        self.schema.routed_argument(key)
+        self.settled(key)
     }
 
-    pub(crate) fn for_argument(&self, argument: RoutedSlotArgument) -> Self {
+    fn pending(&self, key: SlotKey) -> Option<KnownShapeId> {
+        let IntakeSchema::Pending { schema, shape, .. } = &self.schema else {
+            return None;
+        };
+        schema
+            .receiving_type(&key)?
+            .output
+            .is_none()
+            .then_some(*shape)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn pending_named(
+        &self,
+        key: SlotKey,
+    ) -> Option<(KnownShapeId, bool)> {
+        if self.inherited.is_some() {
+            return None;
+        }
+        self.pending(key).map(|shape| (shape, self.consumes(key)))
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn pending_argument(
+        &self,
+        part: SlotContributionPart,
+    ) -> Option<KnownShapeId> {
+        self.pending(self.loose_key(part)?)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn for_loose_argument(
+        &self,
+        part: SlotContributionPart,
+    ) -> Option<Self> {
+        Some(self.for_key(self.loose_key(part)?))
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn for_key(&self, key: SlotKey) -> Self {
         Self {
-            inherited: Some(argument),
+            inherited: Some(key),
             ..self.clone()
         }
     }
+}
+
+/// Only a receiver with conditional value sites can suppress forwarded slots.
+/// Record ranges into the existing intake roots, never copies of payloads.
+#[derive(Debug, Default)]
+struct GuardedFills {
+    present: FxHashSet<SlotKey>,
+    ends: Vec<(usize, SlotKey)>,
 }
 
 /// Parser-owned receiver identity. The node ID survives formatting of its siblings.
@@ -107,6 +196,7 @@ pub(in crate::compiler_frontend::ast::templates) struct HeadReceiver {
     pub(in crate::compiler_frontend::ast::templates) intake: SlotIntakeCursor,
     pub(in crate::compiler_frontend::ast::templates) loop_aggregate: Option<ConstructionOutput>,
     pub(in crate::compiler_frontend::ast::templates) span: SourceSpanCover,
+    guarded: Option<Box<GuardedFills>>,
 }
 
 impl HeadReceiver {
@@ -115,10 +205,12 @@ impl HeadReceiver {
         schema: impl Into<Rc<TirSlotSchema>>,
         span: SourceSpanCover,
     ) -> Self {
+        let schema = schema.into();
         Self {
             node,
+            guarded: schema.has_guarded_consumers().then(Box::default),
             intake: SlotIntakeCursor {
-                schema: schema.into(),
+                schema: IntakeSchema::Ready(schema),
                 loose: LooseSlotCursor::default(),
                 inherited: None,
             },
@@ -127,11 +219,94 @@ impl HeadReceiver {
         }
     }
 
+    pub(in crate::compiler_frontend::ast::templates) fn pending(
+        node: TemplateIrNodeId,
+        schema: TirSlotSchema<Option<ConstructionOutput>>,
+        shape: KnownShapeId,
+        boundary: usize,
+        span: SourceSpanCover,
+    ) -> Self {
+        Self {
+            node,
+            guarded: schema.has_guarded_consumers().then(Box::default),
+            intake: SlotIntakeCursor {
+                schema: IntakeSchema::Pending {
+                    schema: Rc::new(schema),
+                    shape,
+                    boundary,
+                },
+                loose: LooseSlotCursor::default(),
+                inherited: None,
+            },
+            loop_aggregate: None,
+            span,
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn pending_boundary(
+        &self,
+    ) -> Option<(usize, KnownShapeId)> {
+        match self.intake.schema {
+            IntakeSchema::Pending {
+                boundary, shape, ..
+            } => Some((boundary, shape)),
+            IntakeSchema::Ready(_) => None,
+        }
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn record_argument(
         &mut self,
         part: SlotContributionPart,
+        roots: usize,
     ) {
+        if self.guarded.is_some()
+            && let Some(key) = self.intake.loose_key(part)
+        {
+            self.record_fill(key, roots);
+        }
         self.intake.loose.select(part);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn record_fill(
+        &mut self,
+        key: SlotKey,
+        roots: usize,
+    ) {
+        if let Some(fills) = &mut self.guarded {
+            fills.present.insert(key);
+            if roots > fills.ends.last().map_or(0, |&(end, _)| end) {
+                fills.ends.push((roots, key));
+            }
+        }
+    }
+
+    /// Wait for every sibling, including later empty inserts, before deciding
+    /// whether an argument exposes a slot. Hidden values still own their effects.
+    pub(in crate::compiler_frontend::ast::templates) fn project_slots<T>(
+        &mut self,
+        roots: &mut Vec<T>,
+    ) {
+        let Some(fills) = self.guarded.take() else {
+            return;
+        };
+        let present = |key| fills.present.contains(&key);
+        let mut ends = fills.ends.into_iter();
+        let (mut index, mut end, mut live) = (0, 0, true);
+        roots.retain(|_| {
+            if index == end {
+                // Loop bodies survive independently of their routed aggregate.
+                let Some((next, key)) = ends.next() else {
+                    return true;
+                };
+                end = next;
+                live = match &self.intake.schema {
+                    IntakeSchema::Ready(schema) => schema.replays_slot(key, present),
+                    IntakeSchema::Pending { schema, .. } => schema.replays_slot(key, present),
+                };
+            }
+            index += 1;
+            live
+        });
     }
 
     /// Owns the positional advance for one contiguous run of authored body text.
@@ -150,12 +325,12 @@ impl HeadReceiver {
         {
             return false;
         }
-        self.intake.loose.select(SlotContributionPart::Run);
+        self.record_argument(SlotContributionPart::Run, 0);
         true
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn second_receiver_error(
-        &self,
+        first: SourceSpanCover,
         span: SourceSpanCover,
     ) -> TemplateError {
         templates::invalid_template_structure(
@@ -163,7 +338,7 @@ impl HeadReceiver {
             span.anchor,
         )
         .with_local_primary_span_end(span.end)
-        .with_local_label_cover(self.span, LabelDraftMessage::EarlierTemplateHeadItem)
+        .with_local_label_cover(first, LabelDraftMessage::EarlierTemplateHeadItem)
         .into()
     }
 }
@@ -192,7 +367,7 @@ pub(in crate::compiler_frontend::ast::templates) fn open_receiver_schema(
 }
 
 pub(in crate::compiler_frontend::ast::templates) fn reject_direct_slot_spread(
-    receiver: Option<&HeadReceiver>,
+    receiver: Option<SourceSpanCover>,
     spread: SourceSpan,
 ) -> Result<(), TemplateError> {
     if receiver.is_some() {
@@ -209,6 +384,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     store: &mut TemplateIrStore,
     root: TemplateIrNodeId,
     receiver: Option<&HeadReceiver>,
+    loop_body: Option<&mut TemplateIrNodeId>,
     inputs: &WrapperApplicationInputs<'_>,
     environment: &mut TypeEnvironment,
     scope: &ScopeContext,
@@ -249,14 +425,19 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     let mut output = Vec::with_capacity(boundary + 1);
     output.extend_from_slice(&children[..boundary]);
     // The loop candidate appends its marker after all authored arguments.
-    let aggregate = receiver
+    let typed_aggregate = receiver
         .loop_aggregate
         .map(|output| (children[children.len() - 1], output));
     // Intake may have preceded the receiver's declaration completion. The
     // completed view owns guard and overlay facts for actual composition.
+    let IntakeSchema::Ready(intake) = &receiver.intake.schema else {
+        return Err(internal_infrastructure_failure(
+            "A head reached composition before numeric completion.",
+        ));
+    };
     let schema = store
         .completed_slot_schema(reference.root, reference.context)
-        .unwrap_or(&receiver.intake.schema)
+        .unwrap_or(intake)
         .clone();
     let mut fill = route_tir_fill_nodes_against_schema(
         store,
@@ -266,15 +447,17 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         inputs.string_table,
     )?;
     fill.check_required_calls = (scope.stages_expression_calls()
-        || aggregate.is_none() && !inputs.allow_runtime_plans && scope.in_required_declaration())
+        || loop_body.is_none() && !inputs.allow_runtime_plans && scope.in_required_declaration())
         && !scope.in_discarded_payload();
-    fill.type_arguments(
+    let late_aggregate = fill.type_arguments(
         store,
         inputs.expressions,
         environment,
         scope,
         inputs.string_table,
+        loop_body.filter(|_| typed_aggregate.is_none()),
     )?;
+    let aggregate = typed_aggregate.or(late_aggregate);
     let reference = compose_wrapper_application(
         store,
         inputs,

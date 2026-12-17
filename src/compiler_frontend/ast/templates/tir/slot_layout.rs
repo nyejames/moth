@@ -23,6 +23,8 @@
 //! removed. Those fixed occurrences are skipped, while contribution-authored slots
 //! inside the same tree stay open for the enclosing application.
 
+use std::hash::Hash;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
@@ -52,8 +54,8 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 /// Structural placeholders and slot-attached wrapper sets contribute their named
 /// targets. Inherited wrapper-context overlays contribute only named targets:
 /// their default and positional slots belong to the fixed child they decorate.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct TirSlotSchema {
+#[derive(Debug, Clone)]
+pub(crate) struct TirSlotSchema<T = ConstructionOutput> {
     pub(crate) has_default_slot: bool,
     pub(crate) named_slots: FxHashSet<StringId>,
     pub(crate) positional_slots: Vec<usize>,
@@ -71,20 +73,68 @@ pub(crate) struct TirSlotSchema {
     ///      overlays are excluded here because their guards are resolved by named wrapper
     ///      fill, not by the runtime guard pass.
     pub(crate) has_supplied_guards: bool,
-    keys: FxHashMap<SlotKey, TirSlotReceivingType>,
-    value_conflict: Option<SlotTypeConflict>,
-    guard_conflicts: FxHashMap<SlotKey, SlotTypeConflict>,
+    keys: FxHashMap<SlotKey, TirSlotReceivingType<T>>,
+    value_conflict: Option<SlotTypeConflict<T>>,
+    guard_conflicts: FxHashMap<SlotKey, SlotTypeConflict<T>>,
+    /// Guard ancestry for value-consuming occurrences, kept out of line so layouts
+    /// without guarded consumers add at most one pointer to the schema.
+    guarded_consumers: Option<Box<GuardedConsumers>>,
+}
+
+impl<T> Default for TirSlotSchema<T> {
+    fn default() -> Self {
+        Self {
+            has_default_slot: false,
+            named_slots: FxHashSet::default(),
+            positional_slots: Vec::new(),
+            has_child_wrapper_contexts: false,
+            has_supplied_guards: false,
+            keys: FxHashMap::default(),
+            value_conflict: None,
+            guard_conflicts: FxHashMap::default(),
+            guarded_consumers: None,
+        }
+    }
+}
+
+/// Value-consumer guard ancestry stored by a schema only when a guarded consumer exists.
+#[derive(Debug, Clone, Default)]
+struct GuardedConsumers {
+    /// Nested guard paths share prefixes through parent indices.
+    paths: Vec<GuardedPath>,
+    /// Only consumers without an unconditional occurrence need a path check.
+    by_key: FxHashMap<SlotKey, Vec<usize>>,
+}
+
+#[derive(Debug, Clone)]
+struct GuardedPath {
+    key: SlotKey,
+    parent: Option<usize>,
+}
+
+impl GuardedConsumers {
+    fn path_is_present(&self, path: usize, present: &impl Fn(SlotKey) -> bool) -> bool {
+        let mut next = Some(path);
+        while let Some(index) = next {
+            let node = &self.paths[index];
+            if !present(node.key) {
+                return false;
+            }
+            next = node.parent;
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TirSlotReceivingType {
-    pub(crate) output: ConstructionOutput,
+pub(crate) struct TirSlotReceivingType<T = ConstructionOutput> {
+    pub(crate) output: T,
     pub(crate) span: Option<SourceSpan>,
     consumes_value: bool,
     behind_stored_member: bool,
 }
 
-impl TirSlotReceivingType {
+impl TirSlotReceivingType<ConstructionOutput> {
     pub(crate) fn argument_mismatch(
         self,
         key: &SlotKey,
@@ -115,7 +165,7 @@ impl TirSlotReceivingType {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RoutedSlotArgument {
     pub(crate) key: SlotKey,
-    receiving: TirSlotReceivingType,
+    receiving: TirSlotReceivingType<ConstructionOutput>,
 }
 
 impl RoutedSlotArgument {
@@ -221,14 +271,41 @@ impl RoutedSlotArgument {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SlotTypeConflict {
-    pub(crate) earlier: TirSlotReceivingType,
-    pub(crate) later: TirSlotReceivingType,
+pub(crate) struct SlotTypeConflict<T = ConstructionOutput> {
+    pub(crate) earlier: TirSlotReceivingType<T>,
+    pub(crate) later: TirSlotReceivingType<T>,
 }
 
-impl TirSlotSchema {
+impl<T> TirSlotSchema<T> {
     pub(crate) fn has_any_slots(&self) -> bool {
         self.has_default_slot || !self.named_slots.is_empty() || !self.positional_slots.is_empty()
+    }
+
+    /// Whether any slot depends on guard presence for every value occurrence.
+    pub(in crate::compiler_frontend::ast::templates) fn has_guarded_consumers(&self) -> bool {
+        self.guarded_consumers.is_some()
+    }
+    /// A hidden value still consumes its argument, but cannot forward that argument's slots.
+    pub(in crate::compiler_frontend::ast::templates) fn replays_slot(
+        &self,
+        key: SlotKey,
+        present: impl Fn(SlotKey) -> bool,
+    ) -> bool {
+        if !self
+            .keys
+            .get(&key)
+            .is_some_and(|entry| entry.consumes_value)
+        {
+            return false;
+        }
+        let Some(guarded) = &self.guarded_consumers else {
+            return true;
+        };
+        guarded.by_key.get(&key).is_none_or(|paths| {
+            paths
+                .iter()
+                .any(|&path| guarded.path_is_present(path, &present))
+        })
     }
 
     /// Smallest positional slot, otherwise the default slot.
@@ -236,10 +313,6 @@ impl TirSlotSchema {
         self.loose_target_at(0)
     }
 
-    pub(crate) fn routed_argument(&self, key: SlotKey) -> Option<RoutedSlotArgument> {
-        let receiving = self.receiving_type(&key)?;
-        Some(RoutedSlotArgument { key, receiving })
-    }
     pub(crate) fn loose_target_at(&self, position: usize) -> Option<SlotKey> {
         self.positional_slots
             .get(position)
@@ -292,12 +365,14 @@ impl TirSlotSchema {
             loose_fill_target_key: self.loose_fill_target_key(),
         }
     }
+}
 
+impl<T: Copy + Eq> TirSlotSchema<T> {
     /// A value consumer defines the contract. Guard outputs only need to agree for guard-only keys.
     pub(crate) fn record_key(
         &mut self,
         key: &SlotKey,
-        output: ConstructionOutput,
+        output: T,
         span: Option<SourceSpan>,
         consumes_value: bool,
     ) {
@@ -307,13 +382,13 @@ impl TirSlotSchema {
     fn record_key_with_member_boundary(
         &mut self,
         key: &SlotKey,
-        output: ConstructionOutput,
+        output: T,
         span: Option<SourceSpan>,
         consumes_value: bool,
         behind_stored_member: bool,
     ) {
         use std::collections::hash_map::Entry;
-        let occurrence = TirSlotReceivingType {
+        let occurrence: TirSlotReceivingType<T> = TirSlotReceivingType {
             output,
             span,
             consumes_value,
@@ -361,19 +436,13 @@ impl TirSlotSchema {
         }
     }
 
-    pub(crate) fn conflict(&self) -> Option<SlotTypeConflict> {
+    pub(crate) fn conflict(&self) -> Option<SlotTypeConflict<T>> {
         self.value_conflict
             .or_else(|| self.guard_conflicts.values().next().copied())
     }
 
-    pub(crate) fn receiving_type(&self, key: &SlotKey) -> Option<TirSlotReceivingType> {
+    pub(crate) fn receiving_type(&self, key: &SlotKey) -> Option<TirSlotReceivingType<T>> {
         self.keys.get(key).copied()
-    }
-
-    pub(crate) fn is_portable_text(&self) -> bool {
-        self.keys
-            .values()
-            .all(|key| key.output == ConstructionOutput::Text)
     }
 
     /// Returns whether some non-guard occurrence consumes this key's value.
@@ -383,6 +452,43 @@ impl TirSlotSchema {
     pub(crate) fn has_value_consumer(&self, key: &SlotKey) -> bool {
         self.receiving_type(key)
             .is_some_and(|entry| entry.consumes_value)
+    }
+}
+
+impl TirSlotSchema<ConstructionOutput> {
+    pub(crate) fn routed_argument(&self, key: SlotKey) -> Option<RoutedSlotArgument> {
+        let receiving = self.receiving_type(&key)?;
+        Some(RoutedSlotArgument { key, receiving })
+    }
+
+    pub(crate) fn is_portable_text(&self) -> bool {
+        self.keys
+            .values()
+            .all(|key| key.output == ConstructionOutput::Text)
+    }
+}
+
+impl TirSlotSchema<Option<ConstructionOutput>> {
+    /// Projects an existing occurrence that already has a concrete receiving output.
+    ///
+    /// A pending local contract (`None`) has no settled concrete contract to project,
+    /// so it yields no argument. Key, span, value-consumer and stored-member facts are
+    /// preserved from the recorded row.
+    pub(in crate::compiler_frontend::ast::templates) fn settled_argument(
+        &self,
+        key: SlotKey,
+    ) -> Option<RoutedSlotArgument> {
+        let receiving = self.receiving_type(&key)?;
+        let output = receiving.output?;
+        Some(RoutedSlotArgument {
+            key,
+            receiving: TirSlotReceivingType {
+                output,
+                span: receiving.span,
+                consumes_value: receiving.consumes_value,
+                behind_stored_member: receiving.behind_stored_member,
+            },
+        })
     }
 }
 
@@ -405,14 +511,14 @@ pub(crate) struct WrapperSlotRouting {
 /// Wrapper-set IDs and the slot node's source span are enough. Callers must not
 /// clone a complete `TirSlotPlaceholder` just to carry these fields.
 #[derive(Debug, Clone)]
-pub(crate) struct TirSlotPlaceholderRef {
+pub(crate) struct TirSlotPlaceholderRef<T = ConstructionOutput> {
     #[allow(
         dead_code,
         reason = "slot occurrence identity remains part of the layout contract for exact-view consumers"
     )]
     pub(crate) occurrence_id: SlotOccurrenceId,
     pub(crate) key: SlotKey,
-    pub(crate) output: ConstructionOutput,
+    pub(crate) output: T,
     /// Occurrence-owned compile-time fallback. Runtime site planning materialises it
     /// only when no routed contribution source targets this occurrence.
     pub(crate) default: Option<ConstValueId>,
@@ -423,13 +529,25 @@ pub(crate) struct TirSlotPlaceholderRef {
 }
 
 /// Complete slot layout for one wrapper tree.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct TirSlotLayout {
-    pub(crate) schema: TirSlotSchema,
-    pub(crate) placeholders: Vec<TirSlotPlaceholderRef>,
+#[derive(Debug, Clone)]
+pub(crate) struct TirSlotLayout<T = ConstructionOutput> {
+    pub(crate) schema: TirSlotSchema<T>,
+    pub(crate) placeholders: Vec<TirSlotPlaceholderRef<T>>,
     collect_schema: bool,
     collect_placeholders: bool,
     behind_stored_member: bool,
+}
+
+impl<T> Default for TirSlotLayout<T> {
+    fn default() -> Self {
+        Self {
+            schema: TirSlotSchema::<T>::default(),
+            placeholders: Vec::new(),
+            collect_schema: false,
+            collect_placeholders: false,
+            behind_stored_member: false,
+        }
+    }
 }
 
 /// Whether a template carries a runtime slot plan that owns every occurrence.
@@ -491,7 +609,7 @@ fn collect_layout_with_context(
     };
 
     if template_has_runtime_slot_plan(template) {
-        return Ok(TirSlotLayout::default());
+        return Ok(TirSlotLayout::<ConstructionOutput>::default());
     }
 
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
@@ -566,14 +684,26 @@ pub(super) enum IntakeRoot {
     Node(TemplateIrNodeId),
     Wrapper(TemplateWrapperReference),
     Insert(TemplateIrId),
+    /// Opens the guard ancestry of a flattened unresolved guard body. The guard
+    /// declaration already has a node, so this marker records no key or span.
+    EnterGuard(SlotKey),
+    /// Closes the guard ancestry opened by [`IntakeRoot::EnterGuard`].
+    LeaveGuard,
 }
 
 /// Only surviving authored occurrences participate in intake. The enclosing
 /// application has not yet installed defaults or composed its receiver.
-pub(super) fn collect_intake_schema(
+///
+/// `T` records the receiving output per key. Concrete output means resolved;
+/// caller code with a pending local contract supplies `Option<ConstructionOutput>`
+/// and projects settled occurrences through [`TirSlotSchema::settled_argument`].
+pub(super) fn collect_intake_schema<T>(
     store: &TemplateIrStore,
-    roots: impl IntoIterator<Item = (IntakeRoot, ConstructionOutput, bool)>,
-) -> Result<TirSlotSchema, InfrastructureFailure> {
+    roots: impl IntoIterator<Item = (IntakeRoot, T, bool)>,
+) -> Result<TirSlotSchema<T>, InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     increment_ast_counter(AstCounter::TirSlotSchemaWalks);
     Ok(collect_layout_from_roots(
         store,
@@ -586,57 +716,66 @@ pub(super) fn collect_intake_schema(
     .schema)
 }
 
-fn collect_layout_from_roots(
+fn collect_layout_from_roots<T>(
     store: &TemplateIrStore,
-    roots: impl IntoIterator<Item = (IntakeRoot, ConstructionOutput, bool)>,
+    roots: impl IntoIterator<Item = (IntakeRoot, T, bool)>,
     reference_context: TemplateViewContext,
     collect_schema: bool,
     collect_placeholders: bool,
     conditional_wrappers: Option<TemplateWrapperSetId>,
-) -> Result<TirSlotLayout, InfrastructureFailure> {
-    let mut layout = TirSlotLayout {
+) -> Result<TirSlotLayout<T>, InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
+    let mut layout: TirSlotLayout<T> = TirSlotLayout {
         collect_schema,
         collect_placeholders,
-        ..TirSlotLayout::default()
+        ..TirSlotLayout::<T>::default()
     };
     let mut visiting_nodes = FxHashSet::default();
     let mut visiting_templates = FxHashSet::default();
-    let mut visited_wrappers = FxHashSet::default();
+    let mut walk = LayoutWalk {
+        visited: FxHashSet::default(),
+        active_guarded: FxHashSet::default(),
+        guard: None,
+        consumers: GuardedConsumers::default(),
+    };
 
     if collect_schema {
         collect_reference_context_named_slots(
             store,
             reference_context,
             &mut layout.schema,
-            &mut visited_wrappers,
+            &mut walk,
         )?;
-        collect_wrapper_named_slots(
-            store,
-            conditional_wrappers,
-            &mut layout.schema,
-            &mut visited_wrappers,
-        )?;
+        collect_wrapper_named_slots(store, conditional_wrappers, &mut layout.schema, &mut walk)?;
     }
 
     for (root, output, behind_stored_member) in roots {
         layout.behind_stored_member = behind_stored_member;
         match root {
-            IntakeRoot::Node(root_node_id) => collect_from_node(
-                store,
-                root_node_id,
-                output,
-                &mut layout,
-                &mut visiting_nodes,
-                &mut visiting_templates,
-                &mut visited_wrappers,
-            )?,
-            IntakeRoot::Wrapper(reference) => collect_wrapper_reference_named_slots(
-                store,
-                reference,
-                None,
-                &mut layout.schema,
-                &mut visited_wrappers,
-            )?,
+            IntakeRoot::EnterGuard(key) => walk.enter_guard(key),
+            IntakeRoot::LeaveGuard => walk.leave_guard()?,
+            IntakeRoot::Node(root_node_id) => {
+                collect_from_node(
+                    store,
+                    root_node_id,
+                    output,
+                    &mut layout,
+                    &mut visiting_nodes,
+                    &mut visiting_templates,
+                    &mut walk,
+                )?;
+            }
+            IntakeRoot::Wrapper(reference) => {
+                collect_wrapper_reference_named_slots(
+                    store,
+                    reference,
+                    None,
+                    &mut layout.schema,
+                    &mut walk,
+                )?;
+            }
             IntakeRoot::Insert(id) => {
                 let insert = store
                     .get_template(id)
@@ -648,26 +787,73 @@ fn collect_layout_from_roots(
                     output,
                     &mut layout,
                     &mut visiting_templates,
-                    &mut visited_wrappers,
+                    &mut walk,
                 )?;
             }
         }
     }
-
+    if walk.guard.is_some() {
+        return Err(layout_error("Slot intake left a guard open."));
+    }
+    if !walk.consumers.by_key.is_empty() {
+        layout.schema.guarded_consumers = Some(Box::new(walk.consumers));
+    }
     Ok(layout)
 }
 
-type ViewedWrapperContracts = FxHashSet<(TemplateWrapperReference, ConstructionOutput)>;
+/// The two layout walks share the current guard ancestry and exact wrapper identities.
+/// Paths reference earlier indices so nested guards need no copied chains.
+struct LayoutWalk<T> {
+    visited: FxHashSet<(TemplateWrapperReference, T, Option<usize>)>,
+    active_guarded: FxHashSet<(TemplateWrapperReference, T)>,
+    guard: Option<usize>,
+    consumers: GuardedConsumers,
+}
 
-fn collect_from_node(
+impl<T> LayoutWalk<T> {
+    fn enter_guard(&mut self, key: SlotKey) {
+        let parent = self.guard.replace(self.consumers.paths.len());
+        self.consumers.paths.push(GuardedPath { key, parent });
+    }
+
+    fn leave_guard(&mut self) -> Result<(), InfrastructureFailure> {
+        let path = self
+            .guard
+            .ok_or_else(|| layout_error("Slot intake closed an absent guard."))?;
+        self.guard = self.consumers.paths[path].parent;
+        Ok(())
+    }
+
+    fn record_consumer(&mut self, schema: &TirSlotSchema<T>, key: SlotKey) {
+        // One unconditional occurrence is enough, before or after any guarded siblings.
+        let paths = &mut self.consumers.by_key;
+        if let Some(guard) = self.guard {
+            if !schema
+                .keys
+                .get(&key)
+                .is_some_and(|entry| entry.consumes_value)
+                || paths.contains_key(&key)
+            {
+                paths.entry(key).or_default().push(guard);
+            }
+        } else if !paths.is_empty() {
+            paths.remove(&key);
+        }
+    }
+}
+
+fn collect_from_node<T>(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
-    output: ConstructionOutput,
-    layout: &mut TirSlotLayout,
+    output: T,
+    layout: &mut TirSlotLayout<T>,
     visiting_nodes: &mut FxHashSet<TemplateIrNodeId>,
     visiting_templates: &mut FxHashSet<TemplateIrId>,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     if !visiting_nodes.insert(node_id) {
         return Err(layout_error(format!(
             "TIR slot layout encountered a node cycle at {node_id:?}"
@@ -691,7 +877,7 @@ fn collect_from_node(
                     layout,
                     visiting_nodes,
                     visiting_templates,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
             Ok(())
@@ -708,6 +894,9 @@ fn collect_from_node(
                     layout.behind_stored_member,
                 );
             }
+            if layout.collect_schema {
+                walk.enter_guard(*key);
+            }
             collect_from_node(
                 store,
                 *body,
@@ -715,13 +904,18 @@ fn collect_from_node(
                 layout,
                 visiting_nodes,
                 visiting_templates,
-                visited_wrappers,
-            )
+                walk,
+            )?;
+            if layout.collect_schema {
+                walk.leave_guard()?;
+            }
+            Ok(())
         }
 
         TemplateIrNodeKind::Slot { placeholder } => {
             if !placeholder.closed {
                 if layout.collect_schema {
+                    walk.record_consumer(&layout.schema, placeholder.key);
                     layout.schema.record_key_with_member_boundary(
                         &placeholder.key,
                         output,
@@ -738,13 +932,13 @@ fn collect_from_node(
                         store,
                         placeholder.child_wrapper_set,
                         &mut layout.schema,
-                        visited_wrappers,
+                        walk,
                     )?;
                     collect_wrapper_named_slots(
                         store,
                         placeholder.applied_child_wrapper_set,
                         &mut layout.schema,
-                        visited_wrappers,
+                        walk,
                     )?;
                 }
 
@@ -791,7 +985,7 @@ fn collect_from_node(
                     store,
                     reference.context,
                     &mut layout.schema,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
             let enclosing_boundary = layout.behind_stored_member;
@@ -804,11 +998,11 @@ fn collect_from_node(
                 if node.inherits_slot_contract {
                     output
                 } else {
-                    child_template.output
+                    child_template.output.into()
                 },
                 layout,
                 visiting_templates,
-                visited_wrappers,
+                walk,
             );
             layout.behind_stored_member = enclosing_boundary;
             result
@@ -821,7 +1015,7 @@ fn collect_from_node(
             layout,
             visiting_nodes,
             visiting_templates,
-            visited_wrappers,
+            walk,
         ),
 
         TemplateIrNodeKind::Loop {
@@ -834,11 +1028,11 @@ fn collect_from_node(
                 *body,
                 aggregate_wrapper
                     .and_then(|root| store.loop_head(root))
-                    .map_or(output, |head| head.aggregate),
+                    .map_or(output, |head| head.aggregate.into()),
                 layout,
                 visiting_nodes,
                 visiting_templates,
-                visited_wrappers,
+                walk,
             )?;
 
             if let Some(aggregate_wrapper_id) = aggregate_wrapper {
@@ -849,7 +1043,7 @@ fn collect_from_node(
                     layout,
                     visiting_nodes,
                     visiting_templates,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
 
@@ -864,10 +1058,10 @@ fn collect_from_node(
                 store,
                 *template,
                 child,
-                child.output,
+                child.output.into(),
                 layout,
                 visiting_templates,
-                visited_wrappers,
+                walk,
             )
         }
 
@@ -886,15 +1080,18 @@ fn collect_from_node(
     result
 }
 
-fn collect_from_child_template(
+fn collect_from_child_template<T>(
     store: &TemplateIrStore,
     child_template_id: TemplateIrId,
     child_template: &TemplateIr,
-    output: ConstructionOutput,
-    layout: &mut TirSlotLayout,
+    output: T,
+    layout: &mut TirSlotLayout<T>,
     visiting_templates: &mut FxHashSet<TemplateIrId>,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     if store.get_node(child_template.root).is_none() {
         return Err(layout_error(format!(
             "TIR slot layout found child template {child_template_id} with missing root node {}.",
@@ -915,7 +1112,7 @@ fn collect_from_child_template(
             store,
             child_template.conditional_child_wrapper_set,
             &mut layout.schema,
-            visited_wrappers,
+            walk,
         )?;
     }
     let child_root = child_template.root;
@@ -927,7 +1124,7 @@ fn collect_from_child_template(
         layout,
         &mut child_nodes,
         visiting_templates,
-        visited_wrappers,
+        walk,
     );
     visiting_templates.remove(&child_template_id);
     result
@@ -948,12 +1145,15 @@ fn layout_error(message: impl Into<Box<str>>) -> InfrastructureFailure {
 ///      deliver. Default and positional slots are deliberately excluded: the wrapper's
 ///      loose fill already supplies them and the enclosing application cannot address
 ///      them without duplicating child content.
-fn collect_wrapper_named_slots(
+fn collect_wrapper_named_slots<T>(
     store: &TemplateIrStore,
     wrapper_set_id: Option<TemplateWrapperSetId>,
-    schema: &mut TirSlotSchema,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    schema: &mut TirSlotSchema<T>,
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     let Some(wrapper_set_id) = wrapper_set_id else {
         return Ok(());
     };
@@ -964,7 +1164,7 @@ fn collect_wrapper_named_slots(
     })?;
 
     for wrapper in &wrapper_set.wrappers {
-        collect_wrapper_reference_named_slots(store, *wrapper, None, schema, visited_wrappers)?;
+        collect_wrapper_reference_named_slots(store, *wrapper, None, schema, walk)?;
     }
 
     Ok(())
@@ -973,38 +1173,35 @@ fn collect_wrapper_named_slots(
 /// Records the named slots reachable through one exact wrapper reference.
 ///
 /// The identity includes the reference's overlay context and effective receiving output.
-fn collect_wrapper_reference_named_slots(
+fn collect_wrapper_reference_named_slots<T>(
     store: &TemplateIrStore,
     reference: TemplateWrapperReference,
-    inherited_output: Option<ConstructionOutput>,
-    schema: &mut TirSlotSchema,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    inherited_output: Option<T>,
+    schema: &mut TirSlotSchema<T>,
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     let Some(wrapper) = store.get_template(reference.root) else {
         return Err(layout_error(format!(
             "TIR slot layout found wrapper template {} missing from the store.",
             reference.root
         )));
     };
-    let output = inherited_output.unwrap_or(wrapper.output);
-    // Re-entry of the same view and receiving output adds no schema facts.
-    if !visited_wrappers.insert((reference, output)) {
+    let output = inherited_output.unwrap_or(wrapper.output.into());
+
+    // An unguarded visit covers every stricter path. A guarded reference can
+    // occur again under a sibling guard, but not recursively on its own path.
+    if template_has_runtime_slot_plan(wrapper)
+        || walk.guard.is_some() && walk.visited.contains(&(reference, output, None))
+        || !walk.visited.insert((reference, output, walk.guard))
+        || walk.guard.is_some() && !walk.active_guarded.insert((reference, output))
+    {
         return Ok(());
     }
-
-    // A runtime-plan wrapper owns every occurrence; the whole reference is opaque.
-    if template_has_runtime_slot_plan(wrapper) {
-        return Ok(());
-    }
-
-    collect_reference_context_named_slots(store, reference.context, schema, visited_wrappers)?;
-    collect_wrapper_named_slots(
-        store,
-        wrapper.conditional_child_wrapper_set,
-        schema,
-        visited_wrappers,
-    )?;
-
+    collect_reference_context_named_slots(store, reference.context, schema, walk)?;
+    collect_wrapper_named_slots(store, wrapper.conditional_child_wrapper_set, schema, walk)?;
     let mut visiting_nodes = FxHashSet::default();
     collect_named_slots_from_node(
         store,
@@ -1012,8 +1209,12 @@ fn collect_wrapper_reference_named_slots(
         output,
         schema,
         &mut visiting_nodes,
-        visited_wrappers,
-    )
+        walk,
+    )?;
+    if walk.guard.is_some() {
+        walk.active_guarded.remove(&(reference, output));
+    }
+    Ok(())
 }
 
 /// Records named slots of wrapper sets inherited at a reference's fixed-child occurrences.
@@ -1028,12 +1229,15 @@ fn collect_wrapper_reference_named_slots(
 ///      the inherited wrappers' default and positional insertion points. The recorded
 ///      presence lets runtime slot planning skip marker construction and context
 ///      fills when no occurrence can consume them.
-fn collect_reference_context_named_slots(
+fn collect_reference_context_named_slots<T>(
     store: &TemplateIrStore,
     context: TemplateViewContext,
-    schema: &mut TirSlotSchema,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    schema: &mut TirSlotSchema<T>,
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     let Some(overlay_id) = context.wrapper_context else {
         return Ok(());
     };
@@ -1059,25 +1263,23 @@ fn collect_reference_context_named_slots(
             schema.has_child_wrapper_contexts = true;
         }
 
-        collect_wrapper_named_slots(
-            store,
-            wrapper_context.inherited_wrapper_set,
-            schema,
-            visited_wrappers,
-        )?;
+        collect_wrapper_named_slots(store, wrapper_context.inherited_wrapper_set, schema, walk)?;
     }
 
     Ok(())
 }
 
-fn collect_named_slots_from_node(
+fn collect_named_slots_from_node<T>(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
-    output: ConstructionOutput,
-    schema: &mut TirSlotSchema,
+    output: T,
+    schema: &mut TirSlotSchema<T>,
     visiting_nodes: &mut FxHashSet<TemplateIrNodeId>,
-    visited_wrappers: &mut ViewedWrapperContracts,
-) -> Result<(), InfrastructureFailure> {
+    walk: &mut LayoutWalk<T>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     if !visiting_nodes.insert(node_id) {
         return Err(layout_error(format!(
             "TIR slot layout encountered a node cycle at {node_id:?} while collecting wrapper named slots."
@@ -1100,42 +1302,38 @@ fn collect_named_slots_from_node(
                     output,
                     schema,
                     visiting_nodes,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
             Ok(())
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
-            if matches!(key, SlotKey::Named(_)) {
+            // Named-only expansion leaves loose guards to the decorated child.
+            let named = matches!(key, SlotKey::Named(_));
+            if named {
                 schema.record_key(key, output, node.span, false);
+                walk.enter_guard(*key);
             }
-            collect_named_slots_from_node(
-                store,
-                *body,
-                output,
-                schema,
-                visiting_nodes,
-                visited_wrappers,
-            )
+            collect_named_slots_from_node(store, *body, output, schema, visiting_nodes, walk)?;
+            if named {
+                walk.leave_guard()?;
+            }
+            Ok(())
         }
 
         TemplateIrNodeKind::Slot { placeholder } => {
             if !placeholder.closed {
                 if matches!(placeholder.key, SlotKey::Named(_)) {
+                    walk.record_consumer(schema, placeholder.key);
                     schema.record_key(&placeholder.key, output, node.span, true);
                 }
-                collect_wrapper_named_slots(
-                    store,
-                    placeholder.child_wrapper_set,
-                    schema,
-                    visited_wrappers,
-                )?;
+                collect_wrapper_named_slots(store, placeholder.child_wrapper_set, schema, walk)?;
                 collect_wrapper_named_slots(
                     store,
                     placeholder.applied_child_wrapper_set,
                     schema,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
             Ok(())
@@ -1147,17 +1345,12 @@ fn collect_named_slots_from_node(
                 TemplateWrapperReference::new(reference.root, reference.phase, reference.context),
                 node.inherits_slot_contract.then_some(output),
                 schema,
-                visited_wrappers,
+                walk,
             )
         }
-        TemplateIrNodeKind::Conditional { body, .. } => collect_named_slots_from_node(
-            store,
-            *body,
-            output,
-            schema,
-            visiting_nodes,
-            visited_wrappers,
-        ),
+        TemplateIrNodeKind::Conditional { body, .. } => {
+            collect_named_slots_from_node(store, *body, output, schema, visiting_nodes, walk)
+        }
 
         TemplateIrNodeKind::Loop {
             body,
@@ -1169,10 +1362,10 @@ fn collect_named_slots_from_node(
                 *body,
                 aggregate_wrapper
                     .and_then(|root| store.loop_head(root))
-                    .map_or(output, |head| head.aggregate),
+                    .map_or(output, |head| head.aggregate.into()),
                 schema,
                 visiting_nodes,
-                visited_wrappers,
+                walk,
             )?;
             if let Some(aggregate_wrapper_id) = aggregate_wrapper {
                 collect_named_slots_from_node(
@@ -1181,7 +1374,7 @@ fn collect_named_slots_from_node(
                     output,
                     schema,
                     visiting_nodes,
-                    visited_wrappers,
+                    walk,
                 )?;
             }
             Ok(())

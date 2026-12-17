@@ -48,7 +48,10 @@ use crate::compiler_frontend::ast::file_value_resolution::{
     FileContentSource, file_content_source,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
-use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
+use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix;
+use crate::compiler_frontend::ast::templates::create_template_node::{
+    TemplatePosition, deferred_operand,
+};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::whitespace::{
     TemplateWhitespacePassProfile, is_template_body_boundary_layout,
@@ -480,7 +483,7 @@ fn validate_empty_template_body(
     }
 
     if head_state.has_unproven_receiver
-        || construction_context.head_receiver.is_some()
+        || construction_context.receiver_site().is_some()
         || construction_context.has_head_insert
     {
         return Ok(());
@@ -632,23 +635,29 @@ fn parsed_head_item_span(
     if let Some(selected) = selected_body_member {
         return Ok(Some(selected).into());
     }
-    if let Ok(expression) = expression
-        && matches!(
+    let template_operand = match expression {
+        Ok(expression) => matches!(
             expressions.view(expression.id())?.operation(),
             ExpressionOperationView::Template(_)
-        )
-    {
-        let mut end = cursor.position().saturating_sub(1);
-        while end > start
-            && cursor
-                .token_ref_at(end)
-                .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
-        {
-            end -= 1;
+        ),
+        Err(ExpressionParseError::NumericDeferral(deferral)) => {
+            matches!(deferral.suffix, DeferredExpressionSuffix::None)
+                && deferred_operand(&deferral.items).is_some()
         }
-        return Ok(operand_span(cursor, start, end.max(start)));
+        Err(_) => false,
+    };
+    if !template_operand {
+        return Ok(cursor.span_at(start).into());
     }
-    Ok(cursor.span_at(start).into())
+    let mut end = cursor.position().saturating_sub(1);
+    while end > start
+        && cursor
+            .token_ref_at(end)
+            .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
+    {
+        end -= 1;
+    }
+    Ok(operand_span(cursor, start, end.max(start)))
 }
 
 /// Bounds of an exact reference or inline-template operand through transparent grouping.
@@ -1226,12 +1235,12 @@ fn parse_head_items(
         }
 
         if token == TokenTag::TEMPLATE_CLOSE {
-            if let Some(receiver) = construction_context.head_receiver.as_ref() {
+            if let Some(receiver) = construction_context.receiver_site() {
                 return Err(templates::invalid_template_structure(
                     InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
-                    receiver.span.anchor,
+                    receiver.anchor,
                 )
-                .with_local_primary_span_end(receiver.span.end)
+                .with_local_primary_span_end(receiver.end)
                 .into());
             }
             return close_bodyless_template_head(head_state, token_stream.current_span(), position);
@@ -2386,7 +2395,7 @@ fn parse_spread_head_item(
         .into());
     }
     // Check the structural role before an unrelated operand type error can hide it.
-    reject_direct_slot_spread(construction.head_receiver.as_ref(), spread)?;
+    reject_direct_slot_spread(construction.receiver_site(), spread)?;
     let mut input = ExpressionParseInput::ordinary(
         ExpressionParseResources {
             token_stream,

@@ -222,6 +222,30 @@ pub(super) struct TemplateFinish {
     pub(super) structural_child: bool,
 }
 
+impl TemplateFinish {
+    pub(super) fn forward_slots(&mut self, parent: &mut TemplateConstructionContext) {
+        let child = &mut self.construction_context;
+        match self.build_state.kind {
+            TemplateType::SlotInsert(key) => {
+                if child.declares_receiver && parent.keeps_insert_slots(key) {
+                    parent.inherit_slots(child);
+                }
+                parent.record_insert_key(key);
+            }
+            TemplateType::Supplied(key) => parent.inherit_child_slots(child, Some(key)),
+            _ if child.carrier_insert.is_some() => {
+                parent.inherit_slots(child);
+                if let Some((super::tir::StructuralInsertOperand::Inline { key, .. }, _)) =
+                    child.carrier_insert
+                {
+                    parent.record_insert_key(key);
+                }
+            }
+            _ => parent.inherit_child_slots(child, None),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct DeferredTemplateConstruction {
     pub(crate) shape: crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId,
@@ -604,11 +628,16 @@ impl Template {
             _ => None,
         };
         let named_argument = insert_target.and_then(|key| slot_intake?.named(key));
+        let pending_insert = insert_target.and_then(|key| slot_intake?.pending_named(key));
+        let presence_only = named_argument.is_some_and(|slot| !slot.consumes_value())
+            || pending_insert.is_some_and(|(_, consumes)| !consumes);
         // Resumption still needs the active insert policy, but not another
         // receiver lookup or raw-text walk over the construction's body.
-        let insert_scope = named_argument
-            .filter(|slot| !slot.consumes_value())
-            .and_then(|_| context.presence_only_scope());
+        let insert_scope = if presence_only {
+            context.presence_only_scope()
+        } else {
+            None
+        };
         let context = insert_scope.as_ref().unwrap_or(context);
         let (mut build_state, mut construction_context, stage) = if let Some(saved) =
             context.directive_frame()
@@ -663,8 +692,10 @@ impl Template {
             {
                 construction_context.carrier_insert = Some((insert, slot_intake.cloned()));
             }
-            let unknown_insert_target =
-                slot_intake.is_some() && insert_target.is_some() && named_argument.is_none();
+            let unknown_insert_target = slot_intake.is_some()
+                && insert_target.is_some()
+                && named_argument.is_none()
+                && pending_insert.is_none();
             build_state.unbound_named_insert = unknown_insert_target;
             if unknown_insert_target
             || construction_context.carrier_insert.is_some() && slot_intake.is_some()
@@ -720,7 +751,12 @@ impl Template {
                         .unbounded(type_interner.environment_mut_for_derived_types()),
                 );
                 construction_context.inherited_slot_intake =
-                    slot_intake.map(|cursor| cursor.for_argument(argument));
+                    slot_intake.map(|cursor| cursor.for_key(argument.key));
+            } else if pending_insert.is_some()
+                && let Some(key) = insert_target
+            {
+                construction_context.inherited_slot_intake =
+                    slot_intake.map(|cursor| cursor.for_key(key));
             }
 
             (build_state, construction_context, TemplateStage::Head)
@@ -808,7 +844,21 @@ impl Template {
             if let Some(argument) = routed_body_argument {
                 construction_context.inherited_slot_output = Some(argument.output());
                 construction_context.inherited_slot_intake =
-                    slot_intake.map(|cursor| cursor.for_argument(argument));
+                    slot_intake.map(|cursor| cursor.for_key(argument.key));
+            } else if matches!(position, TemplatePosition::BodyChild { .. })
+                && matches!(
+                    build_state.kind,
+                    TemplateType::String | TemplateType::StringFunction
+                )
+                && construction_context.output().is_none()
+                && construction_context.head_receiver.is_none()
+                && let Some(cursor) = slot_intake
+                && cursor
+                    .pending_argument(super::tir::SlotContributionPart::Separate)
+                    .is_some()
+            {
+                construction_context.inherited_slot_intake =
+                    cursor.for_loose_argument(super::tir::SlotContributionPart::Separate);
             } else if matches!(build_state.kind, TemplateType::Supplied(_)) {
                 // The guard owns its render scratch, not the contract for the slots it declares.
                 construction_context.inherited_slot_output = construction_context
@@ -849,9 +899,11 @@ impl Template {
                     construction_context.declares_receiver = true;
                     construction_context.pending_declarations = None;
                 }
-                TemplateType::SlotInsert(_) if let Some(argument) = named_argument => {
+                TemplateType::SlotInsert(_)
+                    if named_argument.is_some() || pending_insert.is_some() =>
+                {
                     if let Some(earlier) = &mut construction_context.head_declarations {
-                        earlier.carries_slots &= argument.consumes_value();
+                        earlier.carries_slots &= !presence_only;
                     }
                 }
                 TemplateType::String | TemplateType::StringFunction => {}
@@ -1025,7 +1077,14 @@ impl Template {
             structural_child: matches!(position, TemplatePosition::BodyChild { .. }),
         };
         use crate::compiler_frontend::ast::templates::tir::ContributionEvidence;
-        let forward =
+        let receiver_shape = finish
+            .construction_context
+            .pending_receiver()
+            .map(|(_, shape)| shape)
+            .or_else(|| finish.construction_context.pending_payload_shape());
+        let forward = if receiver_shape.is_some() {
+            receiver_shape
+        } else {
             finish
                 .construction_context
                 .contributions
@@ -1037,9 +1096,10 @@ impl Template {
                         ..
                     } => Some(element_shape),
                     _ => None,
-                });
+                })
+        };
         if let Some(forward) = forward
-            && finish.construction_context.output().is_none()
+            && (receiver_shape.is_some() || finish.construction_context.output().is_none())
         {
             if preparation_mode == TemplatePreparationMode::ConstRequired {
                 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeKind;
@@ -1060,7 +1120,7 @@ impl Template {
                 ));
                 return Err(templates::invalid_template_structure(reason, span).into());
             }
-            if !receiving.retain_inferred_output {
+            if !receiving.retain_inferred_output && receiver_shape.is_none() {
                 return Err(templates::invalid_template_structure(
                     InvalidTemplateStructureReason::OrderedConstruction {
                         restriction: OrderedConstructionRestriction::MissingEvidence,
@@ -1069,58 +1129,65 @@ impl Template {
                 )
                 .into());
             }
-            use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
-            let mut state = context.numeric_state_mut();
-            use crate::compiler_frontend::ast::numeric_known_shape::shape_has_forward_leaf;
-            let environment = type_interner.environment();
-            for entry in &finish.construction_context.contributions {
-                let exact = entry.evidence.known_result_type();
-                if let Some(exact) = exact {
-                    if let Ok(element) = super::template_body_parser::contribution_element_type(
-                        entry.position,
-                        exact,
-                        entry.span,
-                        environment,
-                    ) {
-                        finish.construction_context.inferred_element = Some((element, entry.span));
+            let shape = if receiver_shape.is_some() {
+                // A head operand retains its whole shape. Applying it does not
+                // construct another collection around the receiver.
+                forward
+            } else {
+                use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
+                let mut state = context.numeric_state_mut();
+                use crate::compiler_frontend::ast::numeric_known_shape::shape_has_forward_leaf;
+                let environment = type_interner.environment();
+                for entry in &finish.construction_context.contributions {
+                    let exact = entry.evidence.known_result_type();
+                    if let Some(exact) = exact {
+                        if let Ok(element) = super::template_body_parser::contribution_element_type(
+                            entry.position,
+                            exact,
+                            entry.span,
+                            environment,
+                        ) {
+                            finish.construction_context.inferred_element =
+                                Some((element, entry.span));
+                        }
+                        // This is only a hint. The authored join owns a failed projection.
+                        break;
                     }
-                    // This is only a hint. The authored join owns a failed projection.
-                    break;
                 }
-            }
-            let mut joint = None;
-            for entry in &finish.construction_context.contributions {
-                let ContributionEvidence::Retained {
-                    element_shape: shape,
-                    exact_type: None,
-                    weak: None,
-                    ..
-                } = entry.evidence
-                else {
-                    continue;
-                };
-                if !shape_has_forward_leaf(&state, shape) {
-                    if let Some((receiver, span)) = finish.construction_context.inferred_element {
-                        state.defer_template_literal_hint(shape, receiver, span);
+                let mut joint = None;
+                for entry in &finish.construction_context.contributions {
+                    let ContributionEvidence::Retained {
+                        element_shape: shape,
+                        exact_type: None,
+                        weak: None,
+                        ..
+                    } = entry.evidence
+                    else {
+                        continue;
+                    };
+                    if !shape_has_forward_leaf(&state, shape) {
+                        if let Some((receiver, span)) = finish.construction_context.inferred_element
+                        {
+                            state.defer_template_literal_hint(shape, receiver, span);
+                        }
+                        if let Some(prior) = joint {
+                            state.defer_template_literal_peers(prior, shape);
+                        } else {
+                            joint = Some(shape);
+                        }
                     }
-                    if let Some(prior) = joint {
-                        state.defer_template_literal_peers(prior, shape);
+                }
+                let element =
+                    if let Some((type_id, span)) = finish.construction_context.inferred_element {
+                        state.intern_shape(KnownShape::Concrete { type_id, span })?
                     } else {
-                        joint = Some(shape);
-                    }
-                }
-            }
-            let element =
-                if let Some((type_id, span)) = finish.construction_context.inferred_element {
-                    state.intern_shape(KnownShape::Concrete { type_id, span })?
-                } else {
-                    forward
-                };
-            let shape = state.intern_shape(KnownShape::Collection {
-                element,
-                fixed_capacity: None,
-            })?;
-            drop(state);
+                        forward
+                    };
+                state.intern_shape(KnownShape::Collection {
+                    element,
+                    fixed_capacity: None,
+                })?
+            };
             let mut retained_positions = Vec::new();
             let typed_errors = crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands(expression_builder, |visit| {
                 finish.construction_context.visit_authored_operand_fragments(context, expression_builder, &mut retained_positions, visit)
@@ -1140,9 +1207,7 @@ impl Template {
                 })
                 .map(|(index, entry)| Ok((index, store.claim_expression_intake(entry.node)?)))
                 .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
-            // A retained expression replays as its own typed value, even
-            // when the parser first encountered it as a body child.
-            finish.structural_child = false;
+
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
@@ -1200,9 +1265,35 @@ impl Template {
         Ok(NestedTemplate::Prepared(prepared))
     }
 }
-pub(super) fn take_structural_operand(
+impl DeferredTemplateConstruction {
+    /// Structural body children and inserts keep the same slots across both
+    /// declaration and numeric suspension. Only an insert skips a loose position.
+    pub(super) fn forward_slots(&self, parent: &mut TemplateConstructionContext) -> bool {
+        let mut replay = self.replay.borrow_mut();
+        let TemplateReplay::Pending(draft) = &mut *replay else {
+            return false;
+        };
+        let insert = matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_));
+        if insert || draft.finish.structural_child {
+            draft.finish.forward_slots(parent);
+        }
+        insert
+    }
+
+    pub(super) fn receiver_schema(
+        &self,
+    ) -> Result<Option<super::tir::TirSlotSchema<Option<ConstructionOutput>>>, InfrastructureFailure>
+    {
+        match &*self.replay.borrow() {
+            TemplateReplay::Pending(draft) => draft.finish.construction_context.pending_schema(),
+            _ => Ok(None),
+        }
+    }
+}
+
+pub(super) fn deferred_operand(
     items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
-) -> Option<Box<super::template_body_parser::PendingChild>> {
+) -> Option<&DeferredTemplateConstruction> {
     use crate::compiler_frontend::ast::expressions::expression_rpn::{
         ExpressionRpnItem, single_operand,
     };
@@ -1214,7 +1305,13 @@ pub(super) fn take_structural_operand(
     let DeferredExpression::Template(template) = expression.as_ref() else {
         return None;
     };
-    let mut replay = template.replay.borrow_mut();
+    Some(template)
+}
+
+pub(super) fn take_structural_operand(
+    items: &[crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem],
+) -> Option<Box<super::template_body_parser::PendingChild>> {
+    let mut replay = deferred_operand(items)?.replay.borrow_mut();
     let TemplateReplay::Structural(child) = &mut *replay else {
         return None;
     };
@@ -1291,13 +1388,79 @@ pub(crate) fn complete_deferred_template<'env>(
         }
     };
     let construction = &mut finish.construction_context;
+    let pending_payload = construction.pending_payload_shape().is_some();
+    let pending_receiver = construction.pending_receiver().map(|(index, _)| {
+        let head = construction
+            .head_receiver
+            .take()
+            .expect("pending boundary belongs to a head");
+        (index, head.span)
+    });
     let mut retained_failure = None;
     let mut intakes = intakes
         .into_iter()
-        .map(|(index, intake)| (index, Some(intake), None))
+        .map(|(index, intake)| {
+            // A structural child stays one occurrence even when it exposes no slots.
+            // Capture its authored role before completion consumes the draft.
+            let child = deferred_operand(&intake.items).is_some_and(|template| {
+                matches!(&*template.replay.borrow(), TemplateReplay::Pending(draft)
+                    if draft.finish.structural_child || matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_)))
+            });
+            (index, Some(intake), None, child)
+        })
         .collect::<Vec<_>>();
-    for (index, intake, replayed) in &mut intakes {
+    for (index, intake, replayed, _) in &mut intakes {
+        if pending_payload {
+            break;
+        }
         let entry = &mut construction.contributions[*index];
+        if let Some((boundary, site)) = pending_receiver
+            && *index == boundary
+        {
+            let intake = intake
+                .take()
+                .expect("the numeric receiver retains its operand");
+            let value = session.resolve_template_operand(
+                DeferredNumericExpression {
+                    items: intake.items,
+                    expected: intake.expected,
+                    value_mode: intake.value_mode,
+                    suffix: intake.suffix,
+                    span: entry.span,
+                },
+                intake.policy,
+            )?;
+            let node = entry.node;
+            let services = session.session_services();
+            let expression = services.expression_builder.view_owned(value)?;
+            let crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Template(template) = expression.operation() else {
+                return Err(invalid_template_replay("a retained receiver was not a template"));
+            };
+            let reference = template.tir_reference;
+            let (output, schema) = {
+                let mut store = services.context.template_ir_store.borrow_mut();
+                let schema =
+                    super::tir::open_receiver_schema(&store, reference)?.ok_or_else(|| {
+                        invalid_template_replay("the retained receiver lost its slots")
+                    })?;
+                let output = store
+                    .get_template(reference.root)
+                    .expect("open_receiver_schema validated this root")
+                    .output;
+                store.install_completed_numeric_intake(intake.site, value.id(), None)?;
+                store.install_child(node, &reference, false)?;
+                (output, schema)
+            };
+            super::template_head_parser::install_receiver(
+                construction,
+                output,
+                template.span,
+                site,
+                schema,
+                |_| Ok(node),
+            )?;
+            break;
+        }
         if !matches!(
             entry.evidence,
             ContributionEvidence::Retained {
@@ -1356,9 +1519,38 @@ pub(crate) fn complete_deferred_template<'env>(
         .into_iter()
         .enumerate()
     {
-        let replayed = match intakes.next_if(|(position, _, _)| *position == index) {
-            Some((_, None, Some(replayed))) => Some(replayed),
-            Some((_, Some(intake), None)) => {
+        if pending_receiver.is_some_and(|(boundary, _)| index == boundary) {
+            intakes.next();
+            continue;
+        }
+        let replayed = match intakes.next_if(|(position, ..)| *position == index) {
+            Some((_, None, Some((site, value)), child)) => Some((site, value, child)),
+            Some((_, Some(intake), None, child)) => {
+                // A fill borrows the whole contract. An ordinary child can
+                // instead occupy one row of a nested ordered receiver.
+                if let Some(template) = deferred_operand(&intake.items)
+                    && let TemplateReplay::Pending(child) = &mut *template.replay.borrow_mut()
+                    && child
+                        .finish
+                        .construction_context
+                        .pending_payload_shape()
+                        .is_some()
+                {
+                    let services = session.session_services();
+                    let environment = services.type_interner.environment_mut_for_derived_types();
+                    let child = &mut child.finish.construction_context;
+                    let target = if !child.is_slot_insert_head
+                        && let ConstructionOutput::Ordered { element_type, .. } = output
+                        && let Some(row) = super::tir::collection_receiver_output(
+                            ExpectedType::Known(element_type),
+                            environment,
+                        ) {
+                        row
+                    } else {
+                        output.unbounded(environment)
+                    };
+                    child.set_output(target);
+                }
                 let value = session.resolve_template_operand(
                     DeferredNumericExpression {
                         items: intake.items,
@@ -1377,7 +1569,7 @@ pub(crate) fn complete_deferred_template<'env>(
                     },
                     intake.policy,
                 )?;
-                Some((intake.site, value.id()))
+                Some((intake.site, value.id(), child))
             }
             Some(_) => {
                 return Err(invalid_template_replay(
@@ -1390,13 +1582,15 @@ pub(crate) fn complete_deferred_template<'env>(
             construction,
             output,
             entry,
+            pending_payload && construction.is_slot_insert_head
+                || pending_receiver.is_some_and(|(boundary, _)| index > boundary),
             replayed,
             &mut session.session_services(),
         )?;
     }
     finish_inferred_structural_children(construction, output, session.session_services())?;
     let type_id = output.result_type();
-    {
+    if !pending_payload {
         let services = session.session_services();
         let mut state = services.context.numeric_state_mut();
         crate::compiler_frontend::ast::numeric_known_shape::register_shape_witness(
@@ -1557,6 +1751,7 @@ fn finish_prepared_template(
             &mut store,
             root,
             Some(receiver),
+            None,
             &WrapperApplicationInputs {
                 expressions: expression_builder,
                 const_values,

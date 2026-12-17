@@ -2879,6 +2879,7 @@ fn apply_receiver_at(
         store,
         root,
         receiver.as_ref(),
+        None,
         &WrapperApplicationInputs {
             expressions,
             const_values,
@@ -3066,6 +3067,7 @@ fn receiver_application_with_missing_root_reports_infrastructure_error() {
         &mut store,
         missing_root,
         Some(&receiver),
+        None,
         &WrapperApplicationInputs {
             expressions: &expressions,
             const_values: &const_values,

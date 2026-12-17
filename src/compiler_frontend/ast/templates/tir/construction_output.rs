@@ -321,7 +321,7 @@ pub(crate) fn resolve_construction_output(
     Ok(None)
 }
 
-fn collection_receiver_output(
+pub(in crate::compiler_frontend::ast::templates) fn collection_receiver_output(
     expected: ExpectedType,
     environment: &TypeEnvironment,
 ) -> Option<ConstructionOutput> {
