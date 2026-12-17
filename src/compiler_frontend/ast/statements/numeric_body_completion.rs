@@ -511,11 +511,11 @@ impl Completion<'_, '_> {
             // including header installation and selector capture.
             let context = self.context;
             let _policy = context.enter_numeric_policy(intake.policy);
-            if let Some(slot) = intake.position.range_operand_slot() {
-                // Range slots are registered with their containing header and group. Bounds
-                // complete before the step, so a retained step takes the literal context their
-                // completed or parse-time-built operands select.
-                let (header, group) = intake.range_header.expect("retained range operand handle");
+            let mut operand = context
+                .template_ir_store
+                .borrow_mut()
+                .claim_numeric_template_operand(intake.source)?;
+            if let Some((header, group)) = intake.range_header {
                 if group == range_headers.len() {
                     range_headers.push((
                         header,
@@ -523,36 +523,67 @@ impl Completion<'_, '_> {
                         intake.policy.constraints.fast_math_active(),
                     ));
                 }
-                let expected = match slot {
-                    RangeOperandSlot::Start | RangeOperandSlot::End => intake.expected,
-                    RangeOperandSlot::Step => {
-                        let built = {
-                            let store = self.context.template_ir_store.borrow();
-                            store.retained_range_header_built_operands(header)
-                        };
-                        let operands = &range_headers[group].1;
-                        let start = operands[0].or_else(|| built.and_then(|built| built[0]));
-                        let end = operands[1].or_else(|| built.and_then(|built| built[1]));
-                        match end {
-                            Some(end) => range_step_literal_destination(
-                                start,
-                                end,
-                                self.expression_builder,
-                                self.type_interner.environment(),
-                            )?,
-                            None => ExpectedType::Infer,
-                        }
-                    }
-                };
-                let value = self.complete_items_with_suffix(
-                    intake.items,
-                    expected,
-                    &intake.value_mode,
-                    intake.suffix,
-                )?;
-                if !self.protected_typed_errors {
-                    validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
+                // Start and end precede the step. Only the first demand needs
+                // their literal destination; all copies have the same bounds.
+                if let StatementExpression::Retained(fragment) = &mut operand
+                    && matches!(
+                        intake.position.range_operand_slot(),
+                        Some(RangeOperandSlot::Step)
+                    )
+                {
+                    let built = context
+                        .template_ir_store
+                        .borrow()
+                        .retained_range_header_built_operands(header);
+                    let operands = &range_headers[group].1;
+                    let start = operands[0].or_else(|| built.and_then(|built| built[0]));
+                    let end = operands[1].or_else(|| built.and_then(|built| built[1]));
+                    fragment.expected = match end {
+                        Some(end) => range_step_literal_destination(
+                            start,
+                            end,
+                            self.expression_builder,
+                            self.type_interner.environment(),
+                        )?,
+                        None => ExpectedType::Infer,
+                    };
                 }
+            } else if let Some(group) = intake.collection_header {
+                let node = intake.position.node_id();
+                if group == collection_headers.len() {
+                    collection_headers.push((node, [None, None]));
+                    self.install_pending_collection_item(node)?;
+                }
+                if let StatementExpression::Retained(fragment) = &mut operand {
+                    fragment.expected = ExpectedType::Infer;
+                }
+            }
+
+            let value = match operand {
+                StatementExpression::Built(value) => self.expression_builder.own(value),
+                StatementExpression::Retained(fragment) => {
+                    let value = self.complete_items_with_suffix(
+                        fragment.items,
+                        fragment.expected,
+                        &fragment.value_mode,
+                        fragment.suffix,
+                    )?;
+                    context
+                        .template_ir_store
+                        .borrow_mut()
+                        .complete_numeric_template_operand(intake.source, value.id())?;
+                    value
+                }
+            };
+            let expression = self.expression_builder.view_owned(value)?;
+            if !self.protected_typed_errors {
+                validate_completed_typed_errors(expression)?;
+            }
+            if let Some((_, group)) = intake.range_header {
+                let slot = intake
+                    .position
+                    .range_operand_slot()
+                    .expect("retained range operand slot");
                 let operands = &mut range_headers[group].1;
                 let operand = match slot {
                     RangeOperandSlot::Start => &mut operands[0],
@@ -563,21 +594,6 @@ impl Completion<'_, '_> {
                 continue;
             }
             if let Some(group) = intake.collection_header {
-                let node = intake.position.node_id();
-                if group == collection_headers.len() {
-                    collection_headers.push((node, [None, None]));
-                    // The item resolves in the binding pass, before any template intake completes.
-                    self.install_pending_collection_item(node)?;
-                }
-                let value = self.complete_items_with_suffix(
-                    intake.items,
-                    ExpectedType::Infer,
-                    &intake.value_mode,
-                    intake.suffix,
-                )?;
-                if !self.protected_typed_errors {
-                    validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
-                }
                 let slot = match intake.position {
                     NumericTemplateIntakePosition::LoopCollectionIterable(_) => 0,
                     NumericTemplateIntakePosition::LoopCollectionStep(_) => 1,
@@ -591,20 +607,6 @@ impl Completion<'_, '_> {
                 };
                 collection_headers[group].1[slot] = Some(value.id());
                 continue;
-            }
-
-            // A retained collection header's pending item installs before its iterable completes,
-            // so the header's bindings are final when the collection completion takes them.
-            self.install_pending_collection_item(intake.position.node_id())?;
-            let value = self.complete_items_with_suffix(
-                intake.items,
-                intake.expected,
-                &intake.value_mode,
-                intake.suffix,
-            )?;
-            let expression = self.expression_builder.view_owned(value)?;
-            if !self.protected_typed_errors {
-                validate_completed_typed_errors(expression)?;
             }
             if let NumericTemplateIntakePosition::Expression(node_id) = intake.position {
                 install_completed_template_expression(

@@ -2408,16 +2408,17 @@ pub(super) fn complete_contribution(
     )?;
     let (site, expression) = if let Some((site, value, _)) = replayed {
         (site, value)
-    } else if let Some(mut intake) = intake {
+    } else if let Some(intake) = intake {
+        let mut expression = intake.expression;
         let value = evaluate_expression(
             services.context,
-            intake.items,
+            expression.items,
             services.type_interner,
             services.expression_builder,
             services.const_values,
-            &mut intake.expected,
+            &mut expression.expected,
             TypeMismatchContext::CollectionElement,
-            &intake.value_mode,
+            &expression.value_mode,
             services.string_table,
             services.path_fork,
         )

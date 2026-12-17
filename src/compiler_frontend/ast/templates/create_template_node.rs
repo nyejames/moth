@@ -282,7 +282,7 @@ struct TemplateReplayDraft {
     finish: TemplateFinish,
     intakes: Vec<(
         usize,
-        crate::compiler_frontend::ast::templates::tir::PendingNumericTemplateIntake,
+        crate::compiler_frontend::ast::templates::tir::ClaimedTemplateOperand,
     )>,
     retained_positions: Vec<crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId>,
 }
@@ -1403,7 +1403,7 @@ pub(crate) fn complete_deferred_template<'env>(
         .map(|(index, intake)| {
             // A structural child stays one occurrence even when it exposes no slots.
             // Capture its authored role before completion consumes the draft.
-            let child = deferred_operand(&intake.items).is_some_and(|template| {
+            let child = deferred_operand(&intake.expression.items).is_some_and(|template| {
                 matches!(&*template.replay.borrow(), TemplateReplay::Pending(draft)
                     if draft.finish.structural_child || matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_)))
             });
@@ -1423,11 +1423,8 @@ pub(crate) fn complete_deferred_template<'env>(
                 .expect("the numeric receiver retains its operand");
             let value = session.resolve_template_operand(
                 DeferredNumericExpression {
-                    items: intake.items,
-                    expected: intake.expected,
-                    value_mode: intake.value_mode,
-                    suffix: intake.suffix,
                     span: entry.span,
+                    ..intake.expression
                 },
                 intake.policy,
             )?;
@@ -1478,11 +1475,8 @@ pub(crate) fn complete_deferred_template<'env>(
         let value = session
             .resolve_template_operand(
                 DeferredNumericExpression {
-                    items: intake.items,
-                    expected: intake.expected,
-                    value_mode: intake.value_mode,
-                    suffix: intake.suffix,
                     span: entry.span,
+                    ..intake.expression
                 },
                 intake.policy,
             )
@@ -1529,7 +1523,7 @@ pub(crate) fn complete_deferred_template<'env>(
             Some((_, Some(intake), None, child)) => {
                 // A fill borrows the whole contract. An ordinary child can
                 // instead occupy one row of a nested ordered receiver.
-                if let Some(template) = deferred_operand(&intake.items)
+                if let Some(template) = deferred_operand(&intake.expression.items)
                     && let TemplateReplay::Pending(child) = &mut *template.replay.borrow_mut()
                     && child
                         .finish
@@ -1554,19 +1548,17 @@ pub(crate) fn complete_deferred_template<'env>(
                 }
                 let value = session.resolve_template_operand(
                     DeferredNumericExpression {
-                        items: intake.items,
-                        expected: if matches!(intake.expected, ExpectedType::Infer)
+                        expected: if matches!(intake.expression.expected, ExpectedType::Infer)
                             && matches!(
                                 entry.evidence,
                                 ContributionEvidence::Retained { weak: Some(_), .. }
                             ) {
                             expected
                         } else {
-                            intake.expected
+                            intake.expression.expected
                         },
-                        value_mode: intake.value_mode,
-                        suffix: intake.suffix,
                         span: entry.span,
+                        ..intake.expression
                     },
                     intake.policy,
                 )?;

@@ -547,3 +547,15 @@ fit #[1 Char] = [chars:[letters.cell]]
 fit_inline #[1 Char] = [chars:[$in cell, $fresh:["x"]]]
 fit_stored #[1 Char] = [chars:[letter]]
 ~[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]
+
+-- A fresh named slot argument evaluates once, then replays through each slot read.
+forward_pair #[I32] = [:[$slot pair][$slot pair]]
+forward_identity type T {value T -> T: return value}
+forward_pair_trace {-> String:
+    trace ~[I32] = []
+    other ~= 3
+    output = [forward_pair:[$in pair:[[other + mark(~trace, 1), other + mark(~trace, 2)]]]]
+    calls = [forward_pair:[$in pair:[forward_pair:[$in pair:[forward_identity(other + mark(~trace, 3))]]]]]
+    return [:[loop trace |v|:([v])]/[loop output |v|:([v])]/[loop calls |v|:([v])]]
+}
+~[:[forward_pair_trace()]]

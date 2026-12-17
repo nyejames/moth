@@ -33,10 +33,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoo
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, prepare_control_flow_render_units,
 };
-use crate::compiler_frontend::ast::templates::tir::expression_constness::const_conditional_loop_condition_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    NumericTemplateIntakePosition, TemplateConstructionContext, TemplateIrNode, TemplateIrNodeId,
-    TemplateIrNodeKind, TemplateIrStore,
+    NumericTemplateIntakePosition, RetainedNumericIntakeRole, TemplateConstructionContext,
+    TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
@@ -53,8 +52,6 @@ use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCac
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
-
-use super::super::numeric_intake::NumericIntakeRegistration;
 
 /// One test body domain and its module-shared TIR store. The string table and path fork stay alive
 /// with the context so interned names, paths and captured literal tokens remain valid for the test.
@@ -397,33 +394,8 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
     );
 }
 
-/// The const condition a completed conditional `Loop` carries at `node_id`, when one is installed.
-fn completed_loop_condition(
-    store: &RefCell<TemplateIrStore>,
-    expressions: &AstExpressionBuilder,
-    constants: &ConstValueStore,
-    node_id: TemplateIrNodeId,
-) -> Option<bool> {
-    let store = store.borrow();
-    let node = store
-        .get_node(node_id)
-        .expect("retained loop position exists");
-    match &node.kind {
-        TemplateIrNodeKind::Loop {
-            header: TemplateLoopHeader::Conditional { condition },
-            ..
-        } => const_conditional_loop_condition_value(
-            expressions
-                .view(*condition)
-                .expect("completed loop condition is a committed expression"),
-            constants,
-        ),
-        _ => None,
-    }
-}
-
 #[test]
-fn copied_retained_condition_completes_independently_of_its_source() {
+fn copied_condition_can_complete_first_and_install_independently() {
     let mut body = IntakeBody::new();
     let binding = body.declare_pending_binding("pending_value", "3");
     let domain = body.domain();
@@ -450,72 +422,106 @@ fn copied_retained_condition_completes_independently_of_its_source() {
     )
     .expect("retained control-flow render unit is prepared before the copy");
 
+    let copied_body = body.empty_body_node();
     let copied_position = {
-        let copied_node = body
-            .store
-            .borrow()
+        let mut store = body.store.borrow_mut();
+        let mut copied_node = store
             .get_node(source_position)
             .cloned()
             .expect("retained condition position exists");
-        body.store.borrow_mut().push_node(copied_node)
+        let TemplateIrNodeKind::RetainedNumericIntake(
+            RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. },
+        ) = &mut copied_node.kind
+        else {
+            panic!("expected a retained loop condition")
+        };
+        *body = copied_body;
+        store.push_node(copied_node)
     };
     body.store
         .borrow_mut()
         .replicate_pending_numeric_intakes_for_copied_node(source_position, copied_position)
         .expect("a copied retained condition registers its own intake");
 
-    let taken = body.store.borrow_mut().take_pending_numeric_intakes(domain);
-    let source_intake = taken
-        .iter()
-        .find(|intake| intake.position.node_id() == source_position)
-        .expect("the source condition owns one intake");
-    let copied_intake = taken
-        .iter()
-        .find(|intake| intake.position.node_id() == copied_position)
-        .expect("the copied condition owns its own intake");
-
-    body.store
-        .borrow_mut()
-        .install_completed_numeric_intake(
-            source_intake.site,
-            bool_expression(&mut body.expressions, &mut body.constants, true),
-            None,
-        )
-        .expect("the source condition installs its own completed value");
-    body.store
-        .borrow_mut()
-        .install_completed_numeric_intake(
-            copied_intake.site,
-            bool_expression(&mut body.expressions, &mut body.constants, false),
-            None,
-        )
-        .expect("the copy installs its own completed value");
-
-    assert_eq!(
-        completed_loop_condition(
-            &body.store,
-            &body.expressions,
-            &body.constants,
-            source_position,
-        ),
-        Some(true),
-        "completing the copy must not change the source's resolved condition"
-    );
-    assert_eq!(
-        completed_loop_condition(
-            &body.store,
-            &body.expressions,
-            &body.constants,
-            copied_position,
-        ),
-        Some(false),
-        "the copy must resolve to its own completed condition"
-    );
+    let mut store = body.store.borrow_mut();
+    store
+        .transfer_template_intakes_to_replay(domain, &[source_position])
+        .unwrap();
+    let taken = store.take_pending_numeric_intakes(domain);
+    let [copy] = taken.as_slice() else {
+        panic!("only the copy belongs to the body queue")
+    };
+    assert_eq!(copy.position.node_id(), copied_position);
+    let rejected = bool_expression(&mut body.expressions, &mut body.constants, false);
     assert!(
-        body.store
-            .borrow_mut()
-            .take_pending_numeric_intakes(domain)
-            .is_empty(),
+        store
+            .complete_numeric_template_operand(copy.source, rejected)
+            .is_err(),
+        "an unclaimed operand must keep its recipe"
+    );
+    assert!(matches!(
+        store.claim_numeric_template_operand(copy.source).unwrap(),
+        StatementExpression::Retained(_)
+    ));
+    assert!(
+        store.claim_numeric_template_operand(copy.source).is_err(),
+        "a reentrant demand must not take the same recipe"
+    );
+    let value = bool_expression(&mut body.expressions, &mut body.constants, true);
+    store
+        .complete_numeric_template_operand(copy.source, value)
+        .unwrap();
+    assert!(
+        store
+            .complete_numeric_template_operand(copy.source, rejected)
+            .is_err(),
+        "a second completion must not replace the original result"
+    );
+    store
+        .install_completed_numeric_intake(copy.site, value, None)
+        .unwrap();
+    assert!(
+        matches!(
+            store.get_node(source_position).unwrap().kind,
+            TemplateIrNodeKind::RetainedNumericIntake(_)
+        ),
+        "materialising the operand must not install a suspended position"
+    );
+    let taken = store.take_pending_template_node_intakes(&[source_position]);
+    let [source] = taken.as_slice() else {
+        panic!("the original installation belongs to replay")
+    };
+    let StatementExpression::Built(shared) =
+        store.claim_numeric_template_operand(source.source).unwrap()
+    else {
+        panic!("the authored operand must not be evaluated twice");
+    };
+    assert_eq!(shared, value);
+    store
+        .install_completed_numeric_intake(source.site, shared, None)
+        .unwrap();
+    for (position, expected_body) in [(source_position, loop_body), (copied_position, copied_body)]
+    {
+        let TemplateIrNodeKind::Loop {
+            body,
+            header: TemplateLoopHeader::Conditional { condition },
+            ..
+        } = &store.get_node(position).unwrap().kind
+        else {
+            panic!("expected completed conditional loop at {position}");
+        };
+        assert_eq!(
+            *body, expected_body,
+            "each position keeps its own loop body"
+        );
+        assert_eq!(
+            *condition, value,
+            "both loops use the single completed condition"
+        );
+    }
+
+    assert!(
+        store.take_pending_numeric_intakes(domain).is_empty(),
         "each source and copy intake is taken and installed once"
     );
 }
@@ -1095,27 +1101,12 @@ fn duplicate_numeric_intake_registration_preserves_the_original_record() {
         .register_pending_numeric_template_intake(
             domain,
             position,
-            NumericIntakeRegistration {
-                items: fragment.items.clone(),
-                expected: fragment.expected,
-                value_mode: fragment.value_mode,
-                suffix: fragment.suffix,
-                policy: Default::default(),
-            },
+            fragment.clone(),
+            Default::default(),
         )
         .expect("first registration succeeds");
     let error = store
-        .register_pending_numeric_template_intake(
-            domain,
-            position,
-            NumericIntakeRegistration {
-                items: fragment.items,
-                expected: fragment.expected,
-                value_mode: fragment.value_mode,
-                suffix: fragment.suffix,
-                policy: Default::default(),
-            },
-        )
+        .register_pending_numeric_template_intake(domain, position, fragment, Default::default())
         .expect_err("the same position cannot own a second intake");
     assert!(error.message.contains("registered twice"));
     assert_eq!(store.numeric_template_intakes.len(), 1);

@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
-    NumericIntakeRegistration, NumericTemplateIntakePosition, RangeOperandSlot,
+    NumericTemplateIntakePosition, RangeOperandSlot,
 };
 use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
 use crate::compiler_frontend::ast::templates::tir::refs::{
@@ -891,14 +891,7 @@ impl TemplateConstructionContext {
         spread_span: Option<SourceSpan>,
         routed_argument: Option<super::RoutedSlotArgument>,
     ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
-        let DeferredNumericExpression {
-            items,
-            expected,
-            value_mode,
-            suffix,
-            span,
-        } = deferred;
-        let insert = super::super::create_template_node::deferred_operand(&items)
+        let insert = super::super::create_template_node::deferred_operand(&deferred.items)
             .is_some_and(|template| template.forward_slots(self));
         let node_id = {
             let mut store = self.store.borrow_mut();
@@ -913,7 +906,7 @@ impl TemplateConstructionContext {
                     text_body_interpolation: self.text_body_interpolation
                         || origin == TemplateSegmentOrigin::Body,
                 }),
-                spread_span.or(span),
+                spread_span.or(deferred.span),
             );
             node.authored_spread = spread_span.is_some();
             node.ordinary_head_item =
@@ -922,13 +915,8 @@ impl TemplateConstructionContext {
             store.register_pending_numeric_template_intake(
                 domain,
                 NumericTemplateIntakePosition::Expression(node_id),
-                NumericIntakeRegistration {
-                    items,
-                    expected,
-                    value_mode,
-                    suffix,
-                    policy: self.policy,
-                },
+                deferred,
+                self.policy,
             )?;
             node_id
         };
@@ -1556,13 +1544,8 @@ impl TemplateConstructionContext {
             store.register_pending_numeric_template_intake(
                 domain,
                 NumericTemplateIntakePosition::ConditionalLoopCondition(node_id),
-                NumericIntakeRegistration {
-                    items: deferred.items,
-                    expected: deferred.expected,
-                    value_mode: deferred.value_mode,
-                    suffix: deferred.suffix,
-                    policy: self.policy,
-                },
+                deferred,
+                self.policy,
             )?;
             node_id
         };
@@ -1655,13 +1638,8 @@ impl TemplateConstructionContext {
                                 store.register_pending_numeric_template_intake(
                                     domain,
                                     position,
-                                    NumericIntakeRegistration {
-                                        items: deferred.items,
-                                        expected: deferred.expected,
-                                        value_mode: deferred.value_mode,
-                                        suffix: deferred.suffix,
-                                        policy: self.policy,
-                                    },
+                                    deferred,
+                                    self.policy,
                                 )?;
                             }
                         }
@@ -1781,13 +1759,8 @@ impl TemplateConstructionContext {
                     store.register_pending_numeric_template_intake(
                         domain,
                         NumericTemplateIntakePosition::LoopCollectionIterable(node_id),
-                        NumericIntakeRegistration {
-                            items: deferred.items,
-                            expected: deferred.expected,
-                            value_mode: deferred.value_mode,
-                            suffix: deferred.suffix,
-                            policy: self.policy,
-                        },
+                        deferred,
+                        self.policy,
                     )?;
                 }
             }
@@ -1800,13 +1773,8 @@ impl TemplateConstructionContext {
                         store.register_pending_numeric_template_intake(
                             domain,
                             NumericTemplateIntakePosition::LoopCollectionStep(node_id),
-                            NumericIntakeRegistration {
-                                items: deferred.items,
-                                expected: deferred.expected,
-                                value_mode: deferred.value_mode,
-                                suffix: deferred.suffix,
-                                policy: self.policy,
-                            },
+                            deferred,
+                            self.policy,
                         )?;
                     }
                 }
@@ -1871,13 +1839,8 @@ impl TemplateConstructionContext {
             store.register_pending_numeric_template_intake(
                 domain,
                 NumericTemplateIntakePosition::ConditionalSelector(node_id),
-                NumericIntakeRegistration {
-                    items: deferred.items,
-                    expected: deferred.expected,
-                    value_mode: deferred.value_mode,
-                    suffix: deferred.suffix,
-                    policy: self.policy,
-                },
+                deferred,
+                self.policy,
             )?;
 
             node_id

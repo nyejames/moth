@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `feature/wiring-official-handoff` | Phase 6.2 | Pending ordered slots supply cast targets, fresh collection widths and empty splices. A suspended comparison retains its `Bool` result. | Check direct binding witnesses, conditional slots and the annotated outer row before simplifying runtime plan traversal. |
+| Active on `feature/wiring-official-handoff` | Phase 6.2 | Copied slot positions share one completion of the authored expression, including arithmetic and generic calls. | Check direct binding witnesses, conditional slots and the annotated outer row before simplifying runtime plan traversal. |
 
 ## Resume here
 
