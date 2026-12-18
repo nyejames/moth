@@ -435,11 +435,10 @@ fn logical_mix_rejects_non_bool_rhs_after_comparison() {
 
 #[test]
 fn scalar_type_called_as_function_is_rejected() {
-    // Bool, String, Char and explicit-width numeric tags share one builtin-scalar-type
+    // Bool, Char and explicit-width numeric tags share one builtin-scalar-type
     // dispatch; a call form must stay a type-as-call diagnostic, not an unknown-symbol call.
     for source in [
         "value = Bool(true)\n",
-        "value = String(1)\n",
         "value = Char(\"a\")\n",
         "value = U8(200)\n",
         "value = I32(\"42\")\n",
@@ -733,7 +732,7 @@ fn template_like_string_operands_reject_add() {
 #[test]
 fn function_result_string_concatenation_is_rejected() {
     assert_unsupported_operator(
-        "f || -> String:\n    return \"a\"\n;\nvalue = f() + \"b\"\n",
+        "f {  -> String:\n    return \"a\"\n}\nvalue = f() + \"b\"\n",
         DiagnosticOperator::Add,
     );
 }
@@ -1104,18 +1103,15 @@ fn parser_negation_over_out_of_range_operand_reports_fixed_range_error() {
 }
 
 #[test]
-fn curly_literal_into_fixed_reports_baseline_mismatch() {
-    let failure = parse_single_file_ast_diagnostic("small U8 = {1}\n");
+fn bracket_literal_into_fixed_reports_collection_mismatch() {
+    let failure = parse_single_file_ast_diagnostic("small U8 = [1]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
         .expect("type-mismatch diagnostic should retain typed facts");
     assert_eq!(facts.context, TypeMismatchContext::Declaration);
     assert_eq!(ast_first_error_type_display(&failure, facts.expected), "U8");
-    assert_ne!(
-        ast_first_error_type_display(&failure, facts.found),
-        "String"
-    );
+    assert_eq!(ast_first_error_type_display(&failure, facts.found), "[I32]");
 }
 
 #[test]
@@ -1907,8 +1903,8 @@ fn closer_layout_defers_to_a_missing_right_operand() {
     // must not replace a missing operand inside an earlier block.
     let sources = [
         "if true:\n    value = 1 + ;\n",
-        "run ||:\n    value = 1 + ;\n",
-        "run ||:\n    if true:\n        value = 1 +\n    ;\n    y = 2;\n",
+        "run { :\n    value = 1 + }\n",
+        "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
     ];
 
     for source in sources {
@@ -1943,13 +1939,13 @@ fn closer_layout_defers_to_prefix_operand_errors() {
     // of these errors is earlier in source than the closer, so neither closer owner reports first.
     let rows = [
         (
-            "run || -> Bool:\n    return not;\n",
+            "run {  -> Bool:\n    return not}\n",
             "MOTH-SYNTAX-0024",
             None,
             "not",
         ),
         (
-            "run ||:\n    result I32 = cast;\n",
+            "run { :\n    result I32 = cast}\n",
             "MOTH-SYNTAX-0024",
             None,
             "cast",
@@ -1961,7 +1957,7 @@ fn closer_layout_defers_to_prefix_operand_errors() {
             "not",
         ),
         (
-            "run ||:\n    x = true not;\n",
+            "run { :\n    x = true not}\n",
             "MOTH-SYNTAX-0023",
             Some("invalid_expression.not_after_operand"),
             "not",
@@ -2060,9 +2056,9 @@ fn number_power_keeps_pending_and_typed_exponents_in_i32() {
     }
 
     let parameter_source = concat!(
-        "power |base Dec2, exponent I32| -> Dec2:\n",
+        "power {base Dec2, exponent I32  -> Dec2:\n",
         "    return base ^ exponent\n",
-        ";\n",
+        "}\n",
     );
     let (ast, path_fork, string_table) = parse_single_file_ast(parameter_source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "power");

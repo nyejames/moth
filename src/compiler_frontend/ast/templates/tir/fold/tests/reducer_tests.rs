@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstAttemptCounters, ConstExecutionMeter,
+    ConstAttemptCounters, ConstExecutionMeter, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
@@ -45,6 +45,7 @@ fn template_iterations_consume_the_shared_work_meter() {
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        eager_ordered_types: None,
     };
     charge_template_iteration(&context).expect("the final step is accepted");
     match charge_template_iteration(&context) {
@@ -243,6 +244,71 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 }
 
 #[test]
+fn child_projection_joins_text_but_keeps_slot_boundaries() {
+    use FoldedConstTemplatePiece::{LocalSlot, Text};
+    let mut state = projected_output_state(32, 4);
+    let slot = LocalSlot(TemplateIrNodeId::new(0));
+    state.append_text("left").unwrap();
+    state
+        .append_owned_pieces(Some(vec![
+            Text("!".into()),
+            slot.clone(),
+            Text("right".into()),
+        ]))
+        .unwrap();
+    assert_eq!(
+        state.projection_pieces.unwrap(),
+        [Text("left!".into()), slot, Text("right".into())]
+    );
+}
+
+#[test]
+fn decorator_groups_pay_once_before_transfer_and_again_on_replay() {
+    let mut state = projected_output_state(32, 1);
+    let decorate = |limits: &TemplateOutputLimits| {
+        project_group(
+            Some(limits),
+            ConstructionOutput::Ordered {
+                collection_type: builtin_type_ids::STRING,
+                element_type: builtin_type_ids::CHAR,
+            },
+            Some(TemplateWrapperSetId::new(0)),
+            None,
+            vec![],
+        )
+    };
+    let limits = state.limits.clone().unwrap();
+    let body = decorate(&limits).unwrap();
+    state.append_owned_pieces(Some(body)).unwrap();
+    assert_eq!(retained_pieces(&state), 1);
+    assert!(matches!(decorate(&limits), Err(TemplateError::Budget(_))));
+    let stored = state.projection_pieces.unwrap();
+    let mut replay = projected_output_state(32, 0);
+    assert!(matches!(
+        replay.replay_pieces(&stored),
+        Err(TemplateError::Budget(_))
+    ));
+}
+
+#[test]
+fn projected_replay_charges_nested_occurrences_before_copying() {
+    let mut output = projected_output_state(16, 3);
+    let pieces = [FoldedConstTemplatePiece::SuppliedGuard {
+        key: SlotKey::Default,
+        body: vec![FoldedConstTemplatePiece::LocalSlot(TemplateIrNodeId::new(
+            0,
+        ))],
+        span: None,
+    }];
+    output.replay_pieces(&pieces).unwrap();
+    assert!(matches!(
+        output.replay_pieces(&pieces),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(output.projection_pieces.as_deref(), Some(pieces.as_slice()));
+}
+
+#[test]
 fn loop_iterations_share_one_output_ceiling() {
     let shared = limits(5, 8);
 
@@ -295,4 +361,38 @@ fn nested_folds_charge_each_retained_copy_once() {
     grandparent.append_emission_value(&parent_emission, &mut string_table);
     assert_eq!(retained_bytes(&grandparent), 6);
     assert_eq!(grandparent.output_buffer, "abc");
+}
+
+#[test]
+fn splicing_an_existing_collection_charges_element_slots_before_extending() {
+    let mut constants = ConstValueStore::default();
+    let element_type = crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
+        moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+    );
+    let mut items = Vec::new();
+    for value in [1, 2, 3] {
+        let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::signed(
+            moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+            value,
+        )
+        .expect("test literal fits I32");
+        items.push(
+            constants
+                .insert_resolved(element_type, ConstValuePayload::FixedScalar(scalar), None)
+                .expect("const element"),
+        );
+    }
+    let mut state = output_state(32, 2);
+    state.enable_ordered_lane(element_type, element_type, false);
+    assert!(
+        state.append_ordered_items(&items).is_err(),
+        "three spliced elements must exceed a two-piece ceiling"
+    );
+    assert!(
+        state
+            .ordered
+            .as_ref()
+            .is_some_and(|ordered| matches!(&ordered.items, OrderedTemplateItems::Folded(items) if items.values.is_empty())),
+        "a refused splice must not extend the ordered items"
+    );
 }

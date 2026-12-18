@@ -1,6 +1,6 @@
-parse_number |text String| -> I32, Error!:
+parse_number {text String  -> I32, Error!:
     return! Error(text)
-;
+}
 
 label = if parse_number("bad") is:
     0 => then "zero"

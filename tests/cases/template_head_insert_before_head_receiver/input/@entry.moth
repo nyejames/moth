@@ -1,8 +1,6 @@
--- Regression: a head-position stored insert is still a head node. The
--- receiver after it must stay in the head chain so the body reaches the inner
--- template's default slot instead of becoming loose fill for the outer one.
+-- The stored title belongs to outer. The independently applied child fills its body.
 outer #= [:<h1>[$slot title]</h1>[$slot]]
 inner #= [:<p>[$slot]</p>]
 ins #= [$in title:T]
 
-~[outer,ins,inner:Body]
+~[outer, ins:[inner:Body]]

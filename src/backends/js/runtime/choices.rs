@@ -28,7 +28,8 @@ impl<'hir> JsEmitter<'hir> {
             emitter.with_indent(|inner| {
                 inner.emit_line("var k = keys[i];");
                 inner.emit_line("if (k === \"tag\") continue;");
-                inner.emit_line("var av = a[k], bv = b[k];");
+                inner
+                    .emit_line("var av = __moth_unwrap_text(a[k]), bv = __moth_unwrap_text(b[k]);");
                 inner.emit_line("if (av && typeof av === \"object\" && \"tag\" in av) {");
                 inner.with_indent(|deepest| {
                     deepest.emit_line("if (!__moth_choice_eq(av, bv)) return false;");

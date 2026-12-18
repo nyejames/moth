@@ -1,8 +1,8 @@
-always_true || -> Bool:
+always_true {  -> Bool:
     return true
-;
+}
 
-probe |value I32| -> I32:
+probe {value I32  -> I32:
     if always_true():
         marker I32 = value + 1
     else
@@ -14,6 +14,6 @@ probe |value I32| -> I32:
         then value - 2
     ;
     return chosen
-;
+}
 
 ~[: [probe(2)]]

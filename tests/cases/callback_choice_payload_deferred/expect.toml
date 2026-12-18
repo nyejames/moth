@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-DEFERRED-0001"]
+message_contains = ["Callback slots are not supported yet."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.callback_slot"
+path = "input/@entry.moth"
+line = 1
+column = 23

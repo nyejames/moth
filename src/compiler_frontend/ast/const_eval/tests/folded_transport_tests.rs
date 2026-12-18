@@ -20,11 +20,13 @@ use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::ast::ast_nodes::{MultiBindTargetKind, NodeKind};
 use crate::compiler_frontend::ast::const_eval::external_calls::materialise_success_slots;
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
-    ConstValueStoreError,
+    ConstStringValue, ConstValueCandidate, ConstValueId, ConstValueMetadata, ConstValuePayload,
+    ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, MapEntry,
+};
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
     FoldedValueMaterialiser, materialize_public_folded_value,
@@ -360,9 +362,14 @@ impl FoldedValueMaterialiser for ConsumerFixtureMaterialiser {
                     .type_environment
                     .intern_collection(element, *fixed_capacity))
             }
+            CanonicalTypeIdentity::OrderedMap { key, value } => {
+                let key = self.intern_canonical_type(key, _string_table)?;
+                let value = self.intern_canonical_type(value, _string_table)?;
+                Ok(self.type_environment.intern_map(key, value))
+            }
             _ => Err(InfrastructureFailure::internal(
                 CompilerStage::ConstantEvaluation,
-                "transport fixture imports builtin and collection types only",
+                "transport fixture imports builtin, collection and map types only",
             )
             .into()),
         }
@@ -406,12 +413,10 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
                 metadata(inner_type, SyntheticInterfaceProvenance::empty()),
                 ConstValuePayload::Collection(Vec::new()),
             )?;
-            candidate.mark_shared_allocation(inner)?;
             let wrapper = candidate.insert_value(
                 metadata(outer_type, first.clone()),
                 ConstValuePayload::Coerced(inner),
             )?;
-            candidate.mark_shared_allocation(wrapper)?;
             let occurrence = candidate
                 .insert_shared_occurrence(metadata(outer_type, repeat.clone()), wrapper)?;
             let distinct = candidate.insert_value(
@@ -474,7 +479,8 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
         panic!("expected two allocations, the first referenced twice");
     };
     assert_eq!(imported.shared_allocation(again), Some(left));
-    assert_eq!(imported.shared_allocation(right), None);
+    assert_ne!(left, right);
+    assert_eq!(imported.shared_allocation(right), Some(right));
     let inner = |row, provenance| {
         let metadata = imported
             .metadata(row)
@@ -600,6 +606,8 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     };
     let wrapper = load_local(first, expected_outer);
     assert_eq!(load_local(repeated, expected_outer), wrapper);
+    let distinct_wrapper = load_local(other, expected_outer);
+    assert_ne!(distinct_wrapper, wrapper);
     let cast_input = |value| {
         let cast = module.expressions.expression(value);
         assert_eq!(
@@ -617,7 +625,7 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     };
     assert_eq!(
         cast_input(defining_value(&module, wrapper)),
-        cast_input(other)
+        cast_input(defining_value(&module, distinct_wrapper))
     );
 
     let error = run_borrow_checker_with_types(&module, &types, &registry, &paths, &strings)
@@ -628,12 +636,209 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
     );
 }
 
+#[test]
+fn folded_map_graph_round_trips_shared_entries_and_distinct_equal_maps() {
+    let mut provider_types = TypeEnvironment::new();
+    let scalar = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let string = builtin_type_ids::STRING;
+    let row_type = provider_types.intern_collection(scalar, None);
+    let map_type = provider_types.intern_map(string, row_type);
+    let root_type = provider_types.intern_collection(map_type, None);
+    let mut strings = StringTable::new();
+    let [priya, rob] = ["Priya", "Rob"].map(|text| strings.intern(text));
+    let metadata = |ty| ConstValueMetadata::resolved(ty, None, ValueMode::ImmutableOwned);
+    let mut provider = ConstValueStore::default();
+    let root = provider
+        .stage_values(|candidate| {
+            let row = candidate
+                .insert_value(metadata(row_type), ConstValuePayload::Collection(vec![]))?;
+            let map = |candidate: &mut ConstValueCandidate<'_>| {
+                let mut entries = Vec::new();
+                for key in [priya, rob] {
+                    let key = candidate.insert_value(
+                        metadata(string),
+                        ConstValuePayload::String(ConstStringValue::Text(key)),
+                    )?;
+                    // Both entries alias one row allocation.
+                    entries.push(MapEntry { key, value: row });
+                }
+                candidate.insert_value(metadata(map_type), ConstValuePayload::Map(entries))
+            };
+            let shared = map(candidate)?;
+            let repeated = candidate.insert_shared_occurrence(metadata(map_type), shared)?;
+            let equal = map(candidate)?;
+            candidate
+                .insert_value(
+                    metadata(root_type),
+                    ConstValuePayload::Collection(vec![shared, repeated, equal]),
+                )
+                .map(Some)
+        })
+        .unwrap()
+        .unwrap();
+    let paths = PathInternerFork::empty();
+    let registry = ExternalPackageRegistry::new();
+    let projection = CanonicalTypeProjectionContext::new(
+        &NoNominalOrigins,
+        &FoldedValueGenericParameterResolver,
+        &registry,
+    );
+    let graph = convert_const_value_to_folded_value(
+        &provider,
+        root,
+        &FoldedValueProjectionContext {
+            type_environment: &provider_types,
+            string_table: &strings,
+            projection_context: &projection,
+            path_fork: &paths,
+            resources: None,
+        },
+    )
+    .expect("the map graph should project to owned folded data");
+
+    let mut importer = ConsumerFixtureMaterialiser {
+        type_environment: TypeEnvironment::new(),
+        path_fork: PathInternerFork::empty(),
+    };
+    let expected_row = importer.type_environment.intern_collection(scalar, None);
+    let expected_map = importer.type_environment.intern_map(string, expected_row);
+    let expected_root = importer
+        .type_environment
+        .intern_collection(expected_map, None);
+    let mut imported = ConstValueStore::default();
+    let root = materialize_public_folded_value(
+        &mut importer,
+        &graph,
+        expected_root,
+        &mut imported,
+        &mut strings,
+        None,
+    )
+    .expect("the map graph should decode in the consumer");
+    let Some(ConstValuePayload::Collection(maps)) = imported.payload(root) else {
+        panic!("expected three imported map occurrences");
+    };
+    let &[shared, repeated, equal] = maps.as_slice() else {
+        panic!("expected two map allocations, the first referenced twice");
+    };
+    assert_eq!(imported.shared_allocation(repeated), Some(shared));
+    assert_ne!(imported.shared_allocation(equal), Some(shared));
+    let rows = |map| {
+        let Some(ConstValuePayload::Map(entries)) = imported.payload(map) else {
+            panic!("expected an imported map payload");
+        };
+        let keys = entries
+            .iter()
+            .map(|entry| match imported.payload(entry.key) {
+                Some(ConstValuePayload::String(ConstStringValue::Text(text))) => *text,
+                _ => panic!("expected concrete text keys"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [priya, rob], "entries keep insertion order");
+        assert_eq!(imported.metadata(map).unwrap().type_id, expected_map);
+        entries
+            .iter()
+            .map(|entry| imported.shared_allocation(entry.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let [first, second] = rows(shared)[..] else {
+        panic!("expected two entries");
+    };
+    assert_eq!(first, second, "both entries keep the one shared row");
+    assert_eq!(rows(equal), [first, first]);
+
+    let mut paths = importer.path_fork;
+    let scope = entry_path(&mut paths, &mut strings);
+    let graph = child(scope, "graph", &mut paths, &mut strings);
+    let first = child(scope, "first", &mut paths, &mut strings);
+    let mut builder = AstExpressionBuilder::new().unwrap();
+    let call = builder
+        .host_function_call_with_typed_arguments(
+            ExternalFunctionId::IoPrint,
+            vec![],
+            vec![expected_root, expected_map],
+            false,
+            None,
+        )
+        .unwrap();
+    // Multi-bind lowering needs two slots. The second reaches the map outside its graph.
+    let binding =
+        commit_constant_result_block(&mut builder, call.id(), &[root, shared], scope, None)
+            .unwrap();
+    let targets = [(graph, expected_root), (first, expected_map)].map(|(path, ty)| {
+        multi_bind_target(
+            path,
+            ty,
+            ValueMode::ImmutableOwned,
+            MultiBindTargetKind::Declaration,
+            None,
+        )
+    });
+    let body = vec![node(
+        NodeKind::MultiBind {
+            targets: targets.into(),
+            value: binding.id(),
+        },
+        None,
+    )];
+    let ast = build_ast_with_registered_types(
+        vec![entry_start_node(no_returns(), body)],
+        builder,
+        imported,
+        importer.type_environment,
+    );
+    let (module, types) = lower_ast(ast, &mut strings, &mut paths, &registry)
+        .expect("the imported map graph should lower through HIR");
+    validate_hir_module(&module, &types, &registry).expect("the map graph should validate");
+
+    let graph = local_named(&module, "graph", &paths, &strings);
+    let HirExpressionKind::Collection(elements) =
+        resolved_kind(&module, defining_value(&module, graph))
+    else {
+        panic!("expected the imported graph constructor");
+    };
+    let &[shared, repeated, equal] = module.expressions.values(*elements) else {
+        panic!("expected all three imported map occurrences");
+    };
+    let load_local = |value| {
+        let HirExpressionKind::Load(place) = module.expressions.expression(value).kind else {
+            panic!("expected a shared allocation load");
+        };
+        place.root
+    };
+    let shared = load_local(shared);
+    assert_eq!(load_local(repeated), shared);
+    // One map definition serves the repeated entry and the second slot. An equal map stays apart.
+    let shared_map = resolved_value(&module, defining_value(&module, shared));
+    let first = local_named(&module, "first", &paths, &strings);
+    assert_eq!(
+        resolved_value(&module, defining_value(&module, first)),
+        shared_map
+    );
+    assert_ne!(resolved_value(&module, equal), shared_map);
+    let row_locals = |map| {
+        let HirExpressionKind::MapLiteral(entries) = resolved_kind(&module, map) else {
+            panic!("expected a folded map literal");
+        };
+        module
+            .expressions
+            .map_entries(*entries)
+            .iter()
+            .map(|entry| load_local(entry.value))
+            .collect::<Vec<_>>()
+    };
+    let shared_rows = row_locals(defining_value(&module, shared));
+    assert_eq!(shared_rows.len(), 2);
+    assert_eq!(shared_rows[0], shared_rows[1]);
+    assert_eq!(row_locals(equal), shared_rows);
+}
+
 fn folded_collection_identity(
-    element: CanonicalBuiltinType,
+    element: CanonicalTypeIdentity,
     fixed_capacity: Option<usize>,
 ) -> CanonicalTypeIdentity {
     CanonicalTypeIdentity::Collection {
-        element: Box::new(CanonicalTypeIdentity::Builtin(element)),
+        element: Box::new(element),
         fixed_capacity,
     }
 }
@@ -678,16 +883,19 @@ fn folded_import_rejects_shared_collection_coercions_that_change_capacity_or_ele
         type_environment: TypeEnvironment::new(),
         path_fork: PathInternerFork::empty(),
     };
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     for (source, target) in [
         (
             &fixed,
-            folded_collection_identity(CanonicalBuiltinType::String, Some(4)),
+            folded_collection_identity(CanonicalTypeIdentity::string(), Some(4)),
         ),
         (
             &fixed,
-            folded_collection_identity(CanonicalBuiltinType::Bool, None),
+            folded_collection_identity(
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+                None,
+            ),
         ),
         (&growable, fixed.clone()),
     ] {
@@ -724,8 +932,8 @@ fn folded_import_rejects_shared_collection_coercions_that_change_capacity_or_ele
 
 #[test]
 fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_shared() {
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     // Either view can author the backing allocation. An equal-type transparent wrapper must
     // not conceal a fixed occurrence, or itself look like an exposed use under the erasure.
     for (erased_first, shared) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -807,8 +1015,8 @@ fn folded_import_rejects_mixed_collection_views_only_when_their_backing_is_share
 
 #[test]
 fn folded_import_collection_view_preserves_wasm_collection_capability() {
-    let fixed = folded_collection_identity(CanonicalBuiltinType::String, Some(2));
-    let growable = folded_collection_identity(CanonicalBuiltinType::String, None);
+    let fixed = folded_collection_identity(CanonicalTypeIdentity::string(), Some(2));
+    let growable = folded_collection_identity(CanonicalTypeIdentity::string(), None);
     let registry = ExternalPackageRegistry::new();
     for items in [
         vec![],
@@ -1047,17 +1255,17 @@ fn multi_bind_of_folded_slots_lowers_in_order_to_hir_and_js() {
 #[test]
 fn folded_source_calls_define_one_shared_local_per_materialisation() {
     let source = r#"
-pair #|| -> {I32}, {I32}, {I32}, I32:
-    items {I32} = {1}
-    fresh_items {I32} = {2}
+pair #{  -> [I32], [I32], [I32], I32:
+    items [I32] = [1]
+    fresh_items [I32] = [2]
     return items, items, fresh_items, 7
-;
+}
 
-probe || -> I32:
-    left ~{I32}, right {I32}, distinct {I32}, sentinel I32 = pair()
-    other_left ~{I32}, other_right {I32}, other_distinct {I32}, last I32 = pair()
+probe {  -> I32:
+    left ~[I32], right [I32], distinct [I32], sentinel I32 = pair()
+    other_left ~[I32], other_right [I32], other_distinct [I32], last I32 = pair()
     return last
-;
+}
 
 ~[:[probe()]]
 "#;
@@ -1899,6 +2107,10 @@ fn folded_slot_types_survive_constant_storage_export_and_import() {
         let body = js_imported_body(&js.source);
         let expected_return = match (optional, present) {
             (false, _) => format!("return {};", leaf.js_literal()),
+            (true, true) if matches!(leaf, SlotLeaf::Text) => format!(
+                "return {{ tag: \"some\", \"value\": __moth_retained_text({}) }};",
+                leaf.js_literal()
+            ),
             (true, true) => format!(
                 "return {{ tag: \"some\", \"value\": {} }};",
                 leaf.js_literal()

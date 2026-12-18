@@ -1,5 +1,5 @@
 /**
- * @moth.sig greet || -> String
+ * @moth.sig greet {-> String}
  */
 export function greet() {
     return "hi";

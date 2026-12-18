@@ -1,5 +1,5 @@
 /**
- * @moth.sig draw || -> String
+ * @moth.sig draw {-> String}
  */
 export function draw() {
     return "draw";

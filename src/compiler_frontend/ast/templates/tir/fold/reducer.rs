@@ -12,18 +12,30 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
     ConstantFoldOutcome, ConstantFoldRefusalReason, FoldRequirement, FoldServices, constant_fold,
 };
-use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
-use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    EagerOrderedPublication, TirOrderedValue, publish_eager_ordered, publish_eager_ordered_string,
+    reserve_ordered_members, standalone_template_budget,
+};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstTextCursor, ConstValueMetadata,
+    StagedRoots, StagedTemplateValue, StagedValueBudget,
+};
+use crate::compiler_frontend::ast::const_values::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TemplateFoldResult, TemplateOutputLimits, TirFoldContext,
+    FoldInterrupt, FoldStep, FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission,
+    TemplateFoldResult, TemplateOutputLimits, TemplateWorkBudget, TirFoldContext,
     resolve_fold_bindings_in_expression,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
 };
@@ -34,7 +46,6 @@ use crate::compiler_frontend::ast::templates::tir::overlays::{
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirReference;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
@@ -42,7 +53,10 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
-use crate::compiler_frontend::folded_value::resolve_const_string_value;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::instrumentation::{
     AstCounter, add_ast_counter, increment_ast_counter,
 };
@@ -51,6 +65,9 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::type_coercion::string::fold_expression_to_string;
+use crate::compiler_frontend::value_mode::ValueMode;
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 use super::control_flow::{fold_tir_conditional_with_insertion, fold_tir_loop};
 use super::estimate::{
@@ -59,7 +76,7 @@ use super::estimate::{
 };
 use super::wrappers::{
     append_template_result_to_buffer, apply_wrapper_context_overlay_to_child_emission,
-    fold_conditional_child_wrappers_around_emission, reject_guard_across_skipped_child_wrappers,
+    fold_conditional_child_wrappers_around_emission,
 };
 /// Rejects `$in` helper templates at the exact fold boundary where
 /// they would otherwise render as ordinary string content.
@@ -88,13 +105,53 @@ pub(super) fn reject_slot_insert_template(kind: &TemplateType) -> Result<(), Tem
 ///       being traversed.
 /// WHY: recursive node, control-flow, and wrapper folds must preserve the
 ///      complete view identity without expanding `TirFoldContext`.
+#[derive(Clone, Copy)]
 pub(super) struct FoldTraversalInput<'view, 'store> {
     pub(super) view: &'view TirView<'store>,
     pub(super) projection_enabled: bool,
     pub(super) projection_allowed_slot_insert_root: Option<TemplateIrId>,
+    pub(super) slot_replay: Option<&'view SlotFoldReplay<'view>>,
+    pub(super) receiver_span: Option<SourceSpan>,
+}
+
+pub(super) struct SlotFoldReplay<'a> {
+    parent: Option<&'a Self>,
+    members: FxHashMap<TemplateIrNodeId, TemplateFoldResult>,
+    pub(super) aggregate: Option<(TemplateIrNodeId, &'a TemplateFoldResult)>,
+}
+
+impl<'a> SlotFoldReplay<'a> {
+    pub(super) fn new(parent: Option<&'a Self>) -> Self {
+        Self {
+            parent,
+            members: FxHashMap::default(),
+            aggregate: None,
+        }
+    }
+
+    fn members(&self, node: TemplateIrNodeId) -> Option<&TemplateFoldResult> {
+        if let Some((marker, result)) = self.aggregate
+            && marker == node
+        {
+            return Some(result);
+        }
+        self.members
+            .get(&node)
+            .or_else(|| self.parent.and_then(|replay| replay.members(node)))
+    }
 }
 
 impl<'view, 'store> FoldTraversalInput<'view, 'store> {
+    fn projects_local_pattern(&self) -> bool {
+        self.projection_enabled
+            && self.projection_allowed_slot_insert_root.is_some_and(|id| {
+                self.view
+                    .store()
+                    .get_template(id)
+                    .is_some_and(|template| template.output.constructs_collection())
+            })
+    }
+
     pub(super) fn with_view<'next>(
         &self,
         view: &'next TirView<'store>,
@@ -106,6 +163,8 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             view,
             projection_enabled: self.projection_enabled,
             projection_allowed_slot_insert_root: self.projection_allowed_slot_insert_root,
+            slot_replay: self.slot_replay,
+            receiver_span: None,
         }
     }
 
@@ -125,11 +184,8 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             .map(|view| view.id()))
     }
 }
-/// AST-local result used to project a folded const-template value into a public interface.
-///
-/// The reducer returns structured text, resource and site-root pieces and slot pieces before the
-/// donor-local TIR store is dropped. The pre-coalescing piece list deliberately differs from the
-/// final [`ConstStringValue`] emission because slots remain template composition markers.
+/// Selected pieces for same-store pattern reconstruction or portable text
+/// projection. Slots remain composition markers rather than rendered text.
 pub(crate) struct FoldedConstTemplatePattern {
     pub(crate) pieces: Vec<FoldedConstTemplatePiece>,
     pub(crate) emission: TemplateEmission,
@@ -138,16 +194,33 @@ pub(crate) struct FoldedConstTemplatePattern {
 
 /// One pre-coalesced piece in a const-template projection.
 ///
-/// WHAT: preserves authored text runs, module-local structural anchors, unresolved slot
-/// occurrences and unresolved `$supplied` guards before projection groups non-slot runs into
-/// the shared owned string vocabulary.
-/// WHY: `Resource` and `SiteRoot` are hard boundaries for text coalescing, while `Slot` and
-/// `SuppliedGuard` are separate composition boundaries that must remain visible to public
-/// const-template projection. A guard contributes no rendered output until an application
-/// routes content to its key, so it retains its body pieces instead of text. The span is the
-/// authored guard's own span so a projection that must refuse the guard can point at it.
+/// `Members`, `LocalSlot`, `Group` and `Member` belong only to local
+/// reconstruction. They have no portable text encoding.
+/// Text coalescing stops at resources and site roots. Public projection keeps
+/// slots, supplied guards and `InsertChild` boundaries: the receiving application
+/// still decides presence and which children inherit its decorators. The guard's
+/// span identifies the authored site if projection must refuse it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FoldedConstTemplatePiece {
+    /// A selected ordered run, including a selected empty splice. Replay shares
+    /// the charged membership until local TIR takes ownership of the run.
+    Members(Rc<FoldedOrderedMembers>),
+    LocalSlot(TemplateIrNodeId),
+    /// Preserve a splice boundary when its decoration or its own fixed
+    /// capacity must survive local projection.
+    Group {
+        output: ConstructionOutput,
+        wrappers: Option<TemplateWrapperSetId>,
+        span: Option<SourceSpan>,
+        body: Vec<FoldedConstTemplatePiece>,
+    },
+    /// A grouped child remains one member even when it contains open slots.
+    Member {
+        output: ConstructionOutput,
+        inline: bool,
+        body: Vec<FoldedConstTemplatePiece>,
+        span: Option<SourceSpan>,
+    },
     Text(String),
     Provenance(SyntheticInterfaceProvenance),
     Resource(ResourceId),
@@ -156,11 +229,51 @@ pub(crate) enum FoldedConstTemplatePiece {
         occurrence: SlotOccurrenceId,
         selected_default: bool,
     },
+    /// A direct character insert child, after its own decoration but before
+    /// the receiving occurrence applies its edges.
+    InsertChild {
+        skip_parent_child_wrappers: bool,
+        body: Vec<FoldedConstTemplatePiece>,
+    },
     SuppliedGuard {
         key: SlotKey,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     },
+}
+
+fn charge_projection_pieces(
+    limits: Option<&TemplateOutputLimits>,
+    count: usize,
+) -> Result<(), TemplateError> {
+    if let Some(limits) = limits
+        && limits.meter.charge_pieces(count) > limits.max_structural_pieces
+    {
+        return Err(template_output_limit_error(
+            limits.span,
+            ConstBudgetUnit::Pieces,
+            limits.piece_limit,
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// The body already paid for its pieces. The new enclosing boundary pays once.
+pub(super) fn project_group(
+    limits: Option<&TemplateOutputLimits>,
+    output: ConstructionOutput,
+    wrappers: Option<TemplateWrapperSetId>,
+    span: Option<SourceSpan>,
+    body: Vec<FoldedConstTemplatePiece>,
+) -> Result<Vec<FoldedConstTemplatePiece>, TemplateError> {
+    charge_projection_pieces(limits, 1)?;
+    Ok(vec![FoldedConstTemplatePiece::Group {
+        output,
+        wrappers,
+        span,
+        body,
+    }])
 }
 
 /// Charge one executed template loop iteration to the shared const-execution meter.
@@ -226,6 +339,14 @@ pub(super) struct FoldOutputState {
     structural_pieces: Option<Vec<ConstStringPiece>>,
     /// Ceilings supplied by a bounded consumer; ordinary folds leave them open.
     limits: Option<TemplateOutputLimits>,
+    work: Option<TemplateWorkBudget>,
+    ordered: Option<OrderedFoldState>,
+}
+
+struct OrderedFoldState {
+    items: OrderedTemplateItems,
+    collection_type: TypeId,
+    element_type: TypeId,
 }
 
 impl FoldOutputState {
@@ -256,12 +377,14 @@ impl FoldOutputState {
         fold_context: &TirFoldContext<'_>,
         fold_input: &FoldTraversalInput<'_, '_>,
     ) -> Self {
-        Self::from_parts(
+        let mut state = Self::from_parts(
             reserve_tir_fold_output_buffer(estimated_bytes),
             provenance,
             fold_context.template_output_limits.clone(),
             fold_input.projection_enabled,
-        )
+        );
+        state.work = fold_context.template_work.clone();
+        state
     }
 
     /// The single field-by-field constructor behind [`Self::bounded`].
@@ -279,7 +402,208 @@ impl FoldOutputState {
             refusal: None,
             structural_pieces: None,
             limits,
+            work: None,
+            ordered: None,
         }
+    }
+
+    pub(super) fn for_output(
+        output: ConstructionOutput,
+        estimated_bytes: usize,
+        context: &mut TirFoldContext<'_>,
+        input: &FoldTraversalInput<'_, '_>,
+    ) -> Self {
+        let mut state = Self::bounded(
+            if output.is_ordered() {
+                0
+            } else {
+                estimated_bytes
+            },
+            context,
+            input,
+        );
+        if let ConstructionOutput::Ordered {
+            collection_type,
+            element_type,
+        } = output
+        {
+            state.enable_ordered_lane(
+                collection_type,
+                element_type,
+                context.ordered_site().is_some(),
+            );
+        }
+        state
+    }
+
+    fn replay_ordered_items(&mut self, items: &OrderedTemplateItems) -> Result<(), TemplateError> {
+        match items {
+            OrderedTemplateItems::Folded(items) => self.append_ordered_items(&items.values)?,
+            OrderedTemplateItems::Live(items) => self
+                .live_ordered_members(items.len())?
+                .extend_from_slice(items),
+        }
+        Ok(())
+    }
+
+    fn enable_ordered_lane(&mut self, collection_type: TypeId, element_type: TypeId, live: bool) {
+        self.ordered = Some(OrderedFoldState {
+            items: if live {
+                OrderedTemplateItems::Live(Vec::new())
+            } else {
+                OrderedTemplateItems::Folded(FoldedOrderedMembers {
+                    work: self.work.clone(),
+                    ..FoldedOrderedMembers::default()
+                })
+            },
+            collection_type,
+            element_type,
+        });
+    }
+
+    pub(super) fn is_ordered(&self) -> bool {
+        self.ordered.is_some()
+    }
+
+    pub(super) fn append_ordered_items(
+        &mut self,
+        items: &[ConstValueId],
+    ) -> Result<(), TemplateError> {
+        self.reserve_ordered_items(items.len())?
+            .values
+            .extend_from_slice(items);
+        Ok(())
+    }
+
+    fn reserve_ordered_items(
+        &mut self,
+        count: usize,
+    ) -> Result<&mut FoldedOrderedMembers, TemplateError> {
+        let bytes = count.saturating_mul(std::mem::size_of::<ConstValueId>());
+        self.charge_ordered_members(count, bytes)?;
+        self.emitted_output = true;
+        // During local projection the runs *are* the output. A slot, guard
+        // or positioned provenance ends a run, as does sharing it for replay.
+        if let Some(pieces) = &mut self.projection_pieces
+            && !matches!(pieces.last(), Some(FoldedConstTemplatePiece::Members(run)) if Rc::strong_count(run) == 1)
+        {
+            pieces.push(FoldedConstTemplatePiece::Members(Rc::new(
+                FoldedOrderedMembers {
+                    work: self.work.clone(),
+                    ..Default::default()
+                },
+            )));
+        }
+        let destination = self.folded_ordered_members()?;
+        reserve_ordered_members(destination, count)?;
+        Ok(destination)
+    }
+
+    fn folded_ordered_members(&mut self) -> Result<&mut FoldedOrderedMembers, TemplateError> {
+        if let Some(pieces) = &mut self.projection_pieces {
+            let Some(FoldedConstTemplatePiece::Members(run)) = pieces.last_mut() else {
+                return Err(ordered_lane_mismatch());
+            };
+            return Rc::get_mut(run).ok_or_else(ordered_lane_mismatch);
+        }
+        match self.ordered.as_mut().map(|state| &mut state.items) {
+            Some(OrderedTemplateItems::Folded(destination)) => Ok(destination),
+            _ => Err(ordered_lane_mismatch()),
+        }
+    }
+
+    fn charge_ordered_members(&mut self, count: usize, bytes: usize) -> Result<(), TemplateError> {
+        self.charge_text(bytes)?;
+        charge_projection_pieces(self.limits.as_ref(), count)?;
+        if let Some(work) = &self.work {
+            work.meter
+                .borrow_mut()
+                .charge_steps(&work.attempt.steps, work.span, count)
+                .map_err(TemplateError::Budget)?;
+        }
+        Ok(())
+    }
+
+    fn live_ordered_members(
+        &mut self,
+        count: usize,
+    ) -> Result<&mut Vec<TirOrderedValue>, TemplateError> {
+        self.charge_ordered_members(
+            count,
+            count.saturating_mul(std::mem::size_of::<TirOrderedValue>()),
+        )?;
+        let Some(OrderedTemplateItems::Live(destination)) =
+            self.ordered.as_mut().map(|state| &mut state.items)
+        else {
+            return Err(ordered_lane_mismatch());
+        };
+        self.emitted_output = true;
+        Ok(destination)
+    }
+
+    fn append_ordered_value(&mut self, value: TirOrderedValue) -> Result<(), TemplateError> {
+        self.live_ordered_members(1)?.push(value);
+        Ok(())
+    }
+
+    pub(super) fn append_ordered_batch(
+        &mut self,
+        items: OrderedTemplateItems,
+    ) -> Result<(), TemplateError> {
+        match items {
+            OrderedTemplateItems::Folded(items) => self.append_ordered_items(&items.values),
+            OrderedTemplateItems::Live(mut items) => {
+                self.live_ordered_members(items.len())?.append(&mut items);
+                Ok(())
+            }
+        }
+    }
+
+    fn uses_live_members(&self) -> bool {
+        self.ordered
+            .as_ref()
+            .is_some_and(|state| matches!(state.items, OrderedTemplateItems::Live(_)))
+    }
+
+    pub(super) fn append_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        fold_context: &mut TirFoldContext<'_>,
+    ) -> Result<(), TemplateError> {
+        let Some(ordered) = self.ordered.as_ref() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: string emission reached an ordered fold without ordered state.",
+            )
+            .into());
+        };
+        let element_type = ordered.element_type;
+        if element_type != builtin_type_ids::STRING {
+            return Err(ordered_lane_mismatch());
+        }
+        // The executor owns live row accounting. The eager lane reserves its
+        // member edge before publishing so a refusal leaves no orphan row.
+        if self.uses_live_members() {
+            let destination = self.live_ordered_members(1)?;
+            let (executor, inputs) = fold_context
+                .ordered_site()
+                .ok_or_else(ordered_lane_mismatch)?;
+            destination.push(executor.seal_ordered_string(value, inputs)?);
+        } else {
+            let destination = self.reserve_ordered_items(1)?;
+            let work = destination
+                .work
+                .as_ref()
+                .ok_or_else(ordered_lane_mismatch)?;
+            let id = publish_eager_ordered_string(
+                fold_context.const_values,
+                fold_context.string_table,
+                value,
+                work,
+            )?;
+            destination.values.push(id);
+        }
+        Ok(())
     }
 
     /// Charge bytes this fold level materialises against the consumer's byte ceiling.
@@ -322,19 +646,7 @@ impl FoldOutputState {
 
     /// Charge one piece this fold level retains, following [`Self::charge_text`]'s rule.
     fn charge_piece(&mut self) -> Result<(), TemplateError> {
-        let Some(limits) = &self.limits else {
-            return Ok(());
-        };
-        let retained_pieces = limits.meter.charge_piece();
-        if retained_pieces > limits.max_structural_pieces {
-            return Err(template_output_limit_error(
-                limits.span,
-                ConstBudgetUnit::Pieces,
-                limits.piece_limit,
-                None,
-            ));
-        }
-        Ok(())
+        charge_projection_pieces(self.limits.as_ref(), 1)
     }
 
     /// Append text to the pre-coalesced projection and the current output run.
@@ -360,7 +672,7 @@ impl FoldOutputState {
 
         if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut() {
             previous.push_str(text);
-        } else if !text.is_empty() {
+        } else {
             pieces.push(FoldedConstTemplatePiece::Text(text.to_owned()));
         }
         Ok(())
@@ -483,10 +795,38 @@ impl FoldOutputState {
         Ok(())
     }
 
-    /// Append an already charged child projection without charging it again.
-    ///
-    /// The producing state charged these pieces under the piece charge ([`Self::charge_piece`]);
-    /// this state only materialises its own copy of the piece list.
+    /// Move an already charged projection. Only the join can merge two text runs.
+    pub(super) fn append_owned_pieces(
+        &mut self,
+        child: Option<Vec<FoldedConstTemplatePiece>>,
+    ) -> Result<(), TemplateError> {
+        let Some(pieces) = &mut self.projection_pieces else {
+            return Ok(());
+        };
+        let child = child.ok_or_else(Self::missing_projection)?;
+        if pieces.is_empty() {
+            *pieces = child;
+        } else {
+            let mut incoming = child.into_iter();
+            if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut()
+                && let [FoldedConstTemplatePiece::Text(first), ..] = incoming.as_slice()
+            {
+                previous.push_str(first);
+                incoming.next();
+            }
+            pieces.extend(incoming);
+        }
+        Ok(())
+    }
+
+    fn missing_projection() -> InfrastructureFailure {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "TIR const-template projection lost structured pieces while appending folded output.",
+        )
+    }
+
+    /// A borrowed projection remains available to subsequent insertions.
     pub(super) fn append_pieces(
         &mut self,
         pieces_to_append: Option<&[FoldedConstTemplatePiece]>,
@@ -494,53 +834,65 @@ impl FoldOutputState {
         if self.projection_pieces.is_none() {
             return Ok(());
         }
-        let pieces_to_append = pieces_to_append.ok_or_else(|| {
-            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                "TIR const-template projection lost structured pieces while appending folded output.",
-            )
-        })?;
+        let pieces_to_append = pieces_to_append.ok_or_else(Self::missing_projection)?;
 
         for piece in pieces_to_append {
-            match piece {
-                FoldedConstTemplatePiece::Text(text) => self.append_projection_text(text),
-                FoldedConstTemplatePiece::Provenance(provenance) => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Provenance(provenance.clone()));
-                    }
-                }
-                FoldedConstTemplatePiece::Resource(resource) => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Resource(*resource));
-                    }
-                }
-                FoldedConstTemplatePiece::SiteRoot => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::SiteRoot);
-                    }
-                }
-                FoldedConstTemplatePiece::Slot {
-                    occurrence,
-                    selected_default,
-                } => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::Slot {
-                            occurrence: *occurrence,
-                            selected_default: *selected_default,
-                        });
-                    }
-                }
-                FoldedConstTemplatePiece::SuppliedGuard { key, body, span } => {
-                    if let Some(pieces) = &mut self.projection_pieces {
-                        pieces.push(FoldedConstTemplatePiece::SuppliedGuard {
-                            key: key.clone(),
-                            body: body.clone(),
-                            span: *span,
-                        });
-                    }
-                }
+            if let FoldedConstTemplatePiece::Text(text) = piece {
+                self.append_projection_text(text);
+            } else if let Some(pieces) = &mut self.projection_pieces {
+                pieces.push(piece.clone());
             }
         }
+        Ok(())
+    }
 
+    /// Replay borrows a capture that remains live for later occurrences.
+    /// Unlike a child transfer, each expansion owns another structural copy.
+    fn replay_pieces(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
+        self.charge_replay(pieces)?;
+        self.append_pieces(Some(pieces))
+    }
+
+    fn charge_replay(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
+        use FoldedConstTemplatePiece as Piece;
+        charge_projection_pieces(self.limits.as_ref(), pieces.len())?;
+        for piece in pieces {
+            match piece {
+                Piece::Member { body, .. }
+                | Piece::InsertChild { body, .. }
+                | Piece::Group { body, .. }
+                | Piece::SuppliedGuard { body, .. } => self.charge_replay(body)?,
+                Piece::Text(text) => self.charge_text(text.len())?,
+                Piece::Provenance(facts) => self.charge_text(facts.cloned_allocation_bytes())?,
+                Piece::Members(run) => self.charge_ordered_members(
+                    run.values.len(),
+                    std::mem::size_of_val(run.values.as_slice()),
+                )?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Consumed arguments run even without a visible replay occurrence.
+    /// Keep only unconditional reads here; guarded reads stay inside the guard.
+    pub(super) fn record_capture_reads(
+        &mut self,
+        pieces: &[FoldedConstTemplatePiece],
+    ) -> Result<(), TemplateError> {
+        for piece in pieces {
+            match piece {
+                FoldedConstTemplatePiece::Provenance(facts) => {
+                    self.record_selected_provenance(facts)?
+                }
+                FoldedConstTemplatePiece::Member { body, .. }
+                | FoldedConstTemplatePiece::InsertChild { body, .. }
+                | FoldedConstTemplatePiece::Group { body, .. } => {
+                    self.record_capture_reads(body)?
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
@@ -551,7 +903,7 @@ impl FoldOutputState {
 
         if let Some(FoldedConstTemplatePiece::Text(previous)) = pieces.last_mut() {
             previous.push_str(text);
-        } else if !text.is_empty() {
+        } else {
             pieces.push(FoldedConstTemplatePiece::Text(text.to_owned()));
         }
     }
@@ -641,8 +993,7 @@ impl FoldOutputState {
 /// Optional virtual output inserted while one shared reducer walks a TIR tree.
 ///
 /// Normal folding has no insertion. Wrapper folding injects the already-folded child at one slot
-/// key, while aggregate-wrapper folding replaces one `AggregateOutput` marker. Each insertion
-/// borrows the same module-local [`ConstStringValue`] shape emitted by the reducer.
+/// key, while aggregate-wrapper folding borrows the completed loop output at each marker.
 #[derive(Clone, Copy)]
 pub(super) enum FoldInsertion<'a> {
     None,
@@ -651,15 +1002,14 @@ pub(super) enum FoldInsertion<'a> {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
     },
+    OrderedSlot {
+        key: &'a SlotKey,
+        items: &'a OrderedTemplateItems,
+    },
     Aggregate {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
     },
-}
-impl FoldInsertion<'_> {
-    pub(super) fn is_aggregate(self) -> bool {
-        matches!(self, Self::Aggregate { .. })
-    }
 }
 
 // -------------------------
@@ -677,7 +1027,62 @@ pub(crate) fn fold_prepared_template(
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<TemplateFoldResult, TemplateError> {
-    fold_prepared_emission(prepared, view, fold_context, false)
+    if fold_context.template_output_limits.is_none()
+        && let Some(root) = view.store().get_template(view.root_ref())
+        && root.output.constructs_collection()
+    {
+        let span = root.span;
+        let (limits, work) = standalone_template_budget(fold_context.const_values, span);
+        fold_context.template_output_limits = Some(limits);
+        let previous_work = fold_context.template_work.replace(work);
+        let result = finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false));
+        fold_context.template_output_limits = None;
+        fold_context.template_work = previous_work;
+        return match result {
+            Err(TemplateError::Budget(exhaustion)) => Ok(TemplateFoldResult::with_projection(
+                TemplateEmission::NoOutput,
+                SyntheticInterfaceProvenance::empty(),
+                None,
+            )
+            .with_refusal(Some(
+                ConstantFoldRefusalReason::EvaluationOutputBoundExceeded(
+                    exhaustion.into_diagnostic(),
+                ),
+            ))),
+            result => result,
+        };
+    }
+    finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false))
+}
+
+pub(crate) enum TemplateFoldOutcome {
+    Completed(TemplateFoldResult),
+    Transferred,
+}
+
+pub(crate) fn fold_prepared_live_template(
+    prepared: &TemplatePreparation,
+    view: TirView<'_>,
+    fold_context: &mut TirFoldContext<'_>,
+) -> Result<TemplateFoldOutcome, TemplateError> {
+    match fold_prepared_emission(prepared, view, fold_context, false) {
+        Ok(value) => Ok(TemplateFoldOutcome::Completed(value)),
+        Err(FoldInterrupt::Transferred) => Ok(TemplateFoldOutcome::Transferred),
+        Err(FoldInterrupt::Error(error)) => Err(error),
+    }
+}
+
+fn finish_eager_fold(
+    result: FoldStep<TemplateFoldResult>,
+) -> Result<TemplateFoldResult, TemplateError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(FoldInterrupt::Error(error)) => Err(error),
+        Err(FoldInterrupt::Transferred) => crate::compiler_bug!(
+            CompilerStage::ConstantEvaluation,
+            "Only the live template executor can transfer to a const handler"
+        ),
+    }
 }
 
 /// Folds a validated direct root insert without constructing an unused slot projection.
@@ -686,7 +1091,7 @@ pub(crate) fn fold_prepared_root_slot(
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<TemplateFoldResult, TemplateError> {
-    fold_prepared_emission(prepared, view, fold_context, true)
+    finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, true))
 }
 
 fn fold_prepared_emission(
@@ -694,7 +1099,7 @@ fn fold_prepared_emission(
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
     root_slot: bool,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let allowed = if root_slot {
         matches!(
             prepared.outcome,
@@ -723,11 +1128,16 @@ fn fold_prepared_emission(
         .into());
     }
 
-    if root_slot {
-        fold_exact_view_with_projection(&view, fold_context, false, Some(view.root_ref()))
-    } else {
-        fold_exact_view(&view, fold_context)
-    }
+    fold_exact_view(
+        &FoldTraversalInput {
+            view: &view,
+            projection_enabled: false,
+            projection_allowed_slot_insert_root: root_slot.then_some(view.root_ref()),
+            slot_replay: None,
+            receiver_span: None,
+        },
+        fold_context,
+    )
 }
 
 /// Folds a prepared const-template value while preserving unresolved slot positions.
@@ -768,8 +1178,16 @@ pub(crate) fn fold_prepared_const_template_pattern(
         .into());
     }
 
-    let mut result =
-        fold_exact_view_with_projection(&view, fold_context, true, Some(view.root_ref()))?;
+    let mut result = finish_eager_fold(fold_exact_view(
+        &FoldTraversalInput {
+            view: &view,
+            projection_enabled: true,
+            projection_allowed_slot_insert_root: Some(view.root_ref()),
+            slot_replay: None,
+            receiver_span: None,
+        },
+        fold_context,
+    ))?;
     if let Some(diagnostic) = result.take_required_diagnostic() {
         return Err(diagnostic.into());
     }
@@ -796,18 +1214,10 @@ pub(crate) fn fold_prepared_const_template_pattern(
 ///      children and virtual injected-wrapper folds intentionally bypass this
 ///      helper because their reduction semantics are different.
 fn fold_exact_view(
-    view: &TirView<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<TemplateFoldResult, TemplateError> {
-    fold_exact_view_with_projection(view, fold_context, false, None)
-}
-
-fn fold_exact_view_with_projection(
-    view: &TirView<'_>,
-    fold_context: &mut TirFoldContext<'_>,
-    projection_enabled: bool,
-    projection_allowed_slot_insert_root: Option<TemplateIrId>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
+    let view = fold_input.view;
     // Attribute one prepared view fold per store-backed view, across
     // finalization, doc-fragment, and HIR-handoff callers.
     increment_ast_counter(AstCounter::TirViewFoldsAttempted);
@@ -828,16 +1238,7 @@ fn fold_exact_view_with_projection(
         increment_ast_counter(AstCounter::TirViewFoldWrapperContextPresent);
     }
 
-    // View-native fold: pass the exact view to the reducer so it reads
-    // effective expressions and slot resolutions without cloning the store.
-    let fold_input = FoldTraversalInput {
-        view,
-        projection_enabled,
-        projection_allowed_slot_insert_root,
-    };
-    let result = fold_tir_template_with_view(fold_context, &fold_input)?;
-
-    Ok(result)
+    fold_tir_template_with_view(fold_context, fold_input, None)
 }
 
 /// Folds a TIR template through one required exact `TirView`.
@@ -847,10 +1248,11 @@ fn fold_exact_view_with_projection(
 ///       loop headers) and slot resolutions.
 /// WHY: view-native overlay reads let folding apply expression, slot, and
 ///      wrapper-context overrides without mutating or cloning the store.
-fn fold_tir_template_with_view(
+pub(super) fn fold_tir_template_with_view(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+    render_insertion: Option<FoldInsertion<'_>>,
+) -> FoldStep<TemplateFoldResult> {
     let view = fold_input.view;
     let store = view.store();
     let template_id = view.root_ref();
@@ -874,14 +1276,16 @@ fn fold_tir_template_with_view(
         template.summary.estimated_output_bytes,
         fold_context.template_output_limits.as_ref(),
     );
-    let mut output_state = FoldOutputState::bounded(estimated_bytes, fold_context, fold_input);
-
-    fold_tir_node_into_buffer(
+    let ordered_output = template.output;
+    let mut output_state =
+        FoldOutputState::for_output(ordered_output, estimated_bytes, fold_context, fold_input);
+    fold_template_root_into_buffer(
+        template_id,
         template.root,
         &mut output_state,
         fold_context,
         fold_input,
-        FoldInsertion::None,
+        render_insertion.unwrap_or(FoldInsertion::None),
     )?;
 
     let emission = build_emission_from_buffer(output_state, estimated_bytes, fold_context);
@@ -889,44 +1293,171 @@ fn fold_tir_template_with_view(
         return Ok(emission);
     }
 
-    let wrapper_references = match template.conditional_child_wrapper_set {
-        Some(wrapper_set_id) => store
-            .get_wrapper_set(wrapper_set_id)
-            .ok_or_else(|| missing_wrapper_set_diagnostic(wrapper_set_id))?
-            .wrappers
-            .as_slice(),
-        None => &[],
-    };
-
-    let TemplateFoldResult {
+    let mut result = fold_conditional_child_wrappers_around_emission(
+        template.conditional_child_wrapper_set,
         emission,
-        provenance,
-        projection_pieces,
-        ..
-    } = emission;
-
-    // The projection root republishes its own conditional wrapper set on the public template,
-    // so its skipped wrappers keep applying after rebuild. Every other template fold exists only
-    // inside this reducer, where a skipped wrapper around a guard would be silently lost.
-    reject_guard_across_skipped_child_wrappers(
-        &emission,
         TirWrapperApplicationMode::IfChildEmits,
-        wrapper_references,
-        projection_pieces.as_deref(),
         fold_input.projection_allowed_slot_insert_root == Some(template_id),
-    )?;
-
-    let result = fold_conditional_child_wrappers_around_emission(
-        wrapper_references,
-        emission,
-        provenance,
-        projection_pieces,
-        TirWrapperApplicationMode::IfChildEmits,
         fold_context,
         fold_input,
     )?;
 
+    let capacity_span = fold_input.receiver_span.or(template.span);
+    if let ConstructionOutput::FixedText(collection_type) = ordered_output
+        && render_insertion.is_none()
+        && result.refusal.is_none()
+    {
+        result.emission = fold_fixed_char_membership(
+            result.emission,
+            collection_type,
+            capacity_span,
+            fold_context,
+            fold_input,
+        )?;
+    }
+
+    if result.refusal.is_none()
+        && let Some(types) = fold_context.eager_ordered_types
+        && let Some(capacity) = types.collection_fixed_capacity(ordered_output.result_type())
+    {
+        match &result.emission {
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Folded(items),
+                ..
+            } => {
+                crate::compiler_frontend::ast::fixed_capacity::CapacityBound::Known(
+                    items.values.len(),
+                )
+                .prove(capacity, capacity_span)?;
+            }
+            TemplateEmission::Output(text) => {
+                super::super::capacity_proof::prove_rendered_text(
+                    text,
+                    fold_context.string_table,
+                    capacity,
+                    capacity_span,
+                )?;
+            }
+            _ => {}
+        }
+    }
     Ok(result)
+}
+
+fn fold_template_root_into_buffer(
+    template: TemplateIrId,
+    root: TemplateIrNodeId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+    insertion: FoldInsertion<'_>,
+) -> FoldStep<()> {
+    let sources = input.view.store().ordered_slot_fold_sources(template);
+    if sources.is_empty() {
+        return fold_tir_node_into_buffer(root, output, context, input, insertion);
+    }
+
+    // Fold authored sources before entering their receiving occurrences. Each
+    // application execution owns a fresh capture, including applications in loops.
+    let mut replay = SlotFoldReplay::new(input.slot_replay);
+    capture_slot_sources(sources, &mut replay, output, context, input)?;
+    if output.refusal.is_some() {
+        return Ok(());
+    }
+    let input = FoldTraversalInput {
+        slot_replay: Some(&replay),
+        ..*input
+    };
+    fold_tir_node_into_buffer(root, output, context, &input, insertion)
+}
+
+pub(super) fn capture_slot_sources(
+    sources: &[TemplateIrNodeId],
+    replay: &mut SlotFoldReplay<'_>,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<()> {
+    for &node in sources {
+        let source = input.view.effective_node(node)?;
+        let Some((identity, receiving)) = source.ordered_slot_capture else {
+            return Err(ordered_lane_mismatch().into());
+        };
+        if replay.members(identity).is_some() {
+            continue;
+        }
+        let mut captured = FoldOutputState::for_output(receiving, 0, context, input);
+        let source_input = FoldTraversalInput {
+            slot_replay: Some(replay),
+            ..*input
+        };
+        fold_tir_node_into_buffer(
+            node,
+            &mut captured,
+            context,
+            &source_input,
+            FoldInsertion::None,
+        )?;
+        if captured.refusal.is_some() {
+            output.refusal = captured.refusal;
+            break;
+        }
+        output.merge_provenance(&captured.provenance)?;
+        if !captured.provenance.is_empty()
+            && let Some(pieces) = &captured.projection_pieces
+        {
+            output.record_capture_reads(pieces)?;
+        }
+        replay
+            .members
+            .insert(identity, build_emission_from_buffer(captured, 0, context));
+    }
+
+    Ok(())
+}
+
+fn fold_fixed_char_membership(
+    emission: TemplateEmission,
+    collection_type: TypeId,
+    span: Option<SourceSpan>,
+    fold_context: &mut TirFoldContext<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<TemplateEmission> {
+    let element_type = builtin_type_ids::CHAR;
+    let live = fold_context.ordered_site().is_some();
+    let mut output = FoldOutputState::bounded(0, fold_context, fold_input);
+    output.enable_ordered_lane(collection_type, element_type, live);
+
+    if let TemplateEmission::Output(text) = emission {
+        output.emitted_output = true;
+        let mut cursor = ConstTextCursor::default();
+        while let Some(scalar) = cursor.next(&text, fold_context.string_table).map_err(|_| {
+            if let Some(capacity) = fold_context.eager_ordered_types
+                .and_then(|types| types.collection_fixed_capacity(collection_type))
+            {
+                return TemplateError::from(crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::invalid_collection_type(
+                    crate::compiler_frontend::compiler_messages::InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity },
+                    span,
+                ));
+            }
+            TemplateError::from(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Unresolved text reached a proven fixed character construction.",
+            ))
+        })? {
+            let value = fold_context.const_values.insert_resolved(
+                element_type,
+                ConstValuePayload::Char(scalar.character),
+                span,
+            )?;
+            if live {
+                output.append_ordered_value(TirOrderedValue::folded_scalar(value))?;
+            } else {
+                output.append_ordered_items(&[value])?;
+            }
+        }
+    }
+    Ok(build_emission_from_buffer(output, 0, fold_context).emission)
 }
 
 // -------------------------
@@ -981,7 +1512,7 @@ pub(super) fn fold_tir_node(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let mut output_state = FoldOutputState::bounded(0, fold_context, fold_input);
 
     fold_tir_node_into_buffer(
@@ -1004,16 +1535,46 @@ pub(super) fn fold_tir_node_into_buffer(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     if output_state.refusal.is_some() {
         return Ok(());
     }
     let store = fold_input.view.store();
-    add_ast_counter(AstCounter::TirFoldNodesVisited, 1);
-
     let node = store
         .get_node(node_id)
         .ok_or_else(|| missing_node_diagnostic(node_id))?;
+    if let Some(replay) = fold_input.slot_replay
+        && let Some(identity) = match node.kind {
+            TemplateIrNodeKind::AggregateOutput => Some(node_id),
+            _ => node.ordered_slot_capture.map(|(identity, _)| identity),
+        }
+        && let Some(result) = replay.members(identity)
+    {
+        // A guard has no declaration-time emission but still occupies a
+        // position in every replay of the captured pattern.
+        if let Some(pieces) = &result.projection_pieces {
+            output_state.replay_pieces(pieces)?;
+        }
+        match &result.emission {
+            TemplateEmission::Collection {
+                items,
+                emitted_output: true,
+                ..
+            } => {
+                if result.projection_pieces.is_none() {
+                    output_state.replay_ordered_items(items)?;
+                }
+                output_state.emitted_output = true;
+            }
+            TemplateEmission::Output(text) => {
+                output_state.append_emission_value(text, fold_context.string_table);
+                output_state.emitted_output = true;
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+    add_ast_counter(AstCounter::TirFoldNodesVisited, 1);
 
     match &node.kind {
         TemplateIrNodeKind::Sequence { children } => fold_tir_sequence(
@@ -1025,6 +1586,15 @@ pub(super) fn fold_tir_node_into_buffer(
         ),
 
         TemplateIrNodeKind::Text { text, .. } => {
+            if output_state.ordered.is_some() {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: crate::compiler_frontend::compiler_messages::OrderedConstructionRestriction::RawText,
+                    },
+                    node.span,
+                )
+                .into());
+            }
             let text = fold_context.string_table.resolve(*text);
             output_state.append_text(text)?;
             output_state.emitted_output = true;
@@ -1032,7 +1602,7 @@ pub(super) fn fold_tir_node_into_buffer(
         }
 
         TemplateIrNodeKind::Provenance(provenance) => {
-            output_state.record_selected_provenance(provenance)
+            Ok(output_state.record_selected_provenance(provenance)?)
         }
 
         TemplateIrNodeKind::DynamicExpression { expression, site_id, .. } => {
@@ -1045,6 +1615,8 @@ pub(super) fn fold_tir_node_into_buffer(
                 fold_context,
                 node.span,
                 fold_input,
+                node.ordered_role,
+                store.renders_inline(node, *expression),
             )
         }
 
@@ -1057,36 +1629,108 @@ pub(super) fn fold_tir_node_into_buffer(
                 .view
                 .effective_wrapper_context(*occurrence_id)?
                 .cloned();
-            let emission = match insertion {
-                FoldInsertion::None => fold_child_template_reference(
-                    reference,
-                    fold_context,
-                    fold_input,
-                )?,
-                FoldInsertion::Slot { .. } | FoldInsertion::Aggregate { .. } => {
-                    fold_child_template_with_insertion(
-                        reference,
-                        insertion,
-                        fold_context,
-                        fold_input,
-                    )?
-                }
+            let child = store.get_template(reference.root)
+                .ok_or_else(|| missing_template_diagnostic(reference.root))?;
+            let fixed_text_render = node.ordered_role.is_none()
+                && !output_state.is_ordered()
+                && matches!(child.output, ConstructionOutput::FixedText(_));
+            let has_wrappers = child.conditional_child_wrapper_set.is_some()
+                || occurrence_context.as_ref().is_some_and(|context| {
+                    !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
+                });
+            let receiver_span = fold_input.view.receiver_span(node, fold_input.receiver_span)?;
+            let child_view = fold_input.view.structural_child(*reference)?;
+            let child_input = &FoldTraversalInput {
+                receiver_span,
+                ..fold_input.with_view(&child_view)
             };
+            // A routed fixed receiver has its own capacity even when the
+            // destination is wider. Do not flatten it into the caller's buffer.
+            let fixed_receiver = node.is_head_receiver_application
+                && fold_context.eager_ordered_types.is_some_and(|types|
+                    types.collection_fixed_capacity(child.output.result_type()).is_some());
+            if node.ordered_role.is_none()
+                && !fixed_receiver
+                && ((output_state.is_ordered() && !has_wrappers)
+                    || (fixed_text_render && node.is_head_receiver_application && !has_wrappers))
+            {
+                return fold_template_root_into_buffer(
+                    reference.root, child.root, output_state, fold_context, child_input, insertion,
+                );
+            }
+
+            let mut emission = if fixed_text_render {
+                fold_tir_template_with_view(fold_context, child_input, Some(insertion))?
+            } else if matches!(insertion, FoldInsertion::None)
+                || matches!(insertion, FoldInsertion::OrderedSlot { .. })
+                    && node.ordered_role == Some(OrderedContributionRole::StoreOne)
+            {
+                // A stored member owns its insertion, not the surrounding wrapper's.
+                fold_child_view(fold_context, child_input)?
+            } else {
+                fold_child_template_with_insertion(insertion, fold_context, child_input)?
+            };
+            if fixed_receiver && fold_input.projects_local_pattern() && node.ordered_role.is_none()
+                && let Some(body) = emission.projection_pieces.take()
+            {
+                emission.projection_pieces = Some(project_group(
+                    output_state.limits.as_ref(), child.output, None, receiver_span.or(child.span), body,
+                )?);
+            }
             output_state.merge_provenance(&emission.provenance)?;
 
-            let wrapped_emission = if insertion.is_aggregate() {
-                emission
+            if child.is_receiver_application
+                && node.ordered_role == Some(OrderedContributionRole::StoreOne)
+                && !emission.emission.emitted_output()
+                && emission.projection_pieces.is_none()
+            {
+                output_state.refusal = emission.refusal;
+                return Ok(());
+            }
+            let mut role = node.ordered_role;
+            let emission = if role == Some(OrderedContributionRole::StoreOne)
+                && output_state.is_ordered()
+                && occurrence_context.as_ref().is_some_and(|context| {
+                    !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
+                })
+            {
+                let ordered = output_state.ordered.as_ref().ok_or_else(ordered_lane_mismatch)?;
+                let mut group = FoldOutputState::bounded(0, fold_context, fold_input);
+                group.enable_ordered_lane(ordered.collection_type, ordered.element_type, output_state.uses_live_members());
+                append_ordered_child(emission, OrderedContributionRole::StoreOne, &mut group, fold_context, node.span, child.is_receiver_application)?;
+                role = None;
+                build_emission_from_buffer(group, 0, fold_context)
             } else {
-                apply_wrapper_context_overlay_to_child_emission(
-                    emission,
-                    fold_context,
-                    fold_input,
-                    occurrence_context.as_ref(),
-                )?
+                emission
             };
+
+            let mut wrapped_emission = apply_wrapper_context_overlay_to_child_emission(
+                emission,
+                fold_context,
+                fold_input,
+                occurrence_context.as_ref(),
+            )?;
             output_state.merge_provenance(&wrapped_emission.provenance)?;
 
-            append_template_result_to_buffer(wrapped_emission, output_state, fold_context)
+            if let Some(role) = role {
+                return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
+            }
+            // A text insert still has an unknown receiving wrapper. Its selected
+            // child must not coalesce with an adjacent child or literal text.
+            if fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
+                && let Some(body) = &mut wrapped_emission.projection_pieces
+                && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))
+                && wrapped_emission.refusal.is_none()
+                && (wrapped_emission.emission.emitted_output() || !body.is_empty())
+            {
+                output_state.charge_piece()?;
+                let pieces = output_state.projection_pieces.as_mut().ok_or_else(FoldOutputState::missing_projection)?;
+                pieces.push(FoldedConstTemplatePiece::InsertChild {
+                    skip_parent_child_wrappers: child.style.skip_parent_child_wrappers,
+                    body: std::mem::take(body),
+                });
+            }
+            Ok(append_template_result_to_buffer(wrapped_emission, output_state, fold_context)?)
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
@@ -1098,7 +1742,11 @@ pub(super) fn fold_tir_node_into_buffer(
             if !fold_input.projection_enabled {
                 return Ok(());
             }
-            let folded_body = fold_tir_node(*body, fold_context, fold_input, FoldInsertion::None)?;
+            let mut body_state = FoldOutputState::for_output(
+                fold_input.view.root_template()?.output, 0, fold_context, fold_input,
+            );
+            fold_tir_node_into_buffer(*body, &mut body_state, fold_context, fold_input, FoldInsertion::None)?;
+            let folded_body = build_emission_from_buffer(body_state, 0, fold_context);
             // The retained body ships with the projection, so its provenance must reach the
             // export-boundary checks like any other projected content.
             output_state.merge_provenance(&folded_body.provenance)?;
@@ -1106,17 +1754,21 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.refusal = Some(reason);
                 return Ok(());
             }
-            output_state.append_supplied_guard(
-                key.clone(),
+            Ok(output_state.append_supplied_guard(
+                *key,
                 folded_body.projection_pieces.unwrap_or_default(),
                 node.span,
-            )
+            )?)
         }
 
         TemplateIrNodeKind::Slot { placeholder } => {
             let occurrence_closed = placeholder.closed;
-
             if !occurrence_closed {
+                if let FoldInsertion::OrderedSlot { key, items } = insertion
+                    && key == &placeholder.key
+                {
+                    return Ok(output_state.replay_ordered_items(items)?);
+                }
                 if let FoldInsertion::Slot {
                     key,
                     output,
@@ -1130,13 +1782,6 @@ pub(super) fn fold_tir_node_into_buffer(
                     output_state.append_emission_value(output, fold_context.string_table);
                     output_state.emitted_output = true;
                     return Ok(());
-                }
-
-                if insertion.is_aggregate() {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                        "TIR fold: malformed aggregate wrapper subtree contains a slot.",
-                    )
-                    .into());
                 }
             }
 
@@ -1163,20 +1808,62 @@ pub(super) fn fold_tir_node_into_buffer(
                 return Ok(());
             }
 
+            // Local collection patterns keep the occurrence, not a speculative
+            // copy of its default. Only the eventual application knows presence.
+            if !occurrence_closed && resolution.is_none() && fold_input.projects_local_pattern()
+            {
+                if let Some(default) = placeholder.default {
+                    let (_, _, provenance) = resolve_const_value(&*fold_context.const_values, default)?;
+                    output_state.merge_provenance(&provenance)?;
+                }
+                output_state.charge_piece()?;
+                if let Some(pieces) = &mut output_state.projection_pieces {
+                    pieces.push(FoldedConstTemplatePiece::LocalSlot(node_id));
+                }
+                output_state.emitted_output = true;
+                return Ok(());
+            }
+
             // Presence is routing-owned: any resolution entry, including an explicitly
             // empty routed contribution, suppresses this occurrence's fallback. Only an
-            // occurrence with no routing presence falls back to its own constant String.
+            // occurrence with no routing presence falls back to its own completed value.
             if resolution.is_none()
                 && let Some(default) = placeholder.default
             {
-                let (value, provenance) =
-                    resolve_const_string_value(&*fold_context.const_values, default)?;
+                let (value_id, value, provenance) =
+                    resolve_const_value(&*fold_context.const_values, default)?;
                 if occurrence_closed {
                     output_state.record_selected_provenance(&provenance)?;
                 } else {
                     // An open default's provenance belongs to the projected slot occurrence.
                     output_state.merge_provenance(&provenance)?;
                 }
+                let rendered_collection;
+                let value = match value {
+                    ConstValuePayload::String(value) => value,
+                    ConstValuePayload::Collection(items) if output_state.is_ordered() => {
+                        if output_state.uses_live_members() {
+                            output_state.live_ordered_members(items.len())?.extend(
+                                items.iter().copied().map(TirOrderedValue::folded_scalar),
+                            );
+                        } else {
+                            output_state.append_ordered_items(items)?;
+                        }
+                        return Ok(());
+                    }
+                    // A character collection default renders as text. It keeps the same
+                    // occurrence marker as a `String` default.
+                    ConstValuePayload::Collection(_) => {
+                        let text = crate::compiler_frontend::type_coercion::string::fold_constant_to_string(
+                            value_id,
+                            &*fold_context.const_values,
+                            fold_context.string_table,
+                        )?.ok_or_else(ordered_lane_mismatch)?;
+                        rendered_collection = ConstStringValue::Text(fold_context.string_table.intern(&text));
+                        &rendered_collection
+                    }
+                    _ => return Err(ordered_lane_mismatch().into()),
+                };
                 output_state.append_emission_value(value, fold_context.string_table);
 
                 // A closed occurrence is already fixed for this application. Its public
@@ -1237,12 +1924,6 @@ pub(super) fn fold_tir_node_into_buffer(
             body,
             aggregate_wrapper,
         } => {
-            if insertion.is_aggregate() {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                    "TIR fold: malformed aggregate wrapper subtree contains a loop.",
-                )
-                .into());
-            }
             fold_tir_loop(
                 header,
                 *header_sites,
@@ -1263,7 +1944,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.emitted_output = true;
                 Ok(())
             }
-            FoldInsertion::None | FoldInsertion::Slot { .. } => Err(
+            FoldInsertion::None | FoldInsertion::Slot { .. } | FoldInsertion::OrderedSlot { .. } => Err(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction,
                     "TIR fold: AggregateOutput marker reached a fold site outside a loop aggregate wrapper.",
                 )
@@ -1289,13 +1970,13 @@ pub(super) fn fold_tir_node_into_buffer(
 }
 
 /// Folds a sequence node by folding each child in authored order.
-fn fold_tir_sequence(
+pub(super) fn fold_tir_sequence(
     children: &[TemplateIrNodeId],
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     insertion: FoldInsertion<'_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     for &child_id in children {
         fold_tir_node_into_buffer(child_id, output_state, fold_context, fold_input, insertion)?;
     }
@@ -1310,8 +1991,78 @@ fn fold_tir_dynamic_expression(
     fold_context: &mut TirFoldContext<'_>,
     expression_span: Option<SourceSpan>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<(), TemplateError> {
+    ordered_role: Option<OrderedContributionRole>,
+    inline: bool,
+) -> FoldStep<()> {
     let store = fold_input.view.store();
+    if inline && store.is_skipped_inline_fold(expression) {
+        return Ok(
+            output_state.record_selected_provenance(expression_provenance(
+                fold_context.expression_builder.view(expression)?,
+            ))?,
+        );
+    }
+    if inline
+        && let Some(role) = ordered_role
+        && let Some(reference) = nested_template_reference(expression, fold_context)?
+        && store.stored_template_kind(reference).is_none()
+    {
+        reject_slot_insert_template(nested_template_kind(&reference, store)?)?;
+        output_state.record_selected_provenance(expression_provenance(
+            fold_context.expression_builder.view(expression)?,
+        ))?;
+        let result = fold_template_reference(&reference, fold_context, fold_input)?;
+        output_state.merge_provenance(&result.provenance)?;
+        if !result.emission.emitted_output() && result.projection_pieces.is_none() {
+            output_state.refusal = result.refusal;
+            return Ok(());
+        }
+        return Ok(append_ordered_child(
+            result,
+            role,
+            output_state,
+            fold_context,
+            expression_span,
+            true,
+        )?);
+    }
+    if let Some(role) = ordered_role
+        && output_state.uses_live_members()
+    {
+        return contribute_live_ordered_value(
+            expression,
+            role,
+            output_state,
+            fold_context,
+            expression_span,
+        );
+    }
+    // An authored inline render retains structural output selection. In
+    // contrast, substituting a reference can produce a completed empty value.
+    if ordered_role.is_none()
+        && !output_state.is_ordered()
+        && let Some(reference) = nested_template_reference(expression, fold_context)?
+        && store
+            .get_template(reference.root)
+            .is_some_and(|template| matches!(template.output, ConstructionOutput::FixedText(_)))
+    {
+        reject_slot_insert_template(nested_template_kind(&reference, store)?)?;
+        output_state.record_selected_provenance(expression_provenance(
+            fold_context.expression_builder.view(expression)?,
+        ))?;
+        let child_view = fold_input.view.nested_template_value(reference)?;
+        let result = fold_tir_template_with_view(
+            fold_context,
+            &fold_input.with_view(&child_view),
+            Some(FoldInsertion::None),
+        )?;
+        output_state.merge_provenance(&result.provenance)?;
+        return Ok(append_template_result_to_buffer(
+            result,
+            output_state,
+            fold_context,
+        )?);
+    }
     let resolved_expression = resolve_fold_bindings_in_expression(expression, fold_context)?;
     // Binding substitution already folded this root speculatively, so its refusal is the one a
     // second fold would report. Reading it here keeps that work from being repeated.
@@ -1342,20 +2093,32 @@ fn fold_tir_dynamic_expression(
         // note before it can become a value, and body notes are discarded before TIR recording.
         reject_slot_insert_template(template_kind)?;
 
-        let nested_result = fold_template_reference(
-            FoldTemplateReference::Nested(&tir_reference),
-            fold_context,
-            fold_input,
-        )?;
+        let nested_result = fold_template_reference(&tir_reference, fold_context, fold_input)?;
         output_state.merge_provenance(&nested_result.provenance)?;
-        return append_template_result_to_buffer(nested_result, output_state, fold_context);
+        if let Some(role) = ordered_role {
+            return Ok(append_ordered_child(
+                nested_result,
+                role,
+                output_state,
+                fold_context,
+                expression_span,
+                false,
+            )?);
+        }
+        return Ok(append_template_result_to_buffer(
+            nested_result,
+            output_state,
+            fold_context,
+        )?);
     }
 
-    if let Some(pieces) = structural_string_pieces(
-        resolved,
-        fold_context.expression_builder,
-        fold_context.const_values,
-    )? {
+    if ordered_role.is_none()
+        && let Some(pieces) = structural_string_pieces(
+            resolved,
+            fold_context.expression_builder,
+            fold_context.const_values,
+        )?
+    {
         for piece in pieces {
             match piece {
                 ConstStringPiece::Text(text) => {
@@ -1369,7 +2132,6 @@ fn fold_tir_dynamic_expression(
         output_state.emitted_output = true;
         return Ok(());
     }
-
     let folded = if let Some(reason) = substitution_refusal {
         output_state.refusal = Some(reason);
         return Ok(());
@@ -1400,6 +2162,16 @@ fn fold_tir_dynamic_expression(
             Err(error) => return Err(error.into()),
         }
     };
+    if let Some(role) = ordered_role {
+        return contribute_ordered_constant(
+            folded,
+            role,
+            output_state,
+            fold_context,
+            expression_span,
+            fold_input,
+        );
+    }
 
     match fold_expression_to_string(
         fold_context.expression_builder.view(folded)?,
@@ -1417,6 +2189,422 @@ fn fold_tir_dynamic_expression(
         )
         .into()),
     }
+}
+
+fn contribute_live_ordered_value(
+    expression: ExprId,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+) -> FoldStep<()> {
+    let provenance = expression_provenance(context.expression_builder.view(expression)?);
+    output.record_selected_provenance(provenance)?;
+    let (executor, inputs) = context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+    let (value, count, provenance) = executor
+        .evaluate_ordered_site(
+            expression,
+            role == OrderedContributionRole::SpliceElements,
+            inputs,
+        )?
+        .ok_or(FoldInterrupt::Transferred)?;
+    output.record_selected_provenance(&provenance)?;
+    match role {
+        OrderedContributionRole::StoreOne => Ok(output.append_ordered_value(value)?),
+        OrderedContributionRole::SpliceElements => {
+            // Charge from the live source's membership count before copying any edges.
+            let destination = output.live_ordered_members(count)?;
+            let (executor, inputs) = context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+            executor.append_ordered_members(value, count, span, destination, inputs)?;
+            Ok(())
+        }
+    }
+}
+
+fn contribute_ordered_constant(
+    folded: ExprId,
+    role: OrderedContributionRole,
+    output_state: &mut FoldOutputState,
+    fold_context: &mut TirFoldContext<'_>,
+    expression_span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<()> {
+    let view = fold_context.expression_builder.view(folded)?;
+    let id = match view.operation() {
+        ExpressionOperationView::Constant(id) => Some(id),
+        ExpressionOperationView::Reference(path) => fold_context.const_values.value_for_path(&path),
+        ExpressionOperationView::Collection(_)
+        | ExpressionOperationView::Struct { .. }
+        | ExpressionOperationView::Choice { .. }
+        | ExpressionOperationView::Coerce { .. } => {
+            return ingest_ordered_aggregate(
+                folded,
+                role,
+                output_state,
+                fold_context,
+                expression_span,
+                fold_input,
+            );
+        }
+        _ => None,
+    };
+    let id = id.ok_or_else(|| non_foldable_ordered_operand(expression_span))?;
+    if role == OrderedContributionRole::StoreOne {
+        return Ok(output_state.append_ordered_items(std::slice::from_ref(&id))?);
+    }
+    match fold_context.const_values.payload(id) {
+        Some(ConstValuePayload::Collection(items)) => Ok(output_state.append_ordered_items(items)?),
+        Some(payload @ ConstValuePayload::String(_)) => {
+            use crate::compiler_frontend::ast::const_eval::{
+                ConstStringRequirement, concrete_payload_text,
+            };
+            let text = concrete_payload_text(
+                payload,
+                expression_span,
+                ConstStringRequirement::CharacterObservation,
+                fold_context.string_table,
+            )?
+            .ok_or_else(ordered_lane_mismatch)?;
+            let work = fold_context
+                .template_work
+                .as_ref()
+                .ok_or_else(ordered_lane_mismatch)?;
+            let mut budget = EagerOrderedPublication::new(work, expression_span);
+            let chars = fold_context.string_table.resolve(text).chars();
+            let destination = output_state.reserve_ordered_items(chars.clone().count())?;
+            for scalar in chars {
+                budget.step()?;
+                let metadata = ConstValueMetadata::resolved(
+                    builtin_type_ids::CHAR,
+                    expression_span,
+                    ValueMode::ImmutableOwned,
+                );
+                let member = fold_context.const_values.insert_budgeted_value(
+                    metadata,
+                    ConstValuePayload::Char(scalar),
+                    &mut budget,
+                )?;
+                destination.values.push(member);
+            }
+            budget.commit();
+            Ok(())
+        }
+        _ => Err(ordered_lane_mismatch().into()),
+    }
+}
+
+fn non_foldable_ordered_operand(span: Option<SourceSpan>) -> TemplateError {
+    templates::invalid_template_structure(
+        InvalidTemplateStructureReason::NonFoldableConstTemplate,
+        span,
+    )
+    .into()
+}
+
+/// Resolve selected template leaves outside the store transaction so they can
+/// use the same reducer, loop bindings and work meter as their containing row.
+fn ingest_ordered_aggregate(
+    root: ExprId,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<()> {
+    let types = context
+        .eager_ordered_types
+        .ok_or_else(ordered_lane_mismatch)?;
+    let work = context
+        .template_work
+        .as_ref()
+        .ok_or_else(ordered_lane_mismatch)?;
+    let mut budget = EagerOrderedPublication::new(work, span);
+    let type_id = context.expression_builder.view(root)?.value_type_id()?;
+    let templates = if type_may_hold_template(types, type_id) {
+        let Some(templates) =
+            fold_ordered_template_leaves(root, output, context, span, fold_input, &mut budget)?
+        else {
+            return Ok(());
+        };
+        templates
+    } else {
+        Vec::new()
+    };
+    let template_bytes = templates.capacity() * std::mem::size_of::<StagedTemplateValue>();
+    let mut templates = templates.into_iter();
+    let result = context.const_values.ingest_staged_view(
+        context.expression_builder.view(root)?,
+        types,
+        context.string_table,
+        &mut |_| {
+            templates.next().ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "Missing selected template contribution.",
+                )
+                .into()
+            })
+        },
+        &mut budget,
+        role == OrderedContributionRole::SpliceElements,
+        |count| {
+            output.reserve_ordered_items(count)?;
+            Ok(())
+        },
+    )?;
+    drop(templates);
+    budget.release_scratch(template_bytes);
+    output
+        .folded_ordered_members()?
+        .values
+        .extend_from_slice(result.roots());
+    let temporary_bytes = result.temporary_bytes();
+    drop(result);
+    budget.release_scratch(temporary_bytes);
+    budget.commit();
+    Ok(())
+}
+
+/// Scalar builtins other than String cannot hold a template value.
+/// Nominal and other opaque types take the general template-aware path.
+fn type_may_hold_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
+    loop {
+        if type_id == builtin_type_ids::STRING || types.collection_shape(type_id).is_some() {
+            return true;
+        }
+        if let Some(element) = types.option_inner_type(type_id) {
+            type_id = element;
+        } else {
+            return !matches!(types.get(type_id), Some(TypeDefinition::Builtin(_)));
+        }
+    }
+}
+
+fn fold_ordered_template_leaves(
+    root: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+    budget: &mut EagerOrderedPublication,
+) -> FoldStep<Option<Vec<StagedTemplateValue>>> {
+    let mut pending = Vec::new();
+    let mut templates = Vec::new();
+    budget.push(&mut pending, root)?;
+    while let Some(id) = pending.pop() {
+        budget.step()?;
+        let view = context.expression_builder.view(id)?;
+        match view.operation() {
+            ExpressionOperationView::Constant(_) => {}
+            ExpressionOperationView::Reference(path)
+                if context.const_values.value_for_path(&path).is_some() => {}
+            ExpressionOperationView::Template(template) => {
+                let reference = template.tir_reference;
+                let kind = nested_template_kind(&reference, fold_input.view.store())?;
+                reject_slot_insert_template(kind)?;
+                // A record/collection leaf is a completed value, never a
+                // structural part of an enclosing open declaration.
+                let result = fold_template_reference(
+                    &reference,
+                    context,
+                    &FoldTraversalInput {
+                        projection_enabled: false,
+                        ..*fold_input
+                    },
+                )?;
+                if let Some(refusal) = result.refusal {
+                    output.refusal = Some(refusal);
+                    return Ok(None);
+                }
+                output.record_selected_provenance(&result.provenance)?;
+                let staged = match result.emission {
+                    TemplateEmission::Collection {
+                        items: OrderedTemplateItems::Folded(items),
+                        collection_type,
+                        ..
+                    } => {
+                        let mut metadata = ConstValueMetadata::resolved(
+                            collection_type,
+                            span,
+                            ValueMode::ImmutableOwned,
+                        );
+                        metadata.synthetic_interface_provenance = result.provenance;
+                        StagedTemplateValue::Existing(publish_eager_ordered(
+                            context.const_values,
+                            context.string_table,
+                            metadata,
+                            items,
+                        )?)
+                    }
+                    TemplateEmission::Collection { .. } => {
+                        return Err(ordered_lane_mismatch().into());
+                    }
+                    TemplateEmission::Output(value) => {
+                        budget.retain_text_value(
+                            &value,
+                            context.string_table,
+                            &result.provenance,
+                        )?;
+                        StagedTemplateValue::Template(ConstTemplateValue::Folded {
+                            value,
+                            provenance: result.provenance,
+                        })
+                    }
+                    TemplateEmission::NoOutput => {
+                        StagedTemplateValue::Template(ConstTemplateValue::Folded {
+                            value: ConstStringValue::Text(context.string_table.intern("")),
+                            provenance: result.provenance,
+                        })
+                    }
+                };
+                budget.push(&mut templates, staged)?;
+            }
+            ExpressionOperationView::Collection(_)
+            | ExpressionOperationView::Struct { .. }
+            | ExpressionOperationView::Choice { .. }
+            | ExpressionOperationView::Range { .. }
+            | ExpressionOperationView::Coerce {
+                operation: CoercionOperation::ToType(_),
+                ..
+            } => {
+                let base = pending.len();
+                let mut status = Ok(());
+                view.visit_children(|child| {
+                    if status.is_ok() {
+                        status = budget.push(&mut pending, child.id());
+                    }
+                });
+                status?;
+                pending[base..].reverse();
+            }
+            _ => return Err(non_foldable_ordered_operand(span).into()),
+        }
+    }
+    let pending_bytes = pending.capacity() * std::mem::size_of::<ExprId>();
+    drop(pending);
+    budget.release_scratch(pending_bytes);
+    Ok(Some(templates))
+}
+
+fn append_ordered_child(
+    child: TemplateFoldResult,
+    role: OrderedContributionRole,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    inline: bool,
+) -> Result<(), TemplateError> {
+    if let Some(reason) = child.refusal {
+        output.refusal = Some(reason);
+        return Ok(());
+    }
+    if let Some(body) = child.projection_pieces {
+        if role == OrderedContributionRole::SpliceElements {
+            output.append_owned_pieces(Some(body))?;
+            output.emitted_output |= child.emission.emitted_output();
+        } else {
+            let receiving = match child.emission {
+                TemplateEmission::Collection {
+                    collection_type,
+                    element_type,
+                    ..
+                } => {
+                    if element_type == builtin_type_ids::CHAR {
+                        ConstructionOutput::FixedText(collection_type)
+                    } else {
+                        ConstructionOutput::Ordered {
+                            collection_type,
+                            element_type,
+                        }
+                    }
+                }
+                _ => ConstructionOutput::Text,
+            };
+            output.charge_piece()?;
+            output
+                .projection_pieces
+                .as_mut()
+                .ok_or_else(ordered_lane_mismatch)?
+                .push(FoldedConstTemplatePiece::Member {
+                    output: receiving,
+                    inline,
+                    body,
+                    span,
+                });
+            output.emitted_output |= !inline || child.emission.emitted_output();
+        }
+        return Ok(());
+    }
+    match (role, child.emission) {
+        (OrderedContributionRole::StoreOne, TemplateEmission::Output(value)) => {
+            output.append_ordered_string(value, context)
+        }
+        (
+            OrderedContributionRole::StoreOne,
+            TemplateEmission::Collection {
+                items,
+                collection_type,
+                ..
+            },
+        ) => match items {
+            OrderedTemplateItems::Folded(items) => {
+                let destination = output.reserve_ordered_items(1)?;
+                let id = publish_eager_ordered(
+                    context.const_values,
+                    context.string_table,
+                    ConstValueMetadata::resolved(collection_type, span, ValueMode::ImmutableOwned),
+                    items,
+                )?;
+                destination.values.push(id);
+                Ok(())
+            }
+            OrderedTemplateItems::Live(items) => {
+                let (executor, inputs) =
+                    context.ordered_site().ok_or_else(ordered_lane_mismatch)?;
+                let live = executor.seal_ordered_collection(
+                    collection_type,
+                    items,
+                    child.provenance,
+                    span,
+                    inputs,
+                )?;
+                output.append_ordered_value(live)
+            }
+        },
+        (
+            OrderedContributionRole::SpliceElements,
+            TemplateEmission::Collection {
+                items,
+                emitted_output,
+                ..
+            },
+        ) => {
+            if emitted_output {
+                output.append_ordered_batch(items)?;
+            }
+            Ok(())
+        }
+        (OrderedContributionRole::StoreOne, TemplateEmission::NoOutput) => {
+            let empty = context.string_table.intern("");
+            output.append_ordered_string(ConstStringValue::Text(empty), context)
+        }
+        (OrderedContributionRole::SpliceElements, TemplateEmission::NoOutput) => Ok(()),
+        (OrderedContributionRole::SpliceElements, TemplateEmission::Output(_)) => {
+            Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: validated splice emitted text.",
+            )
+            .into())
+        }
+    }
+}
+
+fn ordered_lane_mismatch() -> TemplateError {
+    InfrastructureFailure::internal(
+        CompilerStage::AstConstruction,
+        "TIR fold: ordered membership crossed execution lanes.",
+    )
+    .into()
 }
 /// Returns structural string pieces through contextual coercion wrappers.
 ///
@@ -1502,28 +2690,6 @@ pub(super) fn expression_provenance(
         .map_or(&EMPTY, |facts| &facts.provenance)
 }
 
-/// Folds a module-local child-template reference against the module store.
-///
-/// WHAT: uses the precise `root`/`phase`/`context` identity stored on the
-///       `ChildTemplate` node to enter the named structural transition and fold
-///       through the resulting exact view. Parsed references retain only the
-///       parent expression authority; Composed references additionally carry
-///       their slot and wrapper dimensions.
-/// WHY: child-template nodes carry enough identity for precise view-based
-///      folding. Reading the root from the active store keeps exact-view and
-///      overlay identity intact.
-fn fold_child_template_reference(
-    reference: &TemplateTirChildReference,
-    fold_context: &mut TirFoldContext<'_>,
-    fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
-    fold_template_reference(
-        FoldTemplateReference::Structural(reference),
-        fold_context,
-        fold_input,
-    )
-}
-
 /// Folds a child-template root while carrying one virtual insertion mode.
 ///
 /// Ordinary child references use the exact-view fold path above. Wrapper and
@@ -1531,15 +2697,11 @@ fn fold_child_template_reference(
 /// root so slots or aggregate markers nested below the reference are handled
 /// by the same reducer.
 fn fold_child_template_with_insertion(
-    reference: &TemplateTirChildReference,
     insertion: FoldInsertion<'_>,
     fold_context: &mut TirFoldContext<'_>,
-    fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
-    let store = fold_input.view.store();
-    let child_template = store
-        .get_template(reference.root)
-        .ok_or_else(|| missing_template_diagnostic(reference.root))?;
+    child_fold_input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<TemplateFoldResult> {
+    let child_template = child_fold_input.view.root_template()?;
     reject_slot_insert_template(&child_template.kind)?;
 
     if child_template.runtime_slot_plan.is_some() {
@@ -1549,67 +2711,45 @@ fn fold_child_template_with_insertion(
         .into());
     }
 
-    let child_view = fold_input.view.structural_child(*reference)?;
-    let child_fold_input = fold_input.with_view(&child_view);
+    if child_template.output.is_ordered() {
+        return fold_tir_template_with_view(fold_context, child_fold_input, Some(insertion));
+    }
     fold_tir_node(
         child_template.root,
         fold_context,
-        &child_fold_input,
+        child_fold_input,
         insertion,
     )
 }
 
-enum FoldTemplateReference<'reference> {
-    Structural(&'reference TemplateTirChildReference),
-    Nested(&'reference TemplateTirReference),
-}
-
-/// Resolves one effective template reference through the module store, then
-/// enters the canonical template fold path.
-///
-/// Structural child and nested AST references use their named `TirView`
-/// transitions. Every Composed-or-later exact child view uses the shared
-/// exact-view reducer; Parsed structural children use the direct reducer
-/// because their referenced overlay dimensions are not active yet.
 fn fold_template_reference(
-    reference: FoldTemplateReference<'_>,
+    reference: &TemplateTirReference,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
-    let child_view = {
-        let parent_view = fold_input.view;
-
-        match reference {
-            FoldTemplateReference::Structural(reference) => {
-                parent_view.structural_child(*reference)?
-            }
-            FoldTemplateReference::Nested(reference) => {
-                if !reference.phase.is_at_least(TemplateTirPhase::Composed) {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "TIR fold: nested template {} at phase {} has not reached Composed.",
-                            reference.root, reference.phase
-                        ),
-                    )
-                    .into());
-                }
-
-                parent_view.nested_template_value(*reference)?
-            }
-        }
-    };
-
-    let child_fold_input = fold_input.with_view(&child_view);
-    if child_view.phase().is_at_least(TemplateTirPhase::Composed) {
-        fold_exact_view_with_projection(
-            &child_view,
-            fold_context,
-            fold_input.projection_enabled,
-            fold_input.projection_allowed_slot_insert_root,
+) -> FoldStep<TemplateFoldResult> {
+    if !reference.phase.is_at_least(TemplateTirPhase::Composed) {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "TIR fold: nested template {} at phase {} has not reached Composed.",
+                reference.root, reference.phase
+            ),
         )
+        .into());
+    }
+    let view = fold_input.view.nested_template_value(*reference)?;
+    fold_exact_view(&fold_input.with_view(&view), fold_context)
+}
+
+/// Parsed structural children do not yet activate the referenced overlays.
+fn fold_child_view(
+    fold_context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<TemplateFoldResult> {
+    if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
+        fold_exact_view(input, fold_context)
     } else {
-        fold_tir_template_with_view(fold_context, &child_fold_input)
+        fold_tir_template_with_view(fold_context, input, None)
     }
 }
 
@@ -1617,20 +2757,10 @@ fn fold_resolved_slot_source(
     source: TemplateIrId,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let parent_view = fold_input.view;
     let source_view = parent_view.resolved_slot_source(source)?;
-    let source_fold_input = fold_input.with_view(&source_view);
-    if source_view.phase().is_at_least(TemplateTirPhase::Composed) {
-        fold_exact_view_with_projection(
-            &source_view,
-            fold_context,
-            fold_input.projection_enabled,
-            fold_input.projection_allowed_slot_insert_root,
-        )
-    } else {
-        fold_tir_template_with_view(fold_context, &source_fold_input)
-    }
+    fold_child_view(fold_context, &fold_input.with_view(&source_view))
 }
 
 /// Packages one completed output state as its fold emission.
@@ -1646,6 +2776,18 @@ pub(super) fn build_emission_from_buffer(
             output_state.projection_pieces,
         )
         .with_refusal(Some(reason));
+    }
+    if let Some(ordered) = output_state.ordered.take() {
+        return TemplateFoldResult::with_projection(
+            TemplateEmission::Collection {
+                items: ordered.items,
+                collection_type: ordered.collection_type,
+                element_type: ordered.element_type,
+                emitted_output: output_state.emitted_output,
+            },
+            output_state.provenance,
+            output_state.projection_pieces,
+        );
     }
     if !output_state.emitted_output {
         return TemplateFoldResult::with_projection(
@@ -1691,16 +2833,6 @@ pub(super) fn missing_node_diagnostic(node_id: TemplateIrNodeId) -> Infrastructu
         format!(
             "TIR fold referenced node {} that is not present in the store.",
             node_id
-        ),
-    )
-}
-
-fn missing_wrapper_set_diagnostic(wrapper_set_id: TemplateWrapperSetId) -> InfrastructureFailure {
-    InfrastructureFailure::internal(
-        CompilerStage::AstConstruction,
-        format!(
-            "TIR fold referenced wrapper set {} that is not present in the store.",
-            wrapper_set_id
         ),
     )
 }

@@ -1,0 +1,15 @@
+card #= [:[$slot 1]|[$slot]|[$slot 1]]
+
+head {text String -> String:
+    return [:<[text]>]
+}
+
+render {text String, n I32 -> String:
+    return [card, head(text), loop 0 to n |i|:[i]]
+}
+
+decorated {text String, n I32 -> String:
+    return [$before "<b>", ..text, card, head(text), loop 0 to n |i|:[i]]
+}
+
+~[:[render("pos", 2)]#[render("skip", 0)]#[decorated("pre", 2)]#[decorated("skip", 0)]]

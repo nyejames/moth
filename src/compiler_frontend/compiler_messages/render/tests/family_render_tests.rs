@@ -1044,11 +1044,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
             calls_data::invalid_collection_type(
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
                     capacity: 2,
-                    length: 3,
+                    length: Some(3),
                 },
                 None,
             ),
-            "Collection literal has more items than the fixed collection capacity allows.",
+            "Collection construction has an upper bound of 3 elements, exceeding fixed capacity 2.",
             "InitializerExceedsFixedCapacity",
         ),
         (
@@ -1061,19 +1061,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
+                InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
                 None,
             ),
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred.",
-            "ShorthandEmptyLiteralAmbiguous",
-        ),
-        (
-            calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                None,
-            ),
-            "Capacity-only shorthand requires a collection literal initializer.",
-            "ShorthandNonLiteralRhs",
+            "A fixed collection type requires both a capacity and an element type.",
+            "ShorthandCapacityNotAllowed",
         ),
         (
             generics_traits_api::invalid_generic_parameter(
@@ -1704,6 +1696,52 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             rendered.contains(expected),
             "expected source-language text '{expected}' in: {rendered}"
         );
+    }
+}
+
+#[test]
+fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
+    use InvalidTemplateStructureReason as Reason;
+    let mut types = TypeEnvironment::new();
+    let numbers = types.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
+    let strings = StringTable::new();
+    let paths = PathInternerFork::empty().snapshot_table();
+    let cases = [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            "invalid_template_structure.spread_requires_collection",
+            "A spread needs a non-optional ordered collection or String. Found Bool.",
+        ),
+        (
+            Reason::SpreadRequiresString { type_id: numbers },
+            "invalid_template_structure.spread_requires_string",
+            "A spread into text needs a String. Found [I32].",
+        ),
+        (
+            Reason::SpreadInSlotArgument,
+            "invalid_template_structure.spread_in_slot_argument",
+            "Pass the value as one argument, as in `[img, logo:Alt]`.",
+        ),
+        (
+            Reason::SpreadRequiresCompletedValue,
+            "invalid_template_structure.spread_requires_completed_value",
+            "Apply the wrapper first, as in `[card:]`.",
+        ),
+    ];
+    for (reason, key, message) in cases {
+        let report = compact_bag_for_test(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            Some(&types),
+        );
+        let view = report.first().unwrap();
+        assert_eq!(view.reason_key(), Some(key));
+        let context = DiagnosticRenderContext::new(&strings).with_path_table(&paths);
+        let terminal = terminal::format_guidance_view(view, context).join("\n");
+        let terse = terse::format_terse_diagnostic_view(view, context);
+        assert!(terminal.contains(message), "{terminal}");
+        assert!(terse.contains(message), "{terse}");
     }
 }
 

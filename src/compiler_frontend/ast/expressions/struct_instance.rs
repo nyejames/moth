@@ -20,9 +20,9 @@ use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
-    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterExpectation,
-    expectations_from_constructor_fields, expectations_from_constructor_fields_with_substitution,
-    resolve_call_arguments,
+    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterDefault,
+    ParameterExpectation, expectations_from_constructor_fields,
+    expectations_from_constructor_fields_with_substitution, resolve_call_arguments,
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::{
     ConstructorField, ParsedConstructorExpression,
@@ -355,7 +355,15 @@ fn finish_struct_instance(
     for (slot, (field, arg)) in fields.iter().zip(resolved_args).enumerate() {
         let mut value = arg.value;
 
-        if enforce_const_record {
+        if enforce_const_record
+            && !super::call_arguments::retains_const_field(
+                value.id(),
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+            )?
+        {
             // Header placeholders remain references until graph-ordered constant resolution.
             let is_placeholder_reference = {
                 let view = expression_builder.view_owned(value)?;
@@ -415,6 +423,15 @@ fn finish_struct_instance(
                     context,
                     string_table,
                 )?;
+                // The early constructor shell still carries authored defaults. Once this
+                // omission has folded, instantiate its graph just like a published default.
+                let folded_value = if arg.authored_ordinal.is_none()
+                    && matches!(field.default_value, Some(ParameterDefault::Authored(_)))
+                {
+                    const_values.instantiate_default(folded_value, constructor_span)?
+                } else {
+                    folded_value
+                };
                 value = expression_builder.constant(
                     folded_value,
                     folded_type_id,

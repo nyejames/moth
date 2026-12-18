@@ -83,10 +83,55 @@ fn slot_application_with_false_conditional_source(
                 body: Box::new(plain_text_node("contribution")),
                 span: None,
             },
-            renders_wrapper_unconditionally: false,
         }],
         slot_sites: Vec::new(),
+        inherits_slot_plan: false,
     }
+}
+
+#[test]
+fn repeated_slot_sites_load_the_same_materialized_folded_row() {
+    use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
+    use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+    use crate::compiler_frontend::hir::statements::HirStatementKind;
+    use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
+
+    let fixture = PreparedHirFixture::new(concat!(
+        "row #[I32] = [1]\n",
+        "wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2]]\n",
+        "replay {n I32 -> [[I32]]: return [wrap, [row], [n]:]}\n",
+    ));
+    let hir = &fixture.hir;
+    let mut appended = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| {
+            let HirStatementKind::Call {
+                target: CallTarget::External(ExternalFunctionId::CollectionPushGrowable),
+                args,
+                ..
+            } = statement.kind
+            else {
+                return None;
+            };
+            Some(
+                &hir.expressions
+                    .expression(hir.expressions.values(args)[1])
+                    .kind,
+            )
+        });
+
+    let Some(HirExpressionKind::Load(first)) = appended.next() else {
+        panic!("first replay must load a materialized row, not evaluate a row constructor");
+    };
+    let Some(HirExpressionKind::Load(second)) = appended.next() else {
+        panic!("second replay must load the first replay's row");
+    };
+    assert_eq!(
+        first, second,
+        "replayed members must preserve reference identity"
+    );
 }
 
 #[test]

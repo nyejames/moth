@@ -13,8 +13,8 @@
 [$in description:["The small implicit surface available without explicit dependency clauses."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Prelude policy

@@ -3,11 +3,12 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0002"]
+diagnostic_codes = ["MOTH-RULE-0062"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0002"
+code = "MOTH-RULE-0062"
+reason = "invalid_function_signature.unexpected_arrow_in_returns"
 path = "input/@entry.moth"
 line = 3
-column = 32
+column = 44
 count = 1

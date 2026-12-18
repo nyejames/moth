@@ -1,11 +1,11 @@
-pair #|| -> {String}, {String}:
-    items {String} = {"one"}
+pair #{  -> [String], [String]:
+    items [String] = ["one"]
     return items, items
-;
+}
 
-probe || -> I32:
-    left {String}, right {String} = pair()
+probe {  -> I32:
+    left [String], right [String] = pair()
     return 1
-;
+}
 
 ~[:[probe()]]

@@ -177,20 +177,20 @@ fn invalid_and_ambiguous_installations_are_diagnosed_independently_of_library_or
         write_renderer_request(&root, roots);
         selection_error_facts(&root, "invalid_config.invalid_project_setting_value")
     };
-    let invalid = select(r#"package_libraries = {"first", "second", "malformed"}"#);
+    let invalid = select(r#"package_libraries = ["first", "second", "malformed"]"#);
     assert!(invalid.contains(&portable_path_text(&malformed)));
     assert_eq!(
         invalid,
-        select(r#"package_libraries = {"malformed", "second", "first"}"#)
+        select(r#"package_libraries = ["malformed", "second", "first"]"#)
     );
 
-    let ambiguous = select(r#"package_libraries = {"first", "second"}"#);
+    let ambiguous = select(r#"package_libraries = ["first", "second"]"#);
     assert!(ambiguous.contains(&portable_path_text(&first)));
     let second = portable_path_text(&second);
     assert!(ambiguous.iter().any(|fact| fact.contains(&second)));
     assert_eq!(
         ambiguous,
-        select(r#"package_libraries = {"second", "first"}"#)
+        select(r#"package_libraries = ["second", "first"]"#)
     );
 }
 
@@ -207,7 +207,7 @@ fn escaping_package_directory_is_invalid_even_when_the_build_exists_only_in_anot
     fs::create_dir(root.join("escaped")).expect("second library");
     let escaping = root.join("escaped/renderer");
     symlink(&unrelated, &escaping).expect("escaping package directory alias");
-    write_renderer_request(&root, r#"package_libraries = {"available", "escaped"}"#);
+    write_renderer_request(&root, r#"package_libraries = ["available", "escaped"]"#);
 
     let facts = selection_error_facts(&root, "invalid_config.invalid_project_setting_value");
     assert!(facts.contains(&portable_path_text(&escaping)));
@@ -458,7 +458,7 @@ fn install_renderer(root: &Path, library: &str) -> PathBuf {
 }
 
 fn install_renderer_with_missing_dependency(root: &Path) -> PathBuf {
-    write_renderer_request(root, r#"package_libraries = {"packages"}"#);
+    write_renderer_request(root, r#"package_libraries = ["packages"]"#);
     let renderer = install_renderer(root, "packages");
     fs::write(
         renderer.join(CONFIG_FILE_NAME),

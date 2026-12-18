@@ -43,6 +43,17 @@ pub fn validate_hir_external_package_support(
     string_table: &mut DiagnosticStringBuilder,
 ) -> Result<(), DiagnosticDraft> {
     for call in &reachability.reachable_external_calls {
+        // Compiler-generated collection calls are checked against Wasm's receiver layouts.
+        if target == BackendTarget::Wasm
+            && (call.generated_collection_call
+                || super::wasm::support::classify_text_call(
+                    call.function_id,
+                    call.first_operand_type,
+                )
+                .is_some())
+        {
+            continue;
+        }
         if !has_backend_lowering(registry, call.function_id, &target) {
             let diagnostic =
                 unsupported_external_function_diagnostic(registry, call, &target, string_table);

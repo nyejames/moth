@@ -149,15 +149,15 @@ fn assert_escape_span(fx: &TestExpressions, message: ExprId) -> Option<SourceSpa
 #[test]
 fn recovered_fallible_value_is_allowed_as_assertion_message() {
     let source = r#"
-may_fail || -> String, Error!:
+may_fail {  -> String, Error!:
     return! Error("boom")
-;
+}
 
-check || -> String:
+check {  -> String:
     message = may_fail() catch then "fallback"
     assert(false, message)
     return "unreachable"
-;
+}
 "#;
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
@@ -277,14 +277,14 @@ fn raw_tir_dynamic_expression_is_checked_before_hir_handoff() {
 #[test]
 fn fallible_call_keeps_call_mapping_span_separate_from_postfix_effect_span() {
     let source = r#"
-may_fail || -> String, Error!:
+may_fail {  -> String, Error!:
     return! Error("boom")
-;
+}
 
-check || -> String, Error!:
+check {  -> String, Error!:
     value = may_fail()!
     return value
-;
+}
 "#;
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
@@ -394,7 +394,7 @@ fn effect_classifier_respects_function_and_loop_control_boundaries() {
 #[test]
 fn parser_rejects_value_block_before_outer_loop_control_can_reach_assertion_message() {
     let source = r#"
-check || -> String:
+check {  -> String:
     loop true:
         assert(true, if true:
             break
@@ -406,7 +406,7 @@ check || -> String:
         break
     ;
     return "done"
-;
+}
 "#;
     let failure =
         crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic(source);

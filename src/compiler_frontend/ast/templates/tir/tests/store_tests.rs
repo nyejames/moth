@@ -55,6 +55,7 @@ fn runtime_slot_plan(render_root: TemplateIrNodeId) -> TemplateSlotPlan {
     TemplateSlotPlan {
         contribution_sources: vec![],
         slot_sites: vec![TemplateSlotSitePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             site: RuntimeSlotSiteId(0),
             key: SlotKey::Default,
             render_root,
@@ -421,10 +422,10 @@ fn slot_plan_commit_rejects_source_id_that_differs_from_index() {
             reserved,
             TemplateSlotPlan {
                 contribution_sources: vec![TemplateSlotContributionSourcePlan {
+                    output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
                     source: RuntimeSlotContributionSourceId(1),
                     target: SlotKey::Default,
                     render_root,
-                    renders_wrapper_unconditionally: false,
                     span: None,
                 }],
                 slot_sites: vec![],
@@ -446,6 +447,7 @@ fn slot_plan_commit_rejects_site_id_that_differs_from_index() {
             TemplateSlotPlan {
                 contribution_sources: vec![],
                 slot_sites: vec![TemplateSlotSitePlan {
+                    output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
                     site: RuntimeSlotSiteId(1),
                     key: SlotKey::Default,
                     render_root,
@@ -467,10 +469,10 @@ fn slot_plan_commit_rejects_missing_source_render_root() {
             reserved,
             TemplateSlotPlan {
                 contribution_sources: vec![TemplateSlotContributionSourcePlan {
+                    output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
                     source: RuntimeSlotContributionSourceId(0),
                     target: SlotKey::Default,
                     render_root: TemplateIrNodeId::new(99),
-                    renders_wrapper_unconditionally: false,
                     span: None,
                 }],
                 slot_sites: vec![],
@@ -566,6 +568,7 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
     let render_root = empty_sequence(&mut store);
     let reserved = store.reserve_slot_plan();
     let slot_sites = vec![TemplateSlotSitePlan {
+        output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         site: RuntimeSlotSiteId(0),
         key: SlotKey::Default,
         render_root,

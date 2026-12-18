@@ -3,7 +3,7 @@
 -- cast exposes as an invalid same-type cast (invalid_cast.same_source_and_target).
 -- If a cast target wrongly constrained the element, the earlier casts would make
 -- the final cast a valid conversion and this diagnostic would vanish.
-values = {1, 2}
+values = [1, 2]
 wide U64 = cast values.get(0) catch:
     then 0
 ;

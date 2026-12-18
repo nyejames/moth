@@ -47,6 +47,7 @@ pub(super) fn check_access(
         let terminal = matches!(
             access.usage,
             PlaceUse::Read
+                | PlaceUse::ReadValue
                 | PlaceUse::ReadDiscriminant
                 | PlaceUse::ReadEntries
                 | PlaceUse::WriteEntries
@@ -56,6 +57,7 @@ pub(super) fn check_access(
             &access,
             terminal,
             check.actor_index_hint,
+            check.span,
         );
         if let Some(checkpoint) = mutation_checkpoint(
             check.state,
@@ -64,6 +66,7 @@ pub(super) fn check_access(
             check.span,
             check.current_order,
             None,
+            true,
         ) {
             check
                 .stats

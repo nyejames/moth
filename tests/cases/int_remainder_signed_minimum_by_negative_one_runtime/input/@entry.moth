@@ -2,9 +2,9 @@
 -- belongs to the paired quotient only. Both operands arrive through parameters
 -- so the remainder is computed at runtime instead of folded.
 
-remainder |dividend I32, divisor I32| -> I32:
+remainder {dividend I32, divisor I32  -> I32:
     return dividend % divisor
-;
+}
 
 min_value = -2147483648
 

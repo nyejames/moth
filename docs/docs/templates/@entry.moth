@@ -21,8 +21,8 @@
 [$in description:["Build text and other collections with template bodies, slots, child wrappers and control flow."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Templates

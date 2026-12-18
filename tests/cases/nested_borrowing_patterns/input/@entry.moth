@@ -2,7 +2,7 @@
 -- the last shared read of a mutable binding has happened the binding can be
 -- rebound. Each depth and the rebound value is named in one output event.
 
-render_nested_borrowing || -> String:
+render_nested_borrowing {  -> String:
     original_data = "hello world"
 
     first_ref = original_data
@@ -20,6 +20,6 @@ render_nested_borrowing || -> String:
     ~mutable_data = mutable_data + 10
 
     return [:nested_borrowing_patterns first=[first_ref] second=[second_ref] third=[third_ref] sum=[sum] rebound=[mutable_data]]
-;
+}
 
 ~[:[render_nested_borrowing()]]

@@ -1,0 +1,21 @@
+need_i32 {n I32:}
+
+grouped_ready_selected {n I32:
+    out = [:[:[n]][.."s", ([:<i>[$slot]</i>]), if true:word]]
+}
+
+grouped_ready_skipped {n I32:
+    out = [:[:[n]][.."s", ([:<i>[$slot]</i>]), if false:word]]
+}
+
+grouped_late_selected {:
+    n = 3
+    out = [:[:[n]][.."s", ([:<i>[$slot]</i>]), if true:word]]
+    need_i32(n)
+}
+
+grouped_late_skipped {:
+    n = 3
+    out = [:[:[n]][.."s", ([:<i>[$slot]</i>]), if false:word]]
+    need_i32(n)
+}

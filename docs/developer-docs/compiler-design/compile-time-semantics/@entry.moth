@@ -6,15 +6,15 @@
 [$in description:["How AST-owned static work becomes concrete data and requests."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Folded constants, concrete generic requests, static trait evidence and explicit casts finish before HIR begins.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../ast-semantics-and-types (Previous) / @../templates-and-tir (Next)

@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, ResolvedOperation,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOp, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -90,7 +90,10 @@ pub fn evaluate_expression(
     // parsing pays neither the borrow nor a graph walk.
     // A const body is not executed while it is parsed. Its required calls fold with the
     // call-site parameter bindings when the prepared executable runs.
-    if context.is_const_body() || !context.has_const_functions() {
+    if context.is_const_body()
+        || !context.has_const_functions()
+        || context.stages_expression_calls()
+    {
         return Ok(root);
     }
     if has_deferred_required_call(root.id(), expressions, context)? {
@@ -122,6 +125,12 @@ pub(crate) fn complete_required_const_calls(
     let Some(executables) = context.const_function_executables() else {
         return Ok(root);
     };
+    if matches!(
+        expressions.view_owned(root)?.operation(),
+        ExpressionOperationView::Constant(_)
+    ) {
+        return Ok(root);
+    }
     let registry = executables.borrow();
     let original = root.id();
     let rewritten = rewrite_required_const_calls(
@@ -900,6 +909,12 @@ fn validate_expression_result_type(
     let Some(expected_type_id) = expected_type.known_type_id() else {
         return Ok(());
     };
+    if expected_type_id == type_environment.builtins().string {
+        // Text now has a collection identity, so the contextual type is visible while parsing
+        // brackets. The enclosing assignment, argument or directive still checks its type
+        // boundary and owns dedicated syntax diagnostics such as direct option fallback.
+        return Ok(());
+    }
 
     if is_type_compatible(expected_type_id, actual_type_id, type_environment) {
         return Ok(());

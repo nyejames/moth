@@ -1,10 +1,10 @@
 $export @forms
-button #|label String| -> String:
+button #{label String  -> String:
     return label
-;
+}
 $export @forms/validation
-safe_form #|value String| -> String:
+safe_form #{value String  -> String:
     return value
-;
+}
 $export
 root_item #= "root"

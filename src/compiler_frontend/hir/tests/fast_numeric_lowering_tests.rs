@@ -138,19 +138,19 @@ fn numeric_op_invokes(module: &HirModule) -> Vec<HirNumericOp> {
 fn annotations_select_fast_per_function_and_per_statement_and_reset_at_callees() {
     let source = "\
 $fast_math
-fast |a I32, b I32| -> I32:
+fast {a I32, b I32  -> I32:
     return plain(a, b) + a
-;
+}
 
-plain |a I32, b I32| -> I32:
+plain {a I32, b I32  -> I32:
     return a + b
-;
+}
 
-statement |a I32, b I32| -> I32:
+statement {a I32, b I32  -> I32:
     $fast_math
     first = a + b
     return first + a
-;
+}
 ";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
 
@@ -195,9 +195,9 @@ statement |a I32, b I32| -> I32:
 fn explicit_cast_keeps_ordinary_handling_while_its_operand_is_fast() {
     let source = "\
 $fast_math
-narrow |a I32, b I32| -> I16:
+narrow {a I32, b I32  -> I16:
     return cast (a + b)
-;
+}
 ";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let returned = returned_expression(&ast, &path_fork, &string_table, "narrow");
@@ -220,9 +220,9 @@ narrow |a I32, b I32| -> I16:
 fn fast_division_inside_catch_fails_fatally_and_fast_addition_is_infallible() {
     let source = "\
 $fast_math
-zero || -> I32:
+zero {  -> I32:
     return 0
-;
+}
 
 $fast_math
 division = 10 // zero() catch:
@@ -267,9 +267,9 @@ addition = 10 + zero()
 fn fast_mode_keeps_dec_division_ordinary_and_recoverable() {
     let source = "\
 $fast_math
-dec_divide |value Dec2, divisor I32| -> Dec2, Error!:
+dec_divide {value Dec2, divisor I32  -> Dec2, Error!:
     return value / divisor
-;
+}
 ";
     let hir = lower_source(source);
 
@@ -299,9 +299,9 @@ dec_divide |value Dec2, divisor I32| -> Dec2, Error!:
 fn fast_range_loop_guards_and_ordinal_overflow_fail_fatally() {
     let source = "\
 $fast_math
-zero_step || -> I32:
+zero_step {  -> I32:
     return 0
-;
+}
 
 $fast_math
 loop 0 to 3 by zero_step() |item, ordinal|:
@@ -353,11 +353,11 @@ fn fast_float_range_guards_fail_fatally() {
     // catch handler could intercept.
     let source = "\
 $fast_math
-float_loop |start F64, end F64, step F64| -> F64:
+float_loop {start F64, end F64, step F64  -> F64:
     loop start to end by step |item|:
     ;
     return start
-;
+}
 ";
     let hir = lower_source(source);
     let guards: Vec<(LoopStepFailureCause, NumericSemantics, NumericFailureMode)> = hir
@@ -514,9 +514,9 @@ fn fast_conversion_and_store(
 fn fast_integer_compound_write_back_wraps_infallibly_before_storing() {
     let hir = lower_source(
         "$fast_math\n\
-         wrap_i8 |target ~I8, increment I16|:\n\
+         wrap_i8 {target ~I8, increment I16 :\n\
          \x20   ~target += increment\n\
-         ;\n",
+         }\n",
     );
 
     assert_eq!(
@@ -560,9 +560,9 @@ fn fast_float_compound_write_backs_trap_fatally() {
     for (source, expected, expected_class) in [
         (
             "$fast_math\n\
-             halve |target ~I8, divisor I8|:\n\
+             halve {target ~I8, divisor I8 :\n\
              \x20   ~target /= divisor\n\
-             ;\n",
+             }\n",
             HirFastStoreConversion {
                 source: NumericScalar::Fixed(FixedScalar::F64),
                 target: NumericScalar::Fixed(FixedScalar::I8),
@@ -571,9 +571,9 @@ fn fast_float_compound_write_backs_trap_fatally() {
         ),
         (
             "$fast_math\n\
-             shrink |target ~F32, divisor F64|:\n\
+             shrink {target ~F32, divisor F64 :\n\
              \x20   ~target /= divisor\n\
-             ;\n",
+             }\n",
             HirFastStoreConversion {
                 source: NumericScalar::Fixed(FixedScalar::F64),
                 target: NumericScalar::Fixed(FixedScalar::F32),
@@ -610,9 +610,9 @@ fn fast_mode_keeps_dec_compound_conversions_ordinary() {
     // conversion even though the enclosing scope selected fast math.
     let dec_source = lower_source(
         "$fast_math\n\
-         dec_source |target ~I8, increment Dec2|:\n\
+         dec_source {target ~I8, increment Dec2 :\n\
          \x20   ~target += increment\n\
-         ;\n",
+         }\n",
     );
     assert!(
         fast_store_conversions(&dec_source).is_empty(),
@@ -637,9 +637,9 @@ fn fast_mode_keeps_dec_compound_conversions_ordinary() {
     // destination type.
     let dec_target = lower_source(
         "$fast_math\n\
-         dec_target |target ~Dec2, increment I32|:\n\
+         dec_target {target ~Dec2, increment I32 :\n\
          \x20   ~target += increment\n\
-         ;\n",
+         }\n",
     );
     assert!(
         fast_store_conversions(&dec_target).is_empty(),
@@ -655,9 +655,9 @@ fn fast_mode_keeps_dec_compound_conversions_ordinary() {
 #[test]
 fn ordinary_compound_store_conversion_stays_checked() {
     let hir = lower_source(
-        "wrap_i8 |target ~I8, increment I16|:\n\
+        "wrap_i8 {target ~I8, increment I16 :\n\
          \x20   ~target += increment\n\
-         ;\n",
+         }\n",
     );
 
     assert!(
@@ -684,9 +684,9 @@ fn ordinary_compound_store_conversion_stays_checked() {
 fn explicit_cast_in_a_fast_scope_keeps_ordinary_checked_lowering() {
     let hir = lower_source(
         "$fast_math\n\
-         narrow |a I32, b I32| -> I16:\n\
+         narrow {a I32, b I32  -> I16:\n\
          \x20   return cast (a + b)\n\
-         ;\n",
+         }\n",
     );
 
     assert!(
@@ -713,9 +713,9 @@ fn explicit_cast_in_a_fast_scope_keeps_ordinary_checked_lowering() {
 fn fast_compound_write_back_contributes_no_recoverable_failure_fact() {
     let fast = lower_source(
         "$fast_math\n\
-         wrap_i8 |target ~I8, increment I16|:\n\
+         wrap_i8 {target ~I8, increment I16 :\n\
          \x20   ~target += increment\n\
-         ;\n",
+         }\n",
     );
     assert!(
         !fast.function_failure_facts.is_empty(),
@@ -728,9 +728,9 @@ fn fast_compound_write_back_contributes_no_recoverable_failure_fact() {
 
     let trapping_fast = lower_source(
         "$fast_math\n\
-         halve |target ~I8, divisor I8|:\n\
+         halve {target ~I8, divisor I8 :\n\
          \x20   ~target /= divisor\n\
-         ;\n",
+         }\n",
     );
     assert!(
         !has_compound_write_back_fact(&trapping_fast),
@@ -746,9 +746,9 @@ fn fast_projected_place_write_back_stores_the_conversion_result() {
          |\n\
          \n\
          $fast_math\n\
-         bump |box ~Box, increment I16|:\n\
+         bump {box ~Box, increment I16 :\n\
          \x20   ~box.value += increment\n\
-         ;\n",
+         }\n",
     );
 
     assert_eq!(
@@ -784,7 +784,7 @@ fn fast_projected_place_write_back_stores_the_conversion_result() {
 #[test]
 fn fast_statement_annotation_reaches_a_nested_loop_body_write_back() {
     let hir = lower_source(
-        "count_up || -> I32:\n\
+        "count_up {  -> I32:\n\
          \x20   total ~I32 = 2147483646\n\
          \x20   one I64 = 1\n\
          \x20   loop true:\n\
@@ -795,7 +795,7 @@ fn fast_statement_annotation_reaches_a_nested_loop_body_write_back() {
          \x20       ;\n\
          \x20   ;\n\
          \x20   return total\n\
-         ;\n",
+         }\n",
     );
 
     assert_eq!(

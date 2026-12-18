@@ -1,9 +1,58 @@
-render_literal || -> String:
-    items {4 I32} = {1, 2}
+render_literal {  -> String:
+    items [4 I32] = [1, 2]
     value = items.get(1) catch:
         then 0
     ;
     return [:fixed_collection_literal_success value=[value]]
-;
+}
 
 ~[:[render_literal()]]
+
+capacity #I32 = 4
+repeater #= [:[$slot]•[$slot]]
+BufferBox = |label [2 Char]|
+
+take_label {label [2 Char] -> I32: return label.length()}
+update {value ~I32 -> I32:
+    ~value = 2
+    return value
+}
+
+inferred {seed I32 -> [2 I32]:
+    n = seed + 1
+    return [:[n][seed]]
+}
+
+collect {
+    prefix [3 I32], item Char -> String
+:
+    stride = 0 - 2
+    joined [capacity I32] = [..prefix, 9]
+    stepped [3 I32] = [loop prefix by stride |value|:[value]]
+    selected [1 I32] = [if stride < 0:[7]]
+    omitted [1 I32] = [if stride > 0:[7]]
+    nested [1 [4 I32]] = [:[joined]]
+    row = nested.get(0) catch then [0]
+    end = row.get(2) catch then 0
+    first = stepped.get(0) catch then 0
+    repeated [3 Char] = [repeater:[item]]
+    label [5 Char] = [:A[repeated]Z]
+    text String = [..label]
+    count = 1
+    one [1 I32] = [:[count]]
+    conditional [1 Char] = [:[if count > 0:x]]
+    linear [2 Char] = [:x[item]]
+    pair [2 Char] = [:[item][item]]
+    value ~I32 = 1
+    snapshot [2 I32] = [:[value][update(~value)]]
+    before = snapshot.get(0) catch then 0
+    after = snapshot.get(1) catch then 0
+    buffer_box = BufferBox("éx")
+    quote_argument = take_label("🙂\n")
+    inferred_members = inferred(4)
+    inferred_first = inferred_members.get(0) catch then 0
+    return [:fixed-construction [end]/[first]/[joined.length()]/[stepped.length()]/[selected.length()]/[omitted.length()]/[text]; controls [one.length()]/[conditional.length()]/[linear.length()]/[pair.length()]/[before]/[after]/[buffer_box.label.length()]/[quote_argument]/[inferred_first]]
+}
+
+prefix [3 I32] = [1, 2]
+~[:[collect(prefix, '🙂')]]

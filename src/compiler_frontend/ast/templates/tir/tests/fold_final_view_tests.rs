@@ -95,6 +95,7 @@ fn build_test_fold_context<'a>(
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        eager_ordered_types: None,
     }
 }
 
@@ -237,6 +238,9 @@ fn emission_to_string(emission: TemplateEmission, string_table: &StringTable) ->
         }
         TemplateEmission::Output(ConstStringValue::Pieces(_)) => {
             panic!("structural emission reached a text-only assertion")
+        }
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text-only assertion")
         }
     }
 }
@@ -682,8 +686,8 @@ fn routed_empty_source_suppresses_occurrence_default() -> Result<(), TemplateErr
 
     assert_eq!(
         pattern.pieces,
-        Vec::<FoldedConstTemplatePiece>::new(),
-        "routed sources replace the occurrence rather than retaining it"
+        vec![FoldedConstTemplatePiece::Text(String::new())],
+        "the routed source retains selected empty output, not a slot marker"
     );
     assert_eq!(
         emission_to_string(pattern.emission, &string_table),
@@ -843,14 +847,17 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             &mut expressions,
             &mut const_values
         )?,
-        vec![
-            FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot {
-                occurrence: child_occurrence,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Text("after".to_owned()),
-        ]
+        vec![FoldedConstTemplatePiece::InsertChild {
+            skip_parent_child_wrappers: false,
+            body: vec![
+                FoldedConstTemplatePiece::Text("before".to_owned()),
+                FoldedConstTemplatePiece::Slot {
+                    occurrence: child_occurrence,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Text("after".to_owned()),
+            ],
+        }]
     );
 
     Ok(())
@@ -2756,6 +2763,7 @@ fn final_view_runtime_slot_application_requires_handoff() {
                 },
                 contribution_sources: Vec::new(),
                 slot_sites: Vec::new(),
+                inherits_slot_plan: false,
             };
             let expression = runtime_slot_application_handoff_expr(
                 expressions,

@@ -369,6 +369,8 @@ A public interface contains the complete semantic facts observable by consumers:
 - inferred suspension and outcome-sensitive mandatory channel transfer and logical endpoint capability contracts
 - project-context provenance for every affected exported fact
 
+Diagnostic provenance rides beside these facts. It holds export binding sites and, for each template in an exported constant, its declaration and slot sites, each with the package that owns it. An imported wrapper's diagnostics label those donor sites, as a local wrapper's do. The interface fingerprint excludes them.
+
 Per-function calls, capabilities, resource uses and other backend-planning facts live in `ModuleLinkFacts`, not the semantic interface. Semantic constraint guarantees and public interface facts are derived from profile-independent authored semantics, never from an optional profile-dependent executable optimisation. A future optimiser must separately maintain correct executable reachability/link facts without changing those semantic summaries. Constraint guarantees ride the existing call summary and its existing interface equality. They add no separate fingerprint domain. Exported resources carry stable origins, never donor-local IDs, output paths, output routes or rendered URLs. Receiver methods stay attached to their type's exported source surface and cannot be bound, aliased or re-exported independently.
 
 Foreign callable evidence enters these summaries only through compiler-authorised implementation provenance. The existing closed external numeric contract records fast semantics, possible semantic traps and possible recoverable failure independently. An opaque user-provided binding has unknown absence facts, even when its signature has no `Error!` slot. Official compiler-maintained packages and approved vendored Rust libraries may supply checked per-callable facts, including known hazards, without certifying their entire package as `$safe_math` or `$infallible`. Builder registrations cannot promote themselves to trusted evidence. See the [constraints reference](docs/directives/constraints.mtf) for the guarantees checked over reachable calls.
@@ -648,6 +650,46 @@ owner. Argument labels precede the operands they admit, and a failed prerequisit
 precedes dependent work. Independent errors follow deterministic traversal
 order. For example, trait validation can report an unknown type before an
 unrelated invalid constant. Fixing the first error must expose the second.
+
+Stage 4 distinguishes local construction shape from declaration completion.
+The head or body can establish a receiver before its nested declarations
+finish. Use that receiver to complete earlier decorator operands in source
+order, then resume nested declarations. An edge cannot supply evidence for
+its own receiver. Only an open head operand shares that boundary; an already
+applied value contributes its result instead. Keep lexical visibility at the
+authored operand and reuse numeric completion, slot intake and the declaration
+scheduler. This local readiness is neither signature readiness nor publication.
+
+Typed slot defaults and child decorator operands are mandatory declaration
+prerequisites, not selected arguments. Complete each once before composition,
+capacity proof or evaluation of the enclosing expression's arguments. If an
+earlier argument would fail when
+executed and a later argument declares an invalid slot default, diagnose the
+default first. Neither a supplied fill nor an inactive payload removes this
+check. A decorator operand completes even when no child emits; selected
+children reuse its value. This also applies to ordinary expressions, including
+runtime calls, returns and mixed runtime templates. Retain typed work until
+the enclosing expression's mandatory operands are complete. Then select and
+evaluate required arguments once in authored order without requiring runtime
+siblings to be constant, independently of the declaration schedule. A loop
+header determines entry before the other arguments in its head, including
+those written earlier. Capture value-consuming arguments once before the
+first body execution, not on first output. Zero trips skip capture. A
+presence-only argument is validated but never evaluated.
+
+Inside a const function, explicit local `#` bindings, slot defaults and child
+decorator operands must finish while the body is being prepared. Until body
+preparation can suspend for executable prerequisites, reject source const
+calls in these declarations at the call site, including methods and calls
+inside nested templates. Never consult a partially populated registry to
+decide acceptance. Literal and completed constant operands remain valid.
+Ordinary interpreted calls still execute when the function runs.
+
+A module constant initializer needs a value-block execution owner before it
+can admit a direct conditional or match. Until that boundary can retain
+the condition, lexical branch scopes and statement progress across waits,
+diagnose the opening `if` before entering any branch. This restriction does
+not apply to ordinary bindings or to execution inside a const function.
 
 Each readiness fact has one writer. Its publication wakes only affected
 consumers. Readiness preserves ordinary-body recovery, provider ordering,
@@ -983,6 +1025,20 @@ Preparation has two semantic modes. `Value` permits either a folded or runtime r
 
 Discovering runtime dependence does not end authority validation. Preparation still validates every required reachable TIR structure so a valid runtime classification cannot conceal malformed internal state.
 
+For ordinary template values, a statically inactive branch or proven zero-trip
+loop excludes its body from required source-call execution, even in a mixed
+runtime construction. Preserve authored validation, dependencies and mandatory
+declaration operands. A dynamic selector cannot defer a required call to
+runtime. Complete such calls during Stage 4 before runtime handoff.
+
+A fixed construction authored inside a skipped body, an unentered loop head
+or a presence-only argument still needs a static capacity proof. Use declared
+bounds without executing skipped source calls. This differs from a skipped
+contribution inside a selected receiver:
+that contribution adds zero. The completed parent proves its structural
+children, including consumed arguments with no rendered occurrence. An
+independent value argument keeps its own proof obligation.
+
 Folding and runtime handoff consume the same exact `TirViewIdentity` accepted by preparation and use the same structural and nested-value transitions. `fold_prepared_template` is the sole constant-fold entry. Runtime materialisation accepts `PreparedRuntime` plus the exact view and produces only neutral owned runtime-handoff vocabulary. Neither path classifies again, reconstructs overlays or applies a second interpretation of template structure.
 
 AST finalisation:
@@ -999,6 +1055,8 @@ AST finalisation:
 The TIR store is dropped before the completed AST leaves the stage.
 
 A stored `$in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and explicit runtime `~[...]` fragments. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
+
+For a character insert, the folded text projection keeps each direct child separate from surrounding text and sibling children. The child carries the selected contents after the insert's own decoration and whether to skip the receiver's wrapper. Rebuild that boundary without rerunning the initializer or guessing groups from bytes. The insert key is present even if no child emits. This does not publish a typed slot contract.
 
 Folded projection retains synthetic-interface dependencies at each contribution. The companion folded `String` carries the dependencies selected for its output, including selected empty output. Reusable slots and guards retain their own dependencies for later applications. HIR records an ordinary folded string read against the block that materialises it.
 

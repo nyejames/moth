@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# A local wrapper composed with an imported decorator labels the imported slot in its consumer.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/facade/provider/@mod.moth"
+line = 3

@@ -4,6 +4,6 @@ heading #= [$in title:[if name is "test_project":selected]]
 card #= [:<h1>[$slot title]</h1><p>[$slot]</p>]
 
 $export
-render |body String| -> String:
+render {body String  -> String:
     return [card:[heading][body]]
-;
+}

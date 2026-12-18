@@ -1,12 +1,12 @@
 -- Test duplicate function names should be detected
 
-simple_function |numeric_value I32| -> I32:
+simple_function {numeric_value I32  -> I32:
     return numeric_value + 1
-;
+}
 
-simple_function |value I32| -> I32:
+simple_function {value I32  -> I32:
     return value + 2
-;
+}
 
 result = simple_function(42)
 ~["Result: " result]

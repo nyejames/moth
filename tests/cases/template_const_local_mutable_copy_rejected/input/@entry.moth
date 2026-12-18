@@ -1,0 +1,8 @@
+copy_mutable #{-> I32:
+    row ~[I32] = [4]
+    pairs #[[I32]] = [:[copy row]]
+    return pairs.length()
+}
+
+result #= copy_mutable()
+~[:[result]]

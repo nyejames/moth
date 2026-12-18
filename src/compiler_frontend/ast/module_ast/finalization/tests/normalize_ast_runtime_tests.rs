@@ -1,6 +1,7 @@
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     PlaceProjection, PlaceRecord, SuccessShape,
 };
@@ -11,8 +12,8 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -213,8 +214,23 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
         expression_results: Vec::new(),
     };
 
+    #[cfg(feature = "benchmark_counters")]
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    #[cfg(feature = "benchmark_counters")]
+    let _guard = lock_counter_test();
+    #[cfg(feature = "benchmark_counters")]
+    reset_ast_counters();
+
     normalize_expression_templates(&mut expression, &mut context)
         .expect("loop TIR root should normalize through the finalized effective view");
+    #[cfg(feature = "benchmark_counters")]
+    assert_eq!(
+        test_read_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized),
+        6,
+        "the loop, body, aggregate sequence, and its three children are materialized",
+    );
 
     let handoff = runtime_template_handoff_from_expression(&expressions, expression);
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop { .. }) = handoff.body
@@ -229,54 +245,16 @@ fn collect_owned_handoff_string_slice_expressions_with_owners(
     handoff: &OwnedRuntimeTemplateHandoff,
     string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
 ) {
-    match &handoff.body {
-        OwnedRuntimeTemplateBody::Render(root) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                root,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateBody::RuntimeSlotApplication(slot_handoff) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                &slot_handoff.wrapper,
-                string_slices,
-            );
-            for source in &slot_handoff.contribution_sources {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &source.render_root,
-                    string_slices,
-                );
-            }
-            for site in &slot_handoff.slot_sites {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &site.render_root,
-                    string_slices,
-                );
-            }
-        }
-    }
-}
+    use crate::compiler_frontend::ast::templates::runtime_handoff::walk_owned_runtime_template_handoff;
 
-fn collect_owned_node_string_slice_expressions(
-    expressions: &AstExpressionBuilder,
-    constants: &ConstValueStore,
-    node: &OwnedRuntimeTemplateNode,
-    string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
-) {
-    match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
-            if let ExpressionOperationView::Constant(value) = expressions
-                .view(*expression)
-                .expect("validated handoff leaf")
-                .operation()
+    let result: Result<(), std::convert::Infallible> =
+        walk_owned_runtime_template_handoff(handoff, &mut |node| {
+            if let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+            | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } = node
+                && let ExpressionOperationView::Constant(value) = expressions
+                    .view(*expression)
+                    .expect("validated handoff leaf")
+                    .operation()
                 && let Some(
                     crate::compiler_frontend::ast::const_values::store::ConstValuePayload::String(
                         crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(
@@ -287,75 +265,9 @@ fn collect_owned_node_string_slice_expressions(
             {
                 string_slices.push(*text);
             }
-        }
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
-            for child in children {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    child,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-            if let Some(wrapper) = aggregate_wrapper {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    wrapper,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-            collect_owned_handoff_string_slice_expressions_with_owners(
-                expressions,
-                constants,
-                template,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                child,
-                string_slices,
-            );
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                wrapper,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
-        | OwnedRuntimeTemplateNode::AggregateOutput
-        | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
-        | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
-        | OwnedRuntimeTemplateNode::Slot { .. }
-        | OwnedRuntimeTemplateNode::Provenance(_) => {}
-    }
+            Ok(())
+        });
+    result.unwrap_or_else(|never| match never {});
 }
 
 /// Builds a `Template` with a registered TIR root containing a text segment and
@@ -1349,18 +1261,23 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     assert!(normalized.occurrence_facts().is_none());
 }
 
-fn stored_title_insert(constants: &mut ConstValueStore) -> ConstValueId {
+fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTable) -> ConstValueId {
+    let title = strings.intern("title");
     constants
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
-                        "title".into(),
-                    )),
-                    pieces: Vec::new(),
-                    conditional_child_wrappers: Vec::new(),
-                    folded_provenance: SyntheticInterfaceProvenance::empty(),
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::SlotInsert(SlotKey::Named(title)),
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        pieces: Vec::new(),
+                        conditional_child_wrappers: Vec::new(),
+                        folded_provenance: SyntheticInterfaceProvenance::empty(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
                 },
                 folded: None,
             },
@@ -1399,8 +1316,10 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
     let insert_path = paths
         .try_intern_portable_path("insert", &mut strings)
         .unwrap();
-    let artifact = stored_title_insert(&mut constants);
-    constants.bind_body_local(insert_path, artifact).unwrap();
+    let artifact = stored_title_insert(&mut constants, &mut strings);
+    constants
+        .bind_body_local(insert_path, artifact, artifact.index())
+        .unwrap();
     let index = expressions
         .fixed_scalar(
             &mut constants,
@@ -1540,7 +1459,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
     let paths = PathInternerFork::empty();
     let mut strings = StringTable::new();
     let mode = ValueMode::ImmutableOwned;
-    let artifact = stored_title_insert(&mut constants);
+    let artifact = stored_title_insert(&mut constants, &mut strings);
     let mut spans = ExtendedSpanBuilder::new();
     let mut test_span = |start| {
         Some(SourceSpan::new(
@@ -1690,7 +1609,7 @@ fn signature_parameter<'a>(
 #[test]
 fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature() {
     // Receiver ownership publishes this private method through Counter's public surface.
-    let source = "$export\nCounter = | count I32 = 0 |\n$export\nrun || -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n;\nbump |this Counter, label String = [\"joined \", \"default\"]| -> I32:\n    return this.count\n;\n";
+    let source = "$export\nCounter = | count I32 = 0 |\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("an ordinary receiver method with a template default should finalize");
@@ -1815,7 +1734,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
     // signatures are the retained normalization owner. Aligned generic receivers cannot yet
     // author an extra defaulted parameter, so the retained template default rides the
     // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "$export\nCell type T = |\n    value T,\n|\n$export\npick type T |value T, tag String = [\"joined \", \"n/a\"]| -> T:\n    return value\n;\ncell_value type T |this Cell of T| -> T:\n    return this.value\n;\n";
+    let source = "$export\nCell type T = |\n    value T,\n|\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");
@@ -1895,7 +1814,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
 
 #[test]
 fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_call_defaults() {
-    let source = "Counter = | count I32 = 0 |\nbump |this Counter, step I32 = 7| -> I32:\n    return this.count + step\n;\n$export\nrun || -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n;\n";
+    let source = "Counter = | count I32 = 0 |\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth").expect(
             "a private receiver method on a private struct should finalize and stay callable",

@@ -1,0 +1,10 @@
+$export
+imported_count #{-> I32:
+    row #[I32] = [4]
+    pairs #[[I32]] = [:[row][row]]
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    return sibling.length()
+}

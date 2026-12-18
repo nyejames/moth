@@ -1,0 +1,90 @@
+Item = |value I32|
+Bucket = |items [I32]|
+
+frozen #[I32] = [1:[2][3]]
+
+render {values [I32] -> String:
+    return [loop values |value|:[:[value],]]
+}
+
+change {source ~[I32] -> I32:
+    ~source.push(9)
+    return 7
+}
+
+source_once {calls ~I32 -> [I32]:
+    ~calls += 1
+    return [4, 5]
+}
+
+numbers {enabled Bool, stop I32 -> String:
+    source ~[I32] = [1, 2]
+    fixed [3 I32] = [3]
+    calls ~I32 = 0
+    actual ~[I32] = [:[source][change(~source)][fixed][source_once(~calls)][if enabled:[6]][loop 8 to stop |value|:[value]]]
+    ~actual.push(11)
+    actual_text = render(actual)
+    frozen_text = render(frozen)
+    literal_text = render([1, 2, 3])
+    source_length = source.length()
+    return [:numbers=[actual_text] calls=[calls] source=[source_length] const=[frozen_text] literal=[literal_text]]
+}
+
+selected {enabled Bool, stop I32, value I32 -> String:
+    rows [[I32]] = [:[if enabled:[:[value]]][loop 0 to stop |i|:[[i]]][]]
+    row_count = rows.length()
+    first = rows.get(0) catch then [99]
+    first_length = first.length()
+    words [String] = [:[$raw:word][:value [value]]]
+    word = words.get(0) catch then "missing"
+    label = words.get(1) catch then "missing"
+    items [Item] = [Item(value):[Item(8)]]
+    item = items.get(0) catch then Item(0)
+    item_tail = items.get(1) catch then Item(0)
+    return [:rows=[row_count] first=[first_length] words=[word]/[label] items=[item.value],[item_tail.value]]
+}
+
+change_row {row ~[I32] -> [I32]:
+    ~row.push(9)
+    return [7]
+}
+
+observe_copy {input I32 -> String:
+    row ~[I32] = [input, 2]
+    rows [[I32]] = [:[copy row][change_row(~row)]]
+    first = rows.get(0) catch then [0]
+    row_length = row.length()
+    first_length = first.length()
+    return [:copied=[first_length] source=[row_length]]
+}
+
+mark {effects ~[I32] -> I32:
+    ~effects.push(1)
+    return 7
+}
+
+replace {target ~[I32], effects ~[I32], divisor I32 -> I32:
+    ~target = [:[mark(~effects)][12 // divisor][mark(~effects)]]
+    return target.length()
+}
+
+measure_optional {items [I32]? -> I32:
+    return if items is |values| then values.length() else 0
+}
+
+update {items ~[I32] -> String:
+    ~items.push(13)
+    return render(items)
+}
+
+update_ordered {n I32 -> String:
+    return update([:[n]])
+}
+
+kept ~[I32] = [42]
+effects ~[I32] = []
+recovered = replace(~kept, ~effects, 0) catch then 99
+kept_value = kept.get(0) catch then 0
+effect_count = effects.length()
+bucket = Bucket(items = [:[9]])
+~[:[numbers(true, 10)] | [selected(true, 2, 5)] | [selected(false, 0, 5)] | [observe_copy(5)] | recovered=[recovered] kept=[kept_value] effects=[effect_count] bucket=[render(bucket.items)] call=[render([:[10]])] optional=[measure_optional([:[12]])] fresh=[update_ordered(12)]]

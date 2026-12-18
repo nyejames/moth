@@ -25,8 +25,8 @@
 [$in description:["Dependency paths, module visibility, project-local packages and package origin and backing."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Packages and dependencies

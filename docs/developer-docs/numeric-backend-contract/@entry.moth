@@ -5,8 +5,8 @@
 [$in description:["Ordinary and fast numeric semantics, constraint evidence, trap transport and backend parity."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
@@ -22,4 +22,4 @@ listed = sync_navigation(sidebar_id)!
     preserve.
 ]
 
-[section, numeric_backend_contract]
+[section, numeric_backend_contract:]

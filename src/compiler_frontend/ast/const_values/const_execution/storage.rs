@@ -159,6 +159,14 @@ impl LiveValue {
         }
     }
 
+    /// A scalar projection of text observes the text's generation without owning storage.
+    pub(super) fn text_projection(self, shape: ConstValueId) -> Self {
+        Self {
+            shared: self.shared,
+            ..Self::leaf(shape, Permission::ReadOnly)
+        }
+    }
+
     pub(super) fn release_operand(&mut self) {
         if self.permission.is_writable() {
             self.shared = None;
@@ -238,6 +246,7 @@ enum CellTarget {
 
 struct Allocation {
     edges: Vec<Edge>,
+    rewritten_text: Option<ConstValueId>,
     structure: u32,
     /// Reverse containment, one entry per retained child edge. This records
     /// allocation overlap, not the liveness or number of references.
@@ -427,6 +436,7 @@ impl LiveStorage {
         }
         self.allocations.push(Allocation {
             edges,
+            rewritten_text: None,
             structure: 0,
             parents: Vec::new(),
             write: Stamp::default(),
@@ -436,6 +446,31 @@ impl LiveStorage {
         Ok(LiveValue {
             allocation: Some(allocation),
             ..LiveValue::leaf(shape, Permission::Writable)
+        })
+    }
+
+    pub(super) fn current_shape(&self, value: LiveValue) -> ConstValueId {
+        value
+            .allocation
+            .and_then(|allocation| self.allocation(allocation).rewritten_text)
+            .unwrap_or(value.shape)
+    }
+
+    /// An independent copy inherits current contents, but not the source's generations.
+    pub(super) fn copy_text_contents(&mut self, source: AllocationId, destination: AllocationId) {
+        self.allocation_mut(destination).rewritten_text = self.allocation(source).rewritten_text;
+    }
+
+    /// Change the compact text payload without replacing the allocation or its enclosing edges.
+    pub(super) fn rewrite_text(
+        &mut self,
+        allocation: AllocationId,
+        shape: ConstValueId,
+        site: AccessSite,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), ConstantFoldError> {
+        self.mutate(allocation, site, 0, budget, |storage, _| {
+            storage.allocation_mut(allocation).rewritten_text = Some(shape);
         })
     }
 

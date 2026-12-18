@@ -33,6 +33,7 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::style_directives::StyleDirectiveArgumentValue;
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
 
 #[path = "language_profiles.rs"]
@@ -208,11 +209,12 @@ struct CodeScanner<'source> {
     language: CodeLanguage,
     contract_state: ContractState,
     generic_declaration: bool,
-    moth_delimiter_depth: usize,
+    moth_delimiter_closers: Vec<u8>,
     css_brace_depth: usize,
     expected_word_role: Option<ExpectedWordRole>,
     dependency_state: DependencyHighlightState,
     template_frames: Vec<TemplateFrame>,
+    previous_moth_else: bool,
 }
 
 impl<'source> CodeScanner<'source> {
@@ -225,23 +227,33 @@ impl<'source> CodeScanner<'source> {
             language,
             contract_state: ContractState::None,
             generic_declaration: false,
-            moth_delimiter_depth: 0,
+            moth_delimiter_closers: Vec::new(),
             css_brace_depth: 0,
             expected_word_role: None,
             dependency_state: DependencyHighlightState::None,
             template_frames: Vec::new(),
+            previous_moth_else: false,
         }
     }
 
     fn scan(&mut self, output: &mut String) {
         while self.index < self.bytes.len() {
-            let byte = self.bytes[self.index];
-            if self.in_template_body() && !matches!(byte, b'[' | b']') {
-                self.skip_template_body_text();
-            } else if byte.is_ascii() {
+            if self.skip_template_body_text() {
+                continue;
+            }
+            let start = self.index;
+            let byte = self.bytes[start];
+            if byte.is_ascii() {
                 self.scan_ascii_byte(byte, output);
             } else {
                 self.scan_non_ascii_scalar(output);
+            }
+            if !self.template_frames.is_empty()
+                && (byte == b'e' || self.previous_moth_else)
+                && !byte.is_ascii_whitespace()
+                && !self.bytes[start..self.index].starts_with(b"--")
+            {
+                self.previous_moth_else = &self.source[start..self.index] == "else";
             }
         }
 
@@ -250,6 +262,7 @@ impl<'source> CodeScanner<'source> {
 
     fn scan_ascii_byte(&mut self, byte: u8, output: &mut String) {
         match byte {
+            b'\'' if self.language == CodeLanguage::Moth => self.scan_moth_char_literal(output),
             // A Rust lifetime or label (`'a`, `'static`) is not a character literal.
             b'\''
                 if self.language == CodeLanguage::Rust && !self.rust_char_literal_starts_here() =>
@@ -257,10 +270,9 @@ impl<'source> CodeScanner<'source> {
                 self.skip_rust_lifetime();
             }
             b'"' | b'\'' => self.scan_quoted_run(output),
-            // JavaScript and TypeScript template literals are strings, not operators.
             b'`' if matches!(
                 self.language,
-                CodeLanguage::JavaScript | CodeLanguage::TypeScript
+                CodeLanguage::Moth | CodeLanguage::JavaScript | CodeLanguage::TypeScript
             ) =>
             {
                 self.scan_quoted_run(output)
@@ -359,11 +371,15 @@ impl<'source> CodeScanner<'source> {
 
                     // Commas continue conformance lists but end a generic bound list.
                     if byte == b',' {
+                        self.observe_bracket_head_catch(TokenTag::COMMA);
                         self.transition_after_comma();
                         self.continue_dependency_after_comma();
                         self.expected_word_role = None;
                         self.index += 1;
                         return;
+                    }
+                    if byte == b';' {
+                        self.observe_bracket_head_catch(TokenTag::END);
                     }
 
                     if byte == b'$' && self.moth_directive_starts_here() {
@@ -472,6 +488,11 @@ impl<'source> CodeScanner<'source> {
         word_end: usize,
     ) -> Option<CodeHighlightRole> {
         if self.language == CodeLanguage::Moth {
+            match word {
+                "catch" => self.observe_bracket_head_catch(TokenTag::CATCH),
+                "then" => self.observe_bracket_head_catch(TokenTag::THEN),
+                _ => {}
+            }
             self.moth_word_role(word, word_end)
         } else {
             self.non_moth_word_role(word, word_start, word_end)
@@ -631,13 +652,15 @@ impl<'source> CodeScanner<'source> {
 
     fn scan_quoted_run(&mut self, output: &mut String) {
         let quote = self.bytes[self.index];
+        // Moth backticks are raw: a backslash cannot hide the closing backtick.
+        let allows_escapes = quote != b'`' || self.language != CodeLanguage::Moth;
         let run_start = self.index;
         let mut end = self.index + 1;
 
         while end < self.bytes.len() {
             let byte = self.bytes[end];
             if byte.is_ascii() {
-                if byte == b'\\' && end + 1 < self.bytes.len() {
+                if allows_escapes && byte == b'\\' && end + 1 < self.bytes.len() {
                     end += 1;
                     let escaped_len = if self.bytes[end].is_ascii() {
                         1
@@ -697,8 +720,7 @@ impl<'source> CodeScanner<'source> {
         }
 
         if self.language == CodeLanguage::Moth {
-            self.update_moth_delimiter_depth();
-            self.update_template_frames();
+            self.update_moth_delimiters();
             self.reset_declaration_context();
         }
 

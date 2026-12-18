@@ -1,27 +1,27 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
+diagnostic_codes = ["MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-RULE-0053"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.template_loop_step_not_const"
+code = "MOTH-RULE-0053"
+reason = "compile_time_evaluation_error.non_constant_reference_in_constant"
 occurrence = 1
 path = "input/@entry.moth"
 line = 4
 column = 40
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.template_loop_step_not_const"
+code = "MOTH-RULE-0053"
+reason = "compile_time_evaluation_error.non_constant_reference_in_constant"
 occurrence = 2
 path = "input/float_range_step/@mod.moth"
 line = 4
 column = 35
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.template_loop_step_not_const"
+code = "MOTH-RULE-0053"
+reason = "compile_time_evaluation_error.non_constant_reference_in_constant"
 occurrence = 3
 path = "input/range_step/@mod.moth"
 line = 4

@@ -1,14 +1,14 @@
 Box = |value I32|
 
-read_value #|this Box| -> I32:
+read_value #{this Box  -> I32:
     return this.value
-;
+}
 
-inner type T |ignored T| -> I32:
+inner type T {ignored T  -> I32:
     return Box(6).read_value()
-;
+}
 
 $export
-compute type T |value T| -> I32:
+compute type T {value T  -> I32:
     return inner(value)
-;
+}

@@ -36,7 +36,6 @@ fn markdown_formatter_output_text_uses_authored_tir_spans() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -164,7 +163,6 @@ fn markdown_formatter_produces_formatted_tir_output() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

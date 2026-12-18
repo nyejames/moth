@@ -1,0 +1,3 @@
+text = "Moth"
+invalid = [..text, 5]
+~[:[invalid]]

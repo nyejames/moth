@@ -82,7 +82,7 @@ Task = |
     id TaskId,
 |
 
-TaskList as {Task}
+TaskList as [Task]
 MaybeTask as Task?
 
 Holder = |
@@ -178,7 +178,7 @@ fn alias_chain_through_a_capacity_constant_resolves_to_the_folded_capacity() {
     let source = r#"
 capacity #I32 = 2
 
-Names as {capacity String}
+Names as [capacity String]
 MoreNames as Names
 
 Holder = |

@@ -99,7 +99,6 @@ pub(crate) enum TypeDisplayShape<Id> {
     /// No definition exists for the id. Renders as the unknown placeholder.
     Unknown,
     Bool,
-    String,
     Char,
     Range,
     NoneType,
@@ -168,6 +167,18 @@ pub(crate) trait TypeDisplayView {
     }
 }
 
+pub(crate) fn is_text_type<View: TypeDisplayView>(view: &View, type_id: View::Id) -> bool {
+    matches!(
+        view.shape(type_id),
+        TypeDisplayShape::Collection {
+            fixed_capacity: None
+        }
+    ) && view
+        .argument_ids(type_id)
+        .first()
+        .is_some_and(|element| matches!(view.shape(*element), TypeDisplayShape::Char))
+}
+
 impl TypeDisplayView for TypeEnvironment {
     type Id = TypeId;
 
@@ -179,7 +190,6 @@ impl TypeDisplayView for TypeEnvironment {
         match definition {
             TypeDefinition::Builtin(builtin) => match builtin.key {
                 BuiltinTypeKey::Bool => TypeDisplayShape::Bool,
-                BuiltinTypeKey::String => TypeDisplayShape::String,
                 BuiltinTypeKey::Char => TypeDisplayShape::Char,
                 BuiltinTypeKey::Range => TypeDisplayShape::Range,
                 BuiltinTypeKey::None => TypeDisplayShape::NoneType,
@@ -285,7 +295,7 @@ impl TypeDisplayView for TypeEnvironment {
 /// type reads this rather than a type environment.
 pub(crate) const BOOL_TYPE_SPELLING: &str = "Bool";
 
-/// The spelling of the builtin `String`.
+/// The canonical spelling of growable character collections.
 pub(crate) const STRING_TYPE_SPELLING: &str = "String";
 
 /// The spelling of the builtin `Char`.
@@ -319,7 +329,6 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
     match view.shape(type_id) {
         TypeDisplayShape::Unknown => "<unknown type>".to_owned(),
         TypeDisplayShape::Bool => BOOL_TYPE_SPELLING.to_owned(),
-        TypeDisplayShape::String => STRING_TYPE_SPELLING.to_owned(),
         TypeDisplayShape::Char => CHAR_TYPE_SPELLING.to_owned(),
         TypeDisplayShape::Range => "Range".to_owned(),
         TypeDisplayShape::NoneType => "None".to_owned(),
@@ -343,13 +352,16 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
             display.push('}');
             display
         }
+        TypeDisplayShape::Collection { .. } if is_text_type(view, type_id) => {
+            STRING_TYPE_SPELLING.to_owned()
+        }
         TypeDisplayShape::Collection { fixed_capacity } => {
             match view.argument_ids(type_id).first() {
                 Some(element) => {
                     let element_display = display_view_type(view, *element, table, path_table);
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element_display}}}"),
-                        None => format!("{{{element_display}}}"),
+                        Some(capacity) => format!("[{capacity} {element_display}]"),
+                        None => format!("[{element_display}]"),
                     }
                 }
                 None => "Collection".to_owned(),
@@ -359,7 +371,7 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
             [key, value] => {
                 let key_display = display_view_type(view, *key, table, path_table);
                 let value_display = display_view_type(view, *value, table, path_table);
-                format!("{{{key_display} = {value_display}}}")
+                format!("[{key_display} = {value_display}]")
             }
             _ => "Map".to_owned(),
         },

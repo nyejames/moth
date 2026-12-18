@@ -1,4 +1,4 @@
 $export
-narrow |value U32| -> I32:
+narrow {value U32  -> I32:
     return cast value
-;
+}

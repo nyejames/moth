@@ -57,7 +57,7 @@ fn record_helpers_preserve_summary_shape_contracts() {
     assert_eq!(summary.insert_contribution_count, 1);
 
     let mut unresolved_slot_summary = TemplateIrSummary::empty();
-    unresolved_slot_summary.record_slot();
+    unresolved_slot_summary.record_slot(false);
     assert_eq!(unresolved_slot_summary.slot_count, 1);
     assert!(unresolved_slot_summary.has_slots());
 

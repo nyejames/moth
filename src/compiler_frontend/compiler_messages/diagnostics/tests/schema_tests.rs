@@ -551,7 +551,7 @@ fn invalid_scope_layout_pins_codes_reason_keys_and_messages() {
             InvalidScopeLayoutReason::ContentAfterCloser,
             3,
             "invalid_scope_layout.content_after_closer",
-            "No code may follow a scope closer on the same line. If this code belongs inside the scope, move the `;` after it. Otherwise move the code to the next line.",
+            "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.",
         ),
         (
             InvalidScopeLayoutReason::AdditionalCloserOnLine,
@@ -602,7 +602,7 @@ fn unclosed_source_scope_pins_constructs_reason_keys_and_messages() {
         (
             SourceScopeConstruct::FunctionBody,
             "unclosed_source_scope.function_body",
-            "This function body is never closed. Add `;` on its own line after its body.",
+            "This function body is never closed. Add `}` after its body.",
         ),
         (
             SourceScopeConstruct::IfBlock,

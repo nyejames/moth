@@ -6,15 +6,15 @@
 [$in description:["How static access and lifetime proof feed physical memory lowering."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Access validation and lifetime topology prove the legal program. The compiler-owned memory planner then chooses a physical representation for those validated facts, and backend lowering only encodes the resulting plan.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../hir (Previous) / @../borrow-validation-and-drops (Next)

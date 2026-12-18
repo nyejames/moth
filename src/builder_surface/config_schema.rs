@@ -43,26 +43,6 @@ pub enum ProjectFieldConfigPolicy {
     Configurable,
 }
 
-/// Schema-derived grouped-project input policy passed to compiler config folding.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectFieldConfigPolicies {
-    by_name: std::collections::BTreeMap<Cow<'static, str>, ProjectFieldConfigPolicy>,
-}
-
-impl ProjectFieldConfigPolicies {
-    pub(crate) fn policy_for(&self, field_name: &str) -> Option<ProjectFieldConfigPolicy> {
-        self.by_name.get(field_name).copied()
-    }
-
-    pub(crate) fn insert(
-        &mut self,
-        field_name: Cow<'static, str>,
-        policy: ProjectFieldConfigPolicy,
-    ) {
-        self.by_name.insert(field_name, policy);
-    }
-}
-
 /// The value shape one schema field accepts.
 ///
 /// WHAT: scalar leaves are named directly; record-valued fields point at the schema node whose
@@ -321,17 +301,6 @@ impl ConfigSchema {
 
     pub fn field(&self, id: ConfigSchemaFieldId) -> &ConfigSchemaField {
         &self.fields[id.0]
-    }
-
-    /// Snapshot the root field policy for compiler-owned grouped-project dependency checks.
-    /// Stage 0 reports fields missing from the schema.
-    pub(crate) fn project_field_config_policies(&self) -> ProjectFieldConfigPolicies {
-        let mut policies = ProjectFieldConfigPolicies::default();
-        for field_id in self.node(self.root).field_ids() {
-            let field = self.field(*field_id);
-            policies.insert(field.name.clone(), field.config_policy);
-        }
-        policies
     }
 
     fn validate_construction(&self) -> Result<(), InfrastructureFailure> {

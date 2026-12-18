@@ -1,3 +1,3 @@
-same |value U32| -> U32:
+same {value U32  -> U32:
     return cast value
-;
+}

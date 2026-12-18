@@ -3,16 +3,16 @@
 
 Packet type T = |value T|
 
-read_f32 |value F32| -> String:
+read_f32 {value F32  -> String:
     return cast value
-;
-read_decimal |value Dec2| -> String:
+}
+read_decimal {value Dec2  -> String:
     return cast value
-;
-read_byte |value Byte| -> String:
+}
+read_byte {value Byte  -> String:
     octet U8 = cast value
     return cast octet
-;
+}
 
 float_packet Packet of F32 = Packet(2)
 decimal_packet Packet of Dec2 = Packet(3)

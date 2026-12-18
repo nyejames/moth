@@ -289,7 +289,6 @@ fn parsed_type_span(parsed_type: &ParsedTypeRef) -> Option<SourceSpan> {
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span, .. }
-        | ParsedTypeRef::BuiltinString { span, .. }
         | ParsedTypeRef::BuiltinChar { span, .. }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -350,7 +349,6 @@ fn first_authored_type_name(target: &ParsedTypeRef) -> Option<StringId> {
         ParsedTypeRef::Applied { base, .. } => first_authored_type_name(base),
         ParsedTypeRef::Inferred
         | ParsedTypeRef::BuiltinBool { .. }
-        | ParsedTypeRef::BuiltinString { .. }
         | ParsedTypeRef::BuiltinChar { .. }
         | ParsedTypeRef::BuiltinFixedScalar { .. }
         | ParsedTypeRef::BuiltinNumber { .. }

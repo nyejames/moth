@@ -16,17 +16,17 @@ CodeBox = |
     code ~U32,
 |
 
-fill_zero |box ~CodeBox|:
+fill_zero {box ~CodeBox :
     ~box.code = 0
-;
+}
 
-fill_i32_boundary |box ~CodeBox|:
+fill_i32_boundary {box ~CodeBox :
     ~box.code = 2147483648
-;
+}
 
-fill_u32_max |box ~CodeBox|:
+fill_u32_max {box ~CodeBox :
     ~box.code = 4294967295
-;
+}
 
 zero_box ~CodeBox = CodeBox(code = 0)
 wide_box ~CodeBox = CodeBox(code = 0)
@@ -56,14 +56,14 @@ named_message = named_order.message
 positional_message = positional_order.message
 
 -- Nested Error! recovery preserves the source code and message unchanged.
-deep_error |carried U32| -> String, Error!:
+deep_error {carried U32  -> String, Error!:
     return! Error("deep failure", carried)
-;
+}
 
-middle_error |carried U32| -> String, Error!:
+middle_error {carried U32  -> String, Error!:
     ignored = deep_error(carried)!
     return "unreached"
-;
+}
 
 preserved_code ~U32 = 0
 preserved_message ~= "untouched"
@@ -81,11 +81,11 @@ from_text_message = from_text.message
 text_back String = cast from_text
 
 -- Core-produced code observed through a U32 addition.
-core_probe || -> I32, Error!:
+core_probe {  -> I32, Error!:
     edge = timestamp_from_unix_milliseconds(253402300800000.0)
     iso = to_iso_string(edge)!
     return 0
-;
+}
 
 core_parse_code ~U32 = 0
 core_probe_value = core_probe() catch |core_err|:
@@ -95,9 +95,9 @@ core_probe_value = core_probe() catch |core_err|:
 core_code_plus_one = core_parse_code + 1
 
 -- Backend-generated cast code observed through a U32 addition.
-cast_probe |value F64| -> I32, Error!:
+cast_probe {value F64  -> I32, Error!:
     return cast value
-;
+}
 
 backend_cast_code ~U32 = 0
 cast_probe_value = cast_probe(3.4028234663852886e38) catch |backend_err|:
@@ -134,10 +134,10 @@ foreign_max_recorded = code_is_u32_max(foreign_max_code)
 -- thrown message through the truthy-message and stringify lanes, nullish
 -- payloads stringify to "null" and "undefined", and every thrown payload
 -- recovers the plain U32 zero code.
-foreign_throw_probe |mode String| -> String, Error!:
+foreign_throw_probe {mode String  -> String, Error!:
     ignored = throw_foreign(mode)!
     return "unreached"
-;
+}
 foreign_throw_error_message ~= "unset"
 foreign_throw_error_code ~U32 = 0
 foreign_throw_error_row = throw_foreign("error") catch |thrown_error|:

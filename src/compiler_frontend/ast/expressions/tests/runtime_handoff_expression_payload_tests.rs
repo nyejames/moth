@@ -30,6 +30,7 @@ fn empty_runtime_slot_application_handoff() -> OwnedRuntimeSlotApplicationHandof
         },
         contribution_sources: Vec::new(),
         slot_sites: Vec::new(),
+        inherits_slot_plan: false,
     }
 }
 

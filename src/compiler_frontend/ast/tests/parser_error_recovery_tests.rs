@@ -63,7 +63,7 @@ struct ReservedTraitKeywordCase {
 #[test]
 fn reports_missing_signature_colon() {
     let failure = assert_failure(
-        "f|| -> I32\n;\n",
+        "f{  -> I32\n}\n",
         "MOTH-RULE-0062",
         "invalid_function_signature.missing_colon_after_returns",
     );
@@ -80,7 +80,7 @@ fn reports_missing_signature_colon() {
 #[test]
 fn reports_stray_comma_in_function_body() {
     let failure = assert_failure(
-        "broken||:\n    value = 1\n    ,\n;\n",
+        "broken{ :\n    value = 1\n    ,\n}\n",
         "MOTH-SYNTAX-0030",
         "invalid_statement_position.unexpected_comma",
     );
@@ -173,7 +173,7 @@ fn reports_unclosed_source_scopes_with_their_construct() {
         },
         UnclosedSourceScopeCase {
             name: "entry catch",
-            source: "values ~= {1, 2}\n~values.set(0, 8) catch:\n",
+            source: "values ~= [1, 2]\n~values.set(0, 8) catch:\n",
             construct: SourceScopeConstruct::CatchHandler,
             reason_key: "unclosed_source_scope.catch_handler",
             opener: LayoutSite::first(":"),
@@ -243,7 +243,7 @@ fn labels_the_child_closer_that_left_an_entry_scope_open() {
 
 #[test]
 fn labels_the_child_closer_after_a_later_closerless_statement() {
-    let source = "ready ~= false\nvalues ~= {1, 2}\n~values.set(0, 8) catch:\n    if ready:\n        io.line(\"x\")\n    ;\n    io.line(\"after\")\n";
+    let source = "ready ~= false\nvalues ~= [1, 2]\n~values.set(0, 8) catch:\n    if ready:\n        io.line(\"x\")\n    ;\n    io.line(\"after\")\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -325,7 +325,7 @@ fn labels_the_last_child_closer_from_an_else_body() {
 #[test]
 fn reports_multi_bind_malformed_comma_sequence() {
     let failure = assert_failure(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\na, , b = pair()\n",
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\na, , b = pair()\n",
         "MOTH-SYNTAX-0002",
         "invalid_multi_bind.missing_target_after_comma",
     );
@@ -346,7 +346,7 @@ fn reports_multi_bind_malformed_comma_sequence() {
 #[test]
 fn reports_string_literal_as_invalid_multi_bind_target() {
     let failure = assert_failure(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\na, \"b\" = pair()\n",
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\na, \"b\" = pair()\n",
         "MOTH-SYNTAX-0002",
         "invalid_multi_bind.missing_target_after_comma",
     );
@@ -366,13 +366,13 @@ fn reports_string_literal_as_invalid_multi_bind_target() {
 
 #[test]
 fn parses_multi_bind_targets_across_comma_continuation_newline() {
-    parse_single_file_ast("pair || -> I32, I32:\n    return 1, 2\n;\n\na,\n    b = pair()\n");
+    parse_single_file_ast("pair {  -> I32, I32:\n    return 1, 2\n}\n\na,\n    b = pair()\n");
 }
 
 #[test]
 fn reports_multi_bind_trailing_comma_at_the_comma() {
     let failure = assert_failure(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\na,\n    = pair()\n",
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\na,\n    = pair()\n",
         "MOTH-SYNTAX-0002",
         "invalid_multi_bind.missing_target_after_comma",
     );
@@ -393,7 +393,7 @@ fn reports_multi_bind_trailing_comma_at_the_comma() {
 #[test]
 fn reports_multi_bind_mutable_target_without_explicit_type() {
     let failure = assert_failure(
-        "pair || -> I32, I32:\n    return 1, 2\n;\n\na, b ~= pair()\n",
+        "pair {  -> I32, I32:\n    return 1, 2\n}\n\na, b ~= pair()\n",
         "MOTH-RULE-0045",
         "invalid_multi_bind.mutable_target_needs_explicit_type",
     );
@@ -455,7 +455,7 @@ fn reports_reserved_trait_keywords_outside_trait_syntax() {
         },
         ReservedTraitKeywordCase {
             name: "This statement",
-            source: "f||:\n    This\n;\n",
+            source: "f{ :\n    This\n}\n",
             expected_reason: InvalidTraitKeywordUsageReason::ThisOutsideTraitSyntax,
         },
         ReservedTraitKeywordCase {
@@ -475,7 +475,7 @@ fn reports_reserved_trait_keywords_outside_trait_syntax() {
         },
         ReservedTraitKeywordCase {
             name: "must signature parameter",
-            source: "sum|must I32| -> I32:\n    return 1\n;\n",
+            source: "sum{must I32  -> I32:\n    return 1\n}\n",
             expected_reason: InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
         },
         ReservedTraitKeywordCase {
@@ -612,23 +612,60 @@ fn assert_primary_errors(result: &CompilationResult<()>, expected: &[(&str, Sour
 }
 
 #[test]
+fn stray_bracket_in_value_position_diagnoses_the_authored_closer() {
+    for source in ["v = ]\n", "bad {:\n    v = ]\n}\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_primary_errors(
+            &failure,
+            &[("MOTH-SYNTAX-0002", expected_source_span(source, "]"))],
+        );
+    }
+}
+
+#[test]
+fn child_bracket_labels_its_own_call_and_preserves_following_bodies() {
+    let source = concat!(
+        "f {left [I32], right I32 -> I32: return right}\n",
+        "g {arg I32 -> I32: return arg}\n",
+        "bad {-> String:\n    return [f([g(1], 2):outer]\n}\n",
+        "valid {-> I32: return 1}\n",
+        "last {-> I32: return valid() + missing}\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_primary_errors(
+        &failure,
+        &[
+            (
+                "MOTH-SYNTAX-0002",
+                expected_source_span_after(source, "g(1", "]"),
+            ),
+            ("MOTH-RULE-0034", expected_source_span(source, "missing")),
+        ],
+    );
+    assert_eq!(
+        ast_error_label_spans(first_ast_error_view(&failure)),
+        vec![Some(expected_source_span_after(source, "g(1", "("))]
+    );
+}
+
+#[test]
 fn diagnostic_recovery_independent_bodies() {
     let source = "\
-take |value I32| -> I32:
+take {value I32  -> I32:
     return value
-;
+}
 
-first || -> I32:
+first {  -> I32:
     return missing
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return take(\"text\")
-;
+}
 
-valid || -> I32:
+valid {  -> I32:
     return 1
-;
+}
 ";
     let result = parse_single_file_ast_diagnostic(source);
 
@@ -646,18 +683,18 @@ valid || -> I32:
 #[test]
 fn diagnostic_recovery_failed_callee_signature() {
     let source = "\
-callee |value I32| -> I32:
+callee {value I32  -> I32:
     return missing
-;
+}
 
-caller || -> I32:
+caller {  -> I32:
     return callee(\"text\")
-;
+}
 
-catching || -> I32:
+catching {  -> I32:
     value = callee(1) catch then 0
     return value
-;
+}
 ";
     let result = parse_single_file_ast_diagnostic(source);
 
@@ -679,23 +716,23 @@ catching || -> I32:
 #[test]
 fn diagnostic_recovery_shared_state_isolation() {
     let source = "\
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-probe || -> String:
+probe {  -> String:
     fallback U64 = 0
     value ~= 1 + 2 catch then fallback
     ~value = 4294967296
     text = [:[value]]
     ok = identity(\"x\")
     return text + missing
-;
+}
 
-later || -> String:
+later {  -> String:
     ok = identity(\"ok\")
     return [:[value]]
-;
+}
 ";
     let result = parse_single_file_ast_diagnostic(source);
 
@@ -708,7 +745,7 @@ later || -> String:
             ("MOTH-RULE-0034", expected_source_span(source, "missing")),
             (
                 "MOTH-RULE-0034",
-                expected_source_span_after(source, "later ||", "value"),
+                expected_source_span_after(source, "later {", "value"),
             ),
         ],
     );
@@ -724,15 +761,15 @@ const SIMPLE_BODY_WORK_TOKENS: u32 = 4;
 #[test]
 fn diagnostic_recovery_work_boundary_admits_an_exact_fit() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
     // The first failed body is uncharged, so admitting both later bodies costs 4 plus 4.
     let exact_fit_allowance = SIMPLE_BODY_WORK_TOKENS * 2;
@@ -778,15 +815,15 @@ third || -> I32:
 #[test]
 fn diagnostic_recovery_work_boundary_overflow_stops_before_the_next_body() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return 1 + missing_third
-;
+}
 ";
     // The third body retains six tokens: the newline after its colon, `return`, `1`, `+`,
     // `missing_third` and the newline before its standalone closer.
@@ -826,15 +863,15 @@ third || -> I32:
 #[test]
 fn diagnostic_recovery_work_boundary_successful_body_consumes_allowance() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return 2
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
     let full_allowance = SIMPLE_BODY_WORK_TOKENS * 2;
 
@@ -870,12 +907,12 @@ third || -> I32:
 #[test]
 fn diagnostic_recovery_scope_boundary_generic_template() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-identity type T |value T| -> T:
+}
+identity type T {value T  -> T:
     return also_missing
-;
+}
 ";
     let result = parse_single_file_ast_diagnostic(source);
 
@@ -890,9 +927,9 @@ identity type T |value T| -> T:
 #[test]
 fn diagnostic_recovery_scope_boundary_implicit_start() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
+}
 value = also_missing
 ";
     let result = parse_single_file_ast_diagnostic(source);
@@ -907,9 +944,9 @@ value = also_missing
 #[test]
 fn diagnostic_recovery_scope_boundary_const_template() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
+}
 [: [also_missing]]
 ";
     let result = parse_single_file_ast_diagnostic(source);
@@ -924,15 +961,15 @@ first || -> I32:
 #[test]
 fn diagnostic_recovery_module_allowance_one_matches_fail_fast() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
     let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
         source,
@@ -949,15 +986,15 @@ third || -> I32:
 #[test]
 fn diagnostic_recovery_module_allowance_two_retains_two_and_stops() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
-third || -> I32:
+}
+third {  -> I32:
     return third_missing
-;
+}
 ";
     let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
         source,
@@ -980,12 +1017,12 @@ third || -> I32:
 #[test]
 fn diagnostic_recovery_module_allowance_reached_on_last_body_sets_no_stop() {
     let source = "\
-first || -> I32:
+first {  -> I32:
     return missing
-;
-second || -> I32:
+}
+second {  -> I32:
     return also_missing
-;
+}
 ";
     let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
         source,
@@ -1007,4 +1044,62 @@ second || -> I32:
         DiagnosticDiscoveryStops::NONE,
         "reaching the allowance on the last available body skips no work"
     );
+}
+
+#[test]
+fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies() {
+    let function_head = "f {first {nested {}}, second {}, third {}: }\n";
+    let local_record = "\
+f {:
+    Local = |first {nested {x I32 = (cast \"4\") catch |failure|: then 4}}, second {}, third {}|
+}
+";
+    for source in [function_head, local_record] {
+        for (limit, slots, expected_stops) in [
+            (
+                Some(1),
+                &["first"][..],
+                DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE,
+            ),
+            (
+                Some(3),
+                &["first", "second", "third"][..],
+                DiagnosticDiscoveryStops::NONE,
+            ),
+            (
+                None,
+                &["first", "second", "third"][..],
+                DiagnosticDiscoveryStops::NONE,
+            ),
+        ] {
+            let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
+                source,
+                recovery_policy(limit, GENEROUS_WORK_ALLOWANCE),
+            );
+            let expected = slots
+                .iter()
+                .map(|slot| ("MOTH-DEFERRED-0001", expected_source_span(source, slot)))
+                .collect::<Vec<_>>();
+            assert_primary_errors(&result, &expected);
+            assert_eq!(stops, expected_stops, "{source:?}, {limit:?}");
+        }
+    }
+}
+
+#[test]
+fn callback_diagnostics_share_allowance_with_prior_failed_bodies() {
+    let source =
+        "earlier {-> I32: return missing}\nlater {:\n    Local = |first {}, second {}|\n}\n";
+    let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
+        source,
+        recovery_policy(Some(2), GENEROUS_WORK_ALLOWANCE),
+    );
+    assert_primary_errors(
+        &result,
+        &[
+            ("MOTH-RULE-0034", expected_source_span(source, "missing")),
+            ("MOTH-DEFERRED-0001", expected_source_span(source, "first")),
+        ],
+    );
+    assert_eq!(stops, DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);
 }

@@ -818,13 +818,9 @@ fn retained_pending_numeric_call(item: &ExpressionRpnItem) -> bool {
 
 /// The authored access and receiving facts of one retained operand member chain.
 ///
-/// WHAT: the chain's own access (`.` or an authored `~` marker), plus the expected type and value
-///       mode the operand position receives.
-/// WHY: those facts describe one operand site and are read together when the retained steps and
-///      their invalid-member occurrence are built, so they travel as one record.
+/// Member bases keep their access and value mode, never the selected result's type.
 pub(crate) struct RetainedOperandInput<'a> {
     pub(crate) chain_access: PostfixChainAccess,
-    pub(crate) expected: ExpectedType,
     pub(crate) value_mode: &'a ValueMode,
 }
 
@@ -856,8 +852,7 @@ pub(crate) fn retain_pending_operand_member_access(
 ) -> Result<(), ExpressionParseError> {
     let RetainedOperandInput {
         chain_access,
-        expected: operand_expected,
-        value_mode: operand_value_mode,
+        value_mode,
     } = input;
     let Some(operand_start) = trailing_operand_start(expression)? else {
         crate::compiler_bug!(
@@ -914,8 +909,7 @@ pub(crate) fn retain_pending_operand_member_access(
                 member_name,
                 member_span,
             },
-            operand_expected,
-            operand_value_mode,
+            value_mode,
             expression_builder,
         )?);
         return Ok(());
@@ -939,20 +933,15 @@ pub(crate) fn retain_pending_operand_member_access(
         path_fork,
     )?;
     expression.push(match invalid_member {
-        Some(occurrence) => invalid_member_operand(
-            operand,
-            steps,
-            occurrence,
-            operand_expected,
-            operand_value_mode,
-            expression_builder,
-        )?,
+        Some(occurrence) => {
+            invalid_member_operand(operand, steps, occurrence, value_mode, expression_builder)?
+        }
         None => retained_operand_item(
             operand,
             steps,
             DeferredExpressionSuffix::None,
-            operand_expected,
-            operand_value_mode,
+            ExpectedType::Infer,
+            value_mode,
             expression_builder,
         )?,
     });
@@ -1438,11 +1427,12 @@ pub(crate) fn retain_operand_handling_suffix(
         return Ok(());
     }
 
+    let expected = operand_evaluation_expected(&operand, expected_type);
     expression.push(retained_operand_item(
         operand,
         Vec::new(),
         suffix,
-        expected_type,
+        expected,
         value_mode,
         expression_builder,
     )?);
@@ -1485,10 +1475,7 @@ fn retained_operand_item(
     Ok(ExpressionRpnItem::PendingNumericExpression {
         expression: Box::new(DeferredExpression::OperandContinuation(Box::new(
             RetainedOperandContinuation {
-                // A group carries the authored receiving context its own fragment completes with;
-                // every other operand completes with its own value so the fragment boundary still
-                // owns the coercion of the suffix result.
-                expected: operand_evaluation_expected(&operand, expected),
+                expected,
                 operand,
                 steps,
                 suffix,
@@ -1511,7 +1498,6 @@ fn invalid_member_operand(
     operand: Vec<ExpressionRpnItem>,
     steps: Vec<RetainedPostfixStep>,
     occurrence: body_symbol::PendingNumericMemberAccess,
-    expected: ExpectedType,
     value_mode: &ValueMode,
     expression_builder: &AstExpressionBuilder,
 ) -> Result<ExpressionRpnItem, ExpressionParseError> {
@@ -1519,7 +1505,7 @@ fn invalid_member_operand(
     Ok(ExpressionRpnItem::PendingNumericExpression {
         expression: Box::new(DeferredExpression::OperandContinuation(Box::new(
             RetainedOperandContinuation {
-                expected: operand_evaluation_expected(&operand, expected),
+                expected: ExpectedType::Infer,
                 operand,
                 steps,
                 suffix: DeferredExpressionSuffix::None,
@@ -1544,7 +1530,7 @@ pub(crate) fn grouped_evaluation_expected(outer_expected: ExpectedType) -> Expec
     }
 }
 
-/// The receiving context one retained operand's own fragment completes with.
+/// The receiving context for a retained handling suffix without member steps.
 ///
 /// WHY: only a grouped operand inherits the authored receiving context. Every other operand completes
 ///      with its own value, so the fragment boundary still owns the coercion of the suffix result.

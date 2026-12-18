@@ -1,6 +1,6 @@
-sine |x F64| -> F64:
+sine {x F64  -> F64:
     return x
-;
+}
 
 @core/math sin as sine
 io.line([: [sine(1.0)]])

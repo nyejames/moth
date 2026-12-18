@@ -125,6 +125,7 @@ pub(crate) fn append_payload_graph<'p>(
             wrapper: dynamic(),
             contribution_sources: Vec::new(),
             slot_sites: Vec::new(),
+            inherits_slot_plan: false,
         },
     )))?;
     let handling = candidate.append_completed(input(CompletedOperation::HandleFallible {

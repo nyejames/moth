@@ -1,13 +1,13 @@
-fail_marker || -> I32, Error!:
+fail_marker {  -> I32, Error!:
     return! Error("marker")
-;
+}
 
-seed |first ~I32, second ~I32, stamp I32| -> I32, Error!:
+seed {first ~I32, second ~I32, stamp I32  -> I32, Error!:
     local ~= 2
     ~first = local
     ~second = first
     return! Error("seed")
-;
+}
 
 first ~= 0
 second ~= 1

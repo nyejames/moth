@@ -15,6 +15,13 @@ impl<'hir> JsEmitter<'hir> {
             emitter.emit_line("copies ??= new WeakMap();");
             emitter.emit_line("const existing = copies.get(value);");
             emitter.emit_line("if (existing !== undefined) return existing;");
+            emitter.emit_line("if (__moth_is_text_cell(value)) {");
+            emitter.with_indent(|em| {
+                em.emit_line("const result = __moth_retained_text(value.value);");
+                em.emit_line("copies.set(value, result);");
+                em.emit_line("return result;");
+            });
+            emitter.emit_line("}");
             emitter.emit_line("if (Array.isArray(value)) {");
             emitter.with_indent(|em| {
                 em.emit_line("const result = new Array(value.length);");

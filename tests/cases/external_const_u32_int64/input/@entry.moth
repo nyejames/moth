@@ -1,13 +1,13 @@
 @gl_constants.js zero_value, small_value as small_renamed, signed_max_plus_one, primitive_triangles, u32_max
 @helper as helper_ns
 
-is_max_u32 |value U32| -> Bool:
+is_max_u32 {value U32  -> Bool:
     return value is 4294967295
-;
+}
 
-is_wide_u32 |value U32| -> Bool:
+is_wide_u32 {value U32  -> Bool:
     return value is 2147483648
-;
+}
 
 zero_matches = zero_value is 0
 small_matches = small_renamed is 17

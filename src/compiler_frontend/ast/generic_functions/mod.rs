@@ -7,6 +7,7 @@
 
 mod body_rules;
 mod calls;
+pub(crate) mod construction_facts;
 mod diagnostics;
 mod instances;
 mod materialisation;

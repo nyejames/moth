@@ -1,0 +1,7 @@
+@data as ns
+
+render {flag Bool -> String:
+    return [:[ns.record.card, if flag:word]]
+}
+
+~[:[render(true)]]

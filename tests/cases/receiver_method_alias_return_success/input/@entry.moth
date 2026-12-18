@@ -3,9 +3,9 @@ Point = |
     y I32,
 |
 
-self_ref |this Point| -> Point:
+self_ref {this Point  -> Point:
     return this
-;
+}
 
 p ~= Point(1, 2)
 q ~= p.self_ref()

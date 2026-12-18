@@ -1,9 +1,9 @@
-wrap type T |value T| -> T?:
+wrap type T {value T  -> T?:
     return value
-;
-read_u64 |value U64| -> String:
+}
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 inline_origin = wrap(4294967312)
 inline_text String = if inline_origin is |payload| then read_u64(payload) else "none"
 block_origin = wrap(4294967313)

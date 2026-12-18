@@ -1093,7 +1093,7 @@ fn opaque_writable_reach_routes_use_roots_region_and_family_type() {
             ty,
         )
     };
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
     let referent = typed::ReachKind::Referent;
     let original = route(referent, vec![typed::PortId(0)], vec![string.clone()], 9);

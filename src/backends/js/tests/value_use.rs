@@ -251,15 +251,15 @@ fn load_and_copy_in_nonlocal_assignment_emit_concrete_values() {
 
     assert!(
         output.source.contains(&format!(
-            "__moth_write(__moth_field({target_name}, \"{copy_field_name}\"), __moth_clone_value(__moth_read({copy_source_name})))"
+            "__moth_write(__moth_field({target_name}, \"{copy_field_name}\"), __moth_retained_text(__moth_clone_value(__moth_read({copy_source_name}))))"
         )),
-        "Copy in non-local assignment must emit __moth_clone_value(__moth_read(...))"
+        "Copy must make the retained edge independent of the source"
     );
     assert!(
         output.source.contains(&format!(
-            "__moth_write(__moth_field({target_name}, \"{load_field_name}\"), __moth_read({load_source_name}))"
+            "__moth_write(__moth_field({target_name}, \"{load_field_name}\"), __moth_retain_text_place({load_source_name}))"
         )),
-        "Load in non-local assignment must emit __moth_read(...)"
+        "Load must retain the source referent at the destination"
     );
 }
 

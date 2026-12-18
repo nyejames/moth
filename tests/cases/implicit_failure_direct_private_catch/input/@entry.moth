@@ -1,17 +1,17 @@
-double |value I32| -> I32:
+double {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-recover_direct |value I32| -> I32:
+recover_direct {value I32  -> I32:
     return double(value) catch then -1
-;
+}
 
-recover_bound |value I32| -> I32:
+recover_bound {value I32  -> I32:
     recovered = double(value) catch |err|:
         then 0 - 1
     ;
     return recovered
-;
+}
 bound_code ~U32 = 0
 direct = recover_direct(2)
 direct_ok = recover_direct(0 - 2147483646)

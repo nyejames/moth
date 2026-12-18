@@ -11,7 +11,7 @@ fn markdown_formats_only_template_body_content() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[\"prefix\", $md:\n# Hello\n]",
+        "[..\"prefix\", $md:\n# Hello\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -34,7 +34,6 @@ fn markdown_formats_only_template_body_content() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -74,7 +73,7 @@ fn markdown_links_render_to_anchor_tags() {
 
 #[test]
 fn markdown_does_not_escape_html_inserted_from_template_head() {
-    let rendered = folded_template_output("[\"<b>head-html</b>\", $md:\nbody\n]");
+    let rendered = folded_template_output("[..\"<b>head-html</b>\", $md:\nbody\n]");
 
     assert!(rendered.starts_with("<b>head-html</b>"));
     assert!(!rendered.contains("&lt;b&gt;head-html&lt;/b&gt;"));
@@ -82,7 +81,7 @@ fn markdown_does_not_escape_html_inserted_from_template_head() {
 
 #[test]
 fn markdown_does_not_reformat_plain_child_template_bodies() {
-    let rendered = folded_template_output("[$md:\n[\"<i>child-head</i>\": <b>child-body</b>]\n]");
+    let rendered = folded_template_output("[$md:\n[..\"<i>child-head</i>\": <b>child-body</b>]\n]");
 
     assert!(rendered.contains("<i>child-head</i>"));
     assert!(!rendered.contains("&lt;i&gt;child-head&lt;/i&gt;"));
@@ -93,7 +92,7 @@ fn markdown_does_not_reformat_plain_child_template_bodies() {
 #[test]
 fn markdown_redeclaration_formats_child_template_bodies() {
     let rendered =
-        folded_template_output("[$md:\n[\"<i>child-head</i>\", $md: <b>child-body</b>]\n]");
+        folded_template_output("[$md:\n[..\"<i>child-head</i>\", $md: <b>child-body</b>]\n]");
 
     assert!(rendered.contains("<i>child-head</i>"));
     assert!(!rendered.contains("&lt;i&gt;child-head&lt;/i&gt;"));

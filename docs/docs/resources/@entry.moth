@@ -15,8 +15,8 @@
 [$in description:["Naming project files with file paths, and what those paths evaluate to in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Resources and file values

@@ -1,6 +1,6 @@
 Status :: Ready, Busy;
 
-label |this Status| -> String:
+label {this Status  -> String:
     result ~= "unknown"
 
     if this is:
@@ -9,7 +9,7 @@ label |this Status| -> String:
     ;
 
     return result
-;
+}
 
 selected Status = Status::Busy
 ~[:choice_receiver_method_basic_call value=[selected.label()]]

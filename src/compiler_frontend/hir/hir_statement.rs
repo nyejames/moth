@@ -18,12 +18,15 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirValueRange};
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::hir::statements::{
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+};
 use crate::compiler_frontend::hir::terminators::{
     HirTerminator, classify_assertion_message_evaluation,
 };
@@ -35,7 +38,7 @@ use crate::hir_log;
 mod control_flow;
 mod declarations;
 mod entry_start;
-mod loop_lowering;
+pub(super) mod loop_lowering;
 mod match_captures;
 mod never_call;
 mod returns;
@@ -718,6 +721,38 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
         authored_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        let statement = self.make_statement_with_span(kind, *span, authored_span);
+        self.emit_statement_to_current_block(statement)
+    }
+
+    pub(super) fn emit_generated_collection_call(
+        &mut self,
+        operation: ExternalFunctionId,
+        args: HirValueRange,
+        results: Vec<HirLocalDestination>,
+        span: Option<SourceSpan>,
+        authored_span: Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let statement = self.make_statement_with_span(
+            HirStatementKind::Call {
+                target: CallTarget::External(operation),
+                args,
+                results,
+            },
+            span,
+            authored_span,
+        );
+        self.side_table
+            .record_generated_collection_call(statement.id);
+        self.emit_statement_to_current_block(statement)
+    }
+
+    fn make_statement_with_span(
+        &mut self,
+        kind: HirStatementKind,
+        span: Option<SourceSpan>,
+        authored_span: Option<SourceSpan>,
+    ) -> HirStatement {
         let statement = HirStatement {
             id: self.allocate_node_id(),
             kind,
@@ -728,8 +763,8 @@ impl<'a> HirBuilder<'a> {
         // position, so that position is also its reversible AST origin. Authored statements keep
         // their AST node span as the origin and carry the exact diagnostic span separately.
         self.side_table
-            .map_statement((*span).or(authored_span), &statement);
-        self.emit_statement_to_current_block(statement)
+            .map_statement(span.or(authored_span), &statement);
+        statement
     }
 
     // -------------------------

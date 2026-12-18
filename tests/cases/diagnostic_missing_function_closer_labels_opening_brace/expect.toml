@@ -1,0 +1,22 @@
+entry = "."
+
+# An unclosed callable labels the opening `{`, not the head/body colon.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0042"]
+message_contains = ["This function body is never closed. Add `}` after its body."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0042"
+reason = "unclosed_source_scope.function_body"
+path = "input/@entry.moth"
+line = 2
+column = 13
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 9

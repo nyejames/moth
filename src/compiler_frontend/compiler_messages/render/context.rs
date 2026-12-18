@@ -297,6 +297,8 @@ pub(crate) fn compact_label_message_text(
         }
         DurableLabelMessage::PreviousDeclaration => "previous declaration here".to_owned(),
         DurableLabelMessage::ConflictingAccess => "earlier conflicting access here".to_owned(),
+        DurableLabelMessage::MapKeyUse => "the map uses the retained key here".to_owned(),
+        DurableLabelMessage::EarlierMapKey => "the same key appears here first".to_owned(),
         DurableLabelMessage::ConstReferenceAcquired => "reference acquired here".to_owned(),
         DurableLabelMessage::ConstInvalidatingWrite => "invalidating write here".to_owned(),
         #[cfg(test)]
@@ -327,6 +329,7 @@ pub(crate) fn compact_label_message_text(
             "conflicts with the earlier head item".to_owned()
         }
         DurableLabelMessage::TemplateStartsHere => "Template starts here".to_owned(),
+        DurableLabelMessage::TemplateInsertApplication => "Insert is applied here".to_owned(),
         DurableLabelMessage::UnclosedScopeStartsHere => "the unclosed scope starts here".to_owned(),
         DurableLabelMessage::UnclosedDelimiterStartsHere => {
             "unclosed delimiter starts here".to_owned()
@@ -561,7 +564,8 @@ pub(crate) fn type_mismatch_context_name(
         }
         crate::compiler_frontend::compiler_messages::TypeMismatchContext::Operator => "operator",
         crate::compiler_frontend::compiler_messages::TypeMismatchContext::Condition => "condition",
-        crate::compiler_frontend::compiler_messages::TypeMismatchContext::CollectionElement => {
+        crate::compiler_frontend::compiler_messages::TypeMismatchContext::CollectionElement
+        | crate::compiler_frontend::compiler_messages::TypeMismatchContext::RoutedSlotLiteralEntry => {
             "collection element"
         }
         crate::compiler_frontend::compiler_messages::TypeMismatchContext::MapKey => "map key",

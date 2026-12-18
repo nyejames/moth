@@ -1,13 +1,13 @@
 Failure = | message String |
 
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
-first |left I32, right I32| -> I32:
+first {left I32, right I32  -> I32:
     return multiply(left, right)
-;
+}
 
-area |left I32, right I32| -> I32, Failure!:
+area {left I32, right I32  -> I32, Failure!:
     return first(left, right)
-;
+}

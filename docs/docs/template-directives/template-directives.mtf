@@ -1,3 +1,7 @@
+The accepted template migration will replace structural directives with
+`from`, `if from`, `in` and typed slot loops. The examples here use the
+current compiler. See @../progress/ (Progress Matrix).
+
 The compiler defines the template directives and their meanings for every
 builder. A directive applies to the construction whose head contains it. Use
 commas between expressions, directives and a trailing `if` or `loop`. An

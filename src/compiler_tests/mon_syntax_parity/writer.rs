@@ -57,14 +57,19 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
         "the writer and MON decoder preserve the negative-zero sign bit"
     );
 
-    assert_fixture(fixture(
-        "writer_document_into_source_const_record",
-        document,
-        "",
-        schema,
-        SourceExpectation::Accept,
-        MonExpectation::Accept(expected),
-    ));
+    assert_fixture(
+        fixture(
+            "writer_document_and_source_const_record_match",
+            document,
+            "",
+            schema,
+            SourceExpectation::Accept,
+            MonExpectation::Accept(expected),
+        )
+        .with_source_override(
+            r#"data #= (text = "line\nwith \"quotes\" and \\ backslash", ratio = -0.0, items = [1, 20])"#,
+        ),
+    );
 
     let map_type = SchemaType::Map {
         key: Box::new(SchemaType::String),
@@ -102,7 +107,7 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
             SourceExpectation::AcceptObserved(map_value),
             MonExpectation::Accept(expected_document),
         )
-        .with_source_override(format!("data = {map_fragment}\n")),
+        .with_source_override("data = [\"first\" = 3, \"second\" = 8]\n"),
     );
 }
 

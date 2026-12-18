@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '=!{<(b0)>}?;=!{<(guard)>}?;=!{<(a0)>}?;=!{<(b0)>}?;=!{<(b1)>}?!{<(b2)>}{<(b3)><(b4)(x)(a4)><(a3)>}{<(a2)>}?!{<(a1)>}?;=!{<(a0)>}?;'

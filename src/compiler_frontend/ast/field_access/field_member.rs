@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::MemberStepContext;
-use super::parse_chain::{StoredInsertUse, expression_is_slot_insert_helper};
+use super::parse_chain::{StoredTemplateUse, expression_template_escape};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -26,7 +26,9 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{ScopeContext, Sco
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::InvalidFieldAccessReason;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidFieldAccessReason, InvalidTemplateStructureReason,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -76,9 +78,9 @@ struct FieldMemberResolution<'a> {
     path_fork: &'a PathInternerFork,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a ConstValueStore,
-    /// Authored member span. Reports a stored `$in` helper projected outside composition.
+    /// Points to the selected member, not the record that can legally retain a helper.
     member_span: Option<SourceSpan>,
-    insert_use: StoredInsertUse,
+    stored_template_use: StoredTemplateUse,
 }
 
 // --------------------------
@@ -359,17 +361,24 @@ struct ConstRecordFieldFacts {
     is_const_record: bool,
 }
 
-fn projected_field_is_slot_insert_helper(
+fn projected_field_template_escape(
     field: ProjectedField,
     scope_context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-) -> Result<bool, ExpressionParseError> {
+    include_record_members: bool,
+) -> Result<Option<InvalidTemplateStructureReason>, ExpressionParseError> {
     match field {
-        ProjectedField::Expression(id) => {
-            expression_is_slot_insert_helper(id, scope_context, expression_builder, const_values)
+        ProjectedField::Expression(id) => expression_template_escape(
+            id,
+            scope_context,
+            expression_builder,
+            const_values,
+            include_record_members,
+        ),
+        ProjectedField::Constant(id) => {
+            Ok(const_values.stored_template_escape(id, include_record_members))
         }
-        ProjectedField::Constant(id) => Ok(const_values.is_slot_insert_template(id)),
     }
 }
 
@@ -513,7 +522,7 @@ fn resolve_field_member(
         expression_builder,
         const_values,
         member_span,
-        insert_use,
+        stored_template_use,
     } = input;
 
     let projected_field = match receiver_value {
@@ -526,12 +535,34 @@ fn resolve_field_member(
         )?,
         None => None,
     };
-    // Composition needs the projected value itself so the head can give it to slot routing.
-    if let (Some(field), Some(scope)) = (projected_field, scope_context)
-        && projected_field_is_slot_insert_helper(field, scope, expression_builder, const_values)?
-    {
-        insert_use.validate(scope, member_span)?;
-        if insert_use == StoredInsertUse::TemplateHead {
+    let pending_receiver = if let (Some(receiver), Some(scope)) = (receiver_value, scope_context) {
+        crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
+            receiver,
+            expression_builder,
+            scope,
+        )?
+    } else {
+        false
+    };
+    // Composition can consume the projected contents. An ordinary runtime field read
+    // still reads the place rather than substituting the field's initialiser.
+    if let (Some(field), Some(scope)) = (projected_field, scope_context) {
+        let classify = |include_record_members| {
+            projected_field_template_escape(
+                field,
+                scope,
+                expression_builder,
+                const_values,
+                include_record_members,
+            )
+        };
+        let stored_structure = classify(stored_template_use.reports_record_escape())?;
+        stored_template_use.validate(stored_structure, member_span, || classify(false))?;
+        if !pending_receiver
+            && ((receiver_is_const_record && scope.inlines_authored_constants())
+                || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && (receiver_is_const_record || stored_structure.is_some()))
+        {
             let facts = projected_field_facts(
                 field,
                 receiver_is_const_record,
@@ -559,7 +590,8 @@ fn resolve_field_member(
             )
         })
         .transpose()?;
-    let const_inline_value = if let Some(template_ir_store) = template_ir_store {
+    let const_inline_value = if !pending_receiver && let Some(template_ir_store) = template_ir_store
+    {
         let candidate = projected_field.or_else(|| {
             const_field_value(
                 receiver_type_id,
@@ -705,7 +737,7 @@ pub(super) fn resolve_field_member_for_known_receiver(
         const_values,
         // WHY: a known receiver has no authored value, so no const-record field is projected.
         member_span: None,
-        insert_use: StoredInsertUse::Ordinary,
+        stored_template_use: StoredTemplateUse::ORDINARY,
     })
 }
 
@@ -772,7 +804,7 @@ pub(super) fn parse_member_name_typed(
 pub(super) fn parse_field_member_access_typed(
     token_stream: &mut AstCursor<'_>,
     context: MemberStepContext<'_>,
-    insert_use: StoredInsertUse,
+    stored_template_use: StoredTemplateUse,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &ConstValueStore,
@@ -808,7 +840,7 @@ pub(super) fn parse_field_member_access_typed(
             expression_builder,
             const_values,
             member_span,
-            insert_use,
+            stored_template_use,
         })?
     };
 

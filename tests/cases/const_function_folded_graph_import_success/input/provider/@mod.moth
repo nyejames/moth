@@ -1,13 +1,13 @@
 $export
-make_shared #|| -> {{I32}}:
-    child ~= {1}
-    return {child, child}
-;
+make_shared #{  -> [[I32]]:
+    child ~= [1]
+    return [child, child]
+}
 
 $export
-make_distinct #|| -> {{I32}}:
-    return {{1}, {1}}
-;
+make_distinct #{  -> [[I32]]:
+    return [[1], [1]]
+}
 
 $export
 shared_value #= make_shared()
@@ -19,7 +19,7 @@ private_shared #= make_shared()
 private_distinct #= make_distinct()
 
 $export
-read_private #|shared Bool| -> {{I32}}:
+read_private #{shared Bool  -> [[I32]]:
     -- Resolve the private constants in the retained body's own declaration scope.
     if shared:
         selected_shared #= private_shared
@@ -27,4 +27,15 @@ read_private #|shared Bool| -> {{I32}}:
     ;
     selected_distinct #= private_distinct
     return selected_distinct
-;
+}
+
+TextBox = |text String|
+text_holder #TextBox = TextBox("a")
+$export
+text_projected #[String] = [text_holder.text, text_holder.text]
+
+text_child #[Char] = ['a']
+$export
+text_shared #[String] = [text_child, text_child]
+$export
+text_distinct #[String] = [['a'], ['a']]

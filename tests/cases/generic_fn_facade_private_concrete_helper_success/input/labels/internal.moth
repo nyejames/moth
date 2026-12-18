@@ -1,7 +1,7 @@
-private_label || -> String:
+private_label {  -> String:
     return "private-helper"
-;
+}
 
-label_impl type T |value T| -> String:
+label_impl type T {value T  -> String:
     return private_label()
-;
+}

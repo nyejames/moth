@@ -1,0 +1,10 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-TYPE-0003"]
+message_contains = ["[4 Char]", "String"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0003"
+path = "input/@entry.moth"
+line = 2

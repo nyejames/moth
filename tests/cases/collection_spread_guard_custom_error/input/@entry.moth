@@ -1,0 +1,13 @@
+Failure = | message String |
+
+member {value I32 -> I32, Failure!:
+    return value
+}
+
+observe {step I32 -> [I32]:
+    seed [I32] = [5]
+    values [I32] = [..seed, member(step):[loop 0 to 3 by step |i|:[i]]] catch then [99]
+    return values
+}
+
+~[:[observe(0).length()]]

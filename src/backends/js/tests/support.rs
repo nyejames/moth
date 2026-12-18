@@ -477,7 +477,7 @@ pub(super) fn lower_minimal_map_module(function_name: &str) -> String {
     .source
 }
 
-pub(super) fn default_config() -> JsLoweringConfig {
+pub(super) fn default_config() -> JsLoweringConfig<'static> {
     JsLoweringConfig::direct_js(false)
 }
 

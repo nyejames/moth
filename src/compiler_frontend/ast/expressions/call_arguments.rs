@@ -16,6 +16,7 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -31,11 +32,12 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_expression_with_trailing_newline_policy, fragment_typed_error_summary,
-    register_direct_receiver_witness,
+    register_direct_receiver_witness, unexpected_bracket_close,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCallArgument, DeferredCallArgumentShape, deferred_numeric_expression,
@@ -57,6 +59,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidCallShapeReason, InvalidExpressionReason, InvalidGenericInstantiationReason,
     ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -521,62 +524,104 @@ fn parse_call_arguments_inner(
         .into());
     }
 
+    let opening = token_stream.position();
     token_stream.advance();
     token_stream.skip_newlines();
-
     if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
         token_stream.advance();
         return Ok(ParsedCallArguments::Ready(Vec::new()));
     }
 
-    let mut arguments = ParsedCallArguments::Ready(Vec::new());
-    let mut slot_router = ParameterSlotRouter::new(routed_expectations, argument_syntax);
+    // Only a paired `]` ends the enclosing operand. A stray `]` in `f(1])`
+    // is unexpected but does not establish that the call is unclosed.
+    let interrupted_call = |stream: &AstCursor<'_>| {
+        let opener = stream
+            .current()
+            .filter(|token| {
+                stream
+                    .source_tokens()
+                    .is_paired_bracket_close(token.index())
+            })
+            .and_then(|_| stream.span_at(opening));
+        unexpected_bracket_close(stream.current_span(), opener)
+    };
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    let (mut arguments, mut slot_router, mut current) =
+        if let Some(saved) = context.directive_frame() {
+            let DirectiveFrame::Arguments(frame) = saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(frame.position)?;
+            (frame.arguments, frame.router, Some(frame.current))
+        } else {
+            (
+                ParsedCallArguments::Ready(Vec::new()),
+                ParameterSlotRouter::new(routed_expectations, argument_syntax),
+                None,
+            )
+        };
     // ------------------------
     //  Parse each argument
     // ------------------------
     loop {
         token_stream.skip_newlines();
-        if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
-            token_stream.advance();
-            break;
+        match token_stream.current_tag() {
+            TokenTag::CLOSE_PARENTHESIS => {
+                token_stream.advance();
+                break;
+            }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
+            _ => {}
         }
 
-        let argument_span = Some(token_stream.current_span());
+        let RoutedArgument {
+            named_target,
+            parameter_slot,
+            access_mode,
+            marker_span,
+        } = if let Some(current) = current.take() {
+            current
+        } else {
+            let argument_span = Some(token_stream.current_span());
 
-        reject_simple_generic_argument_type_ascription(token_stream, syntax_context)?;
-        let lookahead_base = token_stream.position();
+            reject_simple_generic_argument_type_ascription(
+                token_stream,
+                syntax_context,
+                string_table,
+            )?;
+            let lookahead_base = token_stream.position();
 
-        // Detect named-target syntax (`name = expr`) or reject unsupported variants.
-        // Pure lookahead only: probe deeper tokens without advancing the stream.
-        let lookahead_third_is_assign =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
-                == Some(TokenTag::ASSIGN);
-        let lookahead_third_is_close_paren =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
-                == Some(TokenTag::CLOSE_PARENTHESIS);
-        let lookahead_fourth_is_assign =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(3))
-                == Some(TokenTag::ASSIGN);
-        let named_target = match token_stream.current_tag() {
-            // `~name = expr` is not supported.
-            TokenTag::MUTABLE
-                if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
-                    && lookahead_third_is_assign =>
-            {
-                return Err(token_lexical::unexpected_token_from_tag(
-                    DiagnosticToken::from_static_tag(TokenTag::MUTABLE),
-                    Some(token_stream.current_span()),
-                )
-                .into());
-            }
-
-            // Standard named argument: `name = expr`.
-            TokenTag::SYMBOL if next_token_tag(token_stream) == Some(TokenTag::ASSIGN) => {
-                if let Some(error) = c_family_operator_mistake_near(token_stream) {
-                    return Err(error.into());
+            // Detect named-target syntax (`name = expr`) or reject unsupported variants.
+            // Pure lookahead only: probe deeper tokens without advancing the stream.
+            let lookahead_third_is_assign =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
+                    == Some(TokenTag::ASSIGN);
+            let lookahead_third_is_close_paren =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
+                    == Some(TokenTag::CLOSE_PARENTHESIS);
+            let lookahead_fourth_is_assign =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(3))
+                    == Some(TokenTag::ASSIGN);
+            let named_target = match token_stream.current_tag() {
+                // `~name = expr` is not supported.
+                TokenTag::MUTABLE
+                    if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
+                        && lookahead_third_is_assign =>
+                {
+                    return Err(token_lexical::unexpected_token_from_tag(
+                        DiagnosticToken::from_static_tag(TokenTag::MUTABLE),
+                        Some(token_stream.current_span()),
+                    )
+                    .into());
                 }
-                let target_span = Some(token_stream.current_span());
-                let target_name = token_stream
+
+                // Standard named argument: `name = expr`.
+                TokenTag::SYMBOL if next_token_tag(token_stream) == Some(TokenTag::ASSIGN) => {
+                    if let Some(error) = c_family_operator_mistake_near(token_stream) {
+                        return Err(error.into());
+                    }
+                    let target_span = Some(token_stream.current_span());
+                    let target_name = token_stream
                     .current_string_id_in(string_table)?
                     .ok_or_else(|| {
                         crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
@@ -584,75 +629,93 @@ fn parse_call_arguments_inner(
                             "named argument symbol had no string payload",
                         )
                     })?;
-                token_stream.advance();
-                token_stream.advance();
-                token_stream.skip_newlines();
-                Some((target_name, target_span))
-            }
+                    token_stream.advance();
+                    token_stream.advance();
+                    token_stream.skip_newlines();
+                    Some((target_name, target_span))
+                }
 
-            // Parenthesized names like `(name) = expr` are not supported.
-            TokenTag::OPEN_PARENTHESIS
-                if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
-                    && lookahead_third_is_close_paren
-                    && lookahead_fourth_is_assign =>
-            {
-                return Err(token_lexical::unexpected_token_from_tag(
-                    DiagnosticToken::from_static_tag(TokenTag::OPEN_PARENTHESIS),
+                // Parenthesized names like `(name) = expr` are not supported.
+                TokenTag::OPEN_PARENTHESIS
+                    if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
+                        && lookahead_third_is_close_paren
+                        && lookahead_fourth_is_assign =>
+                {
+                    return Err(token_lexical::unexpected_token_from_tag(
+                        DiagnosticToken::from_static_tag(TokenTag::OPEN_PARENTHESIS),
+                        Some(token_stream.current_span()),
+                    )
+                    .into());
+                }
+
+                _ => None,
+            };
+
+            if named_record && named_target.is_none() {
+                return Err(token_lexical::invalid_expression(
+                    InvalidExpressionReason::AnonymousRecordFieldNotNamed,
                     Some(token_stream.current_span()),
                 )
                 .into());
             }
 
-            _ => None,
-        };
+            let parameter_slot = slot_router.route(
+                routed_expectations,
+                named_target.as_ref(),
+                argument_span,
+                token_stream,
+                string_table,
+            )?;
 
-        if named_record && named_target.is_none() {
-            return Err(token_lexical::invalid_expression(
-                InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        let parameter_slot = slot_router.route(
-            named_target.as_ref(),
-            argument_span,
-            token_stream,
-            string_table,
-        )?;
-
-        let (access_mode, marker_span) = if token_stream.current_tag() == TokenTag::MUTABLE {
-            let marker_span = Some(token_stream.current_span());
-            token_stream.advance();
-            (CallAccessMode::Mutable, marker_span)
-        } else {
-            (CallAccessMode::Shared, None)
-        };
-
-        // A named target or access mode without a following value is an error.
-        if token_stream.current_tag() == TokenTag::COMMA
-            || token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS
-        {
-            let found = token_stream
-                .current_diagnostic_token(string_table)
-                .map_err(|error| {
-                    InfrastructureFailure::malformed_token_projection(
-                        "call argument value diagnostic",
-                        error,
-                    )
-                })?
-                .unwrap_or_else(|| DiagnosticToken::from_static_tag(token_stream.current_tag()));
-            let diagnostic = if named_record {
-                token_lexical::invalid_expression(
-                    InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-                    Some(token_stream.current_span()),
-                )
+            let (access_mode, marker_span) = if token_stream.current_tag() == TokenTag::MUTABLE {
+                let marker_span = Some(token_stream.current_span());
+                token_stream.advance();
+                token_stream.skip_newlines();
+                (CallAccessMode::Mutable, marker_span)
             } else {
-                token_lexical::unexpected_token_from_tag(found, Some(token_stream.current_span()))
+                (CallAccessMode::Shared, None)
             };
-            return Err(diagnostic.into());
-        }
 
+            // A named target or access mode without a following value is an error.
+            if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE {
+                return Err(interrupted_call(token_stream));
+            }
+            if token_stream.current_tag() == TokenTag::COMMA
+                || token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS
+            {
+                let found = token_stream
+                    .current_diagnostic_token(string_table)
+                    .map_err(|error| {
+                        InfrastructureFailure::malformed_token_projection(
+                            "call argument value diagnostic",
+                            error,
+                        )
+                    })?
+                    .unwrap_or_else(|| {
+                        DiagnosticToken::from_static_tag(token_stream.current_tag())
+                    });
+                let diagnostic = if named_record {
+                    token_lexical::invalid_expression(
+                        InvalidExpressionReason::AnonymousRecordFieldNotNamed,
+                        Some(token_stream.current_span()),
+                    )
+                } else {
+                    token_lexical::unexpected_token_from_tag(
+                        found,
+                        Some(token_stream.current_span()),
+                    )
+                };
+                return Err(diagnostic.into());
+            }
+
+            RoutedArgument {
+                named_target,
+                parameter_slot,
+                access_mode,
+                marker_span,
+            }
+        };
+        let position = token_stream.position();
         let parameter_expectation = parameter_slot
             .and_then(|slot| routed_expectations.and_then(|items| items.get(slot.index())));
 
@@ -732,11 +795,17 @@ fn parse_call_arguments_inner(
             },
             numeric_retention == CallArgumentNumericRetention::Retain,
         );
+        input.construction_receiver =
+            parameter_expectation.and_then(|expectation| match expectation.expected_type {
+                ExpectedParameterType::Known(type_id) => Some(type_id),
+                _ => None,
+            });
         if construction_shape.is_some() || retains_known_aggregate || generic_slot {
             input = input.with_retained_pending_numeric_fragment();
         }
 
         if named_record {
+            input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
             input.stop_at_named_entry = true;
         }
 
@@ -781,6 +850,21 @@ fn parse_call_arguments_inner(
                 }
 
                 DeferredCallArgument::Ready(argument)
+            }
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::Arguments(Box::new(ArgumentFrame {
+                        arguments,
+                        router: slot_router,
+                        position,
+                        current: RoutedArgument {
+                            named_target,
+                            parameter_slot,
+                            access_mode,
+                            marker_span,
+                        },
+                    })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
             }
             Err(error) => {
                 if numeric_retention == CallArgumentNumericRetention::Propagate {
@@ -931,6 +1015,7 @@ fn parse_call_arguments_inner(
                 token_stream.advance();
                 (argument, true)
             }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
             _ => {
                 let found = token_stream
                     .current_diagnostic_token(string_table)
@@ -1039,6 +1124,31 @@ fn argument_is_bare_none(token_stream: &AstCursor) -> bool {
         .is_some_and(|tag| matches!(tag, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS))
 }
 
+/// Validate required operands before a projection can hide a field. They
+/// cannot become stored values until declaration completion selects the call.
+pub(super) fn retains_const_field(
+    value: ExprId,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
+) -> Result<bool, ExpressionParseError> {
+    Ok(context.retains_required_calls()
+        && has_required_call(
+            value,
+            expression_builder,
+            &context.template_ir_store.borrow(),
+        )?
+        && super::function_calls::const_argument_kind(
+            expression_builder.view(value)?,
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
+        .is_compile_time_value())
+}
+
 /// Validate the argument at its own receiving boundary.
 ///
 /// Anonymous records reuse the canonical expression const classifier rather than filtering
@@ -1079,6 +1189,13 @@ fn validate_argument_value(
         };
 
     let is_compile_time_value = is_placeholder_reference
+        || retains_const_field(
+            value.id(),
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
         || value
             .const_value_kind_with_template_classifier(const_values, &mut |template| {
                 classify_template_from_effective_tir(
@@ -1103,8 +1220,21 @@ fn validate_argument_value(
     .into())
 }
 
-struct ParameterSlotRouter<'a> {
-    expectations: Option<&'a [ParameterExpectation]>,
+pub(crate) struct ArgumentFrame {
+    arguments: ParsedCallArguments<OwnedExpr>,
+    router: ParameterSlotRouter,
+    current: RoutedArgument,
+    position: usize,
+}
+
+struct RoutedArgument {
+    named_target: Option<(StringId, Option<SourceSpan>)>,
+    parameter_slot: Option<ParameterSlot>,
+    access_mode: CallAccessMode,
+    marker_span: Option<SourceSpan>,
+}
+
+struct ParameterSlotRouter {
     argument_syntax: CallArgumentSyntax,
     parameter_name_to_slot: FxHashMap<StringId, usize>,
     named_target_spans: Option<FxHashMap<StringId, Option<SourceSpan>>>,
@@ -1113,9 +1243,9 @@ struct ParameterSlotRouter<'a> {
     occupied_parameter_slots: Option<Vec<bool>>,
 }
 
-impl<'a> ParameterSlotRouter<'a> {
+impl ParameterSlotRouter {
     fn new(
-        expectations: Option<&'a [ParameterExpectation]>,
+        expectations: Option<&[ParameterExpectation]>,
         argument_syntax: CallArgumentSyntax,
     ) -> Self {
         let parameter_name_to_slot = expectations
@@ -1132,7 +1262,6 @@ impl<'a> ParameterSlotRouter<'a> {
                 .then(FxHashMap::default);
 
         Self {
-            expectations,
             argument_syntax,
             parameter_name_to_slot,
             named_target_spans,
@@ -1144,6 +1273,7 @@ impl<'a> ParameterSlotRouter<'a> {
 
     fn route(
         &mut self,
+        expectations: Option<&[ParameterExpectation]>,
         named_target: Option<&(StringId, Option<SourceSpan>)>,
         argument_span: Option<SourceSpan>,
         token_stream: &AstCursor,
@@ -1190,7 +1320,7 @@ impl<'a> ParameterSlotRouter<'a> {
             }
         }
 
-        let Some(expectations) = self.expectations else {
+        let Some(expectations) = expectations else {
             if named_target.is_some() {
                 self.saw_named_argument = true;
             } else {
@@ -1214,7 +1344,7 @@ impl<'a> ParameterSlotRouter<'a> {
                 .into());
             };
 
-            self.mark_slot_occupied(slot, *target_span, string_table)?;
+            self.mark_slot_occupied(slot, expectations[slot].name, *target_span, string_table)?;
             return Ok(Some(ParameterSlot::new(slot)));
         }
 
@@ -1259,14 +1389,10 @@ impl<'a> ParameterSlotRouter<'a> {
     fn mark_slot_occupied(
         &mut self,
         slot: usize,
+        parameter_name: Option<StringId>,
         span: Option<SourceSpan>,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        let parameter_name = self
-            .expectations
-            .and_then(|items| items.get(slot))
-            .and_then(|expectation| expectation.name);
-
         if self.slot_is_occupied(slot) {
             let diagnostic = calls_data::invalid_call_shape(
                 InvalidCallShapeReason::DuplicateArgument {
@@ -1346,12 +1472,13 @@ fn current_token_starts_named_entry(token_stream: &AstCursor) -> bool {
 fn reject_simple_generic_argument_type_ascription(
     token_stream: &AstCursor,
     syntax_context: CallArgumentSyntaxContext,
+    string_table: &mut StringTable,
 ) -> Result<(), ExpressionParseError> {
     let CallArgumentSyntaxContext::GenericFunction { function_name } = syntax_context else {
         return Ok(());
     };
 
-    if !starts_simple_value_with_attached_type(token_stream) {
+    if !starts_simple_value_with_attached_type(token_stream, string_table)? {
         return Ok(());
     }
 
@@ -1367,34 +1494,46 @@ fn reject_simple_generic_argument_type_ascription(
     )
     .into())
 }
-/// True when the argument is one simple literal value followed by an attached builtin type keyword.
+/// True for a simple literal followed by a predefined type spelling.
 ///
 /// This deliberately stays small: broader type-looking symbol recovery would be speculative in
 /// the shared call parser and could change ordinary call errors.
-fn starts_simple_value_with_attached_type(token_stream: &AstCursor) -> bool {
+fn starts_simple_value_with_attached_type(
+    token_stream: &AstCursor,
+    string_table: &mut StringTable,
+) -> Result<bool, InfrastructureFailure> {
     let base = token_stream.position();
     let Some(value_tag) = lookahead_tag_at(token_stream, base) else {
-        return false;
+        return Ok(false);
     };
-    let Some(type_tag) = lookahead_tag_at(token_stream, base.saturating_add(1)) else {
-        return false;
+    let type_position = base.saturating_add(1);
+    let Some(type_tag) = lookahead_tag_at(token_stream, type_position) else {
+        return Ok(false);
     };
     let Some(boundary_tag) = lookahead_tag_at(token_stream, base.saturating_add(2)) else {
-        return false;
+        return Ok(false);
     };
 
-    matches!(
+    if !matches!(
         value_tag,
         TokenTag::NUMERIC_LITERAL
             | TokenTag::STRING_SLICE_LITERAL
             | TokenTag::BOOL_LITERAL
             | TokenTag::CHAR_LITERAL
             | TokenTag::NONE_LITERAL
-    ) && (type_tag.is_builtin_scalar_type_name() || type_tag == TokenTag::DATATYPE_NONE)
-        && matches!(
-            boundary_tag,
-            TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
-        )
+    ) || !matches!(
+        boundary_tag,
+        TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
+    ) {
+        return Ok(false);
+    }
+
+    Ok(type_tag.is_builtin_scalar_type_name()
+        || type_tag == TokenTag::DATATYPE_NONE
+        || (type_tag == TokenTag::SYMBOL
+            && token_stream
+                .token_string_id_at_in(type_position, string_table)?
+                .is_some_and(|name| string_table.resolve(name) == STRING_TYPE_SPELLING)))
 }
 
 #[cfg(test)]

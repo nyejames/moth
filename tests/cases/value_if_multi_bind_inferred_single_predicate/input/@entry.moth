@@ -10,35 +10,35 @@ Response ::
     |,
 ;
 
-inline_option |maybe_name String?| -> String, I32:
+inline_option {maybe_name String?  -> String, I32:
     label, count = if maybe_name is |name| then name, 1 else "guest", 0
     return label, count
-;
+}
 
-block_option |maybe_name String?| -> String, I32:
+block_option {maybe_name String?  -> String, I32:
     label, count I32 = if maybe_name is |name|:
         then name, 1
     else
         then "guest", 0
     ;
     return label, count
-;
+}
 
-inline_choice |status Status| -> I32, String:
+inline_choice {status Status  -> I32, String:
     score, tag = if status is Ready then 1, "ready" else 0, "other"
     return score, tag
-;
+}
 
-block_payload |response Response| -> String, I32:
+block_payload {response Response  -> String, I32:
     text, code = if response is Failed(message):
         then message, 1
     else
         then "complete", 0
     ;
     return text, code
-;
+}
 
-nested_same |maybe_name String?, use_fallback Bool| -> String, I32:
+nested_same {maybe_name String?, use_fallback Bool  -> String, I32:
     label, count = if maybe_name is |name|:
         if use_fallback:
             then name, 1
@@ -49,9 +49,9 @@ nested_same |maybe_name String?, use_fallback Bool| -> String, I32:
         then "guest", 0
     ;
     return label, count
-;
+}
 
-mixed_terminate |maybe_name String?, use_fallback Bool| -> String, I32:
+mixed_terminate {maybe_name String?, use_fallback Bool  -> String, I32:
     label, count = if maybe_name is |name|:
         if use_fallback:
             then name, 1
@@ -62,21 +62,21 @@ mixed_terminate |maybe_name String?, use_fallback Bool| -> String, I32:
         then "guest", 0
     ;
     return label, count
-;
+}
 
-optional_none |ready Bool| -> String?, I32:
+optional_none {ready Bool  -> String?, I32:
     label String?, count = if ready then none, 1 else none, 2
     return label, count
-;
+}
 
-optional_none_block |maybe_name String?| -> String?, I32:
+optional_none_block {maybe_name String?  -> String?, I32:
     label String?, count = if maybe_name is |name|:
         then name, 1
     else
         then none, 0
     ;
     return label, count
-;
+}
 
 maybe_missing String? = none
 

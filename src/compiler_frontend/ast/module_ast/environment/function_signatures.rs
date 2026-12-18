@@ -52,7 +52,9 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionSignatureSyntax, SignatureMemberKind,
+};
 use crate::compiler_frontend::headers::binding_environment::ReceiverMethodVisibility;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -383,7 +385,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if default_mode == SignatureDefaultMode::DeferParameterDefaults {
             let mut early = self.early_const_function_signatures.borrow_mut();
             for parameter in &signature.parameters {
-                if parameter.default_range.is_some() {
+                if parameter.default.is_some() {
                     early.pending_defaults.insert(parameter.id, None);
                 }
             }
@@ -489,10 +491,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return Ok(());
         };
         use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+        let annotation = match &parameter.kind {
+            SignatureMemberKind::DeclaredType(annotation) => annotation,
+            SignatureMemberKind::Callback(_) => return Ok(()),
+        };
         if !generic_parameters.is_empty()
             || parameter.value_mode.is_mutable()
             || !matches!(
-                parameter.type_annotation,
+                annotation,
                 ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
             )
         {
@@ -503,16 +509,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let (mut context, _) =
                 self.type_resolution_context_with_path_fork(&visibility, None, Some(traits));
             // An unresolved or invalid receiver still belongs to ordinary signature validation.
-            resolve_parsed_type_annotation(
-                &parameter.type_annotation,
-                parameter.span,
-                &mut context,
-                strings,
-                None,
-            )
-            .ok()
-            .and_then(|annotation| annotation.type_id)
-            .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
+            resolve_parsed_type_annotation(annotation, parameter.span, &mut context, strings, None)
+                .ok()
+                .and_then(|annotation| annotation.type_id)
+                .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
         };
         let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
             return Ok(());
@@ -614,7 +614,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .environment_header_scope(header, strings)
             .with_file_visibility(visibility)
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
-        scope.defer_required_const_calls();
+        scope.schedule_declaration_calls();
         Ok(scope)
     }
 
@@ -626,25 +626,39 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         header: &Header,
         traits: &TraitEnvironment,
         strings: &mut StringTable,
+        directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
     ) -> Result<Vec<PathId>, ExpressionParseError> {
-        self.resolve_signature_contract(
-            id,
-            header,
-            traits,
-            strings,
-            SignatureDefaultMode::DeferParameterDefaults,
-        )?;
+        if directive_resume.is_none() {
+            self.resolve_signature_contract(
+                id,
+                header,
+                traits,
+                strings,
+                SignatureDefaultMode::DeferParameterDefaults,
+            )?;
+        }
         let HeaderKind::Function { signature, .. } = &header.kind else {
             return Ok(Vec::new());
         };
         if !signature
             .parameters
             .iter()
-            .any(|param| param.default_range.is_some())
+            .any(|param| param.default.is_some())
         {
             return Ok(Vec::new());
         }
-        let scope = self.const_parameter_default_scope(header, strings)?;
+        let mut scope = self.const_parameter_default_scope(header, strings)?;
+        use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+        let (first, mut dependencies) = if let Some(wait) = directive_resume {
+            scope.resume_directive(*wait)?;
+            let Some(DirectiveFrame::Parameter(index, dependencies)) = scope.directive_frame()
+            else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            (index, dependencies)
+        } else {
+            (0, Vec::new())
+        };
         let owner = self.token_owner(header.tokens.source()).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -654,11 +668,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let cursor = signature_cursor(&owner)?;
         let mut compatibility = TypeCompatibilityCache::new();
         let mut interner = AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
-        let mut dependencies = Vec::new();
         let parameters = &self.resolved_function_signatures_by_path[&header.declaration_path]
             .signature
             .parameters;
-        for (member, parameter) in signature.parameters.iter().zip(parameters) {
+        for (index, (member, parameter)) in signature
+            .parameters
+            .iter()
+            .zip(parameters)
+            .enumerate()
+            .skip(first)
+        {
             let Some(pending) = self
                 .early_const_function_signatures
                 .borrow()
@@ -671,7 +690,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let expression = if let Some(root) = pending {
                 root
             } else {
-                let root = parse_signature_default_expression(
+                let root = match parse_signature_default_expression(
                     member,
                     &cursor,
                     parameter.type_id,
@@ -682,8 +701,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &mut self.context.const_values,
                     strings,
                     self.path_fork,
-                )?
-                .id();
+                ) {
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        for warning in scope.take_emitted_warnings() {
+                            self.warnings.push(warning);
+                        }
+                        wait.scope = Some(scope.suspend());
+                        wait.frames
+                            .push(DirectiveFrame::Parameter(index, dependencies));
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    result => result?.id(),
+                };
                 self.early_const_function_signatures
                     .borrow_mut()
                     .pending_defaults
@@ -715,7 +744,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if !signature
             .parameters
             .iter()
-            .any(|param| param.default_range.is_some())
+            .any(|param| param.default.is_some())
         {
             return Ok(());
         }

@@ -402,6 +402,17 @@ This applies to named and anonymous Custom Types, collections, maps, templates a
 - Mutating collection and map methods require exclusive receiver access.
 - Backend scalar representation must not create a separate source-semantic implicit-copy exception.
 
+`String` and growable `["[Char]"]` have the same access rules. Text stays
+compact rather than allocating each character separately. On JS a field,
+collection element or map value uses a shared cell for retained text. A
+second identity-carrying binding can also need the same cell. A graph copy
+gives each distinct cell one independent counterpart that preserves the
+sharing within the copy.
+A successful `push`, `set` or `remove` rewrites the referent through the
+receiver place and invalidates overlapping const access witnesses. An
+out-of-range edit does not write or invalidate. Fixed character buffers
+keep their ordinary fixed collection layout.
+
 Last-use analysis is central to the whole memory model, not a peripheral optimisation. It is what lets the compiler transfer affine cleanup responsibility, end inferred regions early and avoid counting most allocations. When a final use cannot be proven, the operation stays a borrow and the program remains valid.
 
 Topology questions about retained edges, escapes and region owners belong to @../lifetime-regions-and-escape-validation (Lifetime regions and escape validation).

@@ -1,13 +1,13 @@
-marker || -> I32:
+marker {  -> I32:
     return 5
-;
+}
 
-seed |first ~I32, second ~I32, stamp I32|:
+seed {first ~I32, second ~I32, stamp I32 :
     left ~= 2
     right ~= 2
     ~first = left
     ~second = right
-;
+}
 
 first ~= 0
 second ~= 1
@@ -15,10 +15,10 @@ seed(~first, ~second, marker())
 observed = second
 ~first = 9
 
-seed_one |dest ~I32|:
+seed_one {dest ~I32 :
     local ~= 2
     ~dest = local
-;
+}
 
 one ~= 0
 two ~= 1

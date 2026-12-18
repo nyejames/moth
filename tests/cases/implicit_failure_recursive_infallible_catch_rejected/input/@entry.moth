@@ -1,11 +1,11 @@
-recursive |value I32, again Bool| -> I32:
+recursive {value I32, again Bool  -> I32:
     if again:
         return recursive(value, false)
     ;
     return value
-;
-recover |value I32| -> I32:
+}
+recover {value I32  -> I32:
     return recursive(value, true) catch then 0
-;
+}
 
 ~[: eligibility]

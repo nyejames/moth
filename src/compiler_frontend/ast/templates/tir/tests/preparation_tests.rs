@@ -1027,7 +1027,7 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
             &expressions,
             &const_values,
             root,
-            &string_table,
+            false,
             None,
         )
         .expect("constness query should preserve store authority"),
@@ -1124,16 +1124,17 @@ fn empty_source_plan(
     render_root: TemplateIrNodeId,
 ) -> TemplateSlotContributionSourcePlan {
     TemplateSlotContributionSourcePlan {
+        output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         source,
         target: SlotKey::Default,
         render_root,
-        renders_wrapper_unconditionally: true,
         span: None,
     }
 }
 
 fn site_plan(site: RuntimeSlotSiteId, render_root: TemplateIrNodeId) -> TemplateSlotSitePlan {
     TemplateSlotSitePlan {
+        output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         site,
         key: SlotKey::Default,
         render_root,
@@ -1647,6 +1648,81 @@ fn preparation_keeps_nested_plans_with_local_source_zero_independent() {
     MalformedTirStore::new(&mut store).set_runtime_slot_plan(template_id, Some(outer_plan));
 
     prepare_slot_plan_view(&store, template_id).expect("nested plans may both use local source 0");
+}
+
+/// Repeated site occurrences must not make preparation rewalk the owning plan's roots.
+#[cfg(feature = "benchmark_counters")]
+#[test]
+fn preparation_walks_runtime_slot_sites_without_retraversing_owned_roots() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+
+    let _guard = lock_counter_test();
+
+    for count in [4, 16] {
+        let mut store = TemplateIrStore::new();
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let contribution_sources = (0..count)
+            .map(|index| {
+                empty_source_plan(
+                    RuntimeSlotContributionSourceId(index),
+                    builder.push_sequence_node(Vec::new(), None),
+                )
+            })
+            .collect();
+        let slot_sites = (0..count)
+            .map(|index| {
+                site_plan(
+                    RuntimeSlotSiteId(index),
+                    builder.push_sequence_node(Vec::new(), None),
+                )
+            })
+            .collect();
+        let plan_id = store.push_slot_plan(TemplateSlotPlan {
+            contribution_sources,
+            slot_sites,
+        });
+        let markers: Vec<_> = (0..count)
+            .map(|index| {
+                store.push_node(TemplateIrNode::new(
+                    TemplateIrNodeKind::RuntimeSlotSite {
+                        plan: plan_id,
+                        site: RuntimeSlotSiteId(index),
+                    },
+                    None,
+                ))
+            })
+            .collect();
+        let template_id = {
+            let mut builder = TemplateIrBuilder::new(&mut store);
+            let root = builder.push_sequence_node(markers, None);
+            builder.finish_template(
+                root,
+                Style::default(),
+                TemplateType::StringFunction,
+                TemplateIrSummary::default(),
+                None,
+            )
+        };
+        store
+            .attach_runtime_slot_plan(template_id, plan_id)
+            .expect("runtime slot plan should attach");
+        let owned_nodes = store.node_count();
+
+        reset_ast_counters();
+        let prepared = prepare_slot_plan_view(&store, template_id)
+            .expect("repeated runtime slot sites should prepare in their owning view");
+        let visits = test_read_ast_counter(AstCounter::TirPreparationNodesVisited);
+        assert_eq!(
+            visits, owned_nodes,
+            "preparing {count} independent sites should visit every owned node once"
+        );
+        assert!(matches!(
+            prepared.outcome,
+            TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::RuntimeSlotPlan)
+        ));
+    }
 }
 
 /// One runtime `I32` call, so a collection step keeps its authored signed-integer type.

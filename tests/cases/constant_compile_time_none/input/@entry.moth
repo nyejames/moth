@@ -4,11 +4,11 @@
 
 maybe_name #String? = none
 
-describe || -> String:
+describe {  -> String:
     if maybe_name is |value|:
         return value
     ;
     return "absent"
-;
+}
 
 ~[:[describe()]]

@@ -847,14 +847,18 @@ impl AstExpressionBuilder {
         template: Template,
         mode: ValueMode,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        self.typed_template(template, builtin_type_ids::STRING, mode)
+    }
+
+    pub(crate) fn typed_template(
+        &mut self,
+        template: Template,
+        type_id: TypeId,
+        mode: ValueMode,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let span = template.span;
         let template = self.append_template(template, span)?;
-        self.append_expression(
-            ExpressionOp::Template(template),
-            span,
-            builtin_type_ids::STRING,
-            mode,
-        )
+        self.append_expression(ExpressionOp::Template(template), span, type_id, mode)
     }
 
     pub(crate) fn resolved_operation(
@@ -1202,6 +1206,18 @@ impl ExpressionView<'_> {
             }
             V::Collection(values) => {
                 for value in values.iter() {
+                    if value.is_const_record_value()
+                        || !value
+                            .const_value_kind_with_template_classifier(constants, classify)?
+                            .is_compile_time_value()
+                    {
+                        return Ok(ConstValueKind::NonConst);
+                    }
+                }
+                ConstValueKind::Composite
+            }
+            V::Map(entries) => {
+                for value in entries.keys_and_values() {
                     if value.is_const_record_value()
                         || !value
                             .const_value_kind_with_template_classifier(constants, classify)?

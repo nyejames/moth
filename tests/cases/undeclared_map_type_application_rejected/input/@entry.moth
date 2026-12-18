@@ -1,1 +1,1 @@
-scores Map of String, I32 = {}
+scores Map of String, I32 = []

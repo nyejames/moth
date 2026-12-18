@@ -1,13 +1,13 @@
-parse_number |text String| -> I32, Error!:
+parse_number {text String  -> I32, Error!:
     return! Error(text)
-;
+}
 
-recover || -> I32:
+recover {  -> I32:
     value = parse_number("bad") catch:
         then 0
     ;
     return value
-;
+}
 
 value = recover()
 io.line("value catch block recovery")

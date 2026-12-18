@@ -6,15 +6,15 @@
 [$in description:["How Moth plans and validates mixed JavaScript and Wasm targets."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Per-function target assignment and validation catch capability mismatches before any backend emits code.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../linking-entries-and-reachability (Previous) / @../backend-lowering (Next)

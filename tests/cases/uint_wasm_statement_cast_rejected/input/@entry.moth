@@ -2,9 +2,9 @@
 -- stays outside the Wasm capability boundary, which rejects statement-form
 -- casts with a structured diagnostic before lowering.
 
-to_int |value U32| -> I32, Error!:
+to_int {value U32  -> I32, Error!:
     return cast value
-;
+}
 
 top U32 = 4294967295 + 0
 top_to_int I32 = to_int(top) catch:

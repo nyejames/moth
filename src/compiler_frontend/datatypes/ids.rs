@@ -34,21 +34,22 @@ pub mod builtin_type_ids {
     use super::{FixedScalar, TypeId};
 
     pub const BOOL: TypeId = TypeId(0);
-    pub const STRING: TypeId = TypeId(1);
-    pub const CHAR: TypeId = TypeId(2);
-    #[cfg(test)]
-    pub const RANGE: TypeId = TypeId(3);
+    pub const CHAR: TypeId = TypeId(1);
+    pub const RANGE: TypeId = TypeId(2);
     /// The seeded `None` type. This is not an unresolved-type sentinel: resolvers
     /// that need a `TypeId` for every spelling also map an unresolved annotation
     /// onto this same id. Callers must keep that deferred state separate from a
     /// resolved `None`.
-    pub const NONE: TypeId = TypeId(4);
+    pub const NONE: TypeId = TypeId(3);
 
     /// First seeded fixed-scalar `TypeId`; fixed scalars occupy the ids after `None`.
     ///
     /// `Dec` types are NOT seeded here: their 257 scale identities intern lazily through
     /// `TypeEnvironment::intern_number`, so they take the ids after every fixed scalar.
-    const FIRST_FIXED_SCALAR: u32 = 5;
+    const FIRST_FIXED_SCALAR: u32 = 4;
+
+    /// The seeded growable collection of `Char`, spelled `String` in diagnostics.
+    pub const STRING: TypeId = TypeId(FIRST_FIXED_SCALAR + FixedScalar::ALL.len() as u32);
 
     /// Deterministic `TypeId` for one fixed-width builtin scalar.
     ///
@@ -85,7 +86,6 @@ pub struct GenericParameterListId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinTypeKey {
     Bool,
-    String,
     Char,
     Range,
     None,

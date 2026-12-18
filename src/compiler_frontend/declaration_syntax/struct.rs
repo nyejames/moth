@@ -11,7 +11,7 @@ use super::DeclarationCursor;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::declaration_syntax::record_body::parse_record_body;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureMemberContext, SignatureMemberSyntax,
+    PendingSignatureDefault, SignatureMemberContext, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -30,12 +30,13 @@ type StructShellResult = Result<Vec<SignatureMemberSyntax>, HeaderParseFailure>;
 /// opening and closing `|` and parses each field into neutral syntax. Defaults stay unfolded here.
 /// WHY: this is the single canonical struct field parser. Header parsing and body-local
 /// declarations both use it to populate struct field lists.
-pub fn parse_struct_shell(
+pub(crate) fn parse_struct_shell(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
     warnings: &mut DiagnosticBag,
     owner_path: PathId,
     path_fork: &mut PathInternerFork,
+    pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> StructShellResult {
     parse_record_body(
         token_stream,
@@ -44,5 +45,6 @@ pub fn parse_struct_shell(
         SignatureMemberContext::StructField,
         owner_path,
         path_fork,
+        pending_defaults,
     )
 }

@@ -1,0 +1,5 @@
+$export
+empty #{-> [String = I32]:
+    table #[String = I32] = [=]
+    return table
+}

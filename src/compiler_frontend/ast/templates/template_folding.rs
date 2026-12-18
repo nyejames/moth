@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::const_eval::{
     fold_expression_with_bindings,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
-    TirCollectionCapture, TirLiveItem,
+    TirCollectionCapture, TirLiveItem, TirOrderedValue,
 };
 use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -27,8 +27,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBindingValue, TemplateFoldBinding,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, TemplateIrStore, TemplatePreparationMode, TemplateTirPhase,
-    TemplateWrapperReference, TirView, WrapperSlotRouting, prepare_tir_view,
+    FoldedConstTemplatePiece, TemplateIrNodeId, TemplateIrStore, TemplatePreparationMode,
+    TemplateTirPhase, TemplateWrapperReference, TirView, TirViewIdentity, WrapperSlotRouting,
+    prepare_tir_view,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -36,13 +37,14 @@ use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -66,6 +68,9 @@ pub(crate) enum TirCallExecution<'a> {
     Initializer {
         types: &'a TypeEnvironment,
         paths: &'a PathInternerFork,
+        // Only non-entry proof is invariant across iterations. Selection,
+        // bindings and emitted values are never shared.
+        checked_skips: FxHashSet<(TirViewIdentity, TemplateIrNodeId, Option<TemplateIrNodeId>)>,
     },
     Body(&'a mut dyn RequiredCallSiteRewriter),
 }
@@ -79,23 +84,44 @@ impl TirCallExecution<'_> {
     }
 }
 
+/// A live site can transfer to an enclosing const catch instead of producing a value.
+/// The interpreter retains the actual return/recovery; the fold only needs to unwind.
+#[derive(Debug)]
+pub(crate) enum FoldInterrupt {
+    Error(TemplateError),
+    Transferred,
+}
+
+impl<E> From<E> for FoldInterrupt
+where
+    TemplateError: From<E>,
+{
+    fn from(error: E) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+pub(crate) type FoldStep<T> = Result<T, FoldInterrupt>;
+
+/// Evaluates sites in live const execution. An outer `Ok(None)` means evaluation
+/// transferred to a handler; for option captures, only the inner `None` is an absent value.
 pub(crate) trait RequiredCallSiteRewriter {
     fn rewrite_site(
         &mut self,
         expression: ExprId,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<ExprId, ConstantFoldError>;
+    ) -> Result<Option<ExprId>, ConstantFoldError>;
 
     fn capture_collection(
         &mut self,
         expression: ExprId,
         needs_items: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<TirCollectionCapture, ConstantFoldError>;
+    ) -> Result<Option<TirCollectionCapture>, ConstantFoldError>;
 
     fn collection_item(
         &mut self,
-        capture: &TirCollectionCapture,
+        capture: &mut TirCollectionCapture,
         index: usize,
         span: Option<SourceSpan>,
         provenance: &SyntheticInterfaceProvenance,
@@ -107,7 +133,38 @@ pub(crate) trait RequiredCallSiteRewriter {
         expression: ExprId,
         provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(Option<TirLiveItem>, SyntheticInterfaceProvenance), ConstantFoldError>;
+    ) -> Result<Option<(Option<TirLiveItem>, SyntheticInterfaceProvenance)>, ConstantFoldError>;
+
+    fn evaluate_ordered_site(
+        &mut self,
+        expression: ExprId,
+        splice: bool,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<Option<(TirOrderedValue, usize, SyntheticInterfaceProvenance)>, ConstantFoldError>;
+
+    fn append_ordered_members(
+        &mut self,
+        source: TirOrderedValue,
+        count: usize,
+        span: Option<SourceSpan>,
+        destination: &mut Vec<TirOrderedValue>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(), ConstantFoldError>;
+
+    fn seal_ordered_collection(
+        &mut self,
+        type_id: TypeId,
+        items: Vec<TirOrderedValue>,
+        provenance: SyntheticInterfaceProvenance,
+        span: Option<SourceSpan>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError>;
+
+    fn seal_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError>;
 }
 
 /// Byte and structural-piece ceilings supplied by a bounded consumer, with the charges already
@@ -155,9 +212,9 @@ impl TemplateOutputMeter {
         total
     }
 
-    /// Adds one retained structural piece and returns the fold's running total.
-    pub(crate) fn charge_piece(&self) -> usize {
-        let total = self.retained_pieces.get().saturating_add(1);
+    /// Adds retained pieces and returns the fold's running total.
+    pub(crate) fn charge_pieces(&self, count: usize) -> usize {
+        let total = self.retained_pieces.get().saturating_add(count);
         self.retained_pieces.set(total);
         total
     }
@@ -176,10 +233,29 @@ pub(crate) struct TemplateWorkBudget {
     pub(crate) span: Option<SourceSpan>,
 }
 
+/// Folded membership owns its temporary module charge until published or discarded.
+#[derive(Debug, Default)]
+pub(crate) struct FoldedOrderedMembers {
+    pub(crate) values: Vec<crate::compiler_frontend::ast::const_values::ConstValueId>,
+    pub(crate) work: Option<TemplateWorkBudget>,
+    pub(crate) charge:
+        Option<crate::compiler_frontend::ast::const_values::store::ConstMemoryCharge>,
+}
+
+impl PartialEq for FoldedOrderedMembers {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for FoldedOrderedMembers {}
+
 pub(crate) struct TirFoldContext<'a> {
     pub string_table: &'a mut StringTable,
     pub expression_builder: &'a mut AstExpressionBuilder,
     pub const_values: &'a mut ConstValueStore,
+    /// Available at eager ordered value sites, which can ingest typed aggregates.
+    pub(crate) eager_ordered_types: Option<&'a TypeEnvironment>,
     pub template_const_loop_iteration_limit: usize,
     /// Optional output ceiling for a bounded const-execution attempt.
     pub(crate) template_output_limits: Option<TemplateOutputLimits>,
@@ -204,10 +280,32 @@ pub(crate) struct TirFoldContext<'a> {
 }
 
 /// Structural no-output is distinct from an emitted empty string for parent wrappers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TemplateEmission {
     NoOutput,
     Output(ConstStringValue),
+    Collection {
+        items: OrderedTemplateItems,
+        collection_type: crate::compiler_frontend::datatypes::ids::TypeId,
+        element_type: crate::compiler_frontend::datatypes::ids::TypeId,
+        emitted_output: bool,
+    },
+}
+
+impl TemplateEmission {
+    pub(crate) fn emitted_output(&self) -> bool {
+        match self {
+            Self::NoOutput => false,
+            Self::Output(_) => true,
+            Self::Collection { emitted_output, .. } => *emitted_output,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OrderedTemplateItems {
+    Folded(FoldedOrderedMembers),
+    Live(Vec<TirOrderedValue>),
 }
 
 /// Provenance follows only the exact selected emission path, never an ambient accumulator.
@@ -254,6 +352,21 @@ impl TemplateFoldResult {
     }
 }
 impl<'a> TirFoldContext<'a> {
+    /// Required fragments and declarations can apply fixed receivers even inside String.
+    pub(crate) fn for_initializer(
+        mut self,
+        types: &'a TypeEnvironment,
+        paths: &'a PathInternerFork,
+    ) -> Self {
+        self.eager_ordered_types = Some(types);
+        self.required_call_rewriter = Some(TirCallExecution::Initializer {
+            types,
+            paths,
+            checked_skips: FxHashSet::default(),
+        });
+        self
+    }
+
     /// Creates a fold context with an optional module registry but no active bindings or source scope.
     pub(crate) fn new(
         string_table: &'a mut StringTable,
@@ -266,6 +379,7 @@ impl<'a> TirFoldContext<'a> {
             string_table,
             expression_builder,
             const_values,
+            eager_ordered_types: None,
             external_package_registry,
             template_const_loop_iteration_limit,
             template_output_limits: None,
@@ -291,27 +405,45 @@ impl TirFoldContext<'_> {
     pub(crate) fn restore_bindings(&mut self, previous_len: usize) {
         self.bindings.truncate(previous_len);
     }
+
+    pub(super) fn ordered_site(
+        &mut self,
+    ) -> Option<(&mut dyn RequiredCallSiteRewriter, TirSiteInputs<'_>)> {
+        let rewriter = self.required_call_rewriter.as_mut()?.body_rewriter()?;
+        Some((
+            rewriter,
+            TirSiteInputs {
+                expression_builder: self.expression_builder,
+                const_values: self.const_values,
+                string_table: self.string_table,
+                source_scope: self.source_scope,
+                bindings: &self.bindings,
+            },
+        ))
+    }
 }
 
 pub(crate) fn resolve_fold_bindings_in_expression(
     mut expression: ExprId,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<BindingFoldResult, TemplateError> {
+) -> FoldStep<BindingFoldResult> {
     if let Some(rewriter) = fold_context
         .required_call_rewriter
         .as_mut()
         .and_then(TirCallExecution::body_rewriter)
     {
-        expression = rewriter.rewrite_site(
-            expression,
-            TirSiteInputs {
-                expression_builder: fold_context.expression_builder,
-                const_values: fold_context.const_values,
-                string_table: fold_context.string_table,
-                source_scope: fold_context.source_scope,
-                bindings: &fold_context.bindings,
-            },
-        )?;
+        expression = rewriter
+            .rewrite_site(
+                expression,
+                TirSiteInputs {
+                    expression_builder: fold_context.expression_builder,
+                    const_values: fold_context.const_values,
+                    string_table: fold_context.string_table,
+                    source_scope: fold_context.source_scope,
+                    bindings: &fold_context.bindings,
+                },
+            )?
+            .ok_or(FoldInterrupt::Transferred)?;
     }
     let original = fold_context.expression_builder.view(expression)?;
     if let ExpressionOperationView::Reference(path) = original.operation()
@@ -355,7 +487,7 @@ pub(crate) fn resolve_fold_bindings_in_expression(
             },
         )?
     };
-    if let Some(TirCallExecution::Initializer { types, paths }) =
+    if let Some(TirCallExecution::Initializer { types, paths, .. }) =
         &fold_context.required_call_rewriter
         && let Some(scope) = fold_context.source_scope
         && !matches!(
@@ -398,7 +530,7 @@ pub(crate) fn selected_option_capture_payload_with_provenance(
     pattern: &MatchPattern,
     store: &TemplateIrStore,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<(Option<TemplateFoldBinding>, SyntheticInterfaceProvenance), TemplateError> {
+) -> FoldStep<(Option<TemplateFoldBinding>, SyntheticInterfaceProvenance)> {
     let MatchPattern::OptionPresentCapture { binding_path, .. } = pattern else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -413,17 +545,19 @@ pub(crate) fn selected_option_capture_payload_with_provenance(
     {
         let source_provenance =
             expression_provenance(fold_context.expression_builder.view(scrutinee)?);
-        let (payload, provenance) = rewriter.capture_option(
-            scrutinee,
-            &source_provenance,
-            TirSiteInputs {
-                expression_builder: fold_context.expression_builder,
-                const_values: fold_context.const_values,
-                string_table: fold_context.string_table,
-                source_scope: fold_context.source_scope,
-                bindings: &fold_context.bindings,
-            },
-        )?;
+        let (payload, provenance) = rewriter
+            .capture_option(
+                scrutinee,
+                &source_provenance,
+                TirSiteInputs {
+                    expression_builder: fold_context.expression_builder,
+                    const_values: fold_context.const_values,
+                    string_table: fold_context.string_table,
+                    source_scope: fold_context.source_scope,
+                    bindings: &fold_context.bindings,
+                },
+            )?
+            .ok_or(FoldInterrupt::Transferred)?;
         return Ok((
             payload.map(|value| TemplateFoldBinding {
                 path: *binding_path,
@@ -542,7 +676,7 @@ pub(crate) fn fold_condition_with_provenance(
     fallback_span: Option<SourceSpan>,
     not_constant: InvalidTemplateStructureReason,
     fold_context: &mut TirFoldContext<'_>,
-) -> Result<FoldedCondition, TemplateError> {
+) -> FoldStep<FoldedCondition> {
     let resolved = resolve_fold_bindings_in_expression(condition, fold_context)?;
     let provenance =
         expression_provenance(fold_context.expression_builder.view(resolved.expression)?);

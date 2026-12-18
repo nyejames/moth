@@ -278,6 +278,7 @@ impl DiagnosticStore {
             labels,
             primary_label,
             foreign_sites,
+            local_span_ends: _,
             owner_handles: _owner_handles,
             substitutions,
             data,

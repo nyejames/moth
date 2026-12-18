@@ -1,0 +1,26 @@
+@facade/provider card
+@facade as forwarded
+@facade forwarded_holder as holder
+
+wrong_direct { -> [String]:
+    return [card]
+}
+
+wrong_facade { -> String:
+    return forwarded.forwarded_card
+}
+
+wrong_field { -> String:
+    return copy holder.open
+}
+
+wrong_grouped_postfix { -> I32:
+    length #= (card).length()
+    return length
+}
+
+wrong_grouped_operator { -> Bool:
+    invalid #= ((card))
+        is "not a wrapper"
+    return invalid
+}

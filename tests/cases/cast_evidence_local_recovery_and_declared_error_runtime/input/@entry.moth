@@ -1,24 +1,24 @@
 HandledCount = |value U8|
 
-to_u8 |this HandledCount| -> U8:
+to_u8 {this HandledCount  -> U8:
     return this.value + this.value catch then 0
-;
+}
 
 HandledCount must CASTABLE_TO_U8
 
 GenericCount type T = |value U16, tag T|
 
-to_u16 type T |this GenericCount of T| -> U16:
+to_u16 type T {this GenericCount of T  -> U16:
     return this.value + this.value catch then 0
-;
+}
 
 GenericCount must CASTABLE_TO_U16
 
 FallibleCount = |value U8|
 
-try_to_u8 |this FallibleCount| -> U8, Error!:
+try_to_u8 {this FallibleCount  -> U8, Error!:
     return this.value + this.value
-;
+}
 
 FallibleCount must TRY_CASTABLE_TO_U8
 

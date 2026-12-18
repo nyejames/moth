@@ -105,19 +105,28 @@ fn keeps_unknown_field_policy_on_nodes() {
 }
 
 #[test]
-fn project_policy_snapshot_contains_only_known_field_policies() {
+fn project_schema_contains_only_known_field_policies() {
     let surface = BuilderSurface::with_mandatory_core();
     let schema = surface.config_schemas.project();
     assert_eq!(
         schema.node(schema.root()).unknown_fields,
         UnknownFieldPolicy::Reject
     );
-    let policies = schema.project_field_config_policies();
+    let policy = |name| {
+        schema
+            .node(schema.root())
+            .field_ids()
+            .iter()
+            .map(|id| schema.field(*id))
+            .find(|field| field.name == name)
+            .map(|field| field.config_policy)
+    };
 
     for name in ["version", "author", "license"] {
         assert_eq!(
-            policies.policy_for(name),
+            policy(name),
             Some(ProjectFieldConfigPolicy::Configurable),
+            "{name}"
         );
     }
     for name in [
@@ -129,11 +138,12 @@ fn project_policy_snapshot_contains_only_known_field_policies() {
         "max_errors_per_project",
     ] {
         assert_eq!(
-            policies.policy_for(name),
+            policy(name),
             Some(ProjectFieldConfigPolicy::FixedOnly),
+            "{name}"
         );
     }
-    assert_eq!(policies.policy_for("unregistered_metadata"), None);
+    assert_eq!(policy("unregistered_metadata"), None);
 }
 
 #[test]
@@ -687,24 +697,14 @@ fn surface_accepts_storable_sections_and_rich_entry_schemas() {
 #[test]
 fn surface_root_slots_require_addressable_symbols() {
     let mut surface = BuilderSurface::with_mandatory_core();
-    for name in ["title", "page_title", "_if", "Δ", "IF", "title"] {
+    for name in ["title", "page_title", "_if", "Δ", "IF", "title", "String"] {
         surface.register_root_slot(name);
     }
     surface
         .validate()
         .expect("symbol names and duplicates are valid");
 
-    for name in [
-        "",
-        "_",
-        " ",
-        "page title",
-        "1",
-        "1title",
-        "if",
-        "true",
-        "String",
-    ] {
+    for name in ["", "_", " ", "page title", "1", "1title", "if", "true"] {
         let mut surface = BuilderSurface::with_mandatory_core();
         surface.register_root_slot(name);
         let error = surface.validate().expect_err("unaddressable root slot");

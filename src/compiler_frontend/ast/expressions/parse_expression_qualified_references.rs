@@ -16,6 +16,7 @@ use super::parse_expression_identifiers::{
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -94,7 +95,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
-    template_head_item: bool,
+    stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
@@ -147,7 +148,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
                 expression,
                 allow_boundary_catch,
                 expected_result_evidence_allowed,
-                template_head_item,
+                stored_template_use,
                 string_table,
                 path_fork,
             )?;

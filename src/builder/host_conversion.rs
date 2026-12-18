@@ -104,11 +104,6 @@ const HOST_LEAF_MAPPINGS: &[HostLeafMapping] = &[
         abi: ExternalAbiType::Fixed(FixedScalar::Byte),
         canonical: CanonicalBuiltinType::FixedScalar(FixedScalar::Byte),
     },
-    HostLeafMapping {
-        host: HostType::String,
-        abi: ExternalAbiType::Utf8Str,
-        canonical: CanonicalBuiltinType::String,
-    },
 ];
 
 /// Maps one descriptor onto the registry's function specification.
@@ -183,6 +178,7 @@ pub(super) fn host_type_of_canonical_type(identity: &CanonicalTypeIdentity) -> O
         CanonicalTypeIdentity::Option(inner) => {
             optional_host_type(host_type_of_canonical_type(inner)?)
         }
+        identity if identity.is_string() => Some(HostType::String),
         _ => None,
     }
 }
@@ -216,6 +212,9 @@ fn optional_host_type(inner: HostType) -> Option<HostType> {
 }
 
 fn abi_type_of_host_type(host_type: &HostType) -> Option<ExternalAbiType> {
+    if *host_type == HostType::String {
+        return Some(ExternalAbiType::Utf8Str);
+    }
     HOST_LEAF_MAPPINGS
         .iter()
         .find(|mapping| mapping.host == *host_type)
@@ -223,6 +222,9 @@ fn abi_type_of_host_type(host_type: &HostType) -> Option<ExternalAbiType> {
 }
 
 fn host_type_of_abi_type(abi_type: &ExternalAbiType) -> Option<HostType> {
+    if *abi_type == ExternalAbiType::Utf8Str {
+        return Some(HostType::String);
+    }
     HOST_LEAF_MAPPINGS
         .iter()
         .find(|mapping| mapping.abi == *abi_type)

@@ -38,6 +38,8 @@ unit_code! {
         DuplicateKnownKey = 2,
         MissingKeyExpression = 3,
         MissingValueExpression = 4,
+        BodyNotAllowed = 5,
+        SpreadNotAllowed = 6,
     }
 }
 
@@ -213,8 +215,7 @@ unit_code! {
         CapacityOverflow = 6,
         InitializerExceedsFixedCapacity = 7,
         EmptyImmutableFixedCollection = 8,
-        ShorthandEmptyLiteralAmbiguous = 9,
-        ShorthandNonLiteralRhs = 10,
+        UnprovenFixedCapacity = 9,
     }
 }
 
@@ -232,13 +233,12 @@ impl InvalidCollectionTypeCode {
             InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { .. } => {
                 Self::InitializerExceedsFixedCapacity
             }
+            InvalidCollectionTypeReason::UnprovenFixedCapacity { .. } => {
+                Self::UnprovenFixedCapacity
+            }
             InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
                 Self::EmptyImmutableFixedCollection
             }
-            InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-                Self::ShorthandEmptyLiteralAmbiguous
-            }
-            InvalidCollectionTypeReason::ShorthandNonLiteralRhs => Self::ShorthandNonLiteralRhs,
         }
     }
 
@@ -247,6 +247,15 @@ impl InvalidCollectionTypeCode {
         capacity: Option<usize>,
         length: Option<usize>,
     ) -> InvalidCollectionTypeReason {
+        // The in-process family constructor always writes capacity for these two reasons.
+        let required_capacity = || {
+            capacity.unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::DiagnosticReporting,
+                    "collection capacity reason is missing its capacity fact"
+                )
+            })
+        };
         match self {
             Self::NegativeCapacity => InvalidCollectionTypeReason::NegativeCapacity,
             Self::ShorthandCapacityNotAllowed => {
@@ -258,17 +267,16 @@ impl InvalidCollectionTypeCode {
             Self::CapacityOverflow => InvalidCollectionTypeReason::CapacityOverflow,
             Self::InitializerExceedsFixedCapacity => {
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
-                    capacity: capacity.expect("collection capacity code stores its capacity"),
-                    length: length.expect("collection capacity code stores its length"),
+                    capacity: required_capacity(),
+                    length,
                 }
             }
+            Self::UnprovenFixedCapacity => InvalidCollectionTypeReason::UnprovenFixedCapacity {
+                capacity: required_capacity(),
+            },
             Self::EmptyImmutableFixedCollection => {
                 InvalidCollectionTypeReason::EmptyImmutableFixedCollection
             }
-            Self::ShorthandEmptyLiteralAmbiguous => {
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous
-            }
-            Self::ShorthandNonLiteralRhs => InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
         }
     }
 }
@@ -515,8 +523,9 @@ pub(crate) fn invalid_collection_type(
     let code = InvalidCollectionTypeCode::of(&reason);
     let (capacity, length) = match reason {
         InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { capacity, length } => {
-            (Some(capacity), Some(length))
+            (Some(capacity), length)
         }
+        InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity } => (Some(capacity), None),
         _ => (None, None),
     };
     DiagnosticDraft::with_facts(&INVALID_COLLECTION_TYPE, span, |cursor| {
@@ -789,7 +798,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid map literal",
         facts: [reason: UnitFact<InvalidMapLiteralReason>],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_MAP_KEY],
         extra: None,
         ctor: manual,
         reason_key: reason,

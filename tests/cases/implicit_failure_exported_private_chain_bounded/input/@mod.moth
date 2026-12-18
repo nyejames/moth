@@ -1,24 +1,24 @@
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
-first |left I32, right I32| -> I32:
+first {left I32, right I32  -> I32:
     return multiply(left, right)
-;
+}
 
-second |left I32, right I32| -> I32:
+second {left I32, right I32  -> I32:
     return first(left, right)
-;
+}
 
-third |left I32, right I32| -> I32:
+third {left I32, right I32  -> I32:
     return second(left, right)
-;
+}
 
-fourth |left I32, right I32| -> I32:
+fourth {left I32, right I32  -> I32:
     return third(left, right)
-;
+}
 
 $export
-product |left I32, right I32| -> I32:
+product {left I32, right I32  -> I32:
     return fourth(left, right)
-;
+}

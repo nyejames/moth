@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -32,6 +33,8 @@ pub struct OwnedRuntimeSlotApplicationHandoff {
     pub(crate) wrapper: OwnedRuntimeTemplateNode,
     pub(crate) contribution_sources: Vec<OwnedRuntimeSlotContributionSource>,
     pub(crate) slot_sites: Vec<OwnedRuntimeSlotSite>,
+    /// A capture-only scope replays enclosing slots without owning another slot plan.
+    pub(crate) inherits_slot_plan: bool,
 }
 
 /// Runtime template value materialized for a child-template boundary.
@@ -49,6 +52,14 @@ pub struct OwnedRuntimeTemplateHandoff {
 pub(crate) enum OwnedRuntimeTemplateBody {
     Render(OwnedRuntimeTemplateNode),
     RuntimeSlotApplication(Box<OwnedRuntimeSlotApplicationHandoff>),
+}
+
+/// AST-resolved role of a contribution relative to the destination element type.
+/// Specialisation preserves the role even when a stored element becomes a collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrderedContributionRole {
+    StoreOne,
+    SpliceElements,
 }
 
 /// Owned runtime-template node prepared for the AST/HIR boundary.
@@ -103,6 +114,42 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
+    /// Root of an ordered value construction, not a text render tree.
+    Ordered {
+        collection_type: TypeId,
+        element_type: TypeId,
+        capacity_bound: Option<usize>,
+        body: Box<OwnedRuntimeTemplateNode>,
+    },
+
+    /// Character rendering directly into the ordinary fixed collection layout.
+    FixedText {
+        collection_type: TypeId,
+        // The root may carry an exact estimate. A nested view uses its proved
+        // declared limit, not the estimate on its unapplied definition.
+        capacity_bound: Option<usize>,
+        body: Box<OwnedRuntimeTemplateNode>,
+    },
+
+    OrderedExpression {
+        expression: ExprId,
+        role: OrderedContributionRole,
+        span: Option<SourceSpan>,
+    },
+
+    /// A completed slot default spliced from the module's constant store.
+    OrderedConstant {
+        value: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+        span: Option<SourceSpan>,
+    },
+
+    OrderedChild {
+        child: Box<OwnedRuntimeTemplateNode>,
+        role: OrderedContributionRole,
+        requires_output: bool,
+        span: Option<SourceSpan>,
+    },
+
     /// Output-conditioned wrapper application around one child occurrence.
     ///
     /// WHAT: renders `child` into a local accumulator, then renders `wrapper`
@@ -133,6 +180,14 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
+    /// First-entry evaluation and post-loop rendering are separate execution boundaries.
+    LoopHead(Box<OwnedRuntimeLoopHead>),
+
+    /// Replays the selected receiver inside its decorations, using already captured sources.
+    LoopHeadReceiver,
+
+    /// Distance to the lexical shared-head binding in the replay tree.
+    LoopAggregate(usize),
     AggregateOutput,
 
     RuntimeSlotSite {
@@ -168,7 +223,6 @@ pub(crate) enum OwnedRuntimeTemplateNode {
 pub(crate) struct OwnedRuntimeSlotContributionSource {
     pub(crate) source: RuntimeSlotContributionSourceId,
     pub(crate) render_root: OwnedRuntimeTemplateNode,
-    pub(crate) renders_wrapper_unconditionally: bool,
 }
 
 /// Owned runtime slot-site plan for one wrapper placeholder occurrence.
@@ -180,6 +234,23 @@ pub(crate) struct OwnedRuntimeSlotSite {
     pub(crate) site: RuntimeSlotSiteId,
     pub(crate) render_root: OwnedRuntimeTemplateNode,
     pub(crate) span: Option<SourceSpan>,
+}
+
+/// The selected receiver and its authored capture order, independent of the replay tree.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeLoopHead {
+    /// None uses the character accumulator, even for a receiver producing rows of text.
+    pub(crate) aggregate_element: Option<TypeId>,
+    pub(crate) prefix: Vec<OwnedRuntimeTemplateNode>,
+    pub(crate) receiver: Option<OwnedRuntimeLoopHeadReceiver>,
+    pub(crate) replay: OwnedRuntimeTemplateNode,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeLoopHeadReceiver {
+    pub(crate) application: OwnedRuntimeSlotApplicationHandoff,
+    pub(crate) capture_source_count: usize,
+    pub(crate) aggregate_source: Option<RuntimeSlotContributionSourceId>,
 }
 
 impl OwnedRuntimeTemplateHandoff {
@@ -219,7 +290,8 @@ pub(crate) fn visit_node_expression_ids(
     visitor: &mut dyn FnMut(ExprId),
 ) {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => visitor(*expression),
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(*expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             visitor(selector.condition_expression())
         }
@@ -248,7 +320,8 @@ fn visit_node_expression_ids_mut(
     visitor: &mut dyn FnMut(&mut ExprId),
 ) {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => visitor(expression),
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => match selector.as_mut() {
             TemplateBranchSelector::Bool(expression) => visitor(expression),
             TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => visitor(scrutinee),
@@ -345,7 +418,10 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_node(wrapper, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
+        OwnedRuntimeTemplateNode::Conditional { body, .. }
+        | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::FixedText { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node(body, callback)?;
         }
 
@@ -361,11 +437,24 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             }
         }
 
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            for prefix in &head.prefix {
+                walk_owned_runtime_template_node(prefix, callback)?;
+            }
+            if let Some(receiver) = &head.receiver {
+                walk_owned_runtime_slot_application_handoff(&receiver.application, callback)?;
+            }
+            walk_owned_runtime_template_node(&head.replay, callback)?;
+        }
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
         | OwnedRuntimeTemplateNode::Slot { .. } => {}
@@ -440,7 +529,10 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             walk_owned_runtime_template_node_mut(wrapper, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
+        OwnedRuntimeTemplateNode::Conditional { body, .. }
+        | OwnedRuntimeTemplateNode::Ordered { body, .. }
+        | OwnedRuntimeTemplateNode::FixedText { body, .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
             walk_owned_runtime_template_node_mut(body, callback)?;
         }
 
@@ -456,11 +548,27 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             }
         }
 
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            for prefix in &mut head.prefix {
+                walk_owned_runtime_template_node_mut(prefix, callback)?;
+            }
+            if let Some(receiver) = &mut head.receiver {
+                walk_owned_runtime_slot_application_handoff_mut(
+                    &mut receiver.application,
+                    callback,
+                )?;
+            }
+            walk_owned_runtime_template_node_mut(&mut head.replay, callback)?;
+        }
         OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
         | OwnedRuntimeTemplateNode::Slot { .. } => {}

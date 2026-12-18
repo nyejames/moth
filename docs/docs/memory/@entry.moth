@@ -21,8 +21,8 @@
 [$in description:["Reference semantics, explicit copies, lifetimes, retained edges and declared regions in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Memory and lifetimes

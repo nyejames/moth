@@ -1,0 +1,273 @@
+take {value U8 -> U8: return value }
+take_i64 {value I64 -> I64: return value }
+calc {value I32 -> U64: return 8 }
+f { -> String: return "text" }
+pick {value I32 -> I32, Error!: return value }
+recover {step I32 -> I32:
+    limit = 3
+    return pick(([7:[step + limit]]).length()) catch then 99
+}
+keep_u8 {values [U8] -> I32: return values.length() }
+keep_i64 {values [I64] -> I32: return values.length() }
+keep_u64 {values [U64] -> I32: return values.length() }
+keep_f64 {values [F64] -> I32: return values.length() }
+
+words #[String] = ["!"]
+text #String = "text"
+folded #= [[:[text]]:[words]]
+divided #= [4 / 2:[3]]
+empty_rows #= [[1]:[]]
+wide #U64 = 8
+combined #= [:[1, if false:[2]][wide]]
+
+const_forward #{ -> [I32]:
+    base = 1
+    inferred = [:[base + 2]]
+    return inferred
+}
+folded_forward #= const_forward()
+
+calc_const #{value I32 -> U64: return 8 }
+take_u8_const #{value U8 -> U8: return value }
+take_i64_const #{value I64 -> I64: return value }
+
+const_call #{ -> [U64]:
+    n = 1
+    result = [calc_const(n):[3]]
+    return result
+}
+const_late #{ -> [U8]:
+    a = 2
+    result = [:[a][1]]
+    witness = take_u8_const(a)
+    return result
+}
+const_late_i64 #{ -> [I64]:
+    a = 2
+    result = [:[a]]
+    witness = take_i64_const(a)
+    return result
+}
+const_call_values #= const_call()
+const_late_values #= const_late()
+const_late_i64_values #= const_late_i64()
+
+observe {seed String -> String:
+    head = [[:[seed]]:[words]]
+    called = [[:[f()]]:[words]]
+    n = 1
+    from_call = [calc(n):[3]]
+    a = 2
+    witness = take(a)
+    head_witness = [a:[2]]
+    body_witness = [2:[a]]
+    base = 1
+    long_value = [:[base]]
+    long_witness = take_i64(base)
+    b = 2
+    later_value = [:[b][1]]
+    later_witness = take(b)
+    delta = 1
+    sum = [:[delta + 2]]
+    c = 1
+    rows = [[c]:[]]
+    row = rows.get(1) catch then [99]
+    first = head.get(0) catch then "missing"
+    second = called.get(0) catch then "missing"
+    total = sum.get(0) catch then 0
+    x = keep_u64(from_call)
+    y = keep_u8(head_witness)
+    z = keep_u8(body_witness)
+    w = keep_u8(later_value)
+    v = keep_i64(long_value)
+    prefixed = [:[1, if false:[2]][wide]]
+    prefix_count = keep_u64(prefixed)
+    return [:heads=[first]/[second]/[head.length()]/[called.length()] length=[x]/[y]/[z]/[w]/[v] sum=[total] row=[row.length()] prefix=[prefix_count]]
+}
+
+folded_head = folded.get(0) catch then "missing"
+folded_element = folded_forward.get(0) catch then 0
+row = empty_rows.get(1) catch then [99]
+quotient = keep_f64(divided)
+wide_length = keep_u64(combined)
+call_count = keep_u64(const_call_values)
+late_count = keep_u8(const_late_values)
+late_i64_count = keep_i64(const_late_i64_values)
+row_seed #[[I64]] = [[7]]
+spread_seed #[U64] = [8]
+wide_i64 #I64 = 7
+demo_card #= [:<p>[$slot]</p>]
+empty_head #= [[]:[row_seed]]
+loop_rows #= [loop 0 to 2 |i|:[[[:[i]]]]]
+spread_control #= [:[..spread_seed, if true:[1]]]
+wrapped_text #= [.."prefix", demo_card:[5]]
+
+folded_widths #{ -> [I64]:
+    n = 3
+    m = 3
+    k = 3
+    j = 3
+    head = [n:[wide_i64]]
+    body = [:[m][wide_i64]]
+    reverse_head = [wide_i64:[k]]
+    reverse_body = [:[wide_i64][j]]
+    return [..head:[body][reverse_head][reverse_body]]
+}
+late_widths #{ -> [I64]:
+    n = 3
+    nested = [:[:[:[n]]]]
+    spread = [..[:[n]]:[1]]
+    witness = take_i64_const(n)
+    return [..nested:[spread]]
+}
+widths #= folded_widths()
+late #= late_widths()
+
+runtime_widths { -> [I64]:
+    n = 3
+    m = 3
+    k = 3
+    j = 3
+    head = [n:[wide_i64]]
+    body = [:[m][wide_i64]]
+    reverse_head = [wide_i64:[k]]
+    reverse_body = [:[wide_i64][j]]
+    return [..head:[body][reverse_head][reverse_body]]
+}
+runtime_late { -> [I64]:
+    n = 3
+    nested = [:[:[:[n]]]]
+    spread = [..[:[n]]:[1]]
+    witness = take_i64(n)
+    return [..nested:[spread]]
+}
+Failure = | detail I32 |
+load {n I32 -> I32, Failure!:
+    if n is 1:
+        return! Failure(42)
+    ;
+    return n
+}
+recover_template { -> I32:
+    seed = 1
+    values = [:[load(seed)]] catch |err|:
+        then [err.detail]
+    ;
+    return values.get(0) catch then 0
+}
+loop_runtime {end I32 -> [[I32]]:
+    rows = [loop 0 to end |i|:[[[:[i]]]]]
+    return rows
+}
+loop_live = loop_runtime(2)
+live_last = loop_live.get(1) catch then [99]
+live_value = live_last.get(0) catch then -1
+last = loop_rows.get(1) catch then [99]
+last_value = last.get(0) catch then -1
+empty_first = empty_head.get(0) catch then [99]
+page = [.."prefix", demo_card:[5]]
+wide_total = keep_i64(widths) + keep_i64(runtime_widths())
+late_total = keep_i64(late) + keep_i64(runtime_late())
+control_size = keep_u64(spread_control)
+ready_load {selected Bool -> I32, Failure!:
+    if selected:
+        return! Failure(43)
+    ;
+    return 7
+}
+load_fixed {v I32 -> I32, Failure!:
+    if v is 7:
+        return! Failure(42)
+    ;
+    return v
+}
+ready_flag {selected Bool -> Bool, Failure!:
+    if selected:
+        return! Failure(44)
+    ;
+    return true
+}
+retained_flag {n I32 -> Bool, Failure!:
+    if n is 3:
+        return! Failure(45)
+    ;
+    return true
+}
+range_extent {n I32 -> I32, Failure!:
+    return! Failure(n)
+}
+ready_catches {selected Bool -> String:
+    n = 3
+    boolean_call = [:[ready_load(selected)][n]] catch |err| then [err.detail]
+    seed = 1
+    fixed_call = [:[load_fixed(7)][seed]] catch |err| then [err.detail]
+    count = 6
+    ready_header = [:[if ready_flag(selected):[1]][count]] catch |err| then [err.detail]
+    m = 3
+    pending_header = [:[if retained_flag(m):[1]][m]] catch |err| then [err.detail]
+    extent = 46
+    pending_range = [:[loop 0 to range_extent(extent) |i|:[i]][extent]] catch |err| then [err.detail]
+    a = boolean_call.get(0) catch then 0
+    b = fixed_call.get(0) catch then 0
+    c = ready_header.get(0) catch then 0
+    d = pending_header.get(0) catch then 0
+    e = pending_range.get(0) catch then 0
+    return [:[a]/[b]/[c]/[d]/[e]]
+}
+wrapper_control #= [:[.."prefix", demo_card, if true:[5]]]
+pre_char #= ['x', .."prefix", demo_card:[5]]
+post_char #= [.."prefix", 'x', demo_card:[5]]
+wrapped_control {selected Bool -> String:
+    result = [:[.."prefix", demo_card, if selected:[5]]]
+    if result is "":
+        return "empty"
+    ;
+    return result
+}
+open_siblings #{ -> [I64]:
+    n = 3
+    m = 4
+    a = 3
+    b = 4
+    c = 3
+    d = 4
+    first = [:[n][m]]
+    second = [:[b][a]]
+    third = [c:[d]]
+    x = take_i64_const(n)
+    y = take_i64_const(a)
+    z = take_i64_const(c)
+    return [..first, ..second:[third]]
+}
+open_runtime { -> [I64]:
+    n = 3
+    m = 4
+    a = 3
+    b = 4
+    c = 3
+    d = 4
+    first = [:[n][m]]
+    second = [:[b][a]]
+    third = [c:[d]]
+    x = take_i64(n)
+    y = take_i64(a)
+    z = take_i64(c)
+    return [..first, ..second:[third]]
+}
+spread_prefix_const #{ -> [I64]:
+    n = 3
+    result = [wide_i64, ..[:[n]]:[1]]
+    return result
+}
+spread_prefix_runtime { -> [I64]:
+    n = 3
+    result = [wide_i64, ..[:[n]]:[1]]
+    return result
+}
+joined_widths #= open_siblings()
+joined_runtime = keep_i64(open_runtime())
+spread_prefix #= spread_prefix_const()
+spread_prefix_count = keep_i64(spread_prefix) + keep_i64(spread_prefix_runtime())
+control_folded = wrapper_control
+joined_count = keep_i64(joined_widths) + joined_runtime
+~[:folded=[folded_head]/[folded_element] divided=[quotient] empty=[row.length()] prefix=[wide_length] const-length=[call_count]/[late_count]/[late_i64_count] [observe("text")] recover=[recover(0)]/[recover(2147483647)] nested=[last_value]/[live_value] empty-head=[empty_first.length()] widths=[wide_total]/[late_total] spread=[control_size] custom=[recover_template()] wrap=[wrapped_text]/[page] ready=[ready_catches(true)] structural-wrap=[control_folded]/[wrapped_control(true)]/[wrapped_control(false)] mixed=[pre_char]/[post_char] joined=[joined_count] spread-prefix=[spread_prefix_count]]

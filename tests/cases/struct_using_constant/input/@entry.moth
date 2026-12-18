@@ -9,8 +9,8 @@ Basic = |
 
 basic = Basic(nothing = "required")
 
-to_text |value U64| -> String:
+to_text {value U64  -> String:
     return cast value
-;
+}
 
 ~[:[basic.complex_const] [to_text(basic.full_range)]]

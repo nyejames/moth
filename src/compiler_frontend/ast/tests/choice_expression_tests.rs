@@ -23,13 +23,13 @@ use crate::compiler_frontend::tests::parse_support::{
 fn resolves_choice_variant_expressions_with_choice_types() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Status :: Ready, Busy;\n\
-     echo_status |status Status| -> Status:\n\
+     echo_status {status Status  -> Status:\n\
          return status\n\
-     ;\n\
-     make_status || -> Status:\n\
+     }\n\
+     make_status {  -> Status:\n\
          selected = Status::Busy\n\
          return echo_status(selected)\n\
-     ;\n\
+     }\n\
      current Status = Status::Ready\n\
      next = make_status()\n",
     );
@@ -226,10 +226,10 @@ fn rejects_choice_separator_gaps_in_expressions() {
 fn rejects_newline_after_choice_separator_in_function_body() {
     assert_choice_separator_gap(
         "Status :: Ready;\n\
-         make || -> Status:\n\
+         make {  -> Status:\n\
              return Status::\n\
                  Ready\n\
-         ;\n",
+         }\n",
         ChoiceVariantSeparatorGap::After,
     );
 }

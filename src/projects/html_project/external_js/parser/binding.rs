@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn bind_js_module(
     source: &str,
     registry: &RuntimeModuleRegistry,
-    comment_result: CommentExtractionResult,
+    comment_result: CommentExtractionResult<'_>,
     export_result: ExportScanResult,
 ) -> ParsedJsModule {
     let CommentExtractionResult {
@@ -208,7 +208,7 @@ pub(super) fn bind_js_module(
                         JsExportKind::Callable { parameter_count },
                     ) => {
                         let signature_result = parse_signature(SignatureParseInput {
-                            text: signature_text.clone(),
+                            text: signature_text,
                             base_byte: annotation.directive_span.byte_start,
                         });
                         diagnostics.extend(signature_result.diagnostics);

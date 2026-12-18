@@ -27,6 +27,7 @@ use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::type_coercion::parse_context::CastDestination;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -144,6 +145,7 @@ struct ShapePairMemo {
     epoch: usize,
     // Terminal comparisons keep all maps empty until a composite edge is actually followed.
     descent_started: bool,
+    open_template_peers: bool,
 }
 
 impl ShapePairMemo {
@@ -200,10 +202,35 @@ pub(crate) fn register_ordered_shape_witness(
         receiver,
         span,
         authored_order,
+        false,
         &mut visited,
     );
 }
 
+pub(crate) fn register_open_literal_shape_hint(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    shape: KnownShapeId,
+    receiver: TypeId,
+    span: Option<SourceSpan>,
+) {
+    let order = state.take_authored_order();
+    register_ordered_shape_witness_inner(
+        state,
+        environment,
+        shape,
+        receiver,
+        span,
+        order,
+        true,
+        &mut FxHashSet::default(),
+    );
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shape traversal carries the authored witness and the literal-only policy"
+)]
 fn register_ordered_shape_witness_inner(
     state: &mut NumericConstructionState,
     environment: &TypeEnvironment,
@@ -211,12 +238,16 @@ fn register_ordered_shape_witness_inner(
     receiver: TypeId,
     span: Option<SourceSpan>,
     authored_order: u64,
+    literal_hint: bool,
     visited: &mut FxHashSet<(KnownShapeId, TypeId)>,
 ) {
     let visit_key = (shape, receiver);
     match state.shape(shape) {
         KnownShape::Concrete { .. } => {}
         KnownShape::Numeric(class) => {
+            if literal_hint && !state.class_accepts_template_literal_hint(class) {
+                return;
+            }
             // Scalar receiving sites need no traversal storage. Composite walks already own
             // marks, so shared numeric descendants still register only once per receiver.
             if !visited.is_empty() && !visited.insert(visit_key) {
@@ -236,7 +267,7 @@ fn register_ordered_shape_witness_inner(
                     authored_order,
                     environment,
                 );
-            } else {
+            } else if !literal_hint {
                 state.refuse_ordered_pinned_peer(class, type_id, span, authored_order);
             }
         }
@@ -253,6 +284,7 @@ fn register_ordered_shape_witness_inner(
                     collection.element_type,
                     span,
                     authored_order,
+                    literal_hint,
                     visited,
                 );
             }
@@ -270,6 +302,7 @@ fn register_ordered_shape_witness_inner(
                     map.key_type,
                     span,
                     authored_order,
+                    literal_hint,
                     visited,
                 );
                 register_ordered_shape_witness_inner(
@@ -279,6 +312,7 @@ fn register_ordered_shape_witness_inner(
                     map.value_type,
                     span,
                     authored_order,
+                    literal_hint,
                     visited,
                 );
             }
@@ -295,6 +329,7 @@ fn register_ordered_shape_witness_inner(
                 receiver,
                 span,
                 authored_order,
+                literal_hint,
                 visited,
             );
         }
@@ -325,6 +360,7 @@ fn register_ordered_shape_witness_inner(
                         *parameter_type,
                         span,
                         authored_order,
+                        literal_hint,
                         visited,
                     );
                 }
@@ -350,6 +386,20 @@ pub(crate) fn union_shape_classes(
 ) -> bool {
     let mut memo = ShapePairMemo::default();
     union_shape_classes_inner(state, environment, left, right, &mut memo)
+}
+
+/// A receiverless peer may type an open literal, but never unify explicit origins.
+pub(crate) fn join_open_template_literal_peers(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    left: KnownShapeId,
+    right: KnownShapeId,
+) {
+    let mut memo = ShapePairMemo {
+        open_template_peers: true,
+        ..ShapePairMemo::default()
+    };
+    union_shape_classes_inner(state, environment, left, right, &mut memo);
 }
 
 fn union_shape_classes_inner(
@@ -389,6 +439,43 @@ fn union_shape_classes_walk(
 ) -> bool {
     match (state.shape(left), state.shape(right)) {
         (KnownShape::Numeric(left_class), KnownShape::Numeric(right_class)) => {
+            if memo.open_template_peers {
+                match (
+                    state.class_accepts_template_literal_hint(left_class),
+                    state.class_accepts_template_literal_hint(right_class),
+                ) {
+                    (true, true) => {}
+                    (true, false) => {
+                        if let Some((type_id, span)) = state.template_literal_peer_type(right_class)
+                        {
+                            register_open_literal_shape_hint(
+                                state,
+                                environment,
+                                left,
+                                type_id,
+                                span,
+                            );
+                            memo.invalidate();
+                        }
+                        return true;
+                    }
+                    (false, true) => {
+                        if let Some((type_id, span)) = state.template_literal_peer_type(left_class)
+                        {
+                            register_open_literal_shape_hint(
+                                state,
+                                environment,
+                                right,
+                                type_id,
+                                span,
+                            );
+                            memo.invalidate();
+                        }
+                        return true;
+                    }
+                    (false, false) => return true,
+                }
+            }
             if numeric_classes_join_refused(state, left_class, right_class) {
                 return false;
             }
@@ -459,13 +546,23 @@ fn union_shape_classes_walk(
             }
         }
         (KnownShape::Concrete { type_id, span }, _) => {
-            let order = state.shape_authored_order(left);
-            register_ordered_shape_witness(state, environment, right, type_id, span, order);
+            if memo.open_template_peers {
+                register_open_literal_shape_hint(state, environment, right, type_id, span);
+                memo.invalidate();
+            } else {
+                let order = state.shape_authored_order(left);
+                register_ordered_shape_witness(state, environment, right, type_id, span, order);
+            }
             true
         }
         (_, KnownShape::Concrete { type_id, span }) => {
-            let order = state.shape_authored_order(right);
-            register_ordered_shape_witness(state, environment, left, type_id, span, order);
+            if memo.open_template_peers {
+                register_open_literal_shape_hint(state, environment, left, type_id, span);
+                memo.invalidate();
+            } else {
+                let order = state.shape_authored_order(right);
+                register_ordered_shape_witness(state, environment, left, type_id, span, order);
+            }
             true
         }
         _ => true,
@@ -615,7 +712,7 @@ fn union_projected_edges_walk(
 /// a nested declared substitution pairs
 /// through its own projection. A concrete shape witnesses the peer edges its pattern names. Any
 /// other mismatch is left for coercion to report.
-/// WHY: `Packet of A` projects onto `Packet of {B}` as `A -> {B}`, so the numeric leaf behind `B`
+/// WHY: `Packet of A` projects onto `Packet of [B]` as `A -> [B]`, so the numeric leaf behind `B`
 /// joins only when the pattern is walked against the edge's existing shape. That walk allocates no
 /// synthetic envelope node per comparison.
 fn union_pattern_shape(
@@ -655,8 +752,13 @@ fn union_pattern_shape_walk(
         };
     }
     if !environment.contains_generic_parameter(pattern) {
-        let order = state.shape_authored_order(shape);
-        register_ordered_shape_witness(state, environment, shape, pattern, None, order);
+        if memo.open_template_peers {
+            register_open_literal_shape_hint(state, environment, shape, pattern, None);
+            memo.invalidate();
+        } else {
+            let order = state.shape_authored_order(shape);
+            register_ordered_shape_witness(state, environment, shape, pattern, None, order);
+        }
         return true;
     }
     match state.shape(shape) {
@@ -744,6 +846,7 @@ fn witness_pattern_parameters(
                 bound,
                 span,
                 authored_order,
+                false,
                 &mut visited,
             );
         }
@@ -1607,13 +1710,14 @@ pub(crate) fn directed_recipe_shape(
 
 /// The construction shape of one retained numeric fragment used as a literal element, key or value.
 ///
-/// WHAT: a retained nested literal keeps its own shape; a final cast keeps its exact target type;
-/// a single operand keeps the known result of its call, field, method or builtin through the
-/// retained owner; a direct pending binding shares its binding's shape or class and pins a bound
-/// origin; a comparison resolves to `Bool`. A literal-only fragment opens one numeric class
-/// seeded with its authored family, or resolves real whole division to `F64`. Named arithmetic
-/// opens one forward class with no authored family: its natural result is registered by
-/// completion, never guessed from operands here.
+/// WHAT: a retained nested literal keeps its own shape; a final cast with a concrete destination
+/// keeps its exact target type; a single operand keeps the known result of its call, field,
+/// method or builtin through the retained owner; a direct pending binding shares its binding's
+/// shape or class and pins a bound origin; a comparison resolves to `Bool`. A literal-only
+/// fragment opens one numeric class seeded with its authored family, or resolves real whole
+/// division to `F64`. Named arithmetic and a pending ordered-entry cast open one forward class
+/// with no authored family: their natural result is registered by completion, never guessed
+/// from operands here, and the pending entry's receiver shape is never exposed to them.
 /// WHY: a fragment's leaf constraints must reach its peers before any default applies, while a
 /// non-numeric or operator-fixed result already has its exact type and must never become a numeric
 /// class. A forward class never carries a family guess, so it cannot default an unrelated slot.
@@ -1629,8 +1733,12 @@ pub(crate) fn fragment_shape(
     }
 
     if let Some(ExpressionRpnItem::PendingNumericCast {
-        target_type_id,
-        requires_optional_wrap_after_cast,
+        destination:
+            CastDestination::Concrete {
+                target_type_id,
+                requires_optional_wrap_after_cast,
+                ..
+            },
         ..
     }) = single_operand(items)
     {

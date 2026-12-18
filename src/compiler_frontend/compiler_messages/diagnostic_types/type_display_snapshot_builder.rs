@@ -157,7 +157,6 @@ impl<'environment> TypeDisplaySnapshotBuilder<'environment> {
         let record = match environment.shape(type_id) {
             TypeDisplayShape::Unknown => leaf(DiagnosticTypeTag::Unknown),
             TypeDisplayShape::Bool => leaf(DiagnosticTypeTag::Bool),
-            TypeDisplayShape::String => leaf(DiagnosticTypeTag::String),
             TypeDisplayShape::Char => leaf(DiagnosticTypeTag::Char),
             TypeDisplayShape::Range => leaf(DiagnosticTypeTag::Range),
             TypeDisplayShape::NoneType => leaf(DiagnosticTypeTag::NoneType),

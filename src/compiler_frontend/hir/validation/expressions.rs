@@ -540,11 +540,12 @@ impl<'a> HirValidator<'a> {
                 }
 
                 if *op == HirBinOp::StringAppend {
-                    let string_type = self.type_environment.builtins().string;
-                    if expression.ty != string_type || self.expression_row(*left)?.ty != string_type
+                    let types = self.type_environment.builtins();
+                    if expression.ty != types.string
+                        || ![types.string, types.char].contains(&self.expression_row(*left)?.ty)
                     {
                         return Err(self.error_with_hir(
-                            "HirBinOp::StringAppend must produce a String from a String accumulator",
+                            "HirBinOp::StringAppend must produce String with String or Char on the left",
                         ));
                     }
                 }

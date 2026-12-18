@@ -106,7 +106,7 @@ loop asc_lo to & asc_hi |value|:
     ~continued_total = continued_total + value
 ;
 
-render |asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, stepped_count I32, desc_total U32, desc_count I32, desc_last U32, desc_first_val U32, desc_step_total U32, desc_step_count I32, empty_count I32, equal_inclusive_count I32, zero_terminal U32, zero_count I32, max_last U32, max_count I32, mixed_total F64, mixed_count I32, bound_total F64, bound_count I32, broken_count I32, continued_total U32| -> String:
+render {asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, stepped_count I32, desc_total U32, desc_count I32, desc_last U32, desc_first_val U32, desc_step_total U32, desc_step_count I32, empty_count I32, equal_inclusive_count I32, zero_terminal U32, zero_count I32, max_last U32, max_count I32, mixed_total F64, mixed_count I32, bound_total F64, bound_count I32, broken_count I32, continued_total U32  -> String:
     assert(asc_count is 6)
     assert(asc_last_index is 5)
     assert(stepped_total is 6)
@@ -130,6 +130,6 @@ render |asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, ste
     assert(broken_count is 23)
     assert(continued_total is 13)
     return [:uint_range_runtime asc=[asc_total]/[asc_count]/[asc_last_index] step=[stepped_total]/[stepped_count] desc=[desc_total]/[desc_count]/[desc_first_val]/[desc_last] dstep=[desc_step_total]/[desc_step_count] empty=[empty_count]/[equal_inclusive_count] zero=[zero_terminal]/[zero_count] max=[max_last]/[max_count] mixed=[mixed_total]/[mixed_count]/[bound_total]/[bound_count] flow=[broken_count]/[continued_total]]
-;
+}
 
 ~[:[render(asc_total, asc_count, asc_last_index, stepped_total, stepped_count, desc_total, desc_count, desc_last, desc_first_val, desc_step_total, desc_step_count, empty_count, equal_inclusive_count, zero_terminal, zero_count, max_last, max_count, mixed_total, mixed_count, bound_total, bound_count, broken_count, continued_total)]]

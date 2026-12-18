@@ -6,15 +6,15 @@
 [$in description:["How Moth turns project files into deterministic module and package graphs."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Folders become a canonical source graph with providers, consumers and one compile per physical module.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../starting-a-build (Previous) / @../tokenization (Next)

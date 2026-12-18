@@ -1,8 +1,11 @@
 //! JavaScript backend for Moth.
 //!
 //! This backend lowers validated HIR into readable JavaScript using host GC.
-//! Borrow and lifetime legality belong to the compiler before this boundary;
-//! lowering preserves the validated value and alias contracts.
+//! Borrow and lifetime legality belong to the compiler. Lowering preserves the
+//! validated value and alias contracts.
+//!
+//! `value_use` plans the host representation of text before emission. The emitter
+//! consumes that table without reconsidering borrow facts or choosing a memory strategy.
 
 mod emitter;
 mod identifiers;
@@ -79,7 +82,7 @@ impl JsFunctionEmissionPolicy {
 
 /// Configuration for JS lowering.
 #[derive(Debug, Clone)]
-pub struct JsLoweringConfig {
+pub struct JsLoweringConfig<'hir> {
     /// Emit human-readable formatting.
     pub pretty: bool,
 
@@ -102,10 +105,15 @@ pub struct JsLoweringConfig {
     pub module_private_function_names: Arc<HashMap<ModulePrivateExecutableIdentity, String>>,
     /// Builder-rendered text for structural strings in this physical output variant.
     pub(crate) structural_string_urls: Option<Arc<StructuralStringUrlMap>>,
+    pub(crate) shared_text_cell_set: bool,
+    pub(crate) borrow_facts:
+        Option<&'hir crate::compiler_frontend::analysis::borrow_checker::BorrowFacts>,
     pub generated_function_names: Arc<HashMap<GeneratedFunctionIdentity, String>>,
 }
 
-impl JsLoweringConfig {
+pub(crate) const JS_TEXT_CELL_SET: &str = "const __moth_retained_text_cells = new WeakSet();\n";
+
+impl<'hir> JsLoweringConfig<'hir> {
     /// Direct JS backend lowering config.
     ///
     /// WHAT: emits every HIR function with glue disabled. Used by direct JS/backend tests
@@ -123,6 +131,8 @@ impl JsLoweringConfig {
             module_private_function_names: Arc::new(HashMap::new()),
             generated_function_names: Arc::new(HashMap::new()),
             structural_string_urls: None,
+            shared_text_cell_set: false,
+            borrow_facts: None,
         }
     }
 
@@ -173,6 +183,15 @@ impl JsLoweringConfig {
         structural_string_urls: Arc<StructuralStringUrlMap>,
     ) -> Self {
         self.structural_string_urls = Some(structural_string_urls);
+        self
+    }
+
+    /// Supply the exact return-alias facts that validated these HIR call sites.
+    pub(crate) fn with_borrow_facts(
+        mut self,
+        facts: &'hir crate::compiler_frontend::analysis::borrow_checker::BorrowFacts,
+    ) -> Self {
+        self.borrow_facts = Some(facts);
         self
     }
 }

@@ -290,9 +290,7 @@ pub(super) fn resolve_named_type_from_context(
             canonical_path,
         )
     {
-        reject_callable_type_name(type_name, declaration, span)?;
-        reject_bare_generic_type_name(type_name, canonical_path, span, context)?;
-        return Ok(registered_declaration_type_id(declaration, context));
+        return resolve_source_declaration_type(type_name, declaration, span, context, false);
     }
 
     if let Some(declaration) = visible_declaration_by_name(
@@ -300,9 +298,7 @@ pub(super) fn resolve_named_type_from_context(
         context.visible_declaration_ids,
         type_name,
     ) {
-        reject_callable_type_name(type_name, declaration, span)?;
-        reject_bare_generic_type_name(type_name, &declaration.id, span, context)?;
-        return Ok(registered_declaration_type_id(declaration, context));
+        return resolve_source_declaration_type(type_name, declaration, span, context, false);
     }
 
     // Visible external types.
@@ -320,11 +316,10 @@ pub(super) fn resolve_named_type_from_context(
         ));
     }
 
-    // Builtin type names that may still appear as named placeholders.
-    if let Some(builtin_type) =
-        builtin_named_type(type_name, string_table, context.type_environment)
+    if let Some(predefined_type) =
+        predefined_named_type(type_name, string_table, context.type_environment)
     {
-        return Ok(Some(builtin_type));
+        return Ok(Some(predefined_type));
     }
 
     Err(unknown_type_name(
@@ -354,7 +349,7 @@ pub(super) fn resolve_bound_local_type(
     }
 
     let declaration = resolve_declaration_by_path(context.declaration_table, None, &path)?;
-    registered_declaration_type_id(declaration, context)
+    registered_nominal_type_id(declaration, context)
 }
 
 /// Find a visible trait name matching the supplied identifier.
@@ -501,9 +496,13 @@ pub(super) fn resolve_namespaced_type_from_context(
                 None,
                 canonical_path.local_path(),
             ) {
-                reject_callable_type_name(final_name, declaration, span)?;
-                reject_bare_generic_type_name(final_name, &declaration.id, span, context)?;
-                return Ok(registered_declaration_type_id(declaration, context));
+                return resolve_source_declaration_type(
+                    final_name,
+                    declaration,
+                    span,
+                    context,
+                    true,
+                );
             }
             Err(unknown_type_name(
                 final_name,
@@ -614,8 +613,10 @@ pub(super) fn resolve_generic_base_type(
         ));
     }
 
-    if let Some(visible_aliases) = context.visible_type_aliases
-        && visible_aliases.contains_key(&type_name)
+    if string_table.resolve(type_name) == STRING_TYPE_SPELLING
+        || context
+            .visible_type_aliases
+            .is_some_and(|aliases| aliases.contains_key(&type_name))
     {
         return Err(generics_traits_api::invalid_generic_instantiation(
             Some(type_name),
@@ -637,7 +638,7 @@ pub(super) fn resolve_generic_base_type(
         ));
     }
 
-    if builtin_named_type(type_name, string_table, context.type_environment).is_some() {
+    if predefined_named_type(type_name, string_table, context.type_environment).is_some() {
         return Err(names_declarations::namespace_misuse(
             type_name,
             NameNamespace::Type,
@@ -671,51 +672,56 @@ fn invalid_carrier_type_syntax(
     }
 }
 
-/// Callable shells carry no value type and must be rejected before their canonical
-/// `TypeId` can be mistaken for an ordinary type.
-fn reject_callable_type_name(
+/// Resolve a declaration's type identity without treating a binding's value type as a type name.
+fn resolve_source_declaration_type(
     visible_name: StringId,
     declaration: &Declaration,
     span: Option<SourceSpan>,
-) -> TypeResolutionResult<()> {
-    if matches!(
-        declaration.value,
-        DeclarationValue::Shell(DeclarationShell::Function { .. })
-    ) {
-        return Err(project_config::namespace_type_value_misuse(
+    context: &TypeResolutionContext<'_>,
+    namespaced: bool,
+) -> TypeResolutionResult<Option<TypeId>> {
+    match declaration.value {
+        DeclarationValue::Shell(DeclarationShell::Struct | DeclarationShell::Choice) => {
+            reject_bare_generic_type_name(visible_name, &declaration.id, span, context)?;
+            Ok(registered_nominal_type_id(declaration, context))
+        }
+        // Completed aliases resolve through their target metadata before declaration lookup.
+        DeclarationValue::Shell(DeclarationShell::TypeAlias) => Ok(None),
+        // Preserve the callable diagnostic and the namespace-specific form for qualified names.
+        _ if namespaced
+            || matches!(
+                declaration.value,
+                DeclarationValue::Shell(DeclarationShell::Function { .. })
+            ) =>
+        {
+            Err(project_config::namespace_type_value_misuse(
+                visible_name,
+                NamespaceTypeValueMisuseKind::Type,
+                NamespaceTypeValueMisuseKind::Value,
+                span,
+            ))
+        }
+        _ => Err(names_declarations::namespace_misuse(
             visible_name,
-            NamespaceTypeValueMisuseKind::Type,
-            NamespaceTypeValueMisuseKind::Value,
+            NameNamespace::Type,
+            NameNamespace::Value,
             span,
-        ));
+        )),
     }
-
-    Ok(())
 }
 
-/// Return a source declaration's canonical type only when its identity is registered here.
-fn registered_declaration_type_id(
+/// Return the declaration's type only if its path owns that nominal identity.
+fn registered_nominal_type_id(
     declaration: &Declaration,
     context: &TypeResolutionContext<'_>,
 ) -> Option<TypeId> {
     let type_id = declaration.type_id;
-    if type_id == builtin_type_ids::NONE {
-        return None;
-    }
     context.type_environment.get(type_id)?;
-    match &declaration.value {
-        DeclarationValue::Shell(DeclarationShell::Struct | DeclarationShell::Choice) => {
-            let nominal_id = context
-                .type_environment
-                .nominal_id_for_path(&declaration.id)?;
-            (context.type_environment.type_id_for_nominal_id(nominal_id) == Some(type_id))
-                .then_some(type_id)
-        }
-        // Completed aliases resolve through their `target_type_id` metadata. An alias shell
-        // without that metadata does not yet carry semantic type identity.
-        DeclarationValue::Shell(DeclarationShell::TypeAlias) => None,
-        _ => Some(type_id),
-    }
+    let nominal_id = context
+        .type_environment
+        .nominal_id_for_path(&declaration.id)?;
+    (context.type_environment.type_id_for_nominal_id(nominal_id) == Some(type_id))
+        .then_some(type_id)
 }
 
 /// Validate that a source declaration used as a bare type is not a generic struct/choice.
@@ -824,8 +830,8 @@ fn visible_declaration_by_name<'a>(
     declaration_table.get_visible_resolved_by_name(name, visible_declaration_ids.map(Arc::as_ref))
 }
 
-/// Builtin scalar type names that may still appear as named placeholders.
-fn builtin_named_type(
+/// Resolve predefined type spellings through their canonical local identities.
+fn predefined_named_type(
     type_name: StringId,
     string_table: &StringTable,
     type_environment: &TypeEnvironment,

@@ -55,8 +55,21 @@ fn runtime_binding_is_a_statement_but_not_a_header_declaration() {
 
 #[test]
 fn function_and_compile_time_bindings_are_header_declarations() {
-    assert!(classify_after(vec![TokenTag::TYPE_PARAMETER_BRACKET]).starts_header_declaration());
-    assert!(classify_after(vec![TokenTag::HASH]).starts_header_declaration());
+    for tags in [
+        vec![TokenTag::OPEN_CURLY],
+        vec![TokenTag::HASH, TokenTag::OPEN_CURLY],
+        vec![TokenTag::TYPE],
+    ] {
+        assert_eq!(classify_after(tags), SymbolStatementStart::Function);
+    }
+    assert_eq!(
+        classify_after(vec![TokenTag::HASH]),
+        SymbolStatementStart::CompileTimeBinding
+    );
+    assert_eq!(
+        classify_after(vec![TokenTag::TYPE_PARAMETER_BRACKET]),
+        SymbolStatementStart::Other
+    );
 }
 
 #[test]

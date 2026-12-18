@@ -6,13 +6,13 @@ ErrB = |
     message String,
 |
 
-inner || -> I32, ErrA!:
+inner {  -> I32, ErrA!:
     return! ErrA("failed")
-;
+}
 
-outer || -> I32, ErrB!:
+outer {  -> I32, ErrB!:
     value = inner()!
     return value
-;
+}
 
 outer()

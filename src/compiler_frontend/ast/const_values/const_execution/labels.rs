@@ -2,8 +2,8 @@
 //!
 //! WHAT: the one vocabulary that names an operation the bounded executor cannot represent.
 //! WHY: declaration validation and the executor refuse the same operation at different moments. A
-//!      single name keeps both refusals readable and stops the renderer falling back to "Const
-//!      function this expression cannot be executed".
+//!      single noun phrase keeps both refusals readable and stops the renderer falling back to
+//!      "this expression".
 //! MUST NOT: decide eligibility or build diagnostics.
 
 /// A typed expression form the bounded executor cannot evaluate in any context.
@@ -13,7 +13,7 @@ pub(super) const RUNTIME_TEMPLATE_SLOT: &str = "runtime template slot";
 
 /// A returned value the executable row cannot represent.
 pub(super) const CONTENT_REFERENCE: &str = "content reference";
-pub(super) const ZERO_SUCCESS_RESULTS: &str = "with zero success results";
+pub(super) const ZERO_SUCCESS_RESULTS: &str = "zero success results";
 
 /// Executed operations the interpreter reaches beyond its representable value vocabulary.
 pub(super) const PROJECTED_READ: &str = "projected read";
@@ -22,7 +22,7 @@ pub(super) const ASSIGNMENT_TARGET: &str = "assignment target";
 pub(super) const COLLECTION_LOOP: &str = "collection loop";
 pub(super) const CONDITION: &str = "condition";
 pub(super) const MATCH_PATTERN: &str = "match pattern";
-pub(super) const WITHOUT_FINAL_RETURN: &str = "without a final return";
+pub(super) const WITHOUT_FINAL_RETURN: &str = "a body without a final return";
 pub(super) const VALUE_EXPRESSION: &str = "value expression";
 pub(super) const REQUIRED_CALL: &str = "required call";
 

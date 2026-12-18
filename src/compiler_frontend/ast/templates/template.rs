@@ -14,10 +14,10 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
+    TemplateIrStore, TemplateTirPhase, TemplateTirReference,
 };
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -28,7 +28,7 @@ use std::sync::Arc;
 // -------------------------
 
 /// Unique identifier for a template slot.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKey {
     /// The default unnamed slot (`$slot`).
     Default,
@@ -121,43 +121,21 @@ pub enum TemplateConstValueKind {
     NonConst,
 }
 
-// -------------------------
-//  Slot Placeholder
-// -------------------------
-
-/// Parser-side slot metadata converted immediately into a TIR placeholder.
-#[derive(Clone, Debug)]
-pub struct SlotPlaceholder {
-    pub key: SlotKey,
-    /// Compile-time `String` default authored on this slot occurrence.
-    ///
-    /// The id belongs to the module's `ConstValueStore`. TIR may resolve it
-    /// while that store is alive, but public projection must lower it to the
-    /// stable folded String representation.
-    pub default: Option<ConstValueId>,
-    pub applied_child_wrappers: Vec<TemplateWrapperReference>,
-    pub child_wrappers: Vec<TemplateWrapperReference>,
-    pub skip_parent_child_wrappers: bool,
-    #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
-    pub span: Option<SourceSpan>,
+/// A template that is still a composition operand, not a storable value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StoredTemplateKind {
+    OpenWrapper,
+    Insert,
 }
 
-impl SlotPlaceholder {
-    pub fn with_wrappers(
-        declaration: SlotDeclaration,
-        applied_child_wrappers: Vec<TemplateWrapperReference>,
-        child_wrappers: Vec<TemplateWrapperReference>,
-        skip_parent_child_wrappers: bool,
-        span: Option<SourceSpan>,
-    ) -> Self {
-        let SlotDeclaration { key, default } = declaration;
-        Self {
-            key,
-            default,
-            applied_child_wrappers,
-            child_wrappers,
-            skip_parent_child_wrappers,
-            span,
+impl StoredTemplateKind {
+    pub(crate) fn escape_reason(
+        self,
+    ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
+        use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason::*;
+        match self {
+            Self::OpenWrapper => OpenHeadWrapperRequiresBody,
+            Self::Insert => HelperOutsideWrapperSlot,
         }
     }
 }
@@ -244,6 +222,8 @@ pub(crate) struct FormatterResult {
 //  Template Style Configuration
 // -------------------------
 
+pub(super) const RAW_STYLE_ID: &str = "raw";
+
 /// Configuration passed into a template head to define how it should be parsed and rendered.
 ///
 /// WHAT: non-recursive style metadata for a template: formatter, style ID,
@@ -265,6 +245,9 @@ pub struct Style {
     /// wrappers while still allowing wrappers declared on the child itself.
     pub skip_parent_child_wrappers: bool,
 
+    /// The authored directive that disallows ordered output, retained through copying.
+    pub(crate) ordered_directive_site: Option<(OrderedConstructionRestriction, SourceSpan)>,
+
     pub body_whitespace_policy: BodyWhitespacePolicy,
 
     /// When true, `[...]` brackets in the template body are treated as balanced
@@ -278,9 +261,58 @@ impl Style {
             id: "",
             formatter: None,
             skip_parent_child_wrappers: false,
+            ordered_directive_site: None,
             body_whitespace_policy: BodyWhitespacePolicy::DefaultTemplateBehavior,
             suppress_child_templates: false,
         }
+    }
+
+    /// Character-only styles cannot be committed as ordered element bodies.
+    pub(crate) fn ordered_output_restriction(&self) -> Option<OrderedConstructionRestriction> {
+        if self.formatter.is_some() {
+            Some(OrderedConstructionRestriction::Formatter)
+        } else if self.id == RAW_STYLE_ID {
+            Some(OrderedConstructionRestriction::RawFormatter)
+        } else {
+            None
+        }
+    }
+
+    /// Retain the authored span and precedence for ordered named-fill routing.
+    pub(super) fn record_ordered_directive(
+        &mut self,
+        restriction: OrderedConstructionRestriction,
+        span: SourceSpan,
+    ) {
+        use OrderedConstructionRestriction::{After, Before, Formatter, Fresh, RawFormatter};
+        let priority = |restriction| match restriction {
+            Formatter | RawFormatter => 0,
+            Before => 1,
+            After => 2,
+            Fresh => 3,
+            _ => unreachable!("only authored restricted directives are recorded"),
+        };
+        if self
+            .ordered_directive_site
+            .is_none_or(|(earlier, _)| priority(restriction) < priority(earlier))
+        {
+            self.ordered_directive_site = Some((restriction, span));
+        }
+    }
+
+    /// Restrictions on this template's own directives, independent of inherited wrappers.
+    pub(crate) fn ordered_directive_restriction(
+        &self,
+    ) -> Option<(OrderedConstructionRestriction, Option<SourceSpan>)> {
+        self.ordered_directive_site
+            .map(|(restriction, span)| (restriction, Some(span)))
+            .or_else(|| {
+                self.ordered_output_restriction()
+                    .or(self
+                        .skip_parent_child_wrappers
+                        .then_some(OrderedConstructionRestriction::Fresh))
+                    .map(|restriction| (restriction, None))
+            })
     }
 }
 

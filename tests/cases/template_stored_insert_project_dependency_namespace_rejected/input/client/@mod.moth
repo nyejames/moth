@@ -1,6 +1,6 @@
 @helpers as helpers
 card #= [:<h1>[$slot title]</h1><p>[$slot]</p>]
 $export
-show |body String| -> String:
+show {body String  -> String:
     return [card:[helpers.project_text][body]]
-;
+}

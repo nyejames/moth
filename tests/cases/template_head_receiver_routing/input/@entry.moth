@@ -1,0 +1,384 @@
+@data as ws
+
+img #= [:<img src="[$slot 1 = "fallback"]" alt="[$slot]">]
+td #String = [$before [:<td>], $after [:</td>]:[$slot]]
+pair #= [:[$slot 1 = "X"]|[$slot 2 = "Y"]]
+prefix #= "prefix:"
+base #= "cdn/"
+file #= "logo.png"
+logo #= [..base, ..file]
+first #= "a"
+second #= "b"
+empty #= ""
+p #= [:<p>[$slot]</p>]
+settled #= [img:]
+derived #= [p:[$slot]]
+
+folded #= [:[img, logo:Alt]|[..prefix, img, logo:Alt]|[img, [..base, ..file]:Alt]|[img, empty:Alt]|[pair, empty, second:]|[td:[first][second]]|[td:[[..first, ..second]]]|[..settled, p:New]|[derived:Fresh]]
+renamed #= [pair:[$slot left][$slot right]]
+renamed_output #= [renamed:[$in left:L][$in right:R]]
+
+emit {runtime_logo String, count I32, flag Bool -> String:
+    local #= [:<i>[$slot]</i>]
+    palette #= (lead = local)
+    alias #= p
+    return [:[img, runtime_logo:Alt]|[p:[count]]|[:[count] items]|[palette.lead:local]|[ws.receiver:ns]|[ws.alias:alias]|[@data receiver:qualified]|[alias:local alias]|[:[:[count]][ws.lead, if flag:word]]|[:[:[count]][@data palette.lead, if flag:word]]]
+}
+
+emit_generic type T {values [T] -> String:
+    alias #= p
+    return [alias:[values.length()]]
+}
+
+cell_groups {left_cell String, right_cell String -> String:
+    return [:[td:[left_cell][right_cell]]/[td:[[..left_cell, ..right_cell]]]]
+}
+
+Letter = |
+    letter Char,
+|
+
+need_i32 {value I32:}
+
+projected_ready {item Letter, n I32, flag Bool -> String:
+    out = [:[:[n]][item.letter, if flag:word]]
+    return out
+}
+
+projected_deferred {item Letter, flag Bool -> String:
+    n = 3
+    out = [:[:[n]][item.letter, if flag:word]]
+    need_i32(n)
+    return out
+}
+
+loop_text {text String, n I32 -> String:
+    return [ws.loop_card, text, loop 0 to n |i|:X]
+}
+
+trace {seen ~[String], item String -> String:
+    ~seen.push(item)
+    return item
+}
+
+runtime_order {-> String:
+    seen ~[String] = []
+    rendered = [ws.trace_card, trace(~seen, "pos"), [$in note:[trace(~seen, "named")]]:[trace(~seen, "body")]]
+    return [:[rendered];[loop seen |item|:[item]/]]
+}
+
+grouped {flag Bool -> String:
+    inferred = [:[(p), if flag:word]]
+    explicit String = [:[(p), if flag:word]]
+    larger = [.."Q", p, ([p:]) is "":Body]
+    return [:[inferred]/[explicit]/[larger]]
+}
+
+surround #[I32] = [:[0][$slot 1][99]]
+numbers #[I32] = [1, 2, 3]
+surrounded #= [surround, numbers:]
+typed_pair #[I32] = [:[$slot 1 = [7]][$slot 2 = [8]]]
+empty_items #[I32] = []
+typed_empty_first #= [typed_pair, empty_items, numbers:]
+
+ordered_runtime {items [I32] -> [I32]:
+    return [typed_pair, items:]
+}
+
+fixed_frame #[8 Char] = [:<[$slot 1 = "b"]>]
+fixed_argument #[2 Char] = "ok"
+fixed_runtime {value [2 Char] -> [8 Char]:
+    return [fixed_frame, value:]
+}
+
+nested_wrap #[[I32]] = [:[ :[$slot 1]][$slot 2]]
+first_number #I32 = 1
+second_row #[I32] = [2, 3]
+nested_folded #= [nested_wrap, first_number, second_row:]
+nested_runtime {a I32, b [I32] -> [[I32]]:
+    return [nested_wrap, a, b:]
+}
+
+row_wrap #[[I32]] = [:[$slot 1][$slot 2]]
+rows {r [I32], rs [[I32]] -> [[I32]]:
+    return [row_wrap, r, rs:]
+}
+rows_then_row {rs [[I32]], r [I32] -> [[I32]]:
+    return [row_wrap, rs, r:]
+}
+folded_rows #= [row_wrap, [1, 2], [[3], [4, 5]]:]
+string_wrap #[String] = [:[$slot 1]]
+folded_texts #= [string_wrap, ["a", "b"]:]
+texts {b String -> [String]:
+    return [string_wrap, ["a", b]:]
+}
+literal_rows {b I32 -> [[I32]]:
+    return [row_wrap, [[1], [b]]:]
+}
+
+inferred_default #= [:[0][$slot 1 = [7]]]
+folded_default #= [inferred_default:]
+zero_byte #U8 = 0
+byte_frame #= [:[zero_byte][$slot = [7]]]
+folded_bytes #= [byte_frame:]
+runtime_default {first_value I32 -> [I32]:
+    frame #= [:[0][$slot 1][$slot 2 = [7]]]
+    return [frame, first_value:]
+}
+body_pair #= [typed_pair:[3][4]]
+body_pair_runtime {a I32, b I32 -> [I32]:
+    return [typed_pair:[a][b]]
+}
+fixed_body #[3 I32] = [:[5][$slot 1][$slot 1][$slot 2]]
+two_fixed #[2 I32] = [3, 4]
+fixed_body_folded #= [fixed_body:[empty_items][two_fixed]]
+fixed_body_runtime {b [2 I32] -> [3 I32]:
+    return [fixed_body:[empty_items][b]]
+}
+loop_fill {n I32 -> [I32]:
+    return [typed_pair:[loop 0 to n |i|:[i]][4]]
+}
+
+append_then_return {items ~[I32] -> I32:
+    ~items.push(9)
+    return 8
+}
+splice_before_effect {-> [I32]:
+    items ~[I32] = [1]
+    return [typed_pair, items, append_then_return(~items):]
+}
+
+render_ordered_slots {-> String:
+    return [:[loop nested_folded |row|:([loop row |cell|:[cell]])]/[loop nested_runtime(1, [2, 3]) |row|:([loop row |cell|:[cell]])]|[loop folded_rows |row|:([loop row |cell|:[cell]])]/[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]/[loop rows_then_row([[3], [4, 5]], [1, 2]) |row|:([loop row |cell|:[cell]])]|[loop folded_texts |text|:[text]]/[loop texts("b") |text|:[text]]|[literal_rows(2).length()]|[loop folded_default |item|:[item]]/[loop runtime_default(6) |item|:[item]]/[loop folded_bytes |item|:[item]]|[loop body_pair |item|:[item]]/[loop body_pair_runtime(3, 4) |item|:[item]]|[loop fixed_body_folded |item|:[item]]/[loop fixed_body_runtime(two_fixed) |item|:[item]]|[loop loop_fill(3) |item|:[item]]/[loop loop_fill(0) |item|:[item]]|[loop splice_before_effect() |item|:[item]]|]
+}
+~[:[render_ordered_slots()]]
+
+render_mixed_slots {-> String:
+    return [:[folded]|[emit("runtime.png", 3, true)]|[emit_generic([7, 8])]|[cell_groups("a", "b")]|[cell_groups("", "b")]|[cell_groups("", "")]|[projected_ready(Letter('q'), 3, true)]/[projected_ready(Letter('q'), 3, false)]|[projected_deferred(Letter('z'), true)]/[projected_deferred(Letter('z'), false)]/[renamed_output]|[loop_text("R", 2)]/[loop_text("R", 0)]|[runtime_order()]|[grouped(true)]|[grouped(false)]|[loop surrounded |item|:[item]]|[loop typed_empty_first |item|:[item]]|[loop ordered_runtime([4, 5]) |item|:[item]]|[loop ordered_runtime(empty_items) |item|:[item]]|[loop fixed_runtime(fixed_argument) |glyph|:[glyph]]]
+}
+~[:[render_mixed_slots()]]
+
+byte_rows #[[U8]] = [:[ :[$slot 1]][$slot 2]]
+byte_row #[U8] = [4, 5]
+folded_byte_rows #= [byte_rows:[3][byte_row]]
+runtime_byte_rows {row [U8] -> [[U8]]: return [byte_rows:[3][row]]}
+
+need_numbers {items [I32]:}
+deferred_splice {-> [I32]:
+    items = [3, 4]
+    out = [typed_pair, items:]
+    need_numbers(items)
+    return out
+}
+store_row #[[I32]] = [:[ :[$slot 1]]]
+deferred_store {-> [[I32]]:
+    n = 1 + 2
+    return [store_row, n:]
+}
+
+fixed_control #[4 I32] = [:[$slot 1][if true:[loop 0 to 1:[$slot 1]]]]
+folded_fixed_control #= [fixed_control, 6:]
+runtime_fixed_control {n I32 -> [4 I32]: return [fixed_control, n:]}
+
+ready #[I32] = [:[$slot]]
+held #= (ready = "RD")
+read_generic type T {value T -> String: return held.ready}
+read_const #{-> String: return held.ready}
+folded_field_read #= read_const()
+
+~[:|[loop folded_byte_rows |row|:([loop row |cell|:[cell]])]/[loop runtime_byte_rows(byte_row) |row|:([loop row |cell|:[cell]])]|[loop deferred_splice() |item|:[item]]/[loop deferred_store() |row|:([loop row |cell|:[cell]])]|[loop folded_fixed_control |item|:[item]]/[loop runtime_fixed_control(7) |item|:[item]]|[folded_field_read]/[read_generic(true)]]
+
+word_wrapper #[String] = [:[ :<[$slot 1]>][$slot 2]]
+fixed_word_wrapper #[3 String] = [:[ :<[$slot 1]>][$slot 2]]
+word_list #[String] = ["A", "B"]
+raw_slot #= [word_wrapper:raw[["a", "b"]]]
+conditional_raw_slot #= [word_wrapper:[if true:raw][word_list]]
+fixed_raw_slot #= [fixed_word_wrapper:[if true:raw][word_list]]
+runtime_raw_slot {words [String] -> [String]:
+    out = [word_wrapper:[loop words |word|:x[word]][words]]
+    return out
+}
+
+empty_row_wrapper #[[I32]] = [:[ :[$slot 1 = [9]]][$slot 2]]
+folded_empty_row #= [empty_row_wrapper:[][second_row]]
+runtime_empty_row {row [I32] -> [[I32]]: return [empty_row_wrapper:[][row]]}
+
+fixed_fallback #[4 I32] = [7]
+inherited_fallback #[4 I32] = [:[$slot 1 = fixed_fallback][if true:[loop 0 to 1:[$slot 1 = fixed_fallback]]]]
+folded_inherited_fallback #= [inherited_fallback:]
+
+~[:|[loop raw_slot |word|:([word])]/[loop conditional_raw_slot |word|:([word])]/[loop fixed_raw_slot |word|:([word])]/[loop runtime_raw_slot(word_list) |word|:([word])]|[loop folded_empty_row |row|:([loop row |cell|:[cell]])]/[loop runtime_empty_row(second_row) |row|:([loop row |cell|:[cell]])]|[loop folded_inherited_fallback |item|:[item]]]
+
+inside_rows #[[I32]] = [:[$slot = [[7]]]]
+outside_rows #[[I32]] = [:[$slot]]
+folded_nested_receiver #= [outside_rows:[inside_rows:]]
+nested_receiver_if {flag Bool -> [[I32]]:
+    return [outside_rows:[if flag:[inside_rows:]]]
+}
+nested_receiver_loop {n I32 -> [[I32]]:
+    return [outside_rows:[loop 0 to n:[inside_rows:]]]
+}
+nested_receiver_option {maybe I32? -> [[I32]]:
+    return [outside_rows:[if maybe is |present|:[inside_rows:]]]
+}
+
+fixed_guard_fallback #[8 Char] = "q"
+fixed_guard #[8 Char] = [:[$slot 1][$supplied active:[$slot 1]]]
+fixed_guard_default #[8 Char] = [:[$slot 1][$supplied active:[$slot 1 = fixed_guard_fallback]]]
+folded_fixed_guard #= [fixed_guard, "a":[$in active:]]
+folded_fixed_guard_default #= [fixed_guard_default:[$in active:]]
+runtime_fixed_guard {value [2 Char] -> [8 Char]:
+    return [fixed_guard, value:[$in active:]]
+}
+
+empty_fixed_frame #[8 Char] = [:[$slot = "q"]]
+head_empty_fixed #= [empty_fixed_frame, []:]
+body_empty_fixed #= [empty_fixed_frame:[[]]]
+runtime_empty_fixed_frame #[8 Char] = [:[$slot 1 = "q"][$slot 2 = "x"]]
+head_empty_fixed_runtime {value Char -> [8 Char]:
+    return [runtime_empty_fixed_frame, [], value:]
+}
+body_empty_fixed_runtime {value Char -> [8 Char]:
+    return [runtime_empty_fixed_frame, value:[[]]]
+}
+
+repeat_literal_members #[I32] = [:[$slot 1][$slot 1][$slot 2]]
+literal_members_before_effect {-> [I32]:
+    items ~[I32] = [1]
+    return [repeat_literal_members, [items.length()], append_then_return(~items):]
+}
+
+fresh_rows_after_splice {b I32 -> [[I32]]:
+    return [..[[1], [b]]]
+}
+
+render_routed_receivers_and_guards {-> String:
+    return [:[folded_nested_receiver.length()]/[nested_receiver_if(true).length()]/[nested_receiver_if(false).length()]|[nested_receiver_loop(2).length()]/[nested_receiver_loop(0).length()]|[nested_receiver_option(4).length()]/[nested_receiver_option(none).length()]|[folded_fixed_guard]/[folded_fixed_guard_default]/[runtime_fixed_guard(fixed_argument)]|([head_empty_fixed])/([body_empty_fixed])/([head_empty_fixed_runtime('y')])/([body_empty_fixed_runtime('z')])|[loop literal_members_before_effect() |item|:[item]]|[loop fresh_rows_after_splice(2) |row|:([loop row |cell|:[cell]])]]
+}
+~[:[render_routed_receivers_and_guards()]]
+
+replay_pair #[[I32]] = [:[$slot 1][$slot 1]]
+folded_replay_pair #= [replay_pair, [[1]]:]
+retained_length #{input_rows [[I32]] -> I32:
+    owned ~= copy input_rows
+    removed_row ~= ~owned.remove(0) catch then []
+    ~removed_row.push(9)
+    sibling = owned.get(0) catch then []
+    return sibling.length()
+}
+folded_replay_length #I32 = retained_length(folded_replay_pair)
+
+replay_with_dynamic_tail #[[I32]] = [:[$slot 1][$slot 1][$slot 2]]
+runtime_replay {n I32 -> [[I32]]:
+    return [replay_with_dynamic_tail, [first_number_row], [n]:]
+}
+first_number_row #[I32] = [1]
+
+retained_control #[[I32]] = [:[$slot 1][$slot 2 = [[6]]]]
+retained_branch {flag Bool, row [I32] -> [[I32]]:
+    return [retained_control:[if flag:[row]]]
+}
+retained_loop {n I32, row [I32] -> [[I32]]:
+    return [retained_control:[loop 0 to n:[row]]]
+}
+render_retained_control {-> String:
+    return [:[loop retained_branch(true, [1]) |row|:[loop row |item|:[item]]]/[loop retained_loop(2, [1]) |row|:[loop row |item|:[item]]]]
+}
+
+relay_frame #[8 Char] = [:<[$slot]>]
+relay_mix #String = [:[$slot 1]/[relay_frame:[$slot 2 = "z"]]]
+guarded_relay #String = [relay_mix:[$supplied active:X][[]]]
+selected_relay #String = [guarded_relay:[$in active:]]
+
+named_fixed_frame #[8 Char] = [:<[$slot label = "q"]>]
+named_fixed_empty #= [named_fixed_frame:[$in label:[[]]]]
+runtime_named_fixed {flag Bool -> [8 Char]:
+    return [named_fixed_frame:[$in label:[if flag:[[]]]]]
+}
+
+inner_fixed_capacity #[2 Char] = [:[$slot = "ab"]]
+outer_fixed_capacity #[5 Char] = [:[$slot]]
+folded_fixed_child #= [outer_fixed_capacity:[inner_fixed_capacity:]]
+runtime_fixed_child {flag Bool -> [5 Char]:
+    return [outer_fixed_capacity:[if flag:[inner_fixed_capacity:]]]
+}
+
+~[:[folded_replay_length]/[loop runtime_replay(2) |row|:[loop row |item|:[item]]]|[render_retained_control()]|[selected_relay]|[named_fixed_empty]/[runtime_named_fixed(true)]|[folded_fixed_child]/[runtime_fixed_child(true)]]
+
+pending_mix #String = [:[relay_frame:[$slot 1]]/[$slot 2]]
+pending_relay #String = [pending_mix:X[$supplied active:[$slot forwarded = fixed_guard_fallback]]["Y"]]
+pending_rendered #String = [pending_relay:[$in active:]]
+head_named_empty #= [named_fixed_frame, [$in label:[[]]]:]
+inner_label #[2 Char] = [:[$slot label = "f"]]
+nested_named_empty #= [named_fixed_frame:[$in label:[inner_label:[$in label:[[]]]]]]
+named_guard #= [named_fixed_frame:[$in label:[$supplied active:[[]]]]]
+named_guard_empty #= [named_guard:[$in active:]]
+head_named_runtime {value [1 Char] -> [8 Char]:
+    return [named_fixed_frame, [$in label:[value]]:]
+}
+
+plain_nested_folded #[[I32]] = [:[inside_rows:]]
+plain_nested_if {flag Bool -> [[I32]]:
+    return [:[if flag:[inside_rows:]]]
+}
+render_nested_contracts {-> String:
+    return [:[pending_rendered]|[head_named_empty]/[nested_named_empty]/[named_guard_empty]/[head_named_runtime("v")]|[plain_nested_folded.length()]/[plain_nested_if(true).length()]/[plain_nested_if(false).length()]]
+}
+~[:[render_nested_contracts()]]
+
+replay_relay #[[I32]] = [replay_pair:[ :[$slot 1]]]
+folded_relay_length #I32 = retained_length([replay_relay, 7:])
+row_replay_receiver #[I32] = [:[0][$slot]]
+forwarded_replay #[[I32]] = [replay_pair:[row_replay_receiver:[$slot]]]
+folded_forwarded_length #I32 = retained_length([forwarded_replay:[1]])
+partial_replay #[[I32]] = [replay_with_dynamic_tail, [[1]]:[$slot]]
+runtime_partial_replay {n I32 -> [[I32]]: return [partial_replay:[[n]]]}
+runtime_forwarded_replay {n I32 -> [[I32]]: return [forwarded_replay:[n]]}
+ReplayRows = |left [I32], right [I32]|
+runtime_retained_length {source [[I32]] -> I32:
+    left = source.get(0) catch then []
+    right = source.get(1) catch then []
+    replay_rows = ReplayRows(left, right)
+    owned ~= copy replay_rows
+    ~owned.left.push(9)
+    return owned.right.length()
+}
+render_relay_identity {-> String:
+    return [:[folded_relay_length]/[folded_forwarded_length]/[runtime_retained_length(runtime_partial_replay(3))]/[runtime_retained_length(runtime_forwarded_replay(1))]]
+}
+~[:[render_relay_identity()]]
+
+scoped_replays #[[I32]] = [:[forwarded_replay:[1]][forwarded_replay:[2]][$slot]]
+show_scoped_replays {n I32 -> String:
+    return [:[loop [scoped_replays:[[n]]] |row|:([loop row |v|:[v]])]]
+}
+layout_mix #String = [:[$slot 1 = "one"]/[relay_frame:[$slot 2 = "two"]]]
+nbsp_content #String = [layout_mix, $raw: [[]]]
+~[:[show_scoped_replays(3)]|[nbsp_content]]
+
+loop_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[1]]][$slot]]
+read_loop_replays {n I32 -> [[I32]]: return [loop_replays:[[n]]]}
+loop_routed_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[$slot]]]]
+read_loop_routed_replays {n I32 -> [[I32]]: return [loop_routed_replays:[n]]}
+ReplayIterations = |left [I32], same [I32], other [I32]|
+observe_loop_replay {source [[I32]] -> String:
+    left = source.get(0) catch then []
+    same = source.get(1) catch then []
+    other = source.get(2) catch then []
+    iterations = ReplayIterations(left, same, other)
+    owned ~= copy iterations
+    ~owned.left.push(9)
+    return [:[owned.same.length()]/[owned.other.length()]]
+}
+folded_loop_replay #= [loop_replays:[[3]]]
+~[:[observe_loop_replay(folded_loop_replay)]|[observe_loop_replay(read_loop_replays(3))]|[observe_loop_replay(read_loop_routed_replays(3))]]
+
+-- A whole [] stores one empty row. Nonempty entries can instead select a splice.
+first_word_row #[[String]] = [["a"]]
+word_grid #= [:[first_word_row][$slot 1][$slot 2][$slot 3]]
+folded_grid #= [word_grid, [], ["b"], [["c"], ["d"]]:]
+runtime_grid {word String -> [[String]]:
+    return [word_grid, ([]), [word], [["c"], ["d"]]:]
+}
+folded_empty_head #= [row_wrap, [], [2, 3]:]
+~[:[loop folded_empty_head |row|:([loop row |item|:[item]])]|[loop folded_grid |row|:([loop row |item|:[item]])]/[loop runtime_grid("B") |row|:([loop row |item|:[item]])]]

@@ -3,6 +3,6 @@ Pair type A, B = |
     second B,
 |
 
-first type A, B |this Pair of B, A| -> A:
+first type A, B {this Pair of B, A  -> A:
     return this.second
-;
+}

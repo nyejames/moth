@@ -1,8 +1,8 @@
 @core/text length, contains
 
-measure |value String| -> I32:
+measure {value String  -> I32:
     return length(value)
-;
+}
 
 value = measure("abc")
 folded_sibling = contains("mothball", "ball")

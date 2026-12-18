@@ -1,8 +1,8 @@
 -- error-only function with empty success path keeps implicit unit-success behavior
 
-fail || -> Error!:
+fail {  -> Error!:
     return! Error("boom")
-;
+}
 
 fail() catch |err|:
     io.line([: [err.message]])

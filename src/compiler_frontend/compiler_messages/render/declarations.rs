@@ -45,9 +45,6 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
             "'this' is reserved for method receiver parameters and is not valid in this context."
                 .to_string()
         }
-        InvalidSignatureMemberReason::TrailingComma => {
-            "Trailing comma is not allowed in this parameter list.".to_string()
-        }
         InvalidSignatureMemberReason::TraitReceiverMustBeThis => {
             "Trait receiver parameters must use 'This' or '~This'.".to_string()
         }
@@ -63,6 +60,15 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         }
         InvalidSignatureMemberReason::MissingDefaultValue => {
             "Expected a default value after '='.".to_string()
+        }
+        InvalidSignatureMemberReason::CallbackNestingLimit => {
+            "Callback signatures are nested too deeply.".to_string()
+        }
+        InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => {
+            "Expected `,`, `->` or `}` after the callback parameter.".to_string()
+        }
+        InvalidSignatureMemberReason::ExpectedParameter => {
+            "Expected a parameter declaration (`name Type`).".to_string()
         }
     }
 }
@@ -133,6 +139,7 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::BuiltinType => "builtin type",
         ReservedNameOwner::Keyword => "keyword",
         ReservedNameOwner::CoreTrait => "core trait",
+        ReservedNameOwner::PredefinedTypeAlias => "predefined type alias",
     }
 }
 
@@ -195,22 +202,13 @@ pub(crate) fn invalid_function_signature_message(
             )
         }
         InvalidFunctionSignatureReason::UnexpectedEndAfterParameters => {
-            "Function signature ended unexpectedly after parameters.".to_string()
+            "Expected `:` to begin the function body.".to_string()
         }
         InvalidFunctionSignatureReason::MissingReturnType => {
             "Function signature is missing a return type after '->'. Add a type followed by ':', or remove '->' for a no-value function.".to_string()
         }
         InvalidFunctionSignatureReason::MissingTraitRequirementReturnType => {
             "Trait requirement is missing a return type after '->'. Add a type, or remove '->' for a no-value requirement.".to_string()
-        }
-        InvalidFunctionSignatureReason::TrailingCommaInReturns => {
-            "Trailing commas are not allowed in function return declarations.".to_string()
-        }
-        InvalidFunctionSignatureReason::UnexpectedEndAfterComma => {
-            "Function return declarations cannot end after a comma.".to_string()
-        }
-        InvalidFunctionSignatureReason::UnexpectedEndInReturns => {
-            "Unexpected end of function signature while parsing return declarations.".to_string()
         }
         InvalidFunctionSignatureReason::MissingColonAfterReturns => {
             "Function return declarations must end with ':'.".to_string()

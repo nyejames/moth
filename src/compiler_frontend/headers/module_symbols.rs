@@ -564,7 +564,6 @@ fn constant_declaration_placeholder(
     // references. Environment-owned annotations wait for AST type resolution.
     let type_id = match semantic_type {
         ParsedTypeRef::BuiltinBool { .. } => builtin_type_ids::BOOL,
-        ParsedTypeRef::BuiltinString { .. } => builtin_type_ids::STRING,
         ParsedTypeRef::BuiltinChar { .. } => builtin_type_ids::CHAR,
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => builtin_type_ids::fixed_scalar(scalar),
         _ => builtin_type_ids::NONE,

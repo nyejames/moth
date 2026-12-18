@@ -29,7 +29,6 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 pub(super) enum DiagnosticTypeTag {
     Unknown,
     Bool,
-    String,
     Char,
     Range,
     NoneType,
@@ -414,7 +413,6 @@ impl TypeDisplaySnapshot {
                 }
                 DiagnosticTypeTag::Unknown
                 | DiagnosticTypeTag::Bool
-                | DiagnosticTypeTag::String
                 | DiagnosticTypeTag::Char
                 | DiagnosticTypeTag::Range
                 | DiagnosticTypeTag::NoneType
@@ -536,7 +534,6 @@ impl TypeDisplayView for TypeDisplaySnapshot {
         match record.tag {
             DiagnosticTypeTag::Unknown => TypeDisplayShape::Unknown,
             DiagnosticTypeTag::Bool => TypeDisplayShape::Bool,
-            DiagnosticTypeTag::String => TypeDisplayShape::String,
             DiagnosticTypeTag::Char => TypeDisplayShape::Char,
             DiagnosticTypeTag::Range => TypeDisplayShape::Range,
             DiagnosticTypeTag::NoneType => TypeDisplayShape::NoneType,

@@ -4,6 +4,6 @@ Counter = |
     step I32,
 |
 
-bump |value ~Counter|:
+bump {value ~Counter :
     ~value.step = value.step + 1 catch then 0
-;
+}

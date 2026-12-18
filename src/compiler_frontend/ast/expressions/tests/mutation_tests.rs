@@ -266,7 +266,7 @@ fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
 fn receiver_field_write_prioritises_immutability_and_keeps_mutable_prefix_requirement() {
     for prefix in ["", "~"] {
         let source = format!(
-            "Point = |\n    x I32 = 0,\n|\nreset |this Point|:\n    {prefix}this.x += 1\n;\n"
+            "Point = |\n    x I32 = 0,\n|\nreset {{this Point :\n    {prefix}this.x += 1\n}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -287,7 +287,7 @@ fn receiver_field_write_prioritises_immutability_and_keeps_mutable_prefix_requir
         );
     }
     let failure = parse_single_file_ast_diagnostic(
-        "Point = |\n    x I32 = 0,\n|\nreset |this ~Point|:\n    this.x = 1\n;\n",
+        "Point = |\n    x I32 = 0,\n|\nreset {this ~Point :\n    this.x = 1\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

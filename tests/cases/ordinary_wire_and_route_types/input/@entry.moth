@@ -2,12 +2,12 @@ Route :: Closed, Open | line Wire |;
 
 Wire = | label String |
 
-render_route |route Route| -> String:
+render_route {route Route  -> String:
     if route is:
         Route::Open(line) => return line.label
         Closed => return "closed"
     ;
-;
+}
 
 open_label = render_route(Route::Open(Wire("dispatch")))
 closed_label = render_route(Route::Closed)

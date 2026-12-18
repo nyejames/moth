@@ -6,9 +6,9 @@
 -- Letting the result receiver leak into the scalar's constraint set would
 -- instead report a spurious U64/I64 conflict or the wrong receiver type.
 
-receive_i64 |value I64| -> String:
+receive_i64 {value I64  -> String:
     return cast value
-;
+}
 
 count = 1
 result U64 = count.unsupported()

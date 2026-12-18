@@ -6,8 +6,8 @@ Thing = |
     value I32,
 |
 
-identify |this Thing| -> !:
+identify {this Thing  -> !:
     assert(false, "identify")
-;
+}
 
 Thing must IDENTITY

@@ -3,9 +3,9 @@ Point = |
     y I32,
 |
 
-describe |this Point| -> String:
+describe {this Point  -> String:
     return [: receiver-point=([this.x], [this.y])]
-;
+}
 
 p = Point(3, 4)
 io.line([: [p.describe()]])

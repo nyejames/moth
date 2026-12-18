@@ -29,19 +29,18 @@ use crate::compiler_frontend::build_config::{
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
     InvalidConfigCode, InvalidConfigView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
     CompactDiagnosticBagForTest, compact_bag_for_test,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDraft, DiagnosticSeverity, InvalidConfigReason, PreparedFailure,
+    DiagnosticBag, DiagnosticDraft, InvalidConfigReason,
 };
+use crate::compiler_frontend::folded_template::{SlotReceiver, TemplateOutput};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
     PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedField, PublicFoldedValue,
@@ -50,12 +49,11 @@ use crate::compiler_frontend::folded_value::{
 use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
 use crate::compiler_frontend::single_source_compilation::{
     CompiledConfigSource, ConfigCompilationOutcome, ConfigCompilationRequest,
-    FoldedConfigDeclaration, compile_config_source,
+    FoldedConfigDeclaration, FoldedConfigField, compile_config_source,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use crate::projects::routing::{PageUrlStyle, parse_html_site_config};
 use crate::projects::settings::Config;
@@ -77,6 +75,7 @@ fn validate_and_apply_config_declarations(
         config,
         compiled_config,
         config_schemas,
+        false,
         &mut diagnostic_strings,
     )
     .map(|_| ())
@@ -108,7 +107,7 @@ fn record(fields: Vec<(&str, PublicFoldedValue)>) -> PublicFoldedValue {
             .into_iter()
             .map(|(name, value)| PublicFoldedField {
                 name: name.to_owned(),
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 value,
             })
             .collect(),
@@ -141,11 +140,7 @@ fn optional_i32_type() -> CanonicalTypeIdentity {
 /// A grouped project record that explicitly disables one diagnostic limit.
 fn project_with_disabled_limit(field: &str) -> PublicFoldedValue {
     record_with_types(vec![
-        (
-            "name",
-            text("docs"),
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-        ),
+        ("name", text("docs"), CanonicalTypeIdentity::string()),
         (field, PublicFoldedValue::OptionNone, optional_i32_type()),
     ])
 }
@@ -445,12 +440,14 @@ fn converts_concrete_templates_to_declared_string_fields() {
         ]),
     ] {
         let template = PublicFoldedValue::ConstTemplate {
-            template: PublicConstTemplate {
+            template: Box::new(PublicConstTemplate {
                 kind: PublicConstTemplateKind::Wrapper,
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::Text(piece)],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
-            },
+            }),
             folded: None,
         };
 
@@ -474,19 +471,25 @@ fn rejects_unresolved_templates_in_open_schema_nodes() {
     let schema = site_record_schema(UnknownFieldPolicy::Preserve);
     let mut string_table = StringTable::new();
     let template = PublicFoldedValue::ConstTemplate {
-        template: PublicConstTemplate {
+        template: Box::new(PublicConstTemplate {
             kind: PublicConstTemplateKind::Wrapper,
+            output: TemplateOutput::Text,
+            receivers: vec![SlotReceiver {
+                key: PublicTemplateSlotKey::Named("title".to_owned()),
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: None,
+            }],
             pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
                 key: PublicTemplateSlotKey::Named("title".to_owned()),
                 default: None,
-                default_provenance: SyntheticInterfaceProvenance::empty(),
                 applied_child_wrappers: Vec::new(),
                 child_wrappers: Vec::new(),
                 skip_parent_child_wrappers: false,
             })],
             conditional_child_wrappers: Vec::new(),
             folded_provenance: Default::default(),
-        },
+        }),
         folded: None,
     };
 
@@ -807,6 +810,7 @@ fn apply_result(result: Result<(), ConfigApplyError>) -> Result<(), Vec<Diagnost
     match result {
         Ok(()) => Ok(()),
         Err(ConfigApplyError::Diagnostics(errors)) => Err(errors),
+        Err(ConfigApplyError::FixedOnlyInput(error)) => Err(vec![error]),
         Err(ConfigApplyError::Compiler(error)) => panic!("{}", error.message),
     }
 }
@@ -835,11 +839,22 @@ fn folded_source(
             .into_iter()
             .map(|(name, value)| FoldedConfigDeclaration {
                 name: string_table.intern(name),
-                value,
+                fields: match value {
+                    PublicFoldedValue::Record(fields) => Some(
+                        fields
+                            .into_iter()
+                            .map(|field| FoldedConfigField {
+                                name: field.name,
+                                span: None,
+                                value: field.value,
+                                type_identity: field.type_identity,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                },
                 span: None,
                 name_span: None,
-                direct_field_spans: Vec::new(),
-                direct_field_dependencies: Vec::new(),
             })
             .collect(),
         external_package_declarations: Vec::new(),
@@ -1004,7 +1019,7 @@ fn formerly_flat_names_are_private_helpers() {
         r#"
 dev_folder #= "private-preview"
 output_folder #= "private-release"
-package_folders #= {"lib"}
+package_folders #= ["lib"]
 project_name #= "Private helper"
 
 project #= (
@@ -1233,10 +1248,6 @@ fn named_setting_shape_diagnostics_keep_an_authored_location() {
                 binding_packages: &surface.binding_packages,
                 build_config_inputs: &inputs,
                 builder_config_globals: &globals,
-                project_field_config_policies: surface
-                    .config_schemas
-                    .project()
-                    .project_field_config_policies(),
             },
             &mut string_table,
         )
@@ -1276,6 +1287,67 @@ fn named_setting_shape_diagnostics_keep_an_authored_location() {
                 matches!(diagnostic.primary_site(), SiteRef::Local(span) if span == expected_span)
             );
         }
+    }
+}
+
+#[test]
+fn typed_template_config_settings_report_ordinary_value_diagnostics() {
+    let surface = html_builder_surface();
+    let style_directives = StyleDirectiveRegistry::built_ins();
+    for (settings, reason) in [
+        (
+            "project #= (name = \"authored\", metadata = frame)",
+            InvalidConfigCode::UnknownRecordField,
+        ),
+        (
+            "project #= (name = frame)",
+            InvalidConfigCode::InvalidConfigValueShape,
+        ),
+        (
+            "html #= (html_lang = frame)",
+            InvalidConfigCode::InvalidConfigValueShape,
+        ),
+    ] {
+        let mut strings = StringTable::new();
+        let source = format!("frame #[8 Char] = [:[$slot]]\n{settings}\n");
+        let compiled = compile_config_source(
+            ConfigCompilationRequest {
+                authored_path: Path::new("project/@config.moth"),
+                file_id: SourceId::COMPILATION_ROOT,
+                source_code: &source,
+                style_directives: &style_directives,
+                binding_packages: &surface.binding_packages,
+                build_config_inputs: &Default::default(),
+                builder_config_globals: &Default::default(),
+            },
+            &mut strings,
+        );
+        let span_builder = compiled.span_builder;
+        let file_id = compiled.file_id;
+        let compiled = compiled
+            .result
+            .expect("typed template settings project like any other value");
+        let errors = test_diagnostics(
+            apply_result(validate_and_apply_config_declarations(
+                &mut Config::new(PathBuf::from("project")),
+                &compiled,
+                &surface.config_schemas,
+                &mut strings,
+            ))
+            .expect_err("authored settings must not fall back to defaults"),
+        );
+        assert_eq!(errors.len(), 1);
+        let error = errors.views().next().expect("one diagnostic");
+        assert_eq!(error.descriptor().code, "MOTH-CONFIG-0001");
+        assert_eq!(
+            error.family_view::<InvalidConfigView>().unwrap().reason,
+            reason
+        );
+        let SiteRef::Local(span) = error.primary_site() else {
+            panic!("diagnostic must point to the typed field value");
+        };
+        let span = span.resolve_with(span_builder.resolver_for(file_id));
+        assert_eq!(&source[span.start() as usize..span.end() as usize], "frame");
     }
 }
 
@@ -1589,10 +1661,6 @@ fn rejects_unknown_project_fields_in_authored_order_without_applying_the_record(
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -1632,7 +1700,8 @@ fn rejects_unknown_project_fields_in_authored_order_without_applying_the_record(
             .map(|id| string_table.resolve(id))
             .collect::<Vec<_>>();
         assert_eq!(strings, ["project record", name]);
-        let span = project.direct_field_spans[field_index]
+        let span = project.fields.as_ref().unwrap()[field_index]
+            .span
             .expect("the field should retain its authored initializer span");
         assert!(matches!(diagnostic.primary_site(), SiteRef::Local(site) if site == span));
     }
@@ -1666,10 +1735,6 @@ fn applies_direct_project_config_global_through_validation() {
             binding_packages: &surface.binding_packages,
             build_config_inputs: &inputs,
             builder_config_globals: &globals,
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -1702,10 +1767,6 @@ fn applies_optional_direct_project_config_absence_and_retains_resolution_provena
             binding_packages: &surface.binding_packages,
             build_config_inputs: &inputs,
             builder_config_globals: &globals,
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -1984,7 +2045,7 @@ fn diagnostic_limits_invalid_values() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the source declares a grouped project record");
-    let expected_span = project.direct_field_spans[1];
+    let expected_span = project.fields.as_ref().unwrap()[1].span;
     assert!(
         expected_span.is_some(),
         "the authored limit initializer should retain a span"
@@ -2104,23 +2165,78 @@ fn diagnostic_limits_invalid_values() {
         InvalidConfigCode::InvalidConfigValueShape
     );
 
-    // Both settings stay fixed-only, so `$config` dependence is rejected before validation.
-    let outcome = compile_authored_config_source(
+    // The fixed-field input precheck rejects input provenance even for a valid value.
+    let (_, errors) = compile_and_apply_authored_config(
         "$config\nmodule_limit #I32? = 7\nproject #= (\n    name = \"docs\",\n    max_errors_per_module = module_limit,\n)\n",
         &surface,
         &mut string_table,
     );
-    let failure = match outcome.result {
-        Ok(_) => panic!("fixed-only project fields must reject `$config` dependence"),
-        Err(failure) => failure,
-    };
-    assert!(
-        config_failure_reasons(failure).contains(&(
-            "MOTH-CONFIG-0001".to_owned(),
-            Some("invalid_config.config_qualifier_fixed_field".to_owned()),
-        )),
-        "expected the fixed-field config diagnostic"
+    assert_eq!(
+        first_invalid_facts(&errors).reason,
+        InvalidConfigCode::ConfigQualifierFixedField
     );
+}
+
+#[test]
+fn rejects_config_input_named_after_a_fixed_project_field() {
+    assert_fixed_project_input(
+        "$config\nname #String = \"override\"\nproject #= (name = name)\n",
+        "name",
+    );
+}
+
+#[test]
+fn rejects_config_input_with_an_independent_binding_name() {
+    assert_fixed_project_input(
+        "$config\nfixed_name #String = \"docs\"\nproject #= (name = fixed_name)\n",
+        "name",
+    );
+}
+
+#[test]
+fn rejects_fixed_project_dependence_through_multiple_inputs() {
+    assert_fixed_project_input(
+        "$config\nfirst_value #I32 = 1\n\
+         $config\nsecond_value #I32 = 2\n\
+         project #= (\n\
+             name = \"docs\",\n\
+             template_const_loop_iteration_limit = first_value + second_value,\n\
+         )\n",
+        "template_const_loop_iteration_limit",
+    );
+}
+
+#[test]
+fn rejects_fixed_project_dependence_through_nested_alias() {
+    assert_fixed_project_input(
+        "$config\nfixed_name #String = \"docs\"\n\
+         helper #= (root = fixed_name,)\n\
+         project #= (\n\
+             name = helper.root,\n\
+         )\n",
+        "name",
+    );
+}
+
+fn assert_fixed_project_input(source: &str, field: &str) {
+    let surface = BuilderSurface::with_mandatory_core();
+    let mut strings = StringTable::new();
+    let (_, errors) = compile_and_apply_authored_config(source, &surface, &mut strings);
+    assert_eq!(errors.len(), 1);
+    let diagnostic = errors.views().next().unwrap();
+    assert_eq!(diagnostic.descriptor().code, "MOTH-CONFIG-0001");
+    assert_eq!(
+        diagnostic
+            .family_view::<InvalidConfigView>()
+            .unwrap()
+            .reason,
+        InvalidConfigCode::ConfigQualifierFixedField
+    );
+    assert_eq!(
+        strings.resolve(*diagnostic.string_ids().last().unwrap()),
+        field
+    );
+    assert!(matches!(diagnostic.primary_site(), SiteRef::Local(_)));
 }
 
 // -------------------------
@@ -2179,10 +2295,6 @@ fn compile_authored_config_source(
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         string_table,
     )
@@ -2218,27 +2330,6 @@ fn apply_authored_config(
     let (config, errors) = compile_and_apply_authored_config(source_code, surface, string_table);
     assert!(errors.is_empty(), "unexpected diagnostics: {errors:?}");
     config
-}
-
-/// Freeze one config-service failure so tests can read its stable diagnostic identities.
-fn config_failure_reasons(failure: PreparedFailure) -> Vec<(String, Option<String>)> {
-    let mut accumulator = BoundaryAccumulator::new();
-    match failure {
-        PreparedFailure::Diagnosed(batch) => accumulator.append_prepared(batch, None),
-        PreparedFailure::Infrastructure(errors) => accumulator.append_infrastructure(errors),
-    }
-
-    accumulator
-        .finish(InstallMode::Unfrozen)
-        .expect("a diagnosed config failure must not raise an infrastructure error")
-        .iter_severity(DiagnosticSeverity::Error)
-        .map(|(_, view)| {
-            (
-                view.descriptor().code.to_owned(),
-                view.reason_key().map(str::to_owned),
-            )
-        })
-        .collect()
 }
 
 #[test]
@@ -2354,7 +2445,7 @@ fn absent_config_rejects_a_required_builder_section() {
     );
 
     assert!(
-        matches!(result, Err(ConfigApplyError::Diagnostics(_))),
+        matches!(result, Err(ConfigApplyError::Diagnostics { .. })),
         "a required builder section without a config source must diagnose"
     );
 }
@@ -2692,10 +2783,6 @@ fn several_builder_sections_with_one_output_root_owner_are_accepted() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -2741,7 +2828,7 @@ fn several_builder_sections_with_one_output_root_owner_are_accepted() {
             .iter()
             .find(|declaration| string_table.resolve(declaration.name) == section)
             .expect("section declaration");
-        let expected = declaration.direct_field_spans[0];
+        let expected = declaration.fields.as_ref().unwrap()[0].span;
         assert!(expected.is_some(), "authored value has a span");
         let mut strings = DiagnosticStringBuilder::new(&mut string_table);
         let actual = authored

@@ -2,6 +2,6 @@ Point = |x I32|
 
 base #I32 = Point(4).beta()
 
-beta #|this Point| -> I32:
+beta #{this Point  -> I32:
     return base
-;
+}

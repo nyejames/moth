@@ -12,6 +12,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
@@ -107,7 +108,8 @@ pub(super) fn collect_named_type_ordering_hint(
             span,
             ..
         } => {
-            if is_reserved_builtin_symbol(string_table.resolve(type_name)) {
+            let name = string_table.resolve(type_name);
+            if name == STRING_TYPE_SPELLING || is_reserved_builtin_symbol(name) {
                 return Ok(());
             }
 
@@ -316,7 +318,12 @@ pub(super) fn collect_content_source_ordering_hints(
     let mut const_required_ranges = Vec::new();
     for (header_index, header) in headers.iter_mut().enumerate() {
         const_required_ranges.clear();
-        push_const_required_expression_ranges(header, header_index, &mut const_required_ranges);
+        push_const_required_expression_ranges(
+            header,
+            header_index,
+            source_tokens,
+            &mut const_required_ranges,
+        )?;
         for expression_range in &const_required_ranges {
             scan_token_range_for_content_sources(
                 expression_range.range,

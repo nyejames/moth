@@ -76,7 +76,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("}");
         self.emit_line("");
 
-        self.emit_line("function __moth_read(ref) {");
+        self.emit_line("function __moth_read_storage(ref) {");
         self.with_indent(|emitter| {
             emitter.emit_line("const resolved = __moth_resolve(ref);");
             emitter.emit_line(
@@ -85,12 +85,84 @@ impl<'hir> JsEmitter<'hir> {
         });
         self.emit_line("}");
         self.emit_line("");
+        // Only extra identity-carrying bindings and retained places need a shared text cell.
+        if !self.config.shared_text_cell_set {
+            self.emit_javascript_source(super::super::JS_TEXT_CELL_SET);
+        }
+        self.emit_javascript_source(
+            r#"function __moth_is_text_cell(value) {
+    return __moth_retained_text_cells.has(value);
+}
+function __moth_retained_text(value) {
+    if (__moth_is_text_cell(value)) return value;
+    const cell = { value };
+    __moth_retained_text_cells.add(cell);
+    return cell;
+}
+function __moth_retained_text_binding(value) {
+    const binding = __moth_binding(__moth_retained_text(value));
+    binding.__moth_slot.retains_text = true;
+    return binding;
+}
+function __moth_retain_text_parameter(argument) {
+    if (!__moth_is_ref(argument)) return __moth_retained_text_binding(argument);
+    const value = __moth_read_retained_place(argument);
+    return __moth_is_text_cell(value) ? __moth_param_binding(argument) : __moth_retained_text_binding(value);
+}
+function __moth_cell_parameter(argument) {
+    const binding = __moth_param_binding(argument);
+    const resolved = __moth_resolve(binding);
+    if (resolved.__moth_kind === "binding") {
+        const slot = resolved.__moth_slot;
+        slot.retains_text = true;
+        slot.value = __moth_retained_text(slot.value);
+    }
+    return binding;
+}
+function __moth_unwrap_text(value) {
+    return __moth_is_text_cell(value) ? value.value : value;
+}
+function __moth_read(ref) {
+    return __moth_unwrap_text(__moth_read_storage(ref));
+}
+function __moth_retain_text_place(ref) {
+    return __moth_retained_text(__moth_read_retained_place(ref));
+}
+function __moth_read_retained_place(ref) {
+    const place = __moth_resolve(ref);
+    if (place.__moth_kind === "binding") return place.__moth_slot.value;
+    const value = place.__moth_get();
+    if (__moth_is_text_cell(value)) return value;
+    const retained = __moth_retained_text(value);
+    place.__moth_set(retained);
+    return retained;
+}
+function __moth_retain_text_payload(carrier, field) {
+    const value = carrier[field];
+    if (__moth_is_text_cell(value)) return value;
+    return carrier[field] = __moth_retained_text(value);
+}
+function __moth_rewrite_text(ref, replacement) {
+    const value = __moth_read_storage(ref);
+    if (__moth_is_text_cell(value)) value.value = replacement;
+    else __moth_write(ref, replacement);
+}
+function __moth_replace_edge(previous, value) {
+    return __moth_is_text_cell(previous) ? __moth_retained_text(value) : value;
+}"#,
+        );
+        self.emit_line("");
 
         self.emit_line("function __moth_write(ref, value) {");
         self.with_indent(|emitter| {
             emitter.emit_line("const resolved = __moth_resolve(ref);");
             emitter.emit_line("if (resolved.__moth_kind === \"binding\") {");
-            emitter.with_indent(|em| em.emit_line("resolved.__moth_slot.value = value;"));
+            emitter.with_indent(|em| {
+                em.emit_line("const slot = resolved.__moth_slot;");
+                em.emit_line(
+                    "slot.value = slot.retains_text ? __moth_retained_text(value) : value;",
+                );
+            });
             emitter.emit_line("} else {");
             emitter.with_indent(|em| em.emit_line("resolved.__moth_set(value);"));
             emitter.emit_line("}");

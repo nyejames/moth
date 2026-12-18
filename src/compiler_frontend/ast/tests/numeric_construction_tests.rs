@@ -15,7 +15,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionSuffix, DirectPendingReference, NumericBindingId, NumericConstructionState,
-    NumericContinuation, NumericFamily, NumericRecipe, ReturnContinuation,
+    NumericContinuation, NumericFamily, NumericPolicy, NumericRecipe, ReturnContinuation,
     accept_forward_binding_result, binding_annotation_type, binding_known_shape,
     binding_reference_shape, deferred_numeric_expression, merged_receiver_type,
     register_binding_annotation, register_direct_reference_witness,
@@ -193,7 +193,7 @@ fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
         .with_directive(SourceDirectiveKind::SafeMath)
         .with_directive(SourceDirectiveKind::Infallible);
 
-    context.source_constraints.set(fast);
+    context.set_source_constraints(fast);
     let binding = declare_origin_query_binding(
         &context,
         &mut strings,
@@ -207,14 +207,14 @@ fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
         .expect("retained statement should register");
 
     // A later sibling's mode never rewrites work already authored under the earlier statement.
-    context.source_constraints.set(safe_and_infallible);
+    context.set_source_constraints(safe_and_infallible);
     {
         let mut state = context.numeric_state_mut();
-        assert_eq!(state.binding(binding).source_constraints, fast);
+        assert_eq!(state.binding(binding).policy.constraints, fast);
         let retained = state
             .take_continuation(continuation)
             .expect("the retained statement is live");
-        assert_eq!(retained.source_constraints, fast);
+        assert_eq!(retained.policy.constraints, fast);
     }
     assert_eq!(context.source_constraints(), safe_and_infallible);
 }
@@ -232,7 +232,7 @@ fn then_continuation_exposes_the_constraint_set_for_direct_forward_completion() 
         .expect("test scope should intern");
     let context = body_context(scope, &paths);
     let fast = SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath);
-    context.source_constraints.set(fast);
+    context.set_source_constraints(fast);
     let continuation = context
         .register_numeric_continuation(NumericContinuation::ThenValue(ThenValueContinuation {
             values: Vec::new(),
@@ -243,14 +243,13 @@ fn then_continuation_exposes_the_constraint_set_for_direct_forward_completion() 
         }))
         .expect("then continuation should register");
 
-    context
-        .source_constraints
-        .set(SourceConstraintSet::default());
+    context.set_source_constraints(SourceConstraintSet::default());
     assert_eq!(
         context
             .numeric_state_mut()
-            .continuation_source_constraints(continuation)
-            .expect("the then continuation is live"),
+            .continuation_policy(continuation)
+            .expect("the then continuation is live")
+            .constraints,
         fast,
         "direct multi-bind forward completion must recover the producing statement's mode"
     );
@@ -268,21 +267,33 @@ fn temporary_constraint_overrides_restore_the_enclosing_set() {
     let safe = SourceConstraintSet::default().with_directive(SourceDirectiveKind::SafeMath);
     let fast = SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath);
     let infallible = SourceConstraintSet::default().with_directive(SourceDirectiveKind::Infallible);
-    context.source_constraints.set(safe);
+    context.set_source_constraints(safe);
 
     {
-        let _fast_scope = context.enter_source_constraints(fast);
+        let _fast_scope = context.enter_numeric_policy(NumericPolicy {
+            constraints: fast,
+            discarded: true,
+            ..Default::default()
+        });
         assert_eq!(context.source_constraints(), fast);
+        assert!(context.in_discarded_payload());
         {
-            let _infallible_scope = context.enter_source_constraints(infallible);
+            let _infallible_scope = context.enter_numeric_policy(NumericPolicy {
+                constraints: infallible,
+                discarded: false,
+                ..Default::default()
+            });
             assert_eq!(context.source_constraints(), infallible);
+            assert!(!context.in_discarded_payload());
         }
+        assert!(context.in_discarded_payload());
         assert_eq!(
             context.source_constraints(),
             fast,
             "ending an inner resolution restores its immediate caller's set"
         );
     }
+    assert!(!context.in_discarded_payload());
     assert_eq!(
         context.source_constraints(),
         safe,
@@ -327,7 +338,7 @@ fn recipes_continuations_and_forward_results_are_consumed_once() {
     assert!(state.take_binding_recipe(binding).is_err());
 
     let continuation = state
-        .register_continuation(empty_return(scope), SourceConstraintSet::default())
+        .register_continuation(empty_return(scope), NumericPolicy::default())
         .expect("continuation should register");
     assert!(state.continuation(continuation).is_some());
     assert!(state.take_continuation(continuation).is_some());
@@ -432,7 +443,7 @@ fn recipes_continuations_and_forward_results_are_consumed_once() {
     assert!(state.binding_value_mode(binding).is_none());
     assert!(
         state
-            .register_continuation(empty_return(scope), SourceConstraintSet::default())
+            .register_continuation(empty_return(scope), NumericPolicy::default())
             .is_err()
     );
 }
@@ -588,7 +599,8 @@ fn sibling_loop_element_receivers_inspect_linear_total_witnesses() {
         for _ in 0..count {
             let item = state.create_class().expect("sibling loop item");
             state.union_classes(element, item);
-            state.add_receiver_witness(item, receiver, None, &environment);
+            let order = state.take_authored_order();
+            state.add_ordered_receiver_witness(item, receiver, None, order, &environment);
         }
         for _ in 0..count {
             assert_eq!(
@@ -1076,7 +1088,7 @@ fn multi_bind_slot_origin_queries_preserve_carriers_and_producer_eligibility() {
             let (continuation, carrier, carrier_class) = {
                 let mut state = context.numeric_state_mut();
                 let continuation = state
-                    .register_continuation(empty_return(scope), SourceConstraintSet::default())
+                    .register_continuation(empty_return(scope), NumericPolicy::default())
                     .expect("producer continuation");
                 let class = state.create_class().expect("carrier class");
                 let shape = state
@@ -1184,7 +1196,7 @@ fn complete_folded_body(binding_count: usize, conflicting: bool) {
     if conflicting {
         source.push_str("incompatible U64 = origin_0\n");
     }
-    source.push_str(";\n");
+    source.push('}');
 
     let mut source_context = TestSourceContext::new("folded_body.moth");
     let mut paths = PathInternerFork::empty();
@@ -1198,7 +1210,8 @@ fn complete_folded_body(binding_count: usize, conflicting: bool) {
         .expect("body source should tokenize");
     let root = body_context(lexed.logical_path, &paths);
     let handle = root.numeric_construction_handle();
-    let range = TokenRange::from_raw(lexed.tokens.source(), 0, lexed.tokens.len() as u32)
+    // Header capture excludes the callable brace; it is immediately before the file EOF.
+    let range = TokenRange::from_raw(lexed.tokens.source(), 0, lexed.tokens.len() as u32 - 2)
         .expect("body range should fit");
     let mut cursor =
         AstCursor::from_source_tokens(&lexed.tokens, range).expect("body cursor should build");
@@ -1432,10 +1445,12 @@ fn completion_receiver_seed_reuses_the_declarations_authored_order() {
     let mut state = context.numeric_state_mut();
     let class = state.binding(binding).class;
     let order = state.binding_authored_order(binding);
-    state.add_receiver_witness(
+    let receiver_order = state.take_authored_order();
+    state.add_ordered_receiver_witness(
         class,
         builtin_type_ids::fixed_scalar(FixedScalar::U64),
         Some(receiver),
+        receiver_order,
         &environment,
     );
     // Storage seeding happens after parsing, but its diagnostic witness belongs to the

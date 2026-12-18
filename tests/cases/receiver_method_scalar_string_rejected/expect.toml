@@ -4,4 +4,4 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0041"]
-message_contains = ["cannot target builtin scalar types"]
+message_contains = ["unsupported receiver type 'String'", "must target a user-defined struct or choice"]

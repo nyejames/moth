@@ -639,7 +639,6 @@ fn register_materialised_nominals(
                 external_registry: target.external_package_registry,
                 template_ir_store: target.template_ir_store,
                 module_resources,
-                expression_builder: target.expression_builder,
                 const_values: target.const_values,
             };
             let fields = materialised_struct_fields(

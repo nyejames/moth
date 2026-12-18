@@ -21,8 +21,8 @@
 [$in description:["Bindings, mutability, shared access, explicit copies and shadowing in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Values and bindings

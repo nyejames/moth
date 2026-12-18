@@ -346,6 +346,23 @@ test("MTF qualified variant captures require a non-reserved source word", (t) =>
         .map((spelling) => namedRange(source, "constant.enum", spelling)));
 });
 
+test("String is a source variant name and still a builtin text annotation", (t) => {
+    const moth = "$config\nlabel #String?\nvalue = Event::String\n";
+    const source = Buffer.from(moth);
+    const roles = new Set(["type.builtin", "constant.enum"]);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), moth).filter(([role]) => roles.has(role)), [
+        namedRange(source, "type.builtin", "String"),
+        namedRange(source, "constant.enum", "String", source.indexOf("Event::")),
+    ]);
+
+    const mtf = "[Event::String] [Event::Stringé]";
+    const template = Buffer.from(mtf);
+    assert.deepEqual(captureRanges(parserFixture(t, "mtf"), mtf).filter(([role]) => roles.has(role)), [
+        namedRange(template, "constant.enum", "String"),
+        namedRange(template, "constant.enum", "Stringé"),
+    ]);
+});
+
 test("assert and project captures distinguish exact spellings and contexts", (t) => {
     const roles = new Set(["function.call", "function.builtin", "function.method.call", "module", "module.builtin"]);
     const moth = [

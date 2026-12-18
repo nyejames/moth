@@ -1,9 +1,9 @@
 -- Regression: mutable RHS short-circuit call with later runtime-fragment capture.
 
-rhs_capture |calls ~I32| -> Bool:
+rhs_capture {calls ~I32  -> Bool:
     ~calls = calls + 1
     return true
-;
+}
 
 lhs = false
 calls ~= 0

@@ -26,9 +26,9 @@ OptionalPayload ::
 
 word_suffix String = "x"
 
-make_word |suffix String| -> String:
+make_word {suffix String  -> String:
     return [:same[suffix]]
-;
+}
 
 runtime_word = make_word(word_suffix)
 runtime_word_option String? = runtime_word

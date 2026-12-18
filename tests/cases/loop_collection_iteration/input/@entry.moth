@@ -1,4 +1,4 @@
-items = {1, 2, 3, 4}
+items = [1, 2, 3, 4]
 sum ~= 0
 
 loop items |item|:
@@ -7,13 +7,13 @@ loop items |item|:
 
 -- A single binding keeps receiving the element while the step selects source
 -- positions; the index is never implicitly bound.
-stride_items = {10, 20, 30, 40, 50}
-forward ~= [:]
+stride_items = [10, 20, 30, 40, 50]
+forward ~= ""
 loop stride_items by 2 |item|:
     ~forward = [:[forward][item],]
 ;
 
-reverse ~= [:]
+reverse ~= ""
 loop stride_items by -2 |item|:
     ~reverse = [:[reverse][item],]
 ;

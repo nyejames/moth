@@ -1,2 +1,2 @@
 -- shorthand in type alias rejected
-Names as {4}
+Names as [4]

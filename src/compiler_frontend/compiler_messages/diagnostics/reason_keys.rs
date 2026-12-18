@@ -210,6 +210,7 @@ define_stable_reason_keys! {
     &InvalidMutableAccessReason::ImmutablePlace => "invalid_mutable_access.immutable_place",
     &InvalidMutableAccessReason::OverlappingAccess => "invalid_mutable_access.overlapping_access",
     &InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess => "invalid_mutable_access.aliased_value_requires_exclusive_access",
+    &InvalidMutableAccessReason::RetainedMapKey => "invalid_mutable_access.retained_map_key",
     },
 
     InvalidConstAccessReason => {
@@ -394,9 +395,8 @@ define_stable_reason_keys! {
         &InvalidCollectionTypeCode::CapacityNotConstant => "invalid_collection_type.capacity_not_constant",
         &InvalidCollectionTypeCode::CapacityOverflow => "invalid_collection_type.capacity_overflow",
         &InvalidCollectionTypeCode::InitializerExceedsFixedCapacity => "invalid_collection_type.initializer_exceeds_fixed_capacity",
+        &InvalidCollectionTypeCode::UnprovenFixedCapacity => "invalid_collection_type.unproven_fixed_capacity",
         &InvalidCollectionTypeCode::EmptyImmutableFixedCollection => "invalid_collection_type.empty_immutable_fixed_collection",
-        &InvalidCollectionTypeCode::ShorthandEmptyLiteralAmbiguous => "invalid_collection_type.shorthand_empty_literal_ambiguous",
-        &InvalidCollectionTypeCode::ShorthandNonLiteralRhs => "invalid_collection_type.shorthand_non_literal_rhs",
     },
 
     InvalidMapTypeReason => {
@@ -416,6 +416,8 @@ define_stable_reason_keys! {
     &InvalidMapLiteralReason::DuplicateKnownKey => "invalid_map_literal.duplicate_known_key",
     &InvalidMapLiteralReason::MissingKeyExpression => "invalid_map_literal.missing_key_expression",
     &InvalidMapLiteralReason::MissingValueExpression => "invalid_map_literal.missing_value_expression",
+    &InvalidMapLiteralReason::BodyNotAllowed => "invalid_map_literal.body_not_allowed",
+    &InvalidMapLiteralReason::SpreadNotAllowed => "invalid_map_literal.spread_not_allowed",
     },
 
     InvalidGenericParameterReason => {
@@ -448,12 +450,18 @@ define_stable_reason_keys! {
         &InvalidTemplateDirectiveCode::InvalidExportRouteParentDirectorySegment => "invalid_template_directive.export_route_parent_directory_segment",
         &InvalidTemplateDirectiveCode::InvalidExportRouteExtensionSegment => "invalid_template_directive.export_route_extension_segment",
         &InvalidTemplateDirectiveCode::InvalidSlotTarget => "invalid_template_directive.invalid_slot_target",
-        &InvalidTemplateDirectiveCode::InvalidSlotDefault => "invalid_template_directive.invalid_slot_default",
+        &InvalidTemplateDirectiveCode::InvalidSlotDefault
+        | &InvalidTemplateDirectiveCode::InvalidTypedSlotDefault => "invalid_template_directive.invalid_slot_default",
         &InvalidTemplateDirectiveCode::InvalidSuppliedTarget => "invalid_template_directive.invalid_supplied_target",
         &InvalidTemplateDirectiveCode::InvalidSuppliedDefault => "invalid_template_directive.invalid_supplied_default",
         &InvalidTemplateDirectiveCode::MissingSuppliedBody => "invalid_template_directive.missing_supplied_body",
+        &InvalidTemplateDirectiveCode::MissingDirectiveBody
+        | &InvalidTemplateDirectiveCode::MissingDecoratorBodyContent => "invalid_template_directive.missing_directive_body",
+        &InvalidTemplateDirectiveCode::MissingFormatterBody
+        | &InvalidTemplateDirectiveCode::MissingEntryFormatterBody => "invalid_template_directive.missing_formatter_body",
         &InvalidTemplateDirectiveCode::InvalidInsertTarget => "invalid_template_directive.invalid_insert_target",
-        &InvalidTemplateDirectiveCode::InvalidChildDecoratorValue => "invalid_template_directive.invalid_child_decorator_value",
+        &InvalidTemplateDirectiveCode::InvalidChildDecoratorValue
+        | &InvalidTemplateDirectiveCode::InvalidOrderedChildDecoratorValue => "invalid_template_directive.invalid_child_decorator_value",
         &InvalidTemplateDirectiveCode::WrongContext => "invalid_template_directive.wrong_context",
         &InvalidTemplateDirectiveCode::DuplicateModifier => "invalid_template_directive.duplicate_modifier",
         &InvalidTemplateDirectiveCode::DanglingModifier => "invalid_template_directive.dangling_modifier",
@@ -535,6 +543,18 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::InvalidMarkdownSectionMarker => "invalid_template_structure.invalid_markdown_section_marker",
         &InvalidTemplateStructureCode::DuplicateMarkdownSectionMarker => "invalid_template_structure.duplicate_markdown_section_marker",
         &InvalidTemplateStructureCode::SuppliedGuardAcrossSkippedWrapper => "invalid_template_structure.supplied_guard_across_skipped_wrapper",
+        &InvalidTemplateStructureCode::EmptyBody => "invalid_template_structure.empty_body",
+        &InvalidTemplateStructureCode::RedundantEmptyBody => "invalid_template_structure.redundant_empty_body",
+        &InvalidTemplateStructureCode::BodyChildMustBeExpression
+        | &InvalidTemplateStructureCode::BodyChildMapMustBeOutsideText => "invalid_template_structure.body_child_must_be_expression",
+        &InvalidTemplateStructureCode::OrdinaryEntryFragment => "invalid_template_structure.ordinary_entry_fragment",
+        &InvalidTemplateStructureCode::SpreadInSlotArgument => "invalid_template_structure.spread_in_slot_argument",
+        &InvalidTemplateStructureCode::SpreadRequiresCollection => "invalid_template_structure.spread_requires_collection",
+        &InvalidTemplateStructureCode::SpreadRequiresString => "invalid_template_structure.spread_requires_string",
+        &InvalidTemplateStructureCode::SpreadRequiresCompletedValue => "invalid_template_structure.spread_requires_completed_value",
+        &InvalidTemplateStructureCode::SecondHeadReceiver => "invalid_template_structure.second_head_receiver",
+        &InvalidTemplateStructureCode::OpenHeadWrapperRequiresBody => "invalid_template_structure.open_head_wrapper_requires_body",
+        &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
     },
 
     InvalidSignatureMemberReason => {
@@ -542,12 +562,14 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::ChoicePayloadDefaultValue => "invalid_signature_member.choice_payload_default_value",
     &InvalidSignatureMemberReason::CompileTimeParameterDeferred => "invalid_signature_member.compile_time_parameter_deferred",
     &InvalidSignatureMemberReason::ThisNotAllowed => "invalid_signature_member.this_not_allowed",
-    &InvalidSignatureMemberReason::TrailingComma => "invalid_signature_member.trailing_comma",
     &InvalidSignatureMemberReason::TraitReceiverMustBeThis => "invalid_signature_member.trait_receiver_must_be_this",
     &InvalidSignatureMemberReason::TraitMutableThisOnlyFirstParameter => "invalid_signature_member.trait_mutable_this_only_first_parameter",
     &InvalidSignatureMemberReason::TraitBareThisOnlyReceiver => "invalid_signature_member.trait_bare_this_only_receiver",
     &InvalidSignatureMemberReason::TraitRequirementDefaultValue => "invalid_signature_member.trait_requirement_default_value",
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
+    &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
+    &InvalidSignatureMemberReason::CallbackNestingLimit => "invalid_signature_member.callback_nesting_limit",
+    &InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => "invalid_signature_member.expected_callback_member_boundary",
     },
 
     InvalidFunctionSignatureReason => {
@@ -558,9 +580,6 @@ define_stable_reason_keys! {
         &InvalidFunctionSignatureCode::UnexpectedEndAfterParameters => "invalid_function_signature.unexpected_end_after_parameters",
         &InvalidFunctionSignatureCode::MissingReturnType => "invalid_function_signature.missing_return_type",
         &InvalidFunctionSignatureCode::MissingTraitRequirementReturnType => "invalid_function_signature.missing_trait_requirement_return_type",
-        &InvalidFunctionSignatureCode::TrailingCommaInReturns => "invalid_function_signature.trailing_comma_in_returns",
-        &InvalidFunctionSignatureCode::UnexpectedEndAfterComma => "invalid_function_signature.unexpected_end_after_comma",
-        &InvalidFunctionSignatureCode::UnexpectedEndInReturns => "invalid_function_signature.unexpected_end_in_returns",
         &InvalidFunctionSignatureCode::MissingColonAfterReturns => "invalid_function_signature.missing_colon_after_returns",
         &InvalidFunctionSignatureCode::UnexpectedArrowInReturns => "invalid_function_signature.unexpected_arrow_in_returns",
         &InvalidFunctionSignatureCode::MissingCommaOrColon => "invalid_function_signature.missing_comma_or_colon",
@@ -914,6 +933,11 @@ define_stable_reason_keys! {
     &InvalidTemplateSlotReason::InsertTargetsUnknownNamedSlot => "invalid_template_slot.insert_targets_unknown_named_slot",
     &InvalidTemplateSlotReason::InsertTargetsUnknownPositionalSlot => "invalid_template_slot.insert_targets_unknown_positional_slot",
     &InvalidTemplateSlotReason::SlotDefinitionOutsideTemplateBody => "invalid_template_slot.slot_definition_outside_template_body",
+    &InvalidTemplateSlotReason::ArgumentTypeMismatch => "invalid_template_slot.argument_type_mismatch",
+    &InvalidTemplateSlotReason::TextCollectionArgumentMismatch => "invalid_template_slot.text_collection_argument_mismatch",
+    &InvalidTemplateSlotReason::ConflictingReceivingTypes => "invalid_template_slot.conflicting_receiving_types",
+    &InvalidTemplateSlotReason::ImportedInsertNonTextOperand => "invalid_template_slot.imported_insert_non_text_operand",
+    &InvalidTemplateSlotReason::ReceiverOutputMismatch => "invalid_template_slot.receiver_output_mismatch",
     &InvalidTemplateSlotReason::DefaultSlotInChildDecorator => "invalid_template_slot.default_slot_in_child_decorator",
     &InvalidTemplateSlotReason::PositionalSlotInChildDecorator => "invalid_template_slot.positional_slot_in_child_decorator",
     &InvalidTemplateSlotReason::UnnamedSuppliedInChildDecorator => "invalid_template_slot.unnamed_supplied_in_child_decorator",
@@ -931,6 +955,9 @@ define_stable_reason_keys! {
     &CompileTimeEvaluationErrorReason::ConstCallRequiresConstantArguments => "compile_time_evaluation_error.const_call_requires_constant_arguments",
     &CompileTimeEvaluationErrorReason::ConstFunctionRuntimeOperation => "compile_time_evaluation_error.const_function_runtime_operation",
     &CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => "compile_time_evaluation_error.const_function_execution_unsupported",
+    &CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => "compile_time_evaluation_error.const_call_in_const_body_local",
+    &CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => "compile_time_evaluation_error.const_call_in_const_body_directive",
+    &CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => "compile_time_evaluation_error.module_constant_value_block",
     &CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => "compile_time_evaluation_error.const_work_limit_exceeded",
     &CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => "compile_time_evaluation_error.const_memory_limit_exceeded",
     &CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => "compile_time_evaluation_error.const_hard_safety_limit_exceeded",
@@ -1009,6 +1036,7 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::CheckedBlock => "deferred_feature.checked_block",
         &DeferredFeatureCode::AsyncBlock => "deferred_feature.async_block",
         &DeferredFeatureCode::RuntimeAnonymousRecord => "deferred_feature.runtime_anonymous_record",
+        &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
     },
 
     InvalidHtmlSlotContributionReason => {
@@ -1034,6 +1062,9 @@ define_stable_reason_keys! {
     &InvalidExpressionReason::EmptyRuntimeAnonymousRecord => "invalid_expression.empty_runtime_anonymous_record",
     &InvalidExpressionReason::AnonymousRecordFieldNotNamed => "invalid_expression.anonymous_record_field_not_named",
     &InvalidExpressionReason::NotAfterOperand => "invalid_expression.not_after_operand",
+    &InvalidExpressionReason::MisplacedSpread => "invalid_expression.misplaced_spread",
+    &InvalidExpressionReason::SpreadTypo => "invalid_expression.spread_typo",
+    &InvalidExpressionReason::MissingSpreadOperand => "invalid_expression.missing_spread_operand",
     },
 
     InvalidStandaloneStatementReason => {

@@ -3,8 +3,8 @@ Removed = |
     removed I32,
 |
 
-remove_case #|| -> Removed:
-    values ~= {1, 2}
+remove_case #{  -> Removed:
+    values ~= [1, 2]
     writer ~= values
     removed = ~writer.remove(0) catch:
         then 0
@@ -13,10 +13,10 @@ remove_case #|| -> Removed:
         length = values.length(),
         removed = removed,
     )
-;
+}
 
-runtime_remove || -> Removed:
-    values ~= {1, 2}
+runtime_remove {  -> Removed:
+    values ~= [1, 2]
     writer ~= values
     removed = ~writer.remove(0) catch:
         then 0
@@ -25,47 +25,47 @@ runtime_remove || -> Removed:
         length = values.length(),
         removed = removed,
     )
-;
+}
 -- Removing an aggregate detaches its collection edge, not the shared child allocation.
-Owner = |items {I32}|
+Owner = |items [I32]|
 
-const_detached #|| -> I32:
-    child ~= {1}
+const_detached #{  -> I32:
+    child ~= [1]
     owner ~= Owner(child)
-    entries ~= {Owner(child)}
-    detached ~= ~entries.remove(0) catch then Owner({0})
+    entries ~= [Owner(child)]
+    detached ~= ~entries.remove(0) catch then Owner([0])
     ~detached.items.push(2)
     return owner.items.length() * 100 + detached.items.length() * 10 + entries.length()
-;
+}
 
 -- The collection has no other path to the child after removal.
-runtime_detached || -> I32:
-    child ~= {1}
-    entries ~= {Owner(child)}
-    detached ~= ~entries.remove(0) catch then Owner({0})
+runtime_detached {  -> I32:
+    child ~= [1]
+    entries ~= [Owner(child)]
+    detached ~= ~entries.remove(0) catch then Owner([0])
     ~detached.items.push(2)
     return detached.items.length() * 10 + entries.length()
-;
+}
 
-const_shrinking #|| -> I32:
-    values ~= {1, 2, 3}
+const_shrinking #{  -> I32:
+    values ~= [1, 2, 3]
     visits ~= 0
     loop values:
         ~visits += 1
         removed = ~values.remove(0) catch then 0
     ;
     return visits * 10 + values.length()
-;
+}
 
-runtime_shrinking || -> I32:
-    values ~= {1, 2, 3}
+runtime_shrinking {  -> I32:
+    values ~= [1, 2, 3]
     visits ~= 0
     loop values:
         ~visits += 1
         removed = ~values.remove(0) catch then 0
     ;
     return visits * 10 + values.length()
-;
+}
 
 
 a = remove_case()

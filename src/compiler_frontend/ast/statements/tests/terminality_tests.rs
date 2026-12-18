@@ -386,7 +386,7 @@ fn policy_selection_matches_signature_shape() {
     );
 
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("stop || -> !:\n    assert(false, \"stop\")\n;\n");
+        parse_single_file_ast("stop {  -> !:\n    assert(false, \"stop\")\n}\n");
     let never_signature = function_signature_by_name(&ast, &path_fork, &string_table, "stop");
     assert_eq!(
         terminality_policy_for_signature(never_signature, false),
@@ -430,7 +430,7 @@ fn validate_parsed_function(source: &str, name: &str) -> Option<DiagnosticDraft>
 #[test]
 fn never_body_accepts_folded_false_assert() {
     let diagnostic =
-        validate_parsed_function("stop || -> !:\n    assert(false, \"stop\")\n;\n", "stop");
+        validate_parsed_function("stop {  -> !:\n    assert(false, \"stop\")\n}\n", "stop");
 
     assert!(
         diagnostic.is_none(),
@@ -441,7 +441,7 @@ fn never_body_accepts_folded_false_assert() {
 #[test]
 fn never_body_accepts_unbroken_true_loop() {
     let diagnostic = validate_parsed_function(
-        "stop || -> !:\n    loop true:\n        assert(true, \"keep going\")\n    ;\n;\n",
+        "stop {  -> !:\n    loop true:\n        assert(true, \"keep going\")\n    ;\n}\n",
         "stop",
     );
 
@@ -454,7 +454,7 @@ fn never_body_accepts_unbroken_true_loop() {
 #[test]
 fn never_body_rejects_dynamic_assert() {
     let failure =
-        parse_single_file_ast_diagnostic("stop |flag Bool| -> !:\n    assert(flag, \"stop\")\n;\n");
+        parse_single_file_ast_diagnostic("stop {flag Bool  -> !:\n    assert(flag, \"stop\")\n}\n");
 
     assert_ast_diagnostic(
         &failure,
@@ -466,7 +466,7 @@ fn never_body_rejects_dynamic_assert() {
 #[test]
 fn never_body_rejects_reachable_break() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop || -> !:\n    loop true:\n        break\n    ;\n;\n",
+        "stop {  -> !:\n    loop true:\n        break\n    ;\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -479,7 +479,7 @@ fn never_body_rejects_reachable_break() {
 #[test]
 fn never_body_rejects_error_propagation_to_caller() {
     let failure = parse_single_file_ast_diagnostic(
-        "fail || -> Error!:\n    return! Error(\"boom\")\n;\n\nstop || -> !:\n    fail()!\n;\n",
+        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nstop {  -> !:\n    fail()!\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -492,7 +492,7 @@ fn never_body_rejects_error_propagation_to_caller() {
 #[test]
 fn never_body_rejects_option_propagation_to_caller() {
     let failure = parse_single_file_ast_diagnostic(
-        "maybe |flag Bool| -> I32?:\n    if flag:\n        return 1\n    ;\n    return none\n;\n\nstop || -> !:\n    value = maybe(true)?\n    assert(false, \"stop\")\n;\n",
+        "maybe {flag Bool  -> I32?:\n    if flag:\n        return 1\n    ;\n    return none\n}\n\nstop {  -> !:\n    value = maybe(true)?\n    assert(false, \"stop\")\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -505,7 +505,7 @@ fn never_body_rejects_option_propagation_to_caller() {
 #[test]
 fn never_body_rejects_a_completing_branch() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop |flag Bool| -> !:\n    if flag:\n        assert(false, \"stop\")\n    else\n        assert(true, \"keep going\")\n    ;\n;\n",
+        "stop {flag Bool  -> !:\n    if flag:\n        assert(false, \"stop\")\n    else\n        assert(true, \"keep going\")\n    ;\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -518,7 +518,7 @@ fn never_body_rejects_a_completing_branch() {
 #[test]
 fn never_body_accepts_nested_inner_break_inside_an_outer_true_loop() {
     let diagnostic = validate_parsed_function(
-        "stop || -> !:\n    loop true:\n        loop true:\n            break\n        ;\n        assert(false, \"stop\")\n    ;\n;\n",
+        "stop {  -> !:\n    loop true:\n        loop true:\n            break\n        ;\n        assert(false, \"stop\")\n    ;\n}\n",
         "stop",
     );
 
@@ -531,7 +531,7 @@ fn never_body_accepts_nested_inner_break_inside_an_outer_true_loop() {
 #[test]
 fn never_body_rejects_hidden_return_in_value_if() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop |condition Bool| -> !:\n    value = if condition:\n        then 1\n    else\n        return\n    ;\n    assert(false, \"stop\")\n;\n",
+        "stop {condition Bool  -> !:\n    value = if condition:\n        then 1\n    else\n        return\n    ;\n    assert(false, \"stop\")\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -544,7 +544,7 @@ fn never_body_rejects_hidden_return_in_value_if() {
 #[test]
 fn never_body_rejects_return_bang_at_parse_time() {
     let failure =
-        parse_single_file_ast_diagnostic("stop || -> !:\n    return! Error(\"boom\")\n;\n");
+        parse_single_file_ast_diagnostic("stop {  -> !:\n    return! Error(\"boom\")\n}\n");
 
     assert_ast_diagnostic(
         &failure,
@@ -556,7 +556,7 @@ fn never_body_rejects_return_bang_at_parse_time() {
 #[test]
 fn explicitly_typed_placeholder_may_diverge() {
     let diagnostic = validate_parsed_function(
-        "placeholder || -> I32:\n    assert(false, \"not implemented\")\n;\n",
+        "placeholder {  -> I32:\n    assert(false, \"not implemented\")\n}\n",
         "placeholder",
     );
 
@@ -569,7 +569,7 @@ fn explicitly_typed_placeholder_may_diverge() {
 #[test]
 fn unannotated_diverging_function_is_rejected() {
     let failure =
-        parse_single_file_ast_diagnostic("serve ||:\n    assert(false, \"not implemented\")\n;\n");
+        parse_single_file_ast_diagnostic("serve { :\n    assert(false, \"not implemented\")\n}\n");
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0055",
@@ -592,7 +592,7 @@ fn unannotated_diverging_function_is_rejected() {
 #[test]
 fn unannotated_function_that_returns_is_accepted() {
     let diagnostic =
-        validate_parsed_function("serve ||:\n    assert(true, \"ready\")\n;\n", "serve");
+        validate_parsed_function("serve { :\n    assert(true, \"ready\")\n}\n", "serve");
 
     assert!(
         diagnostic.is_none(),
@@ -603,7 +603,7 @@ fn unannotated_function_that_returns_is_accepted() {
 #[test]
 fn unannotated_normalised_true_loop_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "serve ||:\n    loop true:\n        assert(true, \"keep going\")\n    ;\n;\n",
+        "serve { :\n    loop true:\n        assert(true, \"keep going\")\n    ;\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -616,7 +616,7 @@ fn unannotated_normalised_true_loop_is_rejected() {
 #[test]
 fn unannotated_diverging_branches_are_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "serve |flag Bool|:\n    if flag:\n        assert(false, \"left\")\n    else\n        assert(false, \"right\")\n    ;\n;\n",
+        "serve {flag Bool :\n    if flag:\n        assert(false, \"left\")\n    else\n        assert(false, \"right\")\n    ;\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -628,7 +628,7 @@ fn unannotated_diverging_branches_are_rejected() {
 
 #[test]
 fn unannotated_return_only_function_is_accepted() {
-    let diagnostic = validate_parsed_function("serve ||:\n    return\n;\n", "serve");
+    let diagnostic = validate_parsed_function("serve { :\n    return\n}\n", "serve");
 
     assert!(
         diagnostic.is_none(),
@@ -639,7 +639,7 @@ fn unannotated_return_only_function_is_accepted() {
 #[test]
 fn loop_true_with_hidden_catch_break_may_fall_through() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "fail || -> Error!:\n    return! Error(\"boom\")\n;\n\nrecover || -> I32:\n    loop true:\n        fail() catch:\n            break\n        ;\n    ;\n    return 1\n;\n",
+        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> I32:\n    loop true:\n        fail() catch:\n            break\n        ;\n    ;\n    return 1\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
     let diagnostic = validate_function_body_terminality(
@@ -869,7 +869,7 @@ fn never_proof_accepts_a_long_acyclic_chain_and_rejects_its_closing_edge() {
 
 #[test]
 fn never_self_recursion_is_rejected_after_specialisation() {
-    let failure = parse_single_file_ast_diagnostic("stop || -> !:\n    stop()\n;\n");
+    let failure = parse_single_file_ast_diagnostic("stop {  -> !:\n    stop()\n}\n");
 
     assert_ast_diagnostic(
         &failure,
@@ -881,7 +881,7 @@ fn never_self_recursion_is_rejected_after_specialisation() {
 #[test]
 fn never_proof_rejects_cycle_through_generic_instance() {
     let failure = parse_single_file_ast_diagnostic(
-        "a || -> !:\n    g(1)\n;\n\ng type T |x T| -> !:\n    a()\n;\n",
+        "a {  -> !:\n    g(1)\n}\n\ng type T {x T  -> !:\n    a()\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -894,7 +894,7 @@ fn never_proof_rejects_cycle_through_generic_instance() {
 fn uncalled_generic_never_template_is_proven_at_its_declaration() {
     // No call materialises an instance, so only the declaring module's template proof can fail.
     let failure = parse_single_file_ast_diagnostic(
-        "abort type T |value T| -> !:\n    io.line(\"falls through\")\n;\n",
+        "abort type T {value T  -> !:\n    io.line(\"falls through\")\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -906,7 +906,7 @@ fn uncalled_generic_never_template_is_proven_at_its_declaration() {
 #[test]
 fn recursion_after_independent_divergence_is_accepted() {
     let diagnostic =
-        parse_single_file_ast_result("stop || -> !:\n    assert(false, \"stop\")\n    stop()\n;\n");
+        parse_single_file_ast_result("stop {  -> !:\n    assert(false, \"stop\")\n    stop()\n}\n");
 
     assert!(
         diagnostic.is_ok(),
@@ -917,7 +917,7 @@ fn recursion_after_independent_divergence_is_accepted() {
 #[test]
 fn recursion_inside_a_true_loop_is_accepted() {
     let diagnostic =
-        parse_single_file_ast_result("stop || -> !:\n    loop true:\n        stop()\n    ;\n;\n");
+        parse_single_file_ast_result("stop {  -> !:\n    loop true:\n        stop()\n    ;\n}\n");
 
     assert!(
         diagnostic.is_ok(),
@@ -928,8 +928,8 @@ fn recursion_inside_a_true_loop_is_accepted() {
 #[test]
 fn unreachable_tail_after_a_never_call_is_ignored() {
     let result = parse_single_file_ast_result(
-        "fatal || -> !:\n    assert(false, \"fatal\")\n;\n\n\
-         stop || -> !:\n    fatal()\n    return\n;\n",
+        "fatal {  -> !:\n    assert(false, \"fatal\")\n}\n\n\
+         stop {  -> !:\n    fatal()\n    return\n}\n",
     );
 
     assert!(

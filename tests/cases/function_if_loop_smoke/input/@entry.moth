@@ -1,8 +1,8 @@
 -- Test recursive block emission with control flow
 
-add |x I32, y I32| -> I32:
+add {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 result = add(5, 3)
 io.line([: [result]])

@@ -23,7 +23,11 @@ fn builder_returns_one_display_id_per_type_id() {
     let second = builder.display_id(string_type).expect("test snapshot fits");
     let snapshot = builder.finish();
     assert_eq!(first, second);
-    assert_eq!(snapshot.records.len(), 1);
+    assert_eq!(
+        snapshot.records.len(),
+        2,
+        "String includes its Char element type"
+    );
 }
 
 #[test]

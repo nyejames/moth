@@ -1,0 +1,14 @@
+row #[I32] = [4]
+held #[[I32]] = [row, row]
+
+observe #{pairs [[I32]] -> I32:
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    original = pairs.get(0) catch then []
+    return sibling.length() * 10 + original.length()
+}
+
+$export
+result #= observe(held)

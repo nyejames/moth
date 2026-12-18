@@ -220,6 +220,9 @@ fn fold_template_with_fold_context(
             panic!("structural emission reached a text-only test helper")
         }
         TemplateEmission::NoOutput => Ok(fold_context.string_table.intern("")),
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text-only test helper")
+        }
     }
 }
 
@@ -370,17 +373,23 @@ fn folded_template_output_with_style_directives(
     token_stream
         .set_position(fixture.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let template = Template::new(
+    let mut type_environment = TypeEnvironment::new();
+    let mut compatibility_cache = TypeCompatibilityCache::new();
+    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
+    let template = Template::new_with_type_interner(
         &mut token_stream,
         source_path,
         &context,
+        &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
         &mut path_fork,
     )
-    .expect("template should parse");
+    .expect("template should parse")
+    .template;
     let folded = fold_template_in_context(
         &template,
         &context,
@@ -450,7 +459,6 @@ fn template_parse_rendered_error_with_style_directives(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -472,6 +480,10 @@ fn expect_template_diagnostic(error: TemplateError) -> CompactDiagnosticBagForTe
         TemplateError::Diagnostic(diagnostic)
         | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
             compact_template_diagnostic(diagnostic)
+        }
+        TemplateError::Diagnostics(batch) => compact_bag_for_test(batch, None),
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
         }
         TemplateError::Budget(exhaustion) => {
             compact_template_diagnostic(exhaustion.into_diagnostic())
@@ -564,7 +576,6 @@ fn template_warnings_with_style_directives(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

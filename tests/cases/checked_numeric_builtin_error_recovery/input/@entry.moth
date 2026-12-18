@@ -1,12 +1,12 @@
-overflow_int || -> I32, Error!:
+overflow_int {  -> I32, Error!:
     x = 2147483647
     return x + 1
-;
+}
 
-nonfinite_float || -> F64, Error!:
+nonfinite_float {  -> F64, Error!:
     x = 1e200
     return x * 1e200
-;
+}
 
 int_code ~U32 = 0
 overflow_value = overflow_int() catch |int_err|:

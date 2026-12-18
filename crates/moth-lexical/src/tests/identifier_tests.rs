@@ -81,6 +81,7 @@ fn reserved_user_names_reject_whole_word_near_misses() {
 fn removed_builtin_spellings_are_ordinary_names() {
     for ordinary in [
         "Int", "int", "INT", "Uint", "uint", "UINT", "Float", "float", "FLOAT", "_Int", "__Float",
+        "String", "string", "_string", "__STRING",
     ] {
         assert!(
             !is_reserved_user_name(ordinary),

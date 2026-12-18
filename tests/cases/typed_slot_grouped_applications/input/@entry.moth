@@ -1,0 +1,44 @@
+small #[3 Char] = [:<[$slot]>]
+wide #[8 Char] = [:<[$slot]>]
+alias #= wide
+pair #[8 Char] = [:<[$slot 1]>[$slot 2]]
+partial #[8 Char] = [pair:X[$slot]]
+~[:[[small:a]]|[[alias:Hi]]|[[partial:Y]]]
+
+frame #[4 Char] = [:[$slot]]
+text_outer #String = [$before "<", $after ">":B[$slot]E]
+fixed_outer #[8 Char] = [$before "<", $after ">":B[$slot]E]
+empty_text {-> String: return [:[text_outer:[[frame:]]]]}
+empty_fixed {-> String: return [:[fixed_outer:[[frame:]]]]}
+count #I32 = 1
+constant_loop #String = [text_outer:[[frame:[loop 0 to count |i|:X]]]]
+parenthesized_fold #String = [text_outer:[([frame:[if false:X]])]]
+parenthesized_run {flag Bool -> String: return [text_outer:[([frame:[if flag:X]])]]}
+~[:[empty_text()]|[empty_fixed()]|[constant_loop]|[parenthesized_fold]|[parenthesized_run(false)]/[parenthesized_run(true)]]
+
+words #[String] = [:[$slot]]
+ints #[I32] = [:[$slot]]
+const_words #[4 String] = [:[[words:["W"]]]]
+const_ints #[4 I32] = [:[[ints:[7]]]]
+fixed_words {word String -> [4 String]: return [:[[words:[word]]]]}
+fixed_ints {number I32 -> [4 I32]: return [:[[ints:[number]]]]}
+~[:[loop const_words |s|:([s])]|[loop fixed_words("Y") |s|:([s])]|[loop const_ints |n|:([n])]|[loop fixed_ints(9) |n|:([n])]]
+
+text_frame #String = [:[$slot]]
+named_text #String = [$before "<", $after ">":[$slot key = "D"][$supplied key:Y]]
+named_fixed #[12 Char] = [$before "<", $after ">":[$slot key = "D"][$supplied key:Y]]
+held_text #String = [text_frame:[if false:X]]
+held_fixed #[4 Char] = [frame:[if false:X]]
+text_controls #String = [:[named_text:[$in key:[[text_frame:[if false:X]]]]]|[named_text:[$in key:[held_text]]]|[named_text:[$in key:[""]]]|[named_text:]]
+fixed_controls #String = [:[named_fixed:[$in key:[[frame:[if false:X]]]]]|[named_fixed:[$in key:[held_fixed]]]|[named_fixed:[$in key:[""]]]|[named_fixed:]]
+runtime_text {flag Bool -> String:
+    held = [text_frame:[if flag:X]]
+    return [:[named_text:[$in key:[[text_frame:[if flag:X]]]]]|[named_text:[$in key:[held]]]|[named_text:[$in key:[if flag:[""]]]]]
+}
+runtime_fixed {flag Bool -> String:
+    held = [frame:[if flag:X]]
+    return [:[named_fixed:[$in key:[[frame:[if flag:X]]]]]|[named_fixed:[$in key:[held]]]|[named_fixed:[$in key:[if flag:[""]]]]]
+}
+~[:[text_controls]/[fixed_controls]]
+~[:[runtime_text(false)]/[runtime_text(true)]]
+~[:[runtime_fixed(false)]/[runtime_fixed(true)]]

@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateSlotPlanId};
@@ -51,8 +52,8 @@ pub(crate) struct TemplateSlotPlan {
 pub(crate) struct TemplateSlotContributionSourcePlan {
     pub(crate) source: RuntimeSlotContributionSourceId,
     pub(crate) target: SlotKey,
+    pub(crate) output: ConstructionOutput,
     pub(crate) render_root: TemplateIrNodeId,
-    pub(crate) renders_wrapper_unconditionally: bool,
     pub(crate) span: Option<SourceSpan>,
 }
 
@@ -65,17 +66,22 @@ pub(crate) struct TemplateSlotContributionSourcePlan {
 pub(crate) struct TemplateSlotSitePlan {
     pub(crate) site: RuntimeSlotSiteId,
     pub(crate) key: SlotKey,
+    pub(crate) output: ConstructionOutput,
     pub(crate) render_root: TemplateIrNodeId,
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// Borrowed render roots of one runtime slot plan, in traversal order.
-///
-/// WHAT: reports every contribution-source render root followed by every slot-site render root
-///       as one iterator borrowing the plan's own storage.
-/// WHY: readers that must visit the plan's roots (pending-intake detection, overlay collection
-///      and TIR mutation walks) should not allocate a fresh root vector per read when the plan
-///      already owns the roots.
+impl TemplateSlotPlan {
+    /// Borrow only the plan's roots, in capture then replay order. Markers add no roots.
+    pub(super) fn render_roots(&self) -> impl Iterator<Item = TemplateIrNodeId> + '_ {
+        self.contribution_sources
+            .iter()
+            .map(|source| source.render_root)
+            .chain(self.slot_sites.iter().map(|site| site.render_root))
+    }
+}
+
+/// Resolve a plan for readers that only have its side-table ID.
 pub(crate) fn runtime_slot_plan_roots<'store>(
     store: &'store TemplateIrStore,
     slot_plan_id: TemplateSlotPlanId,
@@ -87,11 +93,7 @@ pub(crate) fn runtime_slot_plan_roots<'store>(
         )
     })?;
 
-    Ok(slot_plan
-        .contribution_sources
-        .iter()
-        .map(|source| source.render_root)
-        .chain(slot_plan.slot_sites.iter().map(|site| site.render_root)))
+    Ok(slot_plan.render_roots())
 }
 
 pub(super) fn convert_runtime_slot_site(
@@ -158,7 +160,7 @@ pub(crate) fn push_runtime_slot_contribution_source(
 /// the converted tree.
 ///
 /// WHY: after materializing a scratch wrapper tree with `Slot` nodes still
-/// intact (for site-draft collection), this conversion replaces them with the
+/// intact for site planning, this conversion replaces them with the
 /// resolved `RuntimeSlotSite` nodes in-place, keeping the scratch tree as the
 /// single source for the final wrapper tree.
 ///
@@ -170,18 +172,14 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
 ) -> Result<bool, TemplateError> {
-    let node_kind = store
-        .get_node(root_node_id)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "TIR active-slot conversion: node ID was not present in the store.",
-            )
-        })?
-        .kind
-        .clone();
+    let node = store.get_node(root_node_id).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "TIR active-slot conversion: node ID was not present in the store.",
+        )
+    })?;
 
-    let converted = match node_kind {
+    let converted = match &node.kind {
         // Composition resolves every guard against the receiving application's routed
         // presence before an active plan exists: the runtime plan's guard pass fixes the
         // wrapper tree, and constant expansion fixes the routed tree. A guard here means
@@ -221,8 +219,12 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         }
 
         TemplateIrNodeKind::Sequence { children } => {
+            let count = children.len();
             let mut any_converted = false;
-            for child_id in children {
+            for index in 0..count {
+                // Reborrow each edge by ID: recursive conversion can grow the
+                // store but never mutates this sequence's child list.
+                let child_id = store.sequence_children(root_node_id)?[index];
                 any_converted |= convert_tir_tree_to_active_slot_plan(
                     child_id,
                     slot_plan_id,
@@ -253,6 +255,8 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
                 return Ok(false);
             }
 
+            // Recursive conversion only mutates nodes and publishes derived
+            // templates; the source template's root ID stays unchanged.
             let child_root = child_template.root;
 
             let child_converted = convert_tir_tree_to_active_slot_plan(
@@ -264,14 +268,6 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             )?;
 
             if child_converted {
-                let child_root = store
-                    .get_template(child_template_id)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "TIR active-slot conversion: child template ID was not present in the store.",
-                        )
-                    })?
-                    .root;
                 let derived_child_template_id = store.push_structurally_derived_template(
                     child_template_id,
                     child_root,
@@ -283,32 +279,22 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             child_converted
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            convert_tir_tree_to_active_slot_plan(body, slot_plan_id, slot_sites, store, copy_state)?
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let mut any_converted = convert_tir_tree_to_active_slot_plan(
-                body,
-                slot_plan_id,
-                slot_sites,
-                store,
-                copy_state,
-            )?;
-            if let Some(aggregate_wrapper_id) = aggregate_wrapper {
-                any_converted |= convert_tir_tree_to_active_slot_plan(
-                    aggregate_wrapper_id,
-                    slot_plan_id,
-                    slot_sites,
-                    store,
-                    copy_state,
-                )?;
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let mut converted = false;
+            if let Some((body, wrapper)) = node.kind.control_roots() {
+                for root in std::iter::once(body).chain(wrapper) {
+                    converted |= convert_tir_tree_to_active_slot_plan(
+                        root,
+                        slot_plan_id,
+                        slot_sites,
+                        store,
+                        copy_state,
+                    )?;
+                }
             }
-            any_converted
+            converted
         }
 
         TemplateIrNodeKind::Text { .. }
@@ -317,8 +303,7 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         | TemplateIrNodeKind::InsertContribution { .. }
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => false,
-        // A retained position has no children to convert and keeps its authored position.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => false,
+        TemplateIrNodeKind::Provenance(_) => false,
     };
 
     Ok(converted)

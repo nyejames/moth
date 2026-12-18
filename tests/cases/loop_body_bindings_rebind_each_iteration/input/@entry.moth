@@ -3,9 +3,9 @@
 
 Unit = | id I32, team I32 |
 
-numbers = {1, 2, 3}
+numbers = [1, 2, 3]
 number_sum ~= 0
-number_seen ~= [:]
+number_seen ~= ""
 loop numbers |number|:
     ~number_seen = [:[number_seen][number],]
     ~number_sum += number
@@ -13,8 +13,8 @@ loop numbers |number|:
 first_number = numbers.get(0)!
 last_number = numbers.get(2)!
 
-units = {Unit(10, 0), Unit(11, 1), Unit(12, 0)}
-unit_seen ~= [:]
+units = [Unit(10, 0), Unit(11, 1), Unit(12, 0)]
+unit_seen ~= ""
 loop units |unit|:
     same = unit
     ~unit_seen = [:[unit_seen][same.id],]
@@ -23,7 +23,7 @@ first_unit = units.get(0)!
 last_unit = units.get(2)!
 
 -- An inner loop over the same collection must not move the outer binder.
-nested_seen ~= [:]
+nested_seen ~= ""
 loop units |outer|:
     teammates ~= 0
     loop units |inner|:
@@ -34,14 +34,14 @@ loop units |outer|:
     ~nested_seen = [:[nested_seen][outer.id]:[teammates],]
 ;
 
-range_seen ~= [:]
+range_seen ~= ""
 loop 0 to 3 |index|:
     picked = units.get(index)!
     team = picked.team
     ~range_seen = [:[range_seen][team],]
 ;
 step ~= 0
-while_seen ~= [:]
+while_seen ~= ""
 loop step < 3:
     picked = units.get(step)!
     held = picked

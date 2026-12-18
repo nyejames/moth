@@ -337,7 +337,7 @@ fn binding_names(seed: &DirectExportSeed) -> Vec<&str> {
 }
 
 /// A public surface exercising every directly-defined public declaration category.
-const ALL_CATEGORIES_SOURCE: &str = "$export\nrender |button Button| -> String:\n    return button.label\n;\n\
+const ALL_CATEGORIES_SOURCE: &str = "$export\nrender {button Button  -> String:\n    return button.label\n}\n\
 $export\nButton = | label String |\n\
 $export\nStatus :: Ready,\n;\n\
 $export\nShape as I32\n\
@@ -1250,14 +1250,14 @@ fn private_declarations_and_non_export_headers_are_excluded() {
     // `helper` and `Inner` are private; the compiler-owned start never exists on an API facade.
     // Only the public `public_fn` must be recorded.
     let source = "\
-helper |value I32| -> I32:\n\
+helper {value I32  -> I32:\n\
     return value\n\
-;\n\
+}\n\
 Inner = | x I32 |\n\
 $export\n\
-public_fn |x I32| -> I32:\n\
+public_fn {x I32  -> I32:\n\
     return x\n\
-;\n";
+}\n";
 
     let seed = build_seed(source);
 

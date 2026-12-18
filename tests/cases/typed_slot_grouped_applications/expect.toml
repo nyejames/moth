@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''<a>|<Hi>|<X>Y
+BE|BE|B<X>E|BE|BE/B<X>E
+(W)|(Y)|(7)|(9)
+<Y>|<><Y>|<><Y>|D/<Y>|<><Y>|<><Y>|D
+<Y>|<><Y>|<Y>/<X><Y>|<X><Y>|<><Y>
+<Y>|<><Y>|<Y>/<X><Y>|<X><Y>|<><Y>'''

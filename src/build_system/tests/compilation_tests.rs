@@ -722,9 +722,7 @@ fn effective_project_fields_share_optional_types_values_and_fingerprints() {
     let version = &fields[1];
     let author = &fields[2];
     let private_input = &fields[4];
-    let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::Builtin(
-        CanonicalBuiltinType::String,
-    )));
+    let optional_string = CanonicalTypeIdentity::Option(Box::new(CanonicalTypeIdentity::string()));
     assert_eq!(version.type_identity, optional_string);
     assert_eq!(
         version.value,
@@ -1414,7 +1412,7 @@ fn canonical_tail_retains_donor_only_package_identity() {
     let requester_path = source_root.join("@entry.moth");
     let donor_path = donor_directory.path().join("@package.moth");
     const REQUESTER: &str = "@builder/test/pkg outer\nvalue I32 = outer(1)\n";
-    const DONOR: &str = "inner type U |text String, result U| -> U:\n    return result\n;\n$export\nouter type T |value T| -> I32:\n    return inner(value, 1)\n;\n";
+    const DONOR: &str = "inner type U {text String, result U  -> U:\n    return result\n}\n$export\nouter type T {value T  -> I32:\n    return inner(value, 1)\n}\n";
     fs::write(&requester_path, REQUESTER).expect("the requester should be written");
     fs::write(&donor_path, DONOR).expect("the donor should be written");
     fs::write(
@@ -1913,14 +1911,14 @@ fn generated_sidecar_warning_frontend(
         r#"shell #= [:<span>[$slot]</span>]
 unused_insert #= [$in unused: unused]
 
-wrap type T |value T| -> String:
+wrap type T {value T  -> String:
     return [shell: generated]
-;
+}
 
 $export
-run || -> String:
+run {  -> String:
     return wrap(42)
-;
+}
 "#,
     )
     .expect("source-package module should be written");

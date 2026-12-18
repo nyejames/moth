@@ -1,6 +1,6 @@
-render_u64 |value U64| -> String:
+render_u64 {value U64  -> String:
     return cast value
-;
+}
 
 -- The arithmetic result depends forward on the earlier mutable origin. The
 -- later write joins both bindings' one static numeric type; exact U64 uses

@@ -2,9 +2,9 @@
 @models Label
 @renderers render
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT
 

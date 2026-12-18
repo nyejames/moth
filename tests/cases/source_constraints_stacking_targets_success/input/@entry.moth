@@ -1,17 +1,17 @@
 $fast_math
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     $infallible
     return value
-;
+}
 
 Point = |
     x I32,
 |
 
 $safe_math
-is_positive |this Point| -> Bool:
+is_positive {this Point  -> Bool:
     return this.x > 0
-;
+}
 
 $fast_math $infallible
 entry_value = identity(1)

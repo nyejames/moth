@@ -11,6 +11,8 @@
 //! structural named composition reaches the same wrapper decisions as the
 //! authored contribution without a parallel marker side table.
 
+use super::node::RetainedNumericIntakeRole;
+use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
 };
@@ -47,14 +49,13 @@ pub(crate) fn classify_tir_contribution_node(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
 ) -> Result<ContributionShape, InfrastructureFailure> {
-    let node = store.get_node(node_id).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR contribution classification: contribution node ID was not present in the store.",
-        )
-    })?;
+    let node = contribution_node(store, node_id)?;
 
     let shape = match &node.kind {
+        // A shared receiver consumes one direct child, not the iterations.
+        TemplateIrNodeKind::AggregateOutput => ContributionShape::Child {
+            skips_parent_child_wrappers: false,
+        },
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
             let template = store.get_template(reference.root).ok_or_else(|| {
                 InfrastructureFailure::internal(CompilerStage::AstConstruction,
@@ -85,10 +86,62 @@ pub(crate) fn classify_tir_contribution_node(
         // from the source drafts that knew the authored node.
         TemplateIrNodeKind::RuntimeSlotContributionSource { shape, .. } => *shape,
 
-        _ => ContributionShape::Other,
+        _ => interpolation_shape(store, node_id, node, false),
     };
 
     Ok(shape)
+}
+
+pub(super) fn contribution_node(
+    store: &TemplateIrStore,
+    node_id: TemplateIrNodeId,
+) -> Result<&super::TemplateIrNode, InfrastructureFailure> {
+    store.get_node(node_id).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "Missing TIR node during contribution classification.",
+        )
+    })
+}
+
+/// Ordinary text children already have a child node. Inferred text still
+/// has the expression recorded before the receiver was known.
+pub(super) fn interpolation_shape(
+    store: &TemplateIrStore,
+    node_id: TemplateIrNodeId,
+    node: &super::TemplateIrNode,
+    inferred_text: bool,
+) -> ContributionShape {
+    let skips_parent_child_wrappers = match &node.kind {
+        TemplateIrNodeKind::DynamicExpression {
+            origin: TemplateSegmentOrigin::Body,
+            expression,
+            ..
+        } if inferred_text || node.ordered_role.is_some() => store
+            .inline_template_root(*expression)
+            .is_some_and(|template| template.style.skip_parent_child_wrappers),
+        TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+            origin: TemplateSegmentOrigin::Body,
+            output,
+            routed_argument,
+            ..
+        }) if inferred_text
+            || routed_argument
+                .map(|argument| argument.output())
+                .or(*output)
+                .is_some_and(|output| output.is_ordered()) =>
+        {
+            // A grouped template keeps its authored wrapper choice while its value is pending.
+            store
+                .retained_expression_operand(node_id)
+                .and_then(super::super::create_template_node::deferred_operand)
+                .is_some_and(|template| template.skips_parent_child_wrappers)
+        }
+        _ => return ContributionShape::Other,
+    };
+    ContributionShape::Child {
+        skips_parent_child_wrappers,
+    }
 }
 
 /// Returns whether a contribution root makes output conditional on template control flow.

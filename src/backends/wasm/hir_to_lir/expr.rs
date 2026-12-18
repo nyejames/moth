@@ -177,13 +177,24 @@ pub(crate) fn lower_expression(
                 "hir.structural_string",
             ))
         }
-        HirExpressionKind::Load(place) => {
-            let local = lower_place_local(context, *place)?;
-            Ok(local)
-        }
-        HirExpressionKind::Copy(place) => {
-            let local = lower_place_local(context, *place)?;
-            Ok(local)
+        HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) => {
+            if let Some(index) = crate::backends::wasm::support::text_scalar_projection(hir, *place)
+            {
+                let handle = lower_place_local(context, HirPlace::local(place.root))?;
+                let index = lower_expression(context, index, statements)?;
+                let dst = context.alloc_temp(WasmAbiType::I32);
+                let (cursor_index, cursor_offset) = context.text_cursor(place.root);
+                statements.push(WasmLirStmt::StringScalarAt {
+                    dst,
+                    handle,
+                    index,
+                    cursor_index,
+                    cursor_offset,
+                });
+                Ok(dst)
+            } else {
+                lower_place_local(context, *place)
+            }
         }
         HirExpressionKind::BinOp { left, op, right } => {
             lower_binary_expression(context, expression_id, *left, *op, *right, statements)
@@ -819,13 +830,26 @@ fn lower_string_concat_expression(
                     data: static_id,
                 });
             }
+            HirExpressionKind::Char(scalar) => {
+                let mut bytes = [0; 4];
+                let literal = scalar.encode_utf8(&mut bytes);
+                let data = intern_static_utf8(context.module_context, literal, "hir.char_chunk");
+                statements.push(WasmLirStmt::StringPushLiteral { buffer, data });
+            }
             _ => {
                 let lowered = lower_expression(context, chunk_id, statements)?;
                 let abi = expression_abi(context, chunk_id);
                 let integer_chunk =
                     NumericScalar::from_type_id(chunk.ty, context.module_context.type_environment)
                         .filter(|scalar| scalar.is_integer());
-                let chunk_handle = if let Some(integer) = integer_chunk {
+                let chunk_handle = if chunk.ty == builtin_type_ids::CHAR {
+                    let dst = context.alloc_temp(WasmAbiType::Handle);
+                    statements.push(WasmLirStmt::StringFromChar {
+                        dst,
+                        scalar: lowered,
+                    });
+                    dst
+                } else if let Some(integer) = integer_chunk {
                     if !matches!(abi, WasmAbiType::I32 | WasmAbiType::I64) {
                         return Err(InfrastructureFailure::lir_transformation(format!(
                             "Wasm lowering expected an integer carrier for string concatenation, found {abi:?}"

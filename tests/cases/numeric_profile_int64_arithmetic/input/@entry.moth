@@ -1,52 +1,52 @@
-format_int |value I64| -> String:
+format_int {value I64  -> String:
     return cast value
-;
+}
 
-increment |value I64| -> I64, Error!:
+increment {value I64  -> I64, Error!:
     return value + 1
-;
+}
 
-negate |value I64| -> I64, Error!:
+negate {value I64  -> I64, Error!:
     return -value
-;
+}
 
-multiply |left I64, right I64| -> I64, Error!:
+multiply {left I64, right I64  -> I64, Error!:
     return left * right
-;
+}
 
-divide |dividend I64, divisor I64| -> I64, Error!:
+divide {dividend I64, divisor I64  -> I64, Error!:
     return dividend // divisor
-;
+}
 
-remainder |dividend I64, divisor I64| -> I64, Error!:
+remainder {dividend I64, divisor I64  -> I64, Error!:
     return dividend % divisor
-;
+}
 
-power |base I64, exponent I64| -> I64, Error!:
+power {base I64, exponent I64  -> I64, Error!:
     return base ^ exponent
-;
+}
 
-parse_int |text String| -> I64, Error!:
+parse_int {text String  -> I64, Error!:
     return cast text
-;
+}
 
-float_to_int |value F32| -> I64, Error!:
+float_to_int {value F32  -> I64, Error!:
     return cast value
-;
+}
 
-assign_divide |target ~I64| -> I64, Error!:
+assign_divide {target ~I64  -> I64, Error!:
     ~target /= 1
     return target
-;
+}
 
-assign_integer_divide |target ~I64| -> I64, Error!:
+assign_integer_divide {target ~I64  -> I64, Error!:
     ~target //= 1
     return target
-;
+}
 
-int_to_float |value I64| -> F32:
+int_to_float {value I64  -> F32:
     return cast value
-;
+}
 
 max_text = format_int(9223372036854775807)
 min_text = format_int(-9223372036854775808)

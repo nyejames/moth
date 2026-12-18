@@ -1,0 +1,3 @@
+@facade alias
+result #String = [$before alias:[:x[$slot tone]]]
+~[:[result]]

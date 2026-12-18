@@ -1,6 +1,6 @@
-pair |value I32| -> I32, I32:
+pair {value I32  -> I32, I32:
     return value, value + 1
-;
+}
 
 x = 1
 a, b = pair(x)

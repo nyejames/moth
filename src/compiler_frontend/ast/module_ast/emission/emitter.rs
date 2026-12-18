@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::function_body_to_ast;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBodyValidationInput, GenericFunctionInstance, GenericFunctionInstanceKey,
     GenericFunctionInstantiationRequest, GenericInstantiationDiagnosticContext, GenericRequestSlot,
@@ -36,8 +37,10 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableContract, EnclosingCallableOwner, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
+use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::templates::create_template_node::PreparedTemplateConstruction;
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::template_folding::{
@@ -264,6 +267,7 @@ fn count_root_scope_arena_consumers(headers: &[Header]) -> usize {
 enum FunctionBodyFailure {
     /// An authored user error. The body is abandoned and its draft may join module recovery.
     Diagnosed(DiagnosticDraft),
+    DiagnosedBatch(DiagnosticBag),
     /// A fatal lane failure that always wins over collected user diagnostics.
     Fatal(PreparedFailure),
 }
@@ -316,16 +320,18 @@ impl BodyDiagnosticRecovery {
         ends_recovery
     }
 
+    fn error_allowance_exhausted(&self) -> bool {
+        self.module_error_allowance
+            .is_some_and(|limit| self.retained_errors >= limit.get())
+    }
+
     /// Charges one additional body's retained token length before admitting it.
     ///
     /// WHAT: checks the module allowance first, then the token guard; an exact fit is admitted.
     /// WHY: both limits describe work not yet admitted, so the flag is set only when this body is
     ///      actually skipped.
     fn charge_additional_body(&mut self, body_tokens: u32) -> Option<DiagnosticDiscoveryStops> {
-        if self
-            .module_error_allowance
-            .is_some_and(|limit| self.retained_errors >= limit.get())
-        {
+        if self.error_allowance_exhausted() {
             return Some(DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);
         }
         if body_tokens > self.remaining_work_tokens {
@@ -532,7 +538,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         if constraints.is_empty() {
             return context;
         }
-        context.source_constraints.set(constraints);
+        context.set_source_constraints(constraints);
         self.source_constraint_boundaries
             .borrow_mut()
             .push(AstConstraintBoundary {
@@ -707,7 +713,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         mut self,
         sorted_headers: Vec<Header>,
         string_table: &mut StringTable,
-        recovery_policy: AstRecoveryPolicy,
     ) -> Result<AstEmission, PreparedFailure> {
         // The environment owns the single resolved declaration table. Body contexts clone only
         // the Rc pointer so declaration metadata is not rebuilt during emission.
@@ -725,7 +730,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             self.context.capacity_estimate.scope_frames,
             root_scope_consumer_count,
         );
-        let mut recovery = BodyDiagnosticRecovery::new(recovery_policy);
+        let mut recovery = BodyDiagnosticRecovery::new(self.context.recovery_policy);
 
         for header in sorted_headers {
             if recovery.is_active() {
@@ -821,6 +826,23 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                                 return Err(self.capture_recovered_failure(recovery, string_table));
                             }
                         }
+                        Err(FunctionBodyFailure::DiagnosedBatch(diagnostics)) => {
+                            for diagnostic in diagnostics.into_diagnostics() {
+                                if recovery.error_allowance_exhausted() {
+                                    recovery
+                                        .stops
+                                        .insert(DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);
+                                    return Err(
+                                        self.capture_recovered_failure(recovery, string_table)
+                                    );
+                                }
+                                if recovery.record_failed_body(diagnostic) {
+                                    return Err(
+                                        self.capture_recovered_failure(recovery, string_table)
+                                    );
+                                }
+                            }
+                        }
                         // Infrastructure, compiler bugs and numeric-deferral leaks dominate any
                         // user diagnostics already collected.
                         Err(FunctionBodyFailure::Fatal(failure)) => return Err(failure),
@@ -858,7 +880,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     let template_source = self
                         .canonical_owner_for_header(&header)
                         .map_err(|error| self.error_messages(error, string_table))?;
-                    let context = self.build_base_scope_context(BaseScopeContextInput {
+                    let mut context = self.build_base_scope_context(BaseScopeContextInput {
                         kind: ContextKind::Constant,
                         scope: template_path,
                         top_level_declarations: &top_level_declarations,
@@ -868,6 +890,9 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                         scope_frame_capacity: scope_frame_capacity_budget.next_root_capacity(),
                     });
 
+                    if context.has_const_functions() {
+                        context.retain_declaration_calls();
+                    }
                     let template = timed_stage_attributed_opt!(
                         self.context.timing_metric_family.const_template_parse(),
                         self.context.timing_context,
@@ -1217,6 +1242,12 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             )
             .with_active_generic_type_context(generic_type_context)
             .with_generic_function_instantiation_stack(active_instance_stack.clone());
+        if let Some(facts) = body.construction_facts() {
+            context.generic_construction = Some(GenericConstructionContext::Replay {
+                facts: Arc::clone(facts),
+                arguments: Rc::from(request.key.type_arguments.as_ref()),
+            });
+        }
         if let Some(facts) = body.resolution_facts() {
             let Some(services) = self.context.file_value_resolution.as_ref() else {
                 return Err(self.error_messages(
@@ -1304,6 +1335,14 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     },
                 );
                 return Err(self.diagnostic_messages(diagnostic, string_table));
+            }
+            Err(ExpressionParseError::Diagnostics(mut diagnostics)) => {
+                if let Some(handle) = frozen_identity_handle {
+                    for diagnostic in diagnostics.iter_mut() {
+                        diagnostic.attach_frozen_identity_handle_if_missing(handle.clone());
+                    }
+                }
+                return Err(self.diagnostic_bag_messages(diagnostics, string_table));
             }
             Err(error) => return Err(self.expression_error_messages(error, string_table)),
         };
@@ -1773,6 +1812,18 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        let receiving = match check_entry_bracket(
+            &mut template_cursor,
+            context,
+            &mut type_interner,
+            &mut self.context.expression_builder,
+            &mut self.context.const_values,
+            string_table,
+            &mut *self.path_fork,
+        ) {
+            Ok(receiving) => receiving,
+            Err(error) => return Err(self.expression_error_messages(error, string_table)),
+        };
         let template_result = Template::new_const_required_with_type_interner(
             &mut template_cursor,
             source_path,
@@ -1780,7 +1831,12 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut type_interner,
             &mut self.context.expression_builder,
             &mut self.context.const_values,
-            vec![],
+            if self.context.builder_root_slots.is_some() {
+                TemplatePosition::BuilderRoot
+            } else {
+                TemplatePosition::EntryFragment
+            },
+            receiving,
             string_table,
             &mut *self.path_fork,
         );
@@ -1800,6 +1856,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let PreparedTemplateConstruction {
             template,
             preparation,
+            ..
         } = construction;
         let reference = template.tir_reference;
         let store = context.template_ir_store.borrow();
@@ -1885,11 +1942,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                         "a direct top-level slot insert prepared as an ordinary foldable template"
                     ),
                 }
-                let mut fold_context = context.new_tir_fold_context(
-                    string_table,
-                    &mut self.context.expression_builder,
-                    &mut self.context.const_values,
-                );
+                let mut fold_context = context
+                    .new_tir_fold_context(
+                        string_table,
+                        &mut self.context.expression_builder,
+                        &mut self.context.const_values,
+                    )
+                    .for_initializer(&self.environment.type_environment, self.path_fork);
                 let mut result =
                     match fold_prepared_root_slot(&preparation, view, &mut fold_context) {
                         Ok(result) => result,
@@ -1906,6 +1965,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     TemplateEmission::Output(value) => value,
                     TemplateEmission::NoOutput => {
                         ConstStringValue::Text(fold_context.string_table.intern(""))
+                    }
+                    TemplateEmission::Collection { .. } => {
+                        drop(fold_context);
+                        return Err(self.error_messages(
+                            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                                "ordered collection fold cannot fill a named const fragment slot",
+                            ),
+                            string_table,
+                        ));
                     }
                 };
                 return Ok(FoldedConstTemplateResult {
@@ -1938,15 +2007,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                 string_table,
             ));
         }
-        let prepared = preparation;
-        let mut fold_context = context.new_tir_fold_context(
-            string_table,
-            &mut self.context.expression_builder,
-            &mut self.context.const_values,
-        );
+        let mut fold_context = context
+            .new_tir_fold_context(
+                string_table,
+                &mut self.context.expression_builder,
+                &mut self.context.const_values,
+            )
+            .for_initializer(&self.environment.type_environment, self.path_fork);
         // Top-level const fragments are builder-facing rendered text metadata; no semantic or
         // fingerprint consumer owns provenance at this boundary in the current milestone.
-        let mut result = match fold_prepared_template(&prepared, view, &mut fold_context) {
+        let mut result = match fold_prepared_template(&preparation, view, &mut fold_context) {
             Ok(result) => result,
             Err(error) => {
                 drop(fold_context);
@@ -1964,6 +2034,15 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             TemplateEmission::Output(value) => value,
             TemplateEmission::NoOutput => {
                 ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Collection { .. } => {
+                return Err(self.error_messages(
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "ordered collection fold cannot fill a const fragment body",
+                    ),
+                    string_table,
+                ));
             }
         };
 
@@ -1998,12 +2077,18 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
     ) -> PreparedFailure {
         let mut diagnostics = std::mem::take(&mut self.warnings);
         diagnostics.append(bag);
-        PreparedFailure::capture_diagnosed(
+        let stops = diagnostics
+            .retain_within_error_allowance(self.context.recovery_policy.module_error_allowance);
+        let mut failure = PreparedFailure::capture_diagnosed(
             diagnostics,
             string_table.take_for_handoff(),
             Some(&self.environment.type_environment),
             Some(Arc::new(self.path_fork.shared_table())),
-        )
+        );
+        if let PreparedFailure::Diagnosed(batch) = &mut failure {
+            batch.set_discovery_stops(stops);
+        }
+        failure
     }
 
     /// Captures one recovered module failure after all independent body diagnostics are known.
@@ -2020,7 +2105,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let stops = recovery.stops;
         let mut failure = self.diagnostic_bag_messages(recovery.errors, string_table);
         if let PreparedFailure::Diagnosed(batch) = &mut failure {
-            batch.set_discovery_stops(stops);
+            batch.merge_discovery_stops(stops);
         }
         failure
     }
@@ -2037,8 +2122,14 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 self.diagnostic_messages(diagnostic, string_table)
             }
+            TemplateError::Diagnostics(diagnostics) => {
+                self.diagnostic_bag_messages(diagnostics, string_table)
+            }
             TemplateError::Budget(exhaustion) => {
                 self.diagnostic_messages(exhaustion.into_diagnostic(), string_table)
+            }
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+                self.error_messages(TemplateError::unlowered_construction(), string_table)
             }
             TemplateError::Infrastructure(error) => self.error_messages(error, string_table),
         }
@@ -2053,12 +2144,16 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
     fn split_expression_failure(error: ExpressionParseError) -> FunctionBodyFailure {
         match error.at_boundary_without_numeric_retention("the module emitter body boundary") {
             Ok(diagnostic) => FunctionBodyFailure::Diagnosed(diagnostic),
+            Err(ExpressionParseError::Diagnostics(diagnostics)) => {
+                FunctionBodyFailure::DiagnosedBatch(diagnostics)
+            }
             Err(ExpressionParseError::Infrastructure(errors)) => {
                 FunctionBodyFailure::Fatal(PreparedFailure::Infrastructure(errors))
             }
             Err(
                 ExpressionParseError::Diagnostic(_)
                 | ExpressionParseError::NonConstantReferenceInConstant(_)
+                | ExpressionParseError::DirectiveOperand(_)
                 | ExpressionParseError::NumericDeferral(_),
             ) => crate::compiler_bug!(
                 CompilerStage::AstConstruction,
@@ -2079,6 +2174,9 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         match Self::split_expression_failure(error) {
             FunctionBodyFailure::Diagnosed(diagnostic) => {
                 self.diagnostic_messages(diagnostic, string_table)
+            }
+            FunctionBodyFailure::DiagnosedBatch(diagnostics) => {
+                self.diagnostic_bag_messages(diagnostics, string_table)
             }
             FunctionBodyFailure::Fatal(failure) => failure,
         }

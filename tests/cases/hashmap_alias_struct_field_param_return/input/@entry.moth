@@ -1,19 +1,19 @@
 -- Positive: aliases, struct fields, function parameter/return maps.
 
-Scores as {String = I32}
+Scores as [String = I32]
 
 Person = |
     name String,
-    scores {String = I32},
+    scores [String = I32],
 |
 
-get_score |p Person, key String| -> I32:
+get_score {p Person, key String  -> I32:
     return p.scores.get(key) catch:
         then 0
     ;
-;
+}
 
-scores ~Scores = {"Priya" = 10}
+scores ~Scores = ["Priya" = 10]
 p ~= Person("Grace", scores)
 priya_score = get_score(p, "Priya")
 

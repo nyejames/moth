@@ -1,50 +1,50 @@
-walk_f16 |start F16, end F16, step F16| -> I32, Error!:
+walk_f16 {start F16, end F16, step F16  -> I32, Error!:
     count ~I32 = 0
     loop start to & end by step |value|:
         ~count += 1
     ;
     return count
-;
+}
 
-walk_f64 |start F64, end F64, step F64| -> I32, Error!:
+walk_f64 {start F64, end F64, step F64  -> I32, Error!:
     count ~I32 = 0
     loop start to & end by step |value|:
         ~count += 1
     ;
     return count
-;
+}
 
-walk |start F32, end F32, step F32| -> I32, Error!:
+walk {start F32, end F32, step F32  -> I32, Error!:
     loop start to & end by step:
         ignored = start
     ;
     return 99
-;
-private_walk |start F32, end F32, step F32| -> I32:
+}
+private_walk {start F32, end F32, step F32  -> I32:
     loop start to & end by step:
         ignored = start
     ;
     return 99
-;
-safe_walk |start F32, end F32, step F32| -> I32, Error!:
+}
+safe_walk {start F32, end F32, step F32  -> I32, Error!:
     return private_walk(start, end, step)
-;
-private_zero_walk |step I32| -> I32:
+}
+private_zero_walk {step I32  -> I32:
     seen ~= 0
     loop 0 to 2 by step:
         ~seen = 99
     ;
     return seen
-;
-safe_zero_walk |step I32| -> I32, Error!:
+}
+safe_zero_walk {step I32  -> I32, Error!:
     return private_zero_walk(step)
-;
-float_zero_walk |step F64| -> I32, Error!:
+}
+float_zero_walk {step F64  -> I32, Error!:
     loop 0.0 to 2.0 by step:
         ignored = step
     ;
     return 99
-;
+}
 f32_start F32 = 16777216.0
 f32_end F32 = 16777218.0
 f32_step F32 = 1.0

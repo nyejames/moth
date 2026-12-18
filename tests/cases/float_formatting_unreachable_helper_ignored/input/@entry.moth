@@ -1,6 +1,6 @@
-unused_format |value F64| -> String:
+unused_format {value F64  -> String:
     text String = cast value
     return text
-;
+}
 
 ~[: wasm unreachable float formatting ignored]

@@ -1,39 +1,39 @@
 @core/math atan2
 
 -- The minimum F16 subnormal halves to zero before the later multiply.
-subnormal_round_trip |smallest F16| -> F16, Error!:
+subnormal_round_trip {smallest F16  -> F16, Error!:
     return (smallest / 2.0) * 2.0
-;
+}
 
 -- The declared F16 return completes the addition before its caller subtracts.
-round_at_return |value F16, half_ulp F16| -> F16, Error!:
+round_at_return {value F16, half_ulp F16  -> F16, Error!:
     return value + half_ulp
-;
+}
 
-return_boundary |value F16, half_ulp F16| -> F16, Error!:
+return_boundary {value F16, half_ulp F16  -> F16, Error!:
     rounded = round_at_return(value, half_ulp)!
     return rounded - value
-;
+}
 
 -- Each same-type compound update completes before the next update reads value.
-compound_subnormal |smallest F16, half F16| -> F16, Error!:
+compound_subnormal {smallest F16, half F16  -> F16, Error!:
     value ~= copy smallest
     ~value *= half
     ~value += smallest
     return value
-;
+}
 
-finite_maximum |largest F16| -> F16, Error!:
+finite_maximum {largest F16  -> F16, Error!:
     return largest * 1.0
-;
+}
 
-negative_half_subnormal |smallest F16| -> F16, Error!:
+negative_half_subnormal {smallest F16  -> F16, Error!:
     return -(smallest / 2.0)
-;
+}
 
-positive_half_subnormal |smallest F16| -> F16, Error!:
+positive_half_subnormal {smallest F16  -> F16, Error!:
     return smallest / 2.0
-;
+}
 
 smallest_subnormal F16 = 5.9604644775390625e-8
 nested_value = subnormal_round_trip(smallest_subnormal) catch then -1.0

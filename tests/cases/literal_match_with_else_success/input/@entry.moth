@@ -6,9 +6,9 @@ if value is:
     else => ~match_result = "other"
 ;
 
-make_text |value String| -> String:
+make_text {value String  -> String:
     return [:[value]]
-;
+}
 
 template_text = make_text("one")
 template_match_result ~= "unset"

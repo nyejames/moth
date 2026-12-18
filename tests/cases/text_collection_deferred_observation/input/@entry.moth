@@ -1,0 +1,9 @@
+@donor asset
+
+measure #{input String -> I32:
+    return input.length()
+}
+
+text #String = [..asset]
+length #I32 = measure(text)
+~[:[length]]

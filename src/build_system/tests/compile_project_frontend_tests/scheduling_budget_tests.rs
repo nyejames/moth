@@ -26,22 +26,22 @@ use crate::compiler_frontend::source::{SourceDatabase, SourceDatabaseBuilder};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 const UNKNOWN_NAME_CODE: &str = "MOTH-RULE-0034";
-const THREE_FAILING_BODIES: &str = "first || -> I32:\n    return missing_one\n;\n\n\
-     second || -> I32:\n    return missing_two\n;\n\n\
-     third || -> I32:\n    return missing_three\n;\n";
-const ONE_FAILING_BODY: &str = "consumer || -> I32:\n    return only_second_module\n;\n";
+const THREE_FAILING_BODIES: &str = "first {  -> I32:\n    return missing_one\n}\n\n\
+     second {  -> I32:\n    return missing_two\n}\n\n\
+     third {  -> I32:\n    return missing_three\n}\n";
+const ONE_FAILING_BODY: &str = "consumer {  -> I32:\n    return only_second_module\n}\n";
 /// The project threshold every package cutoff fixture in this file reaches.
 const PROJECT_ERROR_LIMIT_TWO: &str =
     "project #= (\n    name = \"docs\",\n        max_errors_per_project = 2,\n)\nhtml #= ()\n";
 /// A module root whose body binds a resolved resource before failing, plus an independent body
 /// in an owned sibling file with the same shape.
-const RESOURCE_FAILING_MODULE_ROOT: &str = "@extra later\n$export\nprobe || -> String:\n    logo = @assets/broken.svg\n    return missing_one\n;\n";
+const RESOURCE_FAILING_MODULE_ROOT: &str = "@extra later\n$export\nprobe {  -> String:\n    logo = @assets/broken.svg\n    return missing_one\n}\n";
 const RESOURCE_FAILING_MODULE_EXTRA: &str =
-    "later || -> String:\n    other = @assets/broken.svg\n    return missing_two\n;\n";
+    "later {  -> String:\n    other = @assets/broken.svg\n    return missing_two\n}\n";
 /// The same two bodies repaired to return their resource bindings.
-const RESOURCE_REPAIRED_MODULE_ROOT: &str = "@extra later\n$export\nprobe || -> String:\n    logo = @assets/broken.svg\n    return logo\n;\n";
+const RESOURCE_REPAIRED_MODULE_ROOT: &str = "@extra later\n$export\nprobe {  -> String:\n    logo = @assets/broken.svg\n    return logo\n}\n";
 const RESOURCE_REPAIRED_MODULE_EXTRA: &str =
-    "later || -> String:\n    other = @assets/broken.svg\n    return other\n;\n";
+    "later {  -> String:\n    other = @assets/broken.svg\n    return other\n}\n";
 
 /// Run the real directory frontend lane and keep the retained boundary for inspection.
 ///
@@ -472,7 +472,7 @@ fn diagnostic_recovery_project_soft_cutoff_on_last_module_records_no_stop() {
             ("src/@entry.moth", "[:site]\n"),
             (
                 "src/first/@entry.moth",
-                "answer || -> I32:\n    return 1\n;\n",
+                "answer {  -> I32:\n    return 1\n}\n",
             ),
             ("src/second/@entry.moth", THREE_FAILING_BODIES),
         ],
@@ -519,8 +519,8 @@ fn diagnostic_recovery_project_soft_cutoff_counts_shared_provider_once() {
             ("src/@entry.moth", "@shared broken\n[:site]\n"),
             (
                 "src/shared/@mod.moth",
-                "$export\nbroken || -> I32:\n    return shared_missing_one\n;\n\n\
-                 $export\nalso_broken || -> I32:\n    return shared_missing_two\n;\n",
+                "$export\nbroken {  -> I32:\n    return shared_missing_one\n}\n\n\
+                 $export\nalso_broken {  -> I32:\n    return shared_missing_two\n}\n",
             ),
         ],
     );
@@ -586,16 +586,16 @@ fn diagnostic_recovery_check_only_units_share_owner_allowance() {
         &[
             (
                 "src/first/@entry.moth",
-                "owner || -> I32:\n    return 1\n;\n",
+                "owner {  -> I32:\n    return 1\n}\n",
             ),
             (
                 "src/first/a_orphan.moth",
-                "a || -> I32:\n    return orphan_a_missing_one\n;\n\n\
-                 b || -> I32:\n    return orphan_a_missing_two\n;\n",
+                "a {  -> I32:\n    return orphan_a_missing_one\n}\n\n\
+                 b {  -> I32:\n    return orphan_a_missing_two\n}\n",
             ),
             (
                 "src/first/b_orphan.moth",
-                "b || -> I32:\n    return orphan_b_missing\n;\n",
+                "b {  -> I32:\n    return orphan_b_missing\n}\n",
             ),
         ],
     );
@@ -642,15 +642,15 @@ fn diagnostic_recovery_check_only_allowance_subtracts_owner_errors() {
         &[
             (
                 "src/first/@entry.moth",
-                "owner || -> I32:\n    return owner_missing\n;\n",
+                "owner {  -> I32:\n    return owner_missing\n}\n",
             ),
             (
                 "src/first/a_orphan.moth",
-                "a || -> I32:\n    return orphan_a_missing\n;\n",
+                "a {  -> I32:\n    return orphan_a_missing\n}\n",
             ),
             (
                 "src/first/b_orphan.moth",
-                "b || -> I32:\n    return orphan_b_missing\n;\n",
+                "b {  -> I32:\n    return orphan_b_missing\n}\n",
             ),
         ],
     );
@@ -707,11 +707,11 @@ fn diagnostic_recovery_paired_roots_report_together_before_the_budget_stops_late
         &[
             (
                 "src/@package.moth",
-                "$export\nsupport_value || -> I32:\n    return support_missing\n;\n",
+                "$export\nsupport_value {  -> I32:\n    return support_missing\n}\n",
             ),
             (
                 "src/@entry.moth",
-                "entry_value || -> I32:\n    return entry_missing\n;\n",
+                "entry_value {  -> I32:\n    return entry_missing\n}\n",
             ),
             ("src/other/@entry.moth", "other_missing\n[:site]\n"),
         ],
@@ -803,7 +803,7 @@ fn diagnostic_recovery_project_budget_spans_source_package_work() {
             ),
             (
                 "packages/shared_source/@package.moth",
-                "$export\nrender || -> String:\n    return shared_missing\n;\n",
+                "$export\nrender {  -> String:\n    return shared_missing\n}\n",
             ),
         ],
     );
@@ -865,17 +865,17 @@ fn diagnostic_recovery_stopped_check_only_unit_treats_unvisited_provider_as_stop
         &[
             (
                 "src/first/@entry.moth",
-                "a || -> I32:\n    return first_missing_one\n;\n\n\
-                 b || -> I32:\n    return first_missing_two\n;\n\n\
-                 c || -> I32:\n    return first_missing_three\n;\n",
+                "a {  -> I32:\n    return first_missing_one\n}\n\n\
+                 b {  -> I32:\n    return first_missing_two\n}\n\n\
+                 c {  -> I32:\n    return first_missing_three\n}\n",
             ),
             (
                 "src/second/@mod.moth",
-                "$export\nvalue || -> I32:\n    return 1\n;\n",
+                "$export\nvalue {  -> I32:\n    return 1\n}\n",
             ),
             (
                 "src/orphan.moth",
-                "@second value\nconsumer || -> I32:\n    return orphan_missing\n;\n",
+                "@second value\nconsumer {  -> I32:\n    return orphan_missing\n}\n",
             ),
         ],
     );
@@ -940,7 +940,7 @@ fn diagnostic_recovery_resource_module_diagnosis_keeps_file_values_isolated() {
             ("src/broken/extra.moth", RESOURCE_FAILING_MODULE_EXTRA),
             (
                 "src/ok/@mod.moth",
-                "$export\ngreeting || -> String:\n    logo = @assets/ok.svg\n    return logo\n;\n",
+                "$export\ngreeting {  -> String:\n    logo = @assets/ok.svg\n    return logo\n}\n",
             ),
             ("src/broken/assets/broken.svg", "<svg/>"),
             ("src/ok/assets/ok.svg", "<svg/>"),
@@ -1163,16 +1163,16 @@ fn diagnostic_recovery_package_cutoff_leaves_wave_one_root_unvisited() {
             ),
             (
                 "packages/shared_source/@package.moth",
-                "@helper value\n$export\nrender || -> I32:\n    return value()\n;\n",
+                "@helper value\n$export\nrender {  -> I32:\n    return value()\n}\n",
             ),
             (
                 "packages/shared_source/helper/@mod.moth",
-                "$export\nvalue || -> I32:\n    return 1\n;\n",
+                "$export\nvalue {  -> I32:\n    return 1\n}\n",
             ),
             (
                 "packages/shared_source/z_broken/@entry.moth",
-                "a || -> I32:\n    return pkg_missing_one\n;\n\n\
-                 b || -> I32:\n    return pkg_missing_two\n;\n",
+                "a {  -> I32:\n    return pkg_missing_one\n}\n\n\
+                 b {  -> I32:\n    return pkg_missing_two\n}\n",
             ),
         ],
     );
@@ -1306,12 +1306,12 @@ fn diagnostic_recovery_package_cutoff_can_diagnose_its_own_root() {
             ),
             (
                 "packages/shared_source/@package.moth",
-                "$export\na || -> I32:\n    return root_missing_one\n;\n\n\
-                 $export\nb || -> I32:\n    return root_missing_two\n;\n",
+                "$export\na {  -> I32:\n    return root_missing_one\n}\n\n\
+                 $export\nb {  -> I32:\n    return root_missing_two\n}\n",
             ),
             (
                 "packages/shared_source/later/@mod.moth",
-                "$export\nvalue || -> I32:\n    return 1\n;\n",
+                "$export\nvalue {  -> I32:\n    return 1\n}\n",
             ),
         ],
     );
@@ -1394,16 +1394,16 @@ fn write_deferred_check_only_package_project(
             ),
             (
                 "packages/shared_source/@package.moth",
-                "$export\nrender || -> I32:\n    return 7\n;\n",
+                "$export\nrender {  -> I32:\n    return 7\n}\n",
             ),
             (
                 "packages/shared_source/broken/@entry.moth",
-                "a || -> I32:\n    return pkg_missing_one\n;\n\n\
-                 b || -> I32:\n    return pkg_missing_two\n;\n",
+                "a {  -> I32:\n    return pkg_missing_one\n}\n\n\
+                 b {  -> I32:\n    return pkg_missing_two\n}\n",
             ),
             (
                 "packages/shared_source/z_late/@mod.moth",
-                "$export\nlate_value || -> I32:\n    return 1\n;\n",
+                "$export\nlate_value {  -> I32:\n    return 1\n}\n",
             ),
             ("packages/shared_source/a_orphan.moth", first_orphan),
             ("packages/shared_source/b_orphan.moth", second_orphan),
@@ -1422,8 +1422,8 @@ fn diagnostic_recovery_deferred_package_check_only_refuses_an_unvisited_provider
     write_deferred_check_only_package_project(
         root,
         2,
-        "@z_late late_value\norphan || -> I32:\n    return orphan_unvisited_missing\n;\n",
-        "orphan || -> I32:\n    return orphan_skipped_missing\n;\n",
+        "@z_late late_value\norphan {  -> I32:\n    return orphan_unvisited_missing\n}\n",
+        "orphan {  -> I32:\n    return orphan_skipped_missing\n}\n",
     );
 
     let (frontend, mut warning_owner, project_source_files) =
@@ -1491,8 +1491,8 @@ fn diagnostic_recovery_deferred_package_check_only_stops_after_an_admitted_unit(
     write_deferred_check_only_package_project(
         root,
         3,
-        "orphan || -> I32:\n    return orphan_admitted_missing\n;\n",
-        "orphan_b || -> I32:\n    return orphan_skipped_missing\n;\n",
+        "orphan {  -> I32:\n    return orphan_admitted_missing\n}\n",
+        "orphan_b {  -> I32:\n    return orphan_skipped_missing\n}\n",
     );
 
     let (frontend, mut warning_owner, project_source_files) =

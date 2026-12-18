@@ -341,6 +341,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                     Some(
                         HirLocalOriginKind::CompilerTemp
                             | HirLocalOriginKind::CompilerFreshMutableArg
+                            | HirLocalOriginKind::CompilerFixedConstruction { .. }
                     )
                 ),
                 EventSource {
@@ -2426,7 +2427,9 @@ impl<'a> FunctionProblemBuilder<'a> {
         {
             Some(HirLocalOriginKind::CompilerFreshMutableArg) => AccessKind::Exclusive,
             Some(
-                HirLocalOriginKind::CompilerTemp | HirLocalOriginKind::CompilerAggregateOperandPin,
+                HirLocalOriginKind::CompilerTemp
+                | HirLocalOriginKind::CompilerAggregateOperandPin
+                | HirLocalOriginKind::CompilerFixedConstruction { .. },
             ) => AccessKind::Shared,
             Some(HirLocalOriginKind::User) | None => {
                 if binding.mutable {

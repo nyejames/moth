@@ -20,7 +20,8 @@ use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::build_config_contract::BuildConfigContractSyntax;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    TypeAnnotationContext, parse_type_annotation_cursor, token_can_start_type_specification,
+    TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
+    token_can_start_type_specification,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -242,6 +243,7 @@ pub fn parse_binding_target_syntax(
         token_stream,
         TypeAnnotationContext::DeclarationTarget,
         string_table,
+        TypeLineBreaks::Significant,
     )?;
 
     Ok(BindingTargetSyntax {

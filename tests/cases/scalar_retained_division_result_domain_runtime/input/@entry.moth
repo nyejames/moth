@@ -15,19 +15,19 @@
 -- The F16/F32 receivers widen their received value to F64 for deterministic
 -- canonical text; the widening is exact and does not re-round the completion.
 
-receive_f64 |value F64| -> String:
+receive_f64 {value F64  -> String:
     return cast value
-;
+}
 
-receive_f32 |value F32| -> String:
+receive_f32 {value F32  -> String:
     widened F64 = cast value
     return cast widened
-;
+}
 
-receive_f16 |value F16| -> String:
+receive_f16 {value F16  -> String:
     widened F64 = cast value
     return cast widened
-;
+}
 
 grouped = (1 / 2)
 chained = 1 / 2 / 3

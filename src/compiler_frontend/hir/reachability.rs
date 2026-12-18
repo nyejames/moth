@@ -10,6 +10,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp};
@@ -468,6 +469,9 @@ pub(crate) enum ReachableMapUseKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReachableExternalCall {
     pub(crate) function_id: ExternalFunctionId,
+    /// The first operand type of an ordinary statement call, when present.
+    pub(crate) first_operand_type: Option<TypeId>,
+    pub(crate) generated_collection_call: bool,
     pub(crate) span: Option<SourceSpan>,
 }
 
@@ -839,12 +843,38 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             self.collect_runtime_feature_uses_from_statement(statement);
 
             if let Some(target) = statement_call_target(&statement.kind) {
-                self.collect_call_target(target, statement.span);
+                let first_operand_type = match &statement.kind {
+                    HirStatementKind::Call { args, .. } => {
+                        let expressions = &self.index.hir.expressions;
+                        expressions
+                            .values(*args)
+                            .first()
+                            .map(|id| expressions.expression(*id).ty)
+                    }
+                    _ => None,
+                };
+                let generated_collection_call = self
+                    .index
+                    .hir
+                    .side_table
+                    .is_generated_collection_call(statement.id);
+                self.collect_call_target(
+                    target,
+                    statement.span,
+                    first_operand_type,
+                    generated_collection_call,
+                );
             }
         }
     }
 
-    fn collect_call_target(&mut self, target: &CallTarget, span: Option<SourceSpan>) {
+    fn collect_call_target(
+        &mut self,
+        target: &CallTarget,
+        span: Option<SourceSpan>,
+        first_operand_type: Option<TypeId>,
+        generated_collection_call: bool,
+    ) {
         match target {
             CallTarget::Local(function_id) => {
                 if self.seen_user_calls.insert(*function_id) {
@@ -888,6 +918,8 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     .reachable_external_calls
                     .push(ReachableExternalCall {
                         function_id: *function_id,
+                        first_operand_type,
+                        generated_collection_call,
                         span,
                     });
             }
@@ -1101,7 +1133,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                 HirTerminator::Invoke { span, .. } => span.or(fallback_span),
                 _ => fallback_span,
             };
-            self.collect_call_target(target, span);
+            self.collect_call_target(target, span, None, false);
         }
         let expression_collector =
             RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);

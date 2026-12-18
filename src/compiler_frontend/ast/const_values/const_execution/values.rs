@@ -5,10 +5,10 @@
 //! This module also owns the immutable projection and replacement helpers used at AST boundaries.
 
 use super::{
-    ProjectedConstant, ResolvedPlaceProjection,
+    ConstStringValue, ProjectedConstant, ResolvedPlaceProjection,
     budget::{
         ExecutionBudget, MAX_PROJECTION_DEPTH, ScratchVec, charge_new_value_text,
-        occurrence_payload_allocation, register_precharged_value,
+        occurrence_payload_allocation, register_precharged_value, value_payload_allocation,
     },
     state::{ConstInterpreter, FrameBindings},
     storage::{
@@ -22,8 +22,9 @@ use crate::compiler_frontend::ast::const_eval::{
     fold_completed_content, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstMemoryCharge, ConstValue, ConstValueCandidate, ConstValueField, ConstValueId,
-    ConstValuePayload, ConstValueStore, StagedRoots, StagedValueBudget,
+    ConstMemoryCharge, ConstRowDestination, ConstValue, ConstValueCandidate, ConstValueField,
+    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StagedRoots,
+    StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
@@ -33,7 +34,6 @@ use crate::compiler_frontend::ast::statements::value_production::expression_buil
     commit_constant_result_block, validate_result_slots,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
-use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -42,7 +42,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -50,15 +50,16 @@ use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterface
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
-/// The live allocations for one folded graph evaluation, never shared across evaluations.
+/// Allocation identities within one graph; a folded local can also retain an earlier local's graph.
 #[derive(Default)]
-struct Materialisation {
+struct Materialisation<'a> {
     allocations: FxHashMap<ConstValueId, Materialised>,
     scratch_bytes: usize,
+    retained_locals: Option<(&'a FrameBindings, usize)>,
 }
 
 #[derive(Clone, Copy)]
-struct Materialised {
+pub(super) struct Materialised {
     value: LiveValue,
     /// Number of compound nodes along the longest path, including this node.
     compound_height: usize,
@@ -138,6 +139,7 @@ fn check_depth(depth: usize, span: Option<SourceSpan>) -> Result<(), ConstantFol
 fn child_count(payload: &ConstValuePayload) -> usize {
     match payload {
         ConstValuePayload::Collection(items) => items.len(),
+        ConstValuePayload::Map(entries) => entries.len() * 2,
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.len()
         }
@@ -149,6 +151,14 @@ fn child_count(payload: &ConstValuePayload) -> usize {
 fn child_at(payload: &ConstValuePayload, index: usize) -> Option<ConstValueId> {
     match payload {
         ConstValuePayload::Collection(items) => items.get(index).copied(),
+        // Entries flatten to key, value, key, value, matching store ingestion.
+        ConstValuePayload::Map(entries) => entries.get(index / 2).map(|entry| {
+            if index.is_multiple_of(2) {
+                entry.key
+            } else {
+                entry.value
+            }
+        }),
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.get(index).map(|field| field.value)
         }
@@ -169,6 +179,18 @@ fn replace_children(
                 return Err(value_invariant());
             }
             items.copy_from_slice(children);
+        }
+        ConstValuePayload::Map(entries) => {
+            let (pairs, []) = children.as_chunks::<2>() else {
+                return Err(value_invariant());
+            };
+            if entries.len() != pairs.len() {
+                return Err(value_invariant());
+            }
+            for (entry, &[key, value]) in entries.iter_mut().zip(pairs) {
+                entry.key = key;
+                entry.value = value;
+            }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             if fields.len() != children.len() {
@@ -213,16 +235,10 @@ impl StagedValueBudget<ConstantFoldError> for PublicationBudget<'_> {
         &mut self,
         previous_spare: &mut Option<ConstMemoryCharge>,
         live_bytes: usize,
-        spare_bytes: usize,
-        overlap_bytes: usize,
+        destination: ConstRowDestination,
     ) -> Result<(), ConstantFoldError> {
-        self.execution.prepare_destination(
-            previous_spare,
-            live_bytes,
-            spare_bytes,
-            overlap_bytes,
-            self.scratch,
-        )
+        self.execution
+            .prepare_destination(previous_spare, live_bytes, destination, self.scratch)
     }
 }
 
@@ -389,11 +405,14 @@ fn freeze_staged(
         children.push(child.root);
     }
     let budget = &mut *publication.execution;
-    let payload = candidate.payload(value.shape).ok_or_else(value_invariant)?;
+    let payload = candidate
+        .payload(storage.current_shape(value))
+        .ok_or_else(value_invariant)?;
     let bytes = match payload {
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => fields
             .len()
             .saturating_mul(std::mem::size_of::<ConstValueField>()),
+        ConstValuePayload::Map(entries) => std::mem::size_of_val(entries.as_slice()),
         _ => 0,
     };
     budget.retain_values(1, budget.span)?;
@@ -424,7 +443,6 @@ fn freeze_staged(
     budget.reserve_table_scratch(&mut memo.allocations, &mut memo.scratch_bytes)?;
     candidate.reserve_staged_row(publication)?;
     let definition = candidate.insert_value(metadata, payload)?;
-    candidate.mark_shared_allocation(definition)?;
     let frozen = Subtree {
         root: definition,
         height,
@@ -663,6 +681,34 @@ impl ConstInterpreter<'_> {
         result.map(|materialised| materialised.value)
     }
 
+    pub(super) fn materialize_folded_local(
+        &mut self,
+        shape: ConstValueId,
+        permission: Permission,
+        first_local_definition: usize,
+        bindings: &mut FrameBindings,
+    ) -> Result<LiveValue, ConstantFoldError> {
+        let mut graph = Materialisation {
+            retained_locals: Some((bindings, first_local_definition)),
+            ..Materialisation::default()
+        };
+        let result = self.materialize_at(shape, permission, 0, &mut graph);
+        let Materialisation {
+            allocations,
+            scratch_bytes,
+            ..
+        } = graph;
+        let result = result.and_then(|value| {
+            for (definition, allocation) in allocations {
+                bindings.retain_folded_allocation(definition, allocation, self.budget)?;
+            }
+            Ok(value.value)
+        });
+        self.budget.release_memory_bytes(scratch_bytes);
+        result
+    }
+
+    /// Materialize a result graph that may share allocations between slots.
     pub(super) fn materialize_result_slots(
         &mut self,
         shapes: impl ExactSizeIterator<Item = ConstValueId>,
@@ -690,19 +736,11 @@ impl ConstInterpreter<'_> {
         shape: ConstValueId,
         permission: Permission,
         depth: usize,
-        graph: &mut Materialisation,
+        graph: &mut Materialisation<'_>,
     ) -> Result<Materialised, ConstantFoldError> {
         let payload = self.constants.payload(shape).ok_or_else(value_invariant)?;
         let count = child_count(payload);
-        let compound = matches!(
-            payload,
-            ConstValuePayload::Collection(_)
-                | ConstValuePayload::Record(_)
-                | ConstValuePayload::Choice { .. }
-                | ConstValuePayload::Coerced(_)
-                | ConstValuePayload::OptionSome(_)
-        );
-        if !compound {
+        if !payload.has_live_allocation() {
             return Ok(Materialised {
                 value: LiveValue::leaf(shape, permission),
                 compound_height: 0,
@@ -712,7 +750,15 @@ impl ConstInterpreter<'_> {
         check_depth(depth, self.budget.span)?;
         let definition = self.constants.shared_allocation(shape);
         if let Some(definition) = definition
-            && let Some(&cached) = graph.allocations.get(&definition)
+            && let Some(cached) = graph.allocations.get(&definition).copied().or_else(|| {
+                let (bindings, first_local_definition) = graph.retained_locals?;
+                // Re-entry refreshes fresh allocations, not edges retained from earlier bindings.
+                if definition.index() < first_local_definition {
+                    bindings.folded_allocation(definition)
+                } else {
+                    None
+                }
+            })
         {
             // Sharing removes duplicate allocation work, not the semantic depth limit at
             // each occurrence. A shallow first encounter can have a deeper consumer.
@@ -812,6 +858,9 @@ impl ConstInterpreter<'_> {
             self.state
                 .storage
                 .allocate(value.shape, children.iter().copied(), self.budget)?;
+        self.state
+            .storage
+            .copy_text_contents(allocation, copy.allocation.expect("a copied allocation"));
         let copy = Subtree { root: copy, height };
         copies.insert(allocation, copy);
         Ok(copy)
@@ -968,11 +1017,13 @@ impl ConstInterpreter<'_> {
         let span = self.builder.view(expression)?.span();
         for (operand, &child) in operands.iter_mut().zip(children) {
             self.validate_live_value(child, span)?;
-            *operand = Some(child.shape);
+            *operand = Some(self.state.storage.current_shape(child));
         }
         // These completed constructors allocate one staged row and a known-size payload.
         // Charge before the folder builds them, then exclude the promoted row from the scan.
         let view = self.builder.view(expression)?;
+        let is_text =
+            matches!(view.success_shape(), SuccessShape::One(ty) if ty == builtin_type_ids::STRING);
         let constructor_slots = match view.operation() {
             ExpressionOperationView::Collection(_) => {
                 Some((children.len(), std::mem::size_of::<ConstValueId>()))
@@ -987,17 +1038,14 @@ impl ConstInterpreter<'_> {
             } => Some((1, std::mem::size_of::<ConstValueId>())),
             _ => None,
         };
-        let constructor_slots = if matches!(view.success_shape(), SuccessShape::One(_)) {
+        let constructor_slots = if !is_text && matches!(view.success_shape(), SuccessShape::One(_))
+        {
             constructor_slots
         } else {
             None
         };
         if let Some((count, slot_bytes)) = constructor_slots {
-            self.budget.retain_values(count.saturating_add(1), span)?;
-            self.budget.retain_memory_bytes(
-                std::mem::size_of::<ConstValue>().saturating_add(count.saturating_mul(slot_bytes)),
-                span,
-            )?;
+            self.precharge_live_constructor(count, slot_bytes, span)?;
         }
         let value_count = self.constants.value_count();
         let result = fold_completed_content(
@@ -1038,6 +1086,7 @@ impl ConstInterpreter<'_> {
         // Constructors retain their ordered live children. The folded row owns
         // type and provenance, not a snapshot of the current allocation graph.
         let value = match self.builder.view(expression)?.operation() {
+            _ if is_text => self.materialize_value(shape, Permission::Writable)?,
             ExpressionOperationView::Struct { .. }
             | ExpressionOperationView::Choice { .. }
             | ExpressionOperationView::Collection(_)
@@ -1050,6 +1099,48 @@ impl ConstInterpreter<'_> {
         };
         Ok(Some(value))
     }
+
+    pub(super) fn precharge_live_constructor(
+        &mut self,
+        count: usize,
+        slot_bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        self.budget.retain_values(count.saturating_add(1), span)?;
+        self.budget.retain_memory_bytes(
+            std::mem::size_of::<ConstValue>().saturating_add(count.saturating_mul(slot_bytes)),
+            span,
+        )
+    }
+}
+
+/// Seal a selected Text value in the live execution's own charged range.
+pub(super) fn publish_live_ordered_string(
+    constants: &mut ConstValueStore,
+    strings: &StringTable,
+    budget: &mut ExecutionBudget,
+    metadata: ConstValueMetadata,
+    value: ConstStringValue,
+) -> Result<ConstValueId, ConstantFoldError> {
+    let index = constants.value_count();
+    charge_new_value_text(constants, strings, index, budget)?;
+    let payload = ConstValuePayload::String(value);
+    let (bytes, links) = value_payload_allocation(&payload, strings);
+    let slots = links.saturating_add(1);
+    budget.retain_values(slots, metadata.span)?;
+    let result = budget.with_scratch(|execution, scratch| {
+        let mut publication = PublicationBudget { execution, scratch };
+        publication.charge_scratch(bytes)?;
+        let value = constants.insert_budgeted_value(metadata, payload, &mut publication)?;
+        *publication.scratch -= bytes;
+        Ok(value)
+    });
+    if result.is_err() {
+        budget.release_values(slots);
+    }
+    let value = result?;
+    register_precharged_value(constants, strings, index, budget)?;
+    Ok(value)
 }
 
 /// Preflight an occurrence-specific row before the shared store clones its payload.
@@ -1151,17 +1242,6 @@ impl ConstInterpreter<'_> {
         };
         charge_new_value_text(self.constants, self.string_table, value_count, self.budget)?;
         Ok(Some(value))
-    }
-}
-
-pub(super) fn template_error(error: TemplateError) -> ConstantFoldError {
-    match error {
-        TemplateError::Diagnostic(diagnostic)
-        | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
-            ConstantFoldError::Diagnostic(diagnostic)
-        }
-        TemplateError::Budget(exhaustion) => ConstantFoldError::Budget(exhaustion),
-        TemplateError::Infrastructure(error) => ConstantFoldError::Infrastructure(error),
     }
 }
 

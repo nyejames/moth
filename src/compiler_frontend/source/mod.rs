@@ -74,7 +74,7 @@ pub(crate) use registration::SourceRegistrationIndex;
 #[cfg(test)]
 pub(crate) use span::SpanCapacityReason;
 pub(crate) use span::{
-    ExtendedSpanBuilder, LocalSpan, SourceSpan, SpanCapacityError, SpanJoinError,
+    ExtendedSpanBuilder, LocalSpan, SourceSpan, SourceSpanCover, SpanCapacityError, SpanJoinError,
     SpanResolutionSources,
 };
 #[cfg(test)]

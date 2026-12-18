@@ -5,6 +5,7 @@
 
 use super::super::state::allocation_layer::identity::{AllocId, CellId, FieldKey, WrapperId};
 use super::super::state::allocation_layer::places::ResolvedPlace;
+use super::super::state::allocation_layer::publication::{retained_map_key, tracks_observation};
 use super::super::state::layout::FunctionLayout;
 use super::super::state::roots::RootSet;
 use super::super::state::{
@@ -32,7 +33,7 @@ pub(in super::super) enum CarrierValue {
 }
 
 impl Carrier {
-    fn stored(cell: CellId, value: &ValueAlt) -> Option<Self> {
+    pub(super) fn stored(cell: CellId, value: &ValueAlt) -> Option<Self> {
         Self::stored_matching(cell, value, |_| true)
     }
 
@@ -41,7 +42,7 @@ impl Carrier {
         value: &ValueAlt,
         matches: impl FnOnce(&DependencySet) -> bool,
     ) -> Option<Self> {
-        (!value.deps.is_empty() && matches(&value.deps))
+        (tracks_observation(cell, value) && matches(&value.deps))
             .then(|| Self::Cell(cell, CarrierValue::of(value), value.deps.clone()))
     }
 
@@ -86,19 +87,21 @@ pub(in super::super) type Demand = FxHashSet<Carrier>;
 
 pub(super) fn matching_carriers<'a>(
     state: &'a BorrowState,
-    matches: impl Fn(&DependencySet) -> bool + Copy + 'a,
+    matches: impl Fn(Option<AllocId>, &DependencySet) -> bool + Copy + 'a,
 ) -> impl Iterator<Item = Carrier> + 'a {
     state
         .value_cells()
         .flat_map(move |(cell, values)| {
-            values
-                .iter()
-                .filter_map(move |value| Carrier::stored_matching(cell, value, matches))
+            values.iter().filter_map(move |value| {
+                Carrier::stored_matching(cell, value, |deps| {
+                    matches(retained_map_key(cell, value), deps)
+                })
+            })
         })
         .chain(
             state
                 .value_routes()
-                .filter(move |(_, _, deps)| matches(deps))
+                .filter(move |(_, _, deps)| matches(None, deps))
                 .map(|(owner, cell, deps)| Carrier::Route(owner, cell, deps.clone())),
         )
 }
@@ -131,6 +134,7 @@ pub(super) fn visit_observed_carriers(
     access: &AccessFootprint,
     terminal: bool,
     actor: Option<usize>,
+    reads_map_entries: bool,
     mut visit: impl FnMut(Carrier),
 ) {
     if !state.has_dependency_carriers() {
@@ -152,6 +156,9 @@ pub(super) fn visit_observed_carriers(
             PlaceUse::Read | PlaceUse::Mutate { deep: true }
         ) && (!content.ids.is_empty() || content.coverage == Coverage::Partial)
     });
+    let entries = content.filter(|_| {
+        reads_map_entries && matches!(access.usage, PlaceUse::ReadEntries | PlaceUse::WriteEntries)
+    });
     let mut observe = |cell, values: &[ValueAlt], refine: bool| {
         for value in values {
             if let Some(carrier) = Carrier::stored_matching(cell, value, |_| {
@@ -170,20 +177,23 @@ pub(super) fn visit_observed_carriers(
             }
         }
     };
-    if partial_prefix || partial_terminal || deep.is_some() {
+    let partial_entries = entries.is_some_and(|content| content.coverage == Coverage::Partial);
+    let partial_deep = deep.is_some_and(|content| content.coverage == Coverage::Partial);
+    if partial_prefix || partial_terminal || partial_deep || partial_entries {
         for (cell, values) in state.value_cells() {
             let all = partial_prefix
                 || partial_terminal
                 || access.traversal.as_slice().contains(&cell)
-                || matches!(cell, CellId::Projected(holder, _) if deep.is_some_and(|content| {
-                    content.coverage == Coverage::Partial
-                        || state.alloc_reaches_typed(&content.ids, holder, true, false)
-                }));
+                || partial_entries && matches!(cell, CellId::Projected(_, FieldKey::MapKey))
+                || partial_deep && matches!(cell, CellId::Projected(..));
             if all || terminal && access.address.cells().contains(&cell) {
                 observe(cell, values, !all);
             }
         }
     } else {
+        if let Some(deep) = deep {
+            state.visit_reachable_cell_rows(&deep.ids, |cell, values| observe(cell, values, false));
+        }
         for &cell in access.traversal.as_slice() {
             observe(cell, state.value_cell(cell), false);
         }
@@ -194,6 +204,11 @@ pub(super) fn visit_observed_carriers(
                 }
             }
         }
+    }
+    if let Some(entries) = entries.filter(|_| !partial_entries) {
+        state.visit_shared_family_cells(&entries.ids, &entries.views, FieldKey::MapKey, |cell| {
+            observe(cell, state.value_cell(cell), false);
+        });
     }
     if let Some(actor) = actor {
         for owner in state.value_route_owners(actor) {
@@ -211,27 +226,29 @@ pub(super) fn visit_observed_carriers(
     }
 }
 
-pub(super) fn selected_members<'a>(
-    state: &'a BorrowState,
-    receiver: &'a ResolvedPlace,
-) -> impl Iterator<Item = Carrier> + 'a {
-    state
-        .has_dependency_carriers()
-        .then(|| state.value_cells())
-        .into_iter()
-        .flatten()
-        .filter(move |(cell, _)| match *cell {
-            CellId::Projected(holder, FieldKey::Elem) => {
-                receiver.holder_coverage() == Coverage::Partial
-                    || state.alloc_paths_share_view(&[holder], &[], &receiver.ids, &receiver.views)
-            }
-            _ => false,
-        })
-        .flat_map(|(cell, values)| {
+pub(super) fn collect_selected_members(
+    state: &BorrowState,
+    receiver: &ResolvedPlace,
+    into: &mut Demand,
+) {
+    let mut observe = |cell, values: &[ValueAlt]| {
+        into.extend(
             values
                 .iter()
-                .filter_map(move |value| Carrier::stored(cell, value))
-        })
+                .filter_map(|value| Carrier::stored(cell, value)),
+        );
+    };
+    if receiver.holder_coverage() == Coverage::Partial {
+        for (cell, values) in state.value_cells() {
+            if matches!(cell, CellId::Projected(_, FieldKey::Elem)) {
+                observe(cell, values);
+            }
+        }
+    } else {
+        state.visit_shared_family_cells(&receiver.ids, &receiver.views, FieldKey::Elem, |cell| {
+            observe(cell, state.value_cell(cell));
+        });
+    }
 }
 
 #[derive(Debug, Clone)]

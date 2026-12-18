@@ -6,9 +6,9 @@ Label = |
     text String,
 |
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT
 
@@ -17,9 +17,9 @@ Maybe type T is DISPLAY_TEXT ::
     Missing,
 ;
 
-label type T is DISPLAY_TEXT |this Maybe of T| -> String:
+label type T is DISPLAY_TEXT {this Maybe of T  -> String:
     return "maybe"
-;
+}
 
 value Maybe of Label = Maybe::Some(Label("ok"))
 

@@ -1,8 +1,8 @@
 Status :: Ready, Busy, Offline;
 
-get_status || -> Status:
+get_status {  -> Status:
     return Status::Busy
-;
+}
 
 current Status = get_status()
 label ~= "unset"

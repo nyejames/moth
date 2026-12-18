@@ -1,6 +1,6 @@
 @paired/validation validation_label
 
 $export
-result || -> String:
+result {  -> String:
     return validation_label
-;
+}

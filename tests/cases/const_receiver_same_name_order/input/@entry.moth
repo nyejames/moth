@@ -2,23 +2,23 @@
 
 Alpha = |v I32|
 
-get_beta #|| -> Beta:
+get_beta #{  -> Beta:
     return Beta(11)
-;
+}
 
-get_alpha #|| -> Alpha:
+get_alpha #{  -> Alpha:
     return Alpha(22)
-;
+}
 
 c #I32 = get_beta().label()
 d #I32 = get_alpha().read()
 
-label #|this Alpha| -> I32:
+label #{this Alpha  -> I32:
     return d
-;
+}
 
-read #|this Alpha| -> I32:
+read #{this Alpha  -> I32:
     return c
-;
+}
 
 ~[:[d]]

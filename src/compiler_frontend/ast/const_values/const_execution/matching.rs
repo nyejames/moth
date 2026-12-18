@@ -165,9 +165,10 @@ impl ConstInterpreter<'_> {
                     .project(scrutinee, 0)?
                     .ok_or_else(missing_capture)?;
                 let inner = self.read_place(place, self.budget.span)?;
-                self.transparent_live_value(inner)?.shape
+                let inner = self.transparent_live_value(inner)?;
+                self.state.storage.current_shape(inner)
             }
-            _ => scrutinee.shape,
+            _ => self.state.storage.current_shape(scrutinee),
         };
         let pattern_value = match pattern.kind {
             PatternValueKind::Constant(value) => value,

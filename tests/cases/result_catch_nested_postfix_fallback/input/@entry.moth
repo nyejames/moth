@@ -1,16 +1,16 @@
-inner || -> I32, Error!:
+inner {  -> I32, Error!:
     return 1
-;
+}
 
-outer || -> I32, Error!:
+outer {  -> I32, Error!:
     return! Error("outer_boom")
-;
+}
 
-recover || -> I32, Error!:
+recover {  -> I32, Error!:
     return outer() catch:
         then inner()!
     ;
-;
+}
 
 value = recover() catch:
     then 0

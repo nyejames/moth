@@ -421,8 +421,12 @@ fn assert_invalid_number_literal_reason(
         ExpressionParseError::Infrastructure(error) => {
             panic!("literal pattern infrastructure failure is not a source diagnostic: {error:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("literal pattern numeric deferral is not a source diagnostic: {deferral:?}")
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("literal pattern deferral is not a source diagnostic: {error:?}")
         }
     };
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
@@ -446,8 +450,12 @@ fn assert_match_pattern_type_mismatch(error: ExpressionParseError) {
         ExpressionParseError::Infrastructure(error) => {
             panic!("literal pattern mismatch must be a source diagnostic: {error:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("literal pattern mismatch must be a source diagnostic: {deferral:?}")
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("literal pattern mismatch must be a source diagnostic: {error:?}")
         }
     };
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);

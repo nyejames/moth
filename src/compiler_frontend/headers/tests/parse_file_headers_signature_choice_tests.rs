@@ -3,9 +3,32 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 
 #[test]
+fn braced_signature_after_a_parameter_comma_rejects_parenthesized_parameters() {
+    for source in [
+        "f {first I32, (x I32) -> I32: return 0}\n",
+        "f {first Box of I32, (x I32) -> I32: return 0}\n",
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "parenthesized callable parameter");
+        let diagnostic = errors
+            .diagnostics
+            .views()
+            .find(|diagnostic| {
+                diagnostic.reason_key() == Some("invalid_signature_member.expected_parameter")
+            })
+            .expect("expected the callable parameter diagnostic");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "(", 0))
+        );
+    }
+}
+
+#[test]
 fn function_signature_reports_missing_arrow_before_return_type() {
     let result = parse_single_file_headers_with_entry(
-        "f|x I32| I32:\n;\n",
+        "f{x I32  I32:\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -25,24 +48,19 @@ fn function_signature_reports_missing_arrow_before_return_type() {
 
 #[test]
 fn function_signature_reports_missing_colon_after_return_list() {
-    let result = parse_single_file_headers_with_entry(
-        "f|| -> I32\n;\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    assert!(
-        matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "missing ':' after return declarations must fail"
-    );
-    let errors = expect_header_error(result, "expected parse errors");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<generics_traits_api::InvalidFunctionSignatureView>()
-            .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_function_signature.missing_colon_after_returns")
-    }));
+    for source in ["f{ -> I32\n}\n", "f{ -> I32,}\n"] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "expected missing body colon");
+        assert!(errors.diagnostics.views().any(|diagnostic| {
+            diagnostic
+                .family_view::<generics_traits_api::InvalidFunctionSignatureView>()
+                .is_some()
+                && diagnostic.reason_key()
+                    == Some("invalid_function_signature.missing_colon_after_returns")
+                && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "}", 0))
+        }));
+    }
 }
 
 #[test]
@@ -51,7 +69,7 @@ fn function_signature_reports_missing_return_type_after_arrow_colon() {
     // parser owns this boundary and must report `MissingReturnType` at the colon rather
     // than the function name or parameter list.
     let result =
-        parse_single_file_headers_with_entry("f|| -> :\n;\n", "src/@entry.moth", "src/@entry.moth");
+        parse_single_file_headers_with_entry("f{  -> :\n}\n", "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
         "an arrow immediately followed by ':' must fail"
@@ -67,23 +85,21 @@ fn function_signature_reports_missing_return_type_after_arrow_colon() {
 }
 
 #[test]
-fn function_signature_reports_missing_return_type_after_arrow_newline() {
-    // A newline immediately after `->` is a missing-return-type boundary, not a valid
-    // empty return list. The signature parser reports `MissingReturnType` at the newline.
-    let result =
-        parse_single_file_headers_with_entry("f|| ->\n;\n", "src/@entry.moth", "src/@entry.moth");
-    assert!(
-        matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "an arrow immediately followed by a newline must fail"
+fn function_signature_reports_missing_return_type_at_its_closer() {
+    let source = "f{ ->\n}\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "a closer cannot supply a return type");
+    let diagnostic = errors
+        .diagnostics
+        .views()
+        .find(|diagnostic| {
+            diagnostic.reason_key() == Some("invalid_function_signature.missing_return_type")
+        })
+        .expect("expected MissingReturnType");
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "}", 0))
     );
-    let errors = expect_header_error(result, "expected parse errors");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<generics_traits_api::InvalidFunctionSignatureView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_function_signature.missing_return_type")
-    }));
 }
 
 #[test]
@@ -154,13 +170,13 @@ fn trait_requirement_reports_missing_return_type_after_arrow_newline() {
 #[test]
 fn duplicate_top_level_function_names_error_during_header_parsing() {
     let result = parse_single_file_headers_with_entry(
-        "simple_function |count I32| -> I32:\n\
+        "simple_function {count I32  -> I32:\n\
              return count + 1\n\
-         ;\n\
+         }\n\
          \n\
-         simple_function |value I32| -> I32:\n\
+         simple_function {value I32  -> I32:\n\
              return value + 2\n\
-         ;\n",
+         }\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -485,20 +501,24 @@ fn multiline_choice_closer_after_code_reports_the_closer_and_double_colon() {
 
 #[test]
 fn choice_closer_trailing_code_reports_the_first_trailing_token() {
-    let source = "Status :: Ready; io.line(\"x\")\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    for (source, trailing) in [
+        ("Status :: Ready; io.line(\"x\")\n", "io"),
+        ("Status :: Ready;}\n", "}"),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
 
-    assert_scope_layout_diagnostic(
-        outcome,
-        "choice closer trailing code",
-        "invalid_scope_layout.content_after_closer",
-        source_span_for(source, "io", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+        assert_scope_layout_diagnostic(
+            outcome,
+            "choice closer trailing code",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, trailing, 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, ";", 0),
+            )],
+        );
+    }
 }
 
 #[test]

@@ -32,6 +32,9 @@ pub(crate) struct GenericSubstitutionDiagnostic {
 pub(crate) enum LabelDraftMessage {
     PreviousDeclaration,
     ConflictingAccess,
+    MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]
@@ -49,6 +52,7 @@ pub(crate) enum LabelDraftMessage {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,
@@ -128,6 +132,9 @@ impl LabelMessageCode {
     pub(super) const CONSTRAINT_CALL_HOP: Self = Self(35);
     pub(super) const CONST_REFERENCE_ACQUIRED: Self = Self(36);
     pub(super) const CONST_INVALIDATING_WRITE: Self = Self(37);
+    pub(super) const MAP_KEY_USE: Self = Self(38);
+    pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
+    pub(super) const EARLIER_MAP_KEY: Self = Self(40);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -154,6 +161,7 @@ impl LabelMessageCode {
             Self::NONE => "NONE",
             Self::PREVIOUS_DECLARATION => "PREVIOUS_DECLARATION",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
+            Self::MAP_KEY_USE => "MAP_KEY_USE",
             Self::CONST_REFERENCE_ACQUIRED => "CONST_REFERENCE_ACQUIRED",
             Self::CONST_INVALIDATING_WRITE => "CONST_INVALIDATING_WRITE",
             #[cfg(test)]
@@ -175,6 +183,8 @@ impl LabelMessageCode {
             Self::RECEIVER_METHOD_SITE => "RECEIVER_METHOD_SITE",
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
+            Self::TEMPLATE_INSERT_APPLICATION => "TEMPLATE_INSERT_APPLICATION",
+            Self::EARLIER_MAP_KEY => "EARLIER_MAP_KEY",
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
             Self::UNCLOSED_DELIMITER_STARTS_HERE => "UNCLOSED_DELIMITER_STARTS_HERE",
             Self::INNER_BLOCK_CLOSER => "INNER_BLOCK_CLOSER",
@@ -261,6 +271,8 @@ pub(super) fn encode_label(
     Ok(match message {
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
+        LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
+        LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
         LabelDraftMessage::ConstReferenceAcquired => {
             plain(LabelMessageCode::CONST_REFERENCE_ACQUIRED)
         }
@@ -287,6 +299,9 @@ pub(super) fn encode_label(
             plain(LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM)
         }
         LabelDraftMessage::TemplateStartsHere => plain(LabelMessageCode::TEMPLATE_STARTS_HERE),
+        LabelDraftMessage::TemplateInsertApplication => {
+            plain(LabelMessageCode::TEMPLATE_INSERT_APPLICATION)
+        }
         LabelDraftMessage::UnclosedScopeStartsHere => {
             plain(LabelMessageCode::UNCLOSED_SCOPE_STARTS_HERE)
         }
@@ -445,6 +460,8 @@ impl LabelWord {
             LabelMessageCode::NONE => DurableLabelMessage::None,
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
+            LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
+            LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
             LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
                 DurableLabelMessage::ConstReferenceAcquired
             }
@@ -512,6 +529,9 @@ impl LabelWord {
                 DurableLabelMessage::ConflictsWithEarlierHeadItem
             }
             LabelMessageCode::TEMPLATE_STARTS_HERE => DurableLabelMessage::TemplateStartsHere,
+            LabelMessageCode::TEMPLATE_INSERT_APPLICATION => {
+                DurableLabelMessage::TemplateInsertApplication
+            }
             LabelMessageCode::UNCLOSED_SCOPE_STARTS_HERE => {
                 DurableLabelMessage::UnclosedScopeStartsHere
             }
@@ -584,6 +604,9 @@ pub(crate) enum DurableLabelMessage<'a> {
     None,
     PreviousDeclaration,
     ConflictingAccess,
+    MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
     ConstReferenceAcquired,
     ConstInvalidatingWrite,
     #[cfg(test)]
@@ -601,6 +624,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,

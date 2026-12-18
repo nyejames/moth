@@ -121,6 +121,9 @@ never receives a runtime body.
   blocks at their ordinary receiving sites. All results are read before any
   existing target is written. A branch or handler can also leave through
   `return`, or through `break` or `continue` when it is inside a loop.
+- A const function can receive, store and return an existing constant map.
+  Its body cannot construct a map, including in a local constant or a record
+  field, and cannot use a map operation such as `length`.
 - A call in an ordinary function is folded during compilation. A call that
   cannot be evaluated is a source error rather than a runtime fallback.
 - Invalid const operations and unresolved runtime arguments report the source

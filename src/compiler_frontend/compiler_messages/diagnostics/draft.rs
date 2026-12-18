@@ -26,7 +26,9 @@ use crate::compiler_frontend::compiler_messages::{
     CapacityResource, DiagnosticCapacityResource, DiagnosticDescriptor, DiagnosticSeverity,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId, SourceSpan};
+use crate::compiler_frontend::source::{
+    FrozenIdentityHandle, SourceId, SourceSpan, SourceSpanCover, SpanJoinError,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 
@@ -209,6 +211,55 @@ impl DiagnosticDraft {
         self.core.span = span;
     }
 
+    pub(crate) fn with_local_primary_span_end(mut self, end: Option<SourceSpan>) -> Self {
+        if let Some(end) = end
+            && !self.core.faulted
+        {
+            self.extra
+                .get_or_insert_with(Box::default)
+                .local_span_ends
+                .push((ForeignSlot::Primary, end));
+        }
+        self
+    }
+
+    pub(crate) fn with_local_label_cover(
+        self,
+        cover: SourceSpanCover,
+        message: LabelDraftMessage,
+    ) -> Self {
+        let index = self.label_count();
+        let mut draft = self.with_label(cover.anchor, Some(message));
+        if let Some(end) = cover.end
+            && !draft.core.faulted
+        {
+            draft
+                .extra
+                .get_or_insert_with(Box::default)
+                .local_span_ends
+                .push((ForeignSlot::Label(index), end));
+        }
+        draft
+    }
+
+    pub(super) fn encode_local_span_covers(
+        &mut self,
+        mut join: impl FnMut(SourceSpan, SourceSpan) -> Result<SourceSpan, SpanJoinError>,
+    ) -> Result<(), (SourceId, SpanJoinError)> {
+        if let Some(extra) = &mut self.extra {
+            for (slot, end) in std::mem::take(&mut extra.local_span_ends) {
+                let site = match slot {
+                    ForeignSlot::Primary => &mut self.core.span,
+                    ForeignSlot::Label(index) => &mut extra.labels[index].span,
+                };
+                // Only a cover with an authored start can defer encoding its end.
+                let start = site.expect("a pending span cover has a starting span");
+                *site = Some(join(start, end).map_err(|error| (start.source(), error))?);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn has_label_at(&self, span: Option<SourceSpan>) -> bool {
         self.extra
             .as_ref()
@@ -379,6 +430,13 @@ impl DiagnosticDraft {
         extra.labels.insert(index, label);
         for site in &mut extra.foreign_sites {
             if let ForeignSlot::Label(label_index) = &mut site.slot
+                && *label_index >= index
+            {
+                *label_index += 1;
+            }
+        }
+        for (slot, _) in &mut extra.local_span_ends {
+            if let ForeignSlot::Label(label_index) = slot
                 && *label_index >= index
             {
                 *label_index += 1;

@@ -13,10 +13,13 @@ use crate::compiler_frontend::compiler_messages::{DependencyClauseKind, Diagnost
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantSyntax;
+use crate::compiler_frontend::declaration_syntax::choice::{
+    ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
+};
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureMemberSyntax,
+    FunctionReturnContractSyntax, FunctionSignatureSyntax, PendingSignatureDefault,
+    SignatureDefaultTokens, SignatureMemberKind, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
@@ -295,7 +298,7 @@ pub enum HeaderKind {
     },
 
     ConstTemplate {
-        condition_references: Vec<InitializerReference>,
+        control_references: Vec<InitializerReference>,
     },
 
     /// The active-root start function for non-header top-level statements.
@@ -335,6 +338,66 @@ pub enum HeaderKind {
     TraitIncompatibility {
         incompatibility: TraitIncompatibilitySyntax,
     },
+}
+
+impl HeaderKind {
+    pub(crate) fn visit_member_lists<E>(
+        &self,
+        mut visit: impl FnMut(&[SignatureMemberSyntax]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Function { signature, .. } => visit(&signature.parameters)?,
+            Self::Struct { fields, .. } => visit(fields)?,
+            Self::Choice { variants, .. } => {
+                for variant in variants {
+                    if let ChoiceVariantPayloadSyntax::Record { fields } = &variant.payload {
+                        visit(fields)?;
+                    }
+                }
+            }
+            Self::Trait { declaration } => {
+                for requirement in &declaration.requirements {
+                    visit(&requirement.signature.parameters)?;
+                }
+            }
+            Self::Constant { .. }
+            | Self::TypeAlias { .. }
+            | Self::ConstTemplate { .. }
+            | Self::StartFunction
+            | Self::TraitConformance { .. }
+            | Self::TraitIncompatibility { .. } => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn visit_member_lists_mut<E>(
+        &mut self,
+        mut visit: impl FnMut(&mut [SignatureMemberSyntax]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Function { signature, .. } => visit(&mut signature.parameters)?,
+            Self::Struct { fields, .. } => visit(fields)?,
+            Self::Choice { variants, .. } => {
+                for variant in variants {
+                    if let ChoiceVariantPayloadSyntax::Record { fields } = &mut variant.payload {
+                        visit(fields)?;
+                    }
+                }
+            }
+            Self::Trait { declaration } => {
+                for requirement in &mut declaration.requirements {
+                    visit(&mut requirement.signature.parameters)?;
+                }
+            }
+            Self::Constant { .. }
+            | Self::TypeAlias { .. }
+            | Self::ConstTemplate { .. }
+            | Self::StartFunction
+            | Self::TraitConformance { .. }
+            | Self::TraitIncompatibility { .. } => {}
+        }
+        Ok(())
+    }
 }
 
 /// Explicit export mode for a parsed header or file dependency.
@@ -822,10 +885,9 @@ impl HeaderKind {
             }
 
             HeaderKind::ConstTemplate {
-                condition_references,
-                ..
+                control_references, ..
             } => {
-                for reference in condition_references {
+                for reference in control_references {
                     reference.remap_string_ids(remap);
                 }
             }
@@ -967,10 +1029,8 @@ impl HeaderKind {
                 rebind_parsed_type_ref_source_identity(target, file_id);
             }
 
-            HeaderKind::ConstTemplate {
-                condition_references,
-            } => {
-                for reference in condition_references {
+            HeaderKind::ConstTemplate { control_references } => {
+                for reference in control_references {
                     rebind_source_span(&mut reference.span, file_id);
                 }
             }
@@ -1019,7 +1079,6 @@ fn rebind_parsed_type_ref_source_identity(type_ref: &mut ParsedTypeRef, file_id:
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
         | ParsedTypeRef::BuiltinChar { span }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -1078,10 +1137,33 @@ fn rebind_signature_member_source_identity(
 ) -> Result<(), InfrastructureFailure> {
     member.id = rebind_required_path(member.id, provisional_source_file, logical_path, path_fork)?;
     rebind_source_span(&mut member.span, file_id);
-    member.default_range = member
-        .default_range
-        .map(|range| range.rebind_source(file_id));
-    rebind_parsed_type_ref_source_identity(&mut member.type_annotation, file_id);
+    if let Some(SignatureDefaultTokens::Range(range)) = &mut member.default {
+        *range = range.rebind_source(file_id);
+    }
+    match &mut member.kind {
+        SignatureMemberKind::DeclaredType(annotation) => {
+            rebind_parsed_type_ref_source_identity(annotation, file_id)
+        }
+        SignatureMemberKind::Callback(callback) => {
+            callback.opening = SourceSpan::new(file_id, callback.opening.local());
+            callback.closing = SourceSpan::new(file_id, callback.closing.local());
+            if let Some(retention) = &mut callback.retention {
+                retention.keyword_span = SourceSpan::new(file_id, retention.keyword_span.local());
+                retention.destination_span =
+                    SourceSpan::new(file_id, retention.destination_span.local());
+            }
+            for parameter in &mut callback.parameters {
+                rebind_signature_member_source_identity(
+                    parameter,
+                    file_id,
+                    provisional_source_file,
+                    logical_path,
+                    path_fork,
+                )?;
+            }
+            rebind_return_contract_source_identity(&mut callback.return_contract, file_id);
+        }
+    }
     Ok(())
 }
 
@@ -1101,7 +1183,15 @@ fn rebind_function_signature_source_identity(
             path_fork,
         )?;
     }
-    match &mut signature.return_contract {
+    rebind_return_contract_source_identity(&mut signature.return_contract, file_id);
+    Ok(())
+}
+
+fn rebind_return_contract_source_identity(
+    contract: &mut FunctionReturnContractSyntax,
+    file_id: SourceId,
+) {
+    match contract {
         FunctionReturnContractSyntax::Returns(return_slots) => {
             for return_slot in return_slots {
                 rebind_source_span(&mut return_slot.value.span, file_id);
@@ -1113,7 +1203,6 @@ fn rebind_function_signature_source_identity(
         }
         FunctionReturnContractSyntax::Never => {}
     }
-    Ok(())
 }
 fn rebind_trait_declaration_source_identity(
     declaration: &mut TraitDeclarationSyntax,
@@ -2622,15 +2711,9 @@ fn validate_header_kind(
         HeaderKind::TypeAlias { target } => {
             validate_parsed_type_ref(target, file_id)?;
         }
-        HeaderKind::ConstTemplate {
-            condition_references,
-        } => {
-            for reference in condition_references {
-                validate_source_span(
-                    reference.span,
-                    file_id,
-                    "const-template condition reference",
-                )?;
+        HeaderKind::ConstTemplate { control_references } => {
+            for reference in control_references {
+                validate_source_span(reference.span, file_id, "const-template control reference")?;
             }
         }
         HeaderKind::StartFunction => {}
@@ -2678,7 +2761,14 @@ fn validate_function_signature(
     for parameter in &signature.parameters {
         validate_signature_member(parameter, file_id, source_file, path_fork, source_tokens)?;
     }
-    match &signature.return_contract {
+    validate_return_contract(&signature.return_contract, file_id)
+}
+
+fn validate_return_contract(
+    contract: &FunctionReturnContractSyntax,
+    file_id: SourceId,
+) -> Result<(), InfrastructureFailure> {
+    match contract {
         FunctionReturnContractSyntax::Returns(return_slots) => {
             for return_slot in return_slots {
                 validate_source_span(return_slot.value.span, file_id, "function return")?;
@@ -2703,13 +2793,53 @@ fn validate_signature_member(
         ));
     }
     validate_source_span(member.span, file_id, "declaration member")?;
-    validate_parsed_type_ref(&member.type_annotation, file_id)?;
-    validate_source_range(
-        member.default_range,
-        source_tokens,
-        file_id,
-        "member default",
-    )
+    match &member.kind {
+        SignatureMemberKind::DeclaredType(annotation) => {
+            validate_parsed_type_ref(annotation, file_id)?
+        }
+        SignatureMemberKind::Callback(callback) => {
+            validate_source_span(Some(callback.opening), file_id, "callback opening brace")?;
+            validate_source_span(Some(callback.closing), file_id, "callback closing brace")?;
+            if let Some(retention) = &callback.retention {
+                validate_source_span(
+                    Some(retention.keyword_span),
+                    file_id,
+                    "callback retention keyword",
+                )?;
+                validate_source_span(
+                    Some(retention.destination_span),
+                    file_id,
+                    "callback retention destination",
+                )?;
+            }
+            for parameter in &callback.parameters {
+                validate_signature_member(
+                    parameter,
+                    file_id,
+                    source_file,
+                    path_fork,
+                    source_tokens,
+                )?;
+            }
+            validate_return_contract(&callback.return_contract, file_id)?;
+        }
+    }
+    match member.default {
+        None => Ok(()),
+        Some(SignatureDefaultTokens::Range(range)) => {
+            validate_source_range(Some(range), source_tokens, file_id, "member default")
+        }
+        Some(default @ SignatureDefaultTokens::Sequence(_)) => {
+            let source = source_tokens.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "member default has no canonical source token owner",
+                )
+            })?;
+            default.view(source)?;
+            Ok(())
+        }
+    }
 }
 
 fn validate_choice_variant(
@@ -2764,7 +2894,6 @@ fn validate_parsed_type_ref(
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
         | ParsedTypeRef::BuiltinChar { span }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -2916,6 +3045,7 @@ pub(super) struct HeaderParseContext<'a> {
 // Shared per-header builder inputs that stay stable while one declaration is classified.
 pub(super) struct HeaderBuildContext<'a> {
     pub warnings: &'a mut DiagnosticBag,
+    pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
     pub source_file: PathId,
     pub file_dependency_clauses: &'a [RetainedDependencyClause],
     pub dependency_selections: &'a [DependencySelection],

@@ -7,8 +7,8 @@
 use super::*;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
+    CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -39,7 +39,8 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::headers::binding_environment::{
     BindingEnvironmentInput, ExternalPackageSymbolLookup, ExternalPackageSymbolResolutionInput,
-    prepare_binding_environment, resolve_external_package_symbol,
+    VisibleNameBinding, VisibleNameRegistry, prepare_binding_environment,
+    resolve_external_package_symbol,
 };
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
     DependencyAlias, RetainedDependencyPath,
@@ -344,6 +345,52 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
             expected_name,
             &expected_span,
         );
+    }
+}
+
+#[test]
+fn binding_registry_protects_the_exact_predefined_text_alias() {
+    let mut string_table = StringTable::new();
+    let mut registry = VisibleNameRegistry::new();
+    registry.reserve_compiler_names(&mut string_table);
+
+    let mut spans = ExtendedSpanBuilder::new();
+    let span = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(23, "String".len() as u32, &mut spans).expect("test span fits"),
+    );
+
+    let name = string_table.intern("String");
+    let error = registry
+        .register(
+            name,
+            VisibleNameBinding::TypeAlias {
+                canonical_path: PathId::ROOT,
+            },
+            Some(span),
+        )
+        .expect_err("a user alias cannot claim the predefined alias spelling");
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
+    let diagnostic = diagnostics
+        .first()
+        .expect("expected one collision diagnostic");
+    let facts = diagnostic
+        .family_view::<ReservedNameCollisionView>()
+        .expect("expected the reserved-name diagnostic family");
+    assert_eq!(facts.name, name);
+    assert_eq!(facts.reserved_by, ReservedNameOwner::PredefinedTypeAlias);
+    assert_eq!(primary_span(diagnostic), Some(span));
+
+    for name in ["string", "_string"] {
+        registry
+            .register(
+                string_table.intern(name),
+                VisibleNameBinding::SameFileDeclaration {
+                    declaration_path: PathId::ROOT,
+                },
+                Some(span),
+            )
+            .expect("the predefined alias does not reserve other spellings");
     }
 }
 
@@ -1995,7 +2042,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let alpha_origin = StableModuleOriginIdentity::from_portable_path(
@@ -2021,10 +2068,11 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: alpha_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2058,8 +2106,9 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: beta_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2180,10 +2229,11 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         });
     }
@@ -2195,7 +2245,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
         declarations,
         reusable_evidence: vec![PublicEvidenceRecord {
             identity: CanonicalEvidenceIdentity::new(
-                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                CanonicalTypeIdentity::string(),
                 CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
             ),
             ownership: PublicEvidenceOwnership::SourceCanonical,
@@ -2231,7 +2281,7 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::TransparentAlias(PublicAliasSemantics {
-                target_type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                target_type_identity: CanonicalTypeIdentity::string(),
             }),
         }],
         reusable_evidence: Vec::new(),
@@ -3605,8 +3655,9 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         origin: origin.clone(),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
+            template_sites: Vec::new(),
         }),
     };
     let mut second = first.clone();
@@ -3669,7 +3720,7 @@ fn differing_evidence_records_with_one_identity_fail_as_infrastructure_failure()
         ModuleRootRole::Normal,
     );
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let first = PublicEvidenceRecord {

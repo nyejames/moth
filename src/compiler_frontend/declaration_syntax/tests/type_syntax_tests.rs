@@ -38,17 +38,19 @@ use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, Pars
 use crate::compiler_frontend::datatypes::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    ParsedNamedTypeReference, TypeAnnotationContext, builtin_scalar_type_name_for_tag,
-    parse_type_annotation_cursor,
+    ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
+    builtin_scalar_type_name_for_tag, parse_type_annotation_cursor,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
-use crate::compiler_frontend::source::{LocalSpan, SourceId};
+use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::{
-    SourceTokens, TestSourceTokensBuilder, TokenTag,
+    SourceTokens, TestSourceTokensBuilder, TokenTag, TokenizerEntryMode,
 };
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -104,7 +106,46 @@ fn parse_type_annotation_test(
         .cursor(range)
         .expect("test canonical source owner must accept its checked full range");
     let mut declaration_cursor = DeclarationCursor::new(cursor);
-    parse_type_annotation_cursor(&mut declaration_cursor, context, string_table)
+    parse_type_annotation_cursor(
+        &mut declaration_cursor,
+        context,
+        string_table,
+        TypeLineBreaks::Significant,
+    )
+}
+
+fn parse_type_source_error(source: &str, context: TypeAnnotationContext) -> DiagnosticDraft {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let path = paths
+        .try_intern_portable_path("test.moth", &mut strings)
+        .expect("test path fits");
+    let mut spans = ExtendedSpanBuilder::new();
+    let lexed = tokenize(
+        source,
+        path,
+        TokenizerEntryMode::SourceFile,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut strings,
+        &mut paths,
+        SourceId::COMPILATION_ROOT,
+        &mut spans,
+    )
+    .expect("type fixture tokenizes");
+    let range = lexed.tokens.full_range().expect("type token range fits");
+    let mut cursor =
+        DeclarationCursor::new(lexed.tokens.cursor(range).expect("type cursor is in range"));
+    assert_eq!(cursor.current_tag(), TokenTag::MODULE_START);
+    cursor.advance();
+    unwrap_type_parse_diagnostic(
+        parse_type_annotation_cursor(
+            &mut cursor,
+            context,
+            &mut strings,
+            TypeLineBreaks::Significant,
+        )
+        .expect_err("invalid type fixture must be rejected"),
+    )
 }
 
 fn token(tag: TokenTag) -> FixturePart {
@@ -352,7 +393,6 @@ fn builtin_scalar_spelling_mapper_covers_every_scalar_keyword() {
     // name here instead of falling through to a generic diagnostic.
     for (tag, spelling) in [
         (TokenTag::DATATYPE_BOOL, "Bool"),
-        (TokenTag::DATATYPE_STRING, "String"),
         (TokenTag::DATATYPE_CHAR, "Char"),
         (TokenTag::DATATYPE_I8, "I8"),
         (TokenTag::DATATYPE_I16, "I16"),
@@ -531,7 +571,7 @@ fn parses_generic_type_application() {
         vec![
             symbol_token(box_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -560,7 +600,7 @@ fn parses_generic_type_application() {
             } if name == box_name
         ) && matches!(
             arguments.as_slice(),
-            [ParsedTypeRef::BuiltinString { span: Some(_) }]
+            [ParsedTypeRef::Named { name, span: Some(_), .. }] if string_table.resolve(*name) == "String"
         )
     ));
 }
@@ -574,7 +614,7 @@ fn public_option_type_syntax_is_deferred() {
         vec![
             symbol_token(option_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -618,7 +658,7 @@ fn public_result_type_syntax_is_deferred() {
             token(TokenTag::OF),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::COMMA),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -658,11 +698,11 @@ fn parses_collection_of_generic_type_application() {
     let box_name = string_table.intern("Box");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(box_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::CLOSE_CURLY),
+            symbol_token(string_table.intern("String")),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::ASSIGN),
             token(TokenTag::EOF),
         ],
@@ -697,7 +737,7 @@ fn parses_collection_of_generic_type_application() {
                 } if *name == box_name
             ) && matches!(
                 arguments.as_slice(),
-                [ParsedTypeRef::BuiltinString { span: Some(_) }]
+                [ParsedTypeRef::Named { name, span: Some(_), .. }] if string_table.resolve(*name) == "String"
             )
         )
     ));
@@ -715,7 +755,7 @@ fn rejects_nested_generic_type_application() {
             token(TokenTag::OF),
             symbol_token(map_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::COMMA),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::ASSIGN),
@@ -746,7 +786,7 @@ fn duplicate_optional_marker_is_rejected() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::QUESTION_MARK),
             token(TokenTag::QUESTION_MARK),
             token(TokenTag::EOF),
@@ -969,7 +1009,11 @@ fn resolves_generic_instance_base_to_canonical_nominal_path() {
             span: None,
             local_binding: None,
         }),
-        arguments: vec![ParsedTypeRef::BuiltinString { span: None }],
+        arguments: vec![ParsedTypeRef::Named {
+            name: string_table.intern("String"),
+            span: None,
+            local_binding: None,
+        }],
         span: None,
     };
 
@@ -1017,7 +1061,11 @@ fn generic_instance_resolution_rejects_wrong_arity() {
             local_binding: None,
         }),
         arguments: vec![
-            ParsedTypeRef::BuiltinString { span: None },
+            ParsedTypeRef::Named {
+                name: string_table.intern("String"),
+                span: None,
+                local_binding: None,
+            },
             ParsedTypeRef::BuiltinFixedScalar {
                 scalar: FixedScalar::I32,
                 span: None,
@@ -1274,7 +1322,11 @@ fn unresolved_generic_argument_does_not_intern_instance() {
             local_binding: None,
         }),
         arguments: vec![
-            ParsedTypeRef::BuiltinString { span: None },
+            ParsedTypeRef::Named {
+                name: string_table.intern("String"),
+                span: None,
+                local_binding: None,
+            },
             ParsedTypeRef::Named {
                 name: missing_type,
                 span: None,
@@ -1321,10 +1373,10 @@ fn parses_collection_with_capacity() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             numeric_token("64", &mut string_table),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1363,9 +1415,9 @@ fn parses_collection_without_capacity() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1400,10 +1452,10 @@ fn rejects_old_post_element_collection_capacity_syntax() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
             numeric_token("64", &mut string_table),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1421,12 +1473,12 @@ fn rejects_old_post_element_collection_capacity_syntax() {
     assert_diagnostic_family_view::<ExpectedTokenView>(
         error,
         |facts| {
-            facts.expected == DiagnosticToken::from_static_tag(TokenTag::CLOSE_CURLY)
+            facts.expected == DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE)
                 && facts
                     .found
                     .is_some_and(|found| found.tag() == TokenTag::NUMERIC_LITERAL)
         },
-        "ExpectedToken(CloseCurly, NumericLiteral(64))",
+        "ExpectedToken(TemplateClose, NumericLiteral(64))",
     );
 }
 
@@ -1437,12 +1489,14 @@ fn parses_collection_with_generic_element_and_capacity() {
     let box_name = string_table.intern("Box");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             numeric_token("16", &mut string_table),
             symbol_token(box_name),
             token(TokenTag::OF),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
+            token(TokenTag::DATATYPE_I32),
+            token(TokenTag::TEMPLATE_CLOSE),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1455,15 +1509,37 @@ fn parses_collection_with_generic_element_and_capacity() {
     )
     .expect("collection with generic element and capacity should parse");
 
-    assert!(matches!(
-        &parsed,
+    let ParsedTypeRef::Collection {
+        fixed_capacity: Some(ParsedCollectionCapacity::Literal { value: 16, .. }),
+        element,
+        ..
+    } = parsed
+    else {
+        panic!("expected a fixed collection of capacity 16");
+    };
+    let ParsedTypeRef::Applied {
+        base, arguments, ..
+    } = *element
+    else {
+        panic!("expected a generic element type");
+    };
+    assert!(matches!(*base, ParsedTypeRef::Named { name, .. } if name == box_name));
+    let [
         ParsedTypeRef::Collection {
-            fixed_capacity: Some(ParsedCollectionCapacity::Literal { value: 16, .. }),
+            element,
+            fixed_capacity: None,
+            ..
+        },
+    ] = arguments.as_slice()
+    else {
+        panic!("expected a single growable collection argument");
+    };
+    assert!(matches!(
+        **element,
+        ParsedTypeRef::BuiltinFixedScalar {
+            scalar: FixedScalar::I32,
             ..
         }
-    ));
-    assert!(matches!(&parsed, ParsedTypeRef::Collection { element, .. }
-        if matches!(**element, ParsedTypeRef::Applied { .. })
     ));
 }
 
@@ -1474,13 +1550,13 @@ fn rejects_collection_capacity_arithmetic_before_optional_element() {
     let capacity_name = string_table.intern("capacity");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(capacity_name),
             token(TokenTag::ADD),
             numeric_token("16", &mut string_table),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::QUESTION_MARK),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1510,13 +1586,13 @@ fn parses_nested_fixed_collection_bare_capacity_constants() {
     let cols_name = string_table.intern("cols");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(rows_name),
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(cols_name),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1569,11 +1645,11 @@ fn parses_namespaced_type_using_member_name_case() {
     let type_name = string_table.intern("Canvas2d");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(namespace_name),
             token(TokenTag::DOT),
             symbol_token(type_name),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1596,29 +1672,8 @@ fn parses_namespaced_type_using_member_name_case() {
 }
 
 #[test]
-fn rejects_capacity_only_shorthand_in_signature_context() {
-    // Capacity-only shorthand {64} is not allowed in signature/alias/field/return contexts.
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![
-            token(TokenTag::OPEN_CURLY),
-            numeric_token("64", &mut string_table),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::EOF),
-        ],
-        &mut string_table,
-    );
-
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
-            &stream,
-            TypeAnnotationContext::SignatureParameter,
-            &mut string_table,
-        )
-        .expect_err("capacity-only shorthand should be rejected in signature context"),
-    );
-
+fn rejects_capacity_without_element_in_signatures() {
+    let error = parse_type_source_error("[8]", TypeAnnotationContext::SignatureParameter);
     assert_diagnostic_family_view::<InvalidCollectionTypeView>(
         error,
         |facts| facts.reason == InvalidCollectionTypeCode::ShorthandCapacityNotAllowed,
@@ -1627,77 +1682,57 @@ fn rejects_capacity_only_shorthand_in_signature_context() {
 }
 
 #[test]
-fn rejects_lower_snake_capacity_only_shorthand_in_signature_context() {
+fn collection_element_name_does_not_depend_on_spelling_case() {
     let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let capacity_name = string_table.intern("capacity");
+    let name = string_table.intern("unknown_type");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            symbol_token(capacity_name),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(name),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
     );
-
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
-            &stream,
-            TypeAnnotationContext::SignatureParameter,
-            &mut string_table,
-        )
-        .expect_err("lower-snake capacity-only shorthand should be rejected in signatures"),
-    );
-
-    assert_diagnostic_family_view::<InvalidCollectionTypeView>(
-        error,
-        |facts| facts.reason == InvalidCollectionTypeCode::ShorthandCapacityNotAllowed,
-        "InvalidCollectionType(ShorthandCapacityNotAllowed)",
-    );
-}
-
-#[test]
-fn parses_capacity_only_shorthand_in_declaration_target() {
-    // Capacity-only shorthand {64} in declaration target — element type is inferred.
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![
-            token(TokenTag::OPEN_CURLY),
-            numeric_token("64", &mut string_table),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::EOF),
-        ],
-        &mut string_table,
-    );
-
     let parsed = parse_type_annotation_test(
         &stream,
-        TypeAnnotationContext::DeclarationTarget,
+        TypeAnnotationContext::TypeAliasTarget,
         &mut string_table,
     )
-    .expect("capacity-only shorthand should parse in declaration target");
-
-    assert!(matches!(
-        &parsed,
-        ParsedTypeRef::Collection {
-            fixed_capacity: Some(ParsedCollectionCapacity::Literal { value: 64, .. }),
-            ..
-        }
-    ));
-    assert!(matches!(&parsed, ParsedTypeRef::Collection { element, .. }
-        if **element == ParsedTypeRef::Inferred
-    ));
+    .expect("a lone symbol is parsed as a named element, not a capacity");
+    assert!(
+        matches!(&parsed, ParsedTypeRef::Collection { element, fixed_capacity: None, .. }
+            if matches!(element.as_ref(), ParsedTypeRef::Named { name: actual, .. } if *actual == name)
+        )
+    );
 }
 
 #[test]
-fn rejects_collection_type_missing_close_curly_with_expected_token() {
+fn bracket_type_requires_an_element_and_braces_do_not_start_a_type() {
+    for (source, found) in [
+        ("[]", TokenTag::TEMPLATE_CLOSE),
+        ("{I32}", TokenTag::OPEN_CURLY),
+        ("[capacity {I32}]", TokenTag::OPEN_CURLY),
+    ] {
+        let error = parse_type_source_error(source, TypeAnnotationContext::DeclarationTarget);
+        assert_diagnostic_family_view::<InvalidTypeAnnotationView>(
+            error,
+            |facts| {
+                facts.code == InvalidTypeAnnotationCode::ExpectedTypeAnnotation
+                    && facts.token == Some(DiagnosticToken::from_static_tag(found))
+            },
+            "InvalidTypeAnnotation(ExpectedTypeAnnotation)",
+        );
+    }
+}
+
+#[test]
+fn rejects_collection_type_missing_close_bracket_with_expected_token() {
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::EOF),
         ],
@@ -1716,10 +1751,10 @@ fn rejects_collection_type_missing_close_curly_with_expected_token() {
     assert_diagnostic_family_view::<ExpectedTokenView>(
         error,
         |facts| {
-            facts.expected == DiagnosticToken::from_static_tag(TokenTag::CLOSE_CURLY)
+            facts.expected == DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE)
                 && facts.found == Some(DiagnosticToken::from_static_tag(TokenTag::EOF))
         },
-        "ExpectedToken(CloseCurly)",
+        "ExpectedToken(TemplateClose)",
     );
 }
 
@@ -1733,11 +1768,11 @@ fn parses_simple_map_type() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1754,7 +1789,7 @@ fn parses_simple_map_type() {
         key,
         value,
         ..
-    } if matches!(*key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(*key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(*value, ParsedTypeRef::BuiltinFixedScalar { .. })
     ));
 }
@@ -1765,13 +1800,13 @@ fn parses_map_type_with_collection_value() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1788,7 +1823,7 @@ fn parses_map_type_with_collection_value() {
         ref key,
         ref value,
         ..
-    } if matches!(**key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(**key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(**value, ParsedTypeRef::Collection { ref element, .. }
             if matches!(**element, ParsedTypeRef::BuiltinFixedScalar { .. })
         )
@@ -1801,15 +1836,15 @@ fn parses_map_type_with_nested_map_value() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1826,7 +1861,7 @@ fn parses_map_type_with_nested_map_value() {
         key,
         value,
         ..
-    } if matches!(*key, ParsedTypeRef::BuiltinString { .. })
+    } if matches!(*key, ParsedTypeRef::Named { name, .. } if string_table.resolve(name) == "String")
         && matches!(*value, ParsedTypeRef::Map { .. })
     ));
 }
@@ -1837,11 +1872,11 @@ fn parses_map_type_in_parameter_context() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_BOOL),
             token(TokenTag::ASSIGN),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::CLOSE_CURLY),
+            symbol_token(string_table.intern("String")),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1863,10 +1898,10 @@ fn rejects_map_type_with_empty_key() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1894,10 +1929,10 @@ fn rejects_map_type_with_empty_value() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1925,13 +1960,13 @@ fn rejects_map_type_with_multiple_separators() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_BOOL),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1959,12 +1994,12 @@ fn rejects_fixed_capacity_map_syntax_on_key_side() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             numeric_token("4", &mut string_table),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -1992,12 +2027,12 @@ fn rejects_fixed_capacity_map_syntax_on_value_side() {
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             numeric_token("4", &mut string_table),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -2026,12 +2061,12 @@ fn rejects_named_capacity_map_syntax() {
     let capacity_name = string_table.intern("capacity");
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
+            token(TokenTag::TEMPLATE_HEAD),
             symbol_token(capacity_name),
-            token(TokenTag::DATATYPE_STRING),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,
@@ -2055,29 +2090,9 @@ fn rejects_named_capacity_map_syntax() {
 
 #[test]
 fn rejects_postfix_capacity_map_syntax_with_colon() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::ASSIGN),
-            token(TokenTag::DATATYPE_I32),
-            token(TokenTag::COLON),
-            numeric_token("5", &mut string_table),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::EOF),
-        ],
-        &mut string_table,
-    );
-
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
-            &stream,
-            TypeAnnotationContext::SignatureParameter,
-            &mut string_table,
-        )
-        .expect_err("postfix capacity with colon on map value side should fail"),
+    let error = parse_type_source_error(
+        "[String = I32:5]",
+        TypeAnnotationContext::SignatureParameter,
     );
 
     assert_diagnostic_family_view::<InvalidMapTypeView>(
@@ -2088,87 +2103,56 @@ fn rejects_postfix_capacity_map_syntax_with_colon() {
 }
 
 #[test]
-fn rejects_postfix_capacity_map_syntax_with_number() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::ASSIGN),
-            token(TokenTag::DATATYPE_I32),
-            numeric_token("5", &mut string_table),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::EOF),
-        ],
-        &mut string_table,
-    );
+fn rejects_postfix_numeric_capacity_on_either_map_side() {
+    for source in ["[String = I32 5]", "[String 5 = I32]"] {
+        let error = parse_type_source_error(source, TypeAnnotationContext::SignatureParameter);
+        assert_diagnostic_family_view::<InvalidMapTypeView>(
+            error,
+            |facts| facts.reason == InvalidMapTypeCode::FixedCapacityNotAllowed,
+            "InvalidMapType(FixedCapacityNotAllowed)",
+        );
+    }
+}
 
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
-            &stream,
-            TypeAnnotationContext::SignatureParameter,
-            &mut string_table,
-        )
-        .expect_err("postfix capacity with number on map value side should fail"),
+#[test]
+fn rejects_a_colon_before_the_map_separator_at_the_colon() {
+    let source = "[String:5 = I32]";
+    let error = parse_type_source_error(source, TypeAnnotationContext::SignatureParameter);
+    let mut spans = ExtendedSpanBuilder::new();
+    let colon =
+        LocalSpan::exact(source.find(':').unwrap() as u32, 1, &mut spans).expect("colon span fits");
+    assert_eq!(
+        error.primary_span(),
+        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, colon))
     );
-
-    assert_diagnostic_family_view::<InvalidMapTypeView>(
+    assert_diagnostic_family_view::<ExpectedTokenView>(
         error,
-        |facts| facts.reason == InvalidMapTypeCode::FixedCapacityNotAllowed,
-        "InvalidMapType(FixedCapacityNotAllowed)",
+        |facts| {
+            facts.expected == DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE)
+                && facts.found
+                    == Some(DiagnosticToken::from_static_tag(
+                        TokenTag::START_TEMPLATE_BODY,
+                    ))
+        },
+        "ExpectedToken(TemplateClose)",
     );
 }
 
 #[test]
-fn rejects_postfix_capacity_map_syntax_on_key_side() {
+fn map_separator_inside_nested_brackets_is_ignored() {
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
     let stream = stream_from_tokens(
         vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::COLON),
-            numeric_token("5", &mut string_table),
+            token(TokenTag::TEMPLATE_HEAD),
+            token(TokenTag::TEMPLATE_HEAD),
+            symbol_token(string_table.intern("String")),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
-            token(TokenTag::EOF),
-        ],
-        &mut string_table,
-    );
-
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
-            &stream,
-            TypeAnnotationContext::SignatureParameter,
-            &mut string_table,
-        )
-        .expect_err("postfix capacity with colon on map key side should fail"),
-    );
-
-    assert_diagnostic_family_view::<InvalidMapTypeView>(
-        error,
-        |facts| facts.reason == InvalidMapTypeCode::FixedCapacityNotAllowed,
-        "InvalidMapType(FixedCapacityNotAllowed)",
-    );
-}
-
-#[test]
-fn map_separator_inside_nested_braces_is_ignored() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::OPEN_CURLY),
-            token(TokenTag::DATATYPE_STRING),
-            token(TokenTag::ASSIGN),
-            token(TokenTag::DATATYPE_I32),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::ASSIGN),
             token(TokenTag::DATATYPE_BOOL),
-            token(TokenTag::CLOSE_CURLY),
+            token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
         &mut string_table,

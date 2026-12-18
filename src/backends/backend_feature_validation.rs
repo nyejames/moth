@@ -80,6 +80,25 @@ pub fn validate_hir_backend_feature_support(
 
     match input.target {
         BackendTarget::Wasm => {
+            // Only compact String has native length and push. Vector creation for empty String
+            // collections does not support length or mutation, including vectors of fixed rows.
+            if let Some(call) = reachability
+                .reachable_external_calls
+                .iter()
+                .filter(|call| {
+                    call.generated_collection_call
+                        && support::classify_text_call(call.function_id, call.first_operand_type)
+                            .is_none()
+                })
+                .min_by_key(|call| call.span.is_none())
+            {
+                return Err(types_borrows_targets::unsupported_backend_feature(
+                    string_table.intern(input.target.as_str()),
+                    UnsupportedBackendFeatureReason::NonEmptyCollections,
+                    call.span,
+                ));
+            }
+
             // Keep the fixed-value type-shape check ahead of the remaining Wasm operation gates.
             validate_fixed_width_scalar_values(
                 input.hir,
@@ -1171,6 +1190,7 @@ struct UnsupportedShapeOccurrence {
 /// WHY: spanless HIR is legitimate (generated or synthetic), so it must still be rejected.
 #[derive(Default)]
 struct UnsupportedShapeSearch {
+    projected_text_edit: Option<UnsupportedShapeOccurrence>,
     authored: Option<UnsupportedShapeOccurrence>,
     spanless: Option<UnsupportedShapeOccurrence>,
 }
@@ -1186,7 +1206,7 @@ impl UnsupportedShapeSearch {
     }
 
     fn preferred(self) -> Option<UnsupportedShapeOccurrence> {
-        self.authored.or(self.spanless)
+        self.projected_text_edit.or(self.authored).or(self.spanless)
     }
 }
 
@@ -1210,7 +1230,20 @@ fn search_statement(
             }
             search_expression(hir, type_environment, *value, search);
         }
-        HirStatementKind::Call { args, .. } => {
+        HirStatementKind::Call { target, args, .. } => {
+            if let CallTarget::External(crate::compiler_frontend::external_packages::ExternalFunctionId::CollectionPushGrowable) = target
+                && let Some(receiver) = expressions.values(*args).first()
+                && let receiver = expressions.expression(*receiver)
+                && receiver.ty == type_environment.builtins().string
+                && matches!(receiver.kind, HirExpressionKind::Load(place) if !place.projections.is_empty())
+            {
+                // A text handle is rewritten through its receiver, so report the unsupported
+                // write-through site instead of an earlier construction of the enclosing value.
+                search.projected_text_edit.get_or_insert(UnsupportedShapeOccurrence {
+                    reason: UnsupportedBackendFeatureReason::ProjectedPlaces,
+                    span: statement.span.or(receiver.span),
+                });
+            }
             for value in expressions.values(*args) {
                 search_expression(hir, type_environment, *value, search);
             }
@@ -1373,7 +1406,9 @@ fn search_expression(
                 );
             }
             HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) => {
-                if !expressions.projections(place.projections).is_empty() {
+                if !expressions.projections(place.projections).is_empty()
+                    && super::wasm::support::text_scalar_projection(hir, *place).is_none()
+                {
                     search.record(
                         UnsupportedBackendFeatureReason::ProjectedPlaces,
                         expression.span,
@@ -1408,7 +1443,7 @@ fn search_expression(
 
 /// Whether a template chunk is a value that Wasm string lowering cannot render.
 ///
-/// WHAT: string literals and integer scalars render; other scalar, unit, and bool chunks do not.
+/// WHAT: text, characters and integer scalars render. Other scalar, unit and bool chunks do not.
 /// WHY: mirrors the chunk classes that `lower_string_concat_expression` rejects.
 fn is_unsupported_string_chunk(chunk: &HirExpression, type_environment: &TypeEnvironment) -> bool {
     if matches!(chunk.kind, HirExpressionKind::StringLiteral(_)) {
@@ -1424,7 +1459,7 @@ fn is_unsupported_string_chunk(chunk: &HirExpression, type_environment: &TypeEnv
     };
     matches!(
         class,
-        HirTypeClass::Unit | HirTypeClass::Bool | HirTypeClass::Char | HirTypeClass::FixedScalar(_)
+        HirTypeClass::Unit | HirTypeClass::Bool | HirTypeClass::FixedScalar(_)
     )
 }
 

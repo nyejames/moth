@@ -1,9 +1,9 @@
 @utils identity as same, wrap as render
 
 $safe_math
-render_text || -> String:
+render_text {  -> String:
     return same("a")
-;
+}
 
 $infallible
 number = render(42)

@@ -2,27 +2,27 @@
 -- effectful RHS returns successfully, the implicit store conversion fails after that effect, and
 -- the target keeps its previous value. The fast integer division then traps after its own RHS
 -- effect, so the trap cannot be hoisted above it.
-next_dec |calls ~I32, value Dec1| -> Dec1:
+next_dec {calls ~I32, value Dec1  -> Dec1:
     ~calls += 1
     io.line([:dec-rhs=[calls]])
     return value
-;
+}
 
-add_dec_to_i8 |target ~I8, calls ~I32, value Dec1| -> I8, Error!:
+add_dec_to_i8 {target ~I8, calls ~I32, value Dec1  -> I8, Error!:
     ~target += next_dec(~calls, value)
     return target
-;
+}
 
-next_int |calls ~I32, divisor I32| -> I32:
+next_int {calls ~I32, divisor I32  -> I32:
     ~calls += 1
     io.line([:trap-rhs=[calls]])
     return divisor
-;
+}
 
 $fast_math
-accumulate |target ~I32, calls ~I32, divisor I32|:
+accumulate {target ~I32, calls ~I32, divisor I32 :
     ~target += 10 // next_int(~calls, divisor)
-;
+}
 
 io.line([:before=[7]])
 

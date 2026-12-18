@@ -1,0 +1,4 @@
+$export
+img #= [:
+<img src="[$slot 1]" alt="[$slot]">
+]

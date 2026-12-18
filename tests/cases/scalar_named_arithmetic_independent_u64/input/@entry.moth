@@ -1,6 +1,6 @@
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 -- The independent use of base arrives after twice's receiver. Base still
 -- resolves to U64, so the completed addition forwards its U64 result.

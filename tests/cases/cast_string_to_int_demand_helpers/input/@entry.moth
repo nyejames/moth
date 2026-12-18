@@ -1,6 +1,6 @@
-parse_int |text String| -> I32, Error!:
+parse_int {text String  -> I32, Error!:
     return cast text
-;
+}
 
 value I32 = parse_int("42") catch:
     then -1

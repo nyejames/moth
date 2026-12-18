@@ -2,9 +2,9 @@ DomainError ::
     Missing,
 ;
 
-as_domain_value |left I8, right U8| -> I16, DomainError!:
+as_domain_value {left I8, right U8  -> I16, DomainError!:
     return left + right
-;
+}
 
 left I8 = 127
 right U8 = 255

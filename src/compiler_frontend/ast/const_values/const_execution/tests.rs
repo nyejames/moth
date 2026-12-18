@@ -72,13 +72,13 @@ pub(super) fn inline_span(offset: u32, length: u32) -> SourceSpan {
 fn const_collection_mutation_reports_retained_read_only_reference() {
     assert_const_retained_reference_error(
         "\
-Holder = |values {I32}|\n\
-invalid #|input {I32}| -> I32:\n\
+Holder = |values [I32]|\n\
+invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.values.push(2)\n\
     return holder.values.length()\n\
-;\n\
-result #I32 = invalid({1})\n",
+}\n\
+result #I32 = invalid([1])\n",
         "@entry.moth/invalid/holder",
     );
 }
@@ -87,14 +87,14 @@ result #I32 = invalid({1})\n",
 fn const_collection_mutation_preserves_the_restriction_through_nested_projections() {
     assert_const_retained_reference_error(
         "\
-Inner = |values {I32}|\n\
+Inner = |values [I32]|\n\
 Holder = |inner Inner|\n\
-invalid #|input Inner| -> I32:\n\
+invalid #{input Inner  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.inner.values.push(2)\n\
     return holder.inner.values.length()\n\
-;\n\
-result #I32 = invalid(Inner({1}))\n",
+}\n\
+result #I32 = invalid(Inner([1]))\n",
         "@entry.moth/invalid/holder",
     );
 }
@@ -103,14 +103,14 @@ result #I32 = invalid(Inner({1}))\n",
 fn const_collection_mutation_preserves_the_restriction_through_a_mutable_alias() {
     assert_const_retained_reference_error(
         "\
-Holder = |values {I32}|\n\
-invalid #|input {I32}| -> I32:\n\
+Holder = |values [I32]|\n\
+invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     items ~= holder.values\n\
     ~items.push(2)\n\
     return items.length()\n\
-;\n\
-result #I32 = invalid({1})\n",
+}\n\
+result #I32 = invalid([1])\n",
         "@entry.moth/invalid/items",
     );
 }
@@ -843,7 +843,6 @@ fn const_materialisation_shares_slots_but_checks_every_occurrence_depth() {
                 };
                 let inner = aggregate(Vec::new())?;
                 let definition = aggregate(vec![inner])?;
-                candidate.mark_shared_allocation(definition)?;
                 let mut deep = definition;
                 for _ in 0..parent_count {
                     deep = candidate.insert_value(

@@ -26,7 +26,7 @@ impl<'hir> JsEmitter<'hir> {
     pub(crate) fn emit_runtime_assertion_helper(&mut self) {
         self.emit_line("function __moth_assertion_error(message) {");
         self.with_indent(|emitter| {
-            emitter.emit_line("const error = new Error(message);");
+            emitter.emit_line("const error = new Error(__moth_unwrap_text(message));");
             emitter
                 .emit_line("Object.defineProperty(error, \"__moth_assertion\", { value: true });");
             emitter.emit_line("return error;");
@@ -67,7 +67,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("function __moth_error_message(error) {");
         self.with_indent(|emitter| {
             emitter.emit_line(&format!(
-                "const message = error && error[{message_field_literal}] !== undefined ? error[{message_field_literal}] : error && error.message;",
+                "const message = __moth_unwrap_text(error && error[{message_field_literal}] !== undefined ? error[{message_field_literal}] : error && error.message);",
             ));
             emitter.emit_line("return typeof message === \"string\" ? message : String(message ?? \"Unknown error\");");
         });

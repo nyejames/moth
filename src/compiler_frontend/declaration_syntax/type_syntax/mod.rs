@@ -9,7 +9,7 @@
 //! - token-to-type annotation parsing for declaration/signature contexts
 //! - the single builtin-scalar spelling owner: token tag to `FixedScalar` identity and back
 //! - optional suffix (`?`) annotation rules
-//! - collection type parsing with fixed-capacity syntax (e.g. `{64 I32}`, `{T}`)
+//! - collection type parsing with fixed-capacity syntax (e.g. `[64 I32]`, `[T]`)
 //! - parsed-ref walkers used by header dependency extraction
 //!
 //! This module does NOT own:
@@ -68,7 +68,6 @@ pub(crate) fn fixed_scalar_for_builtin_type_tag(tag: TokenTag) -> Option<FixedSc
 pub(crate) fn builtin_scalar_type_name_for_tag(tag: TokenTag) -> Option<&'static str> {
     match tag {
         TokenTag::DATATYPE_BOOL => Some("Bool"),
-        TokenTag::DATATYPE_STRING => Some("String"),
         TokenTag::DATATYPE_CHAR => Some("Char"),
         _ => fixed_scalar_for_builtin_type_tag(tag).map(FixedScalar::name),
     }

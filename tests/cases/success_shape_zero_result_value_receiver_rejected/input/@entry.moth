@@ -1,6 +1,6 @@
-touch ||:
+touch { :
     return
-;
+}
 
 
 

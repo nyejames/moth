@@ -1,10 +1,10 @@
-helper |value I32, ready Bool| -> I32:
+helper {value I32, ready Bool  -> I32:
     if ready:
         return helper(value, ready)
     ;
     return value * 2
-;
+}
 $export
-boundary |value I32, ready Bool| -> I32:
+boundary {value I32, ready Bool  -> I32:
     return helper(value, ready)
-;
+}

@@ -241,7 +241,7 @@ pub(crate) struct ConstructorField<E = ExprId> {
     pub authored_ordinal: Option<std::num::NonZeroU32>,
     pub value: E,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MapEntry<E = ExprId> {
     pub key: E,
     pub value: E,

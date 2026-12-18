@@ -4,8 +4,8 @@
 [$in description:["Moth language, project and compiler documentation."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Documentation

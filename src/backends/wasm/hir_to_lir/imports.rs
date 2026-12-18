@@ -4,6 +4,7 @@ use crate::backends::wasm::hir_to_lir::context::WasmLirLoweringContext;
 use crate::backends::wasm::lir::linkage::{WasmImport, WasmImportKind};
 use crate::backends::wasm::lir::types::{WasmAbiType, WasmImportId, WasmLirSignature};
 use crate::backends::wasm::runtime::imports::WasmHostFunction;
+use crate::backends::wasm::support::classify_text_call;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::ids::BlockId;
@@ -27,9 +28,18 @@ pub(crate) fn register_required_host_imports(
         for statement in &block.statements {
             if let HirStatementKind::Call {
                 target: CallTarget::External(id),
+                args,
                 ..
             } = &statement.kind
             {
+                let expressions = &context.hir_module.expressions;
+                let receiver_type = expressions
+                    .values(*args)
+                    .first()
+                    .map(|id| expressions.expression(*id).ty);
+                if classify_text_call(*id, receiver_type).is_some() {
+                    continue;
+                }
                 return Err(unsupported_external_call(context, *id));
             }
         }

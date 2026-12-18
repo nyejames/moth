@@ -6,9 +6,9 @@ PrivateLabel = |
     text String,
 |
 
-make_private_label |text String| -> PrivateLabel:
+make_private_label {text String  -> PrivateLabel:
     return PrivateLabel([: [private_prefix]-[text]-[accent]])
-;
+}
 
 $export
 UnusedBox type T = |
@@ -38,21 +38,21 @@ $export
 public_title #= "card"
 
 $export
-make_state || -> PublicState:
+make_state {  -> PublicState:
     return PublicState::Ready
-;
+}
 
 $export
-render_card |card PublicCard| -> PublicText:
+render_card {card PublicCard  -> PublicText:
     label = make_private_label(card.title)
     return label.text
-;
+}
 
 $export
-render_card_or_error |card PublicCard, fail Bool| -> PublicText, Error!:
+render_card_or_error {card PublicCard, fail Bool  -> PublicText, Error!:
     if fail:
         return! Error("render failed")
     ;
 
     return render_card(card)
-;
+}

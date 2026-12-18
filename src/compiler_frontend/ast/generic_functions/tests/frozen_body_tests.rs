@@ -41,6 +41,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::unexpected_token_from_tag;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
@@ -49,7 +50,7 @@ use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::{builtin_type_ids, environment::TypeEnvironment};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece, PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicFoldedValue,
 };
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -238,11 +239,12 @@ fn capture_test_body(
     }
     let facts =
         Stage0ResolutionFacts::ordinary(resolved_references, SourceDatabase::empty().into());
-    let no_content_value = |_path: &PathId| -> Result<PublicFoldedValue, InfrastructureFailure> {
+    let no_content_value = |_path: &PathId| -> Result<PublicFoldedValue, PreparedFailure> {
         Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
             "test body has no content value resolver",
-        ))
+        )
+        .into())
     };
     let body = body_view(original, *declaration_path);
     let donor_identity = SharedDonorIdentity::freeze(source_table);
@@ -393,8 +395,9 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         },
     )
     .expect("ordinary content value should be captured before freezing");
-    let StableResolvedFileReferenceOutcome::Content { value } =
-        &frozen.resolved_file_references[0].outcome
+    let StableResolvedFileReferenceOutcome::Content {
+        value: PublicFoldedValue::String(value),
+    } = &frozen.resolved_file_references[0].outcome
     else {
         panic!("content fixture should retain a folded content value");
     };
@@ -418,7 +421,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         .expect("frozen content body should materialise");
     let Stage0ResolvedFileReferenceOutcome::Content {
         logical_path: None,
-        value: Some(value),
+        value: Some(PublicFoldedValue::String(value)),
     } = materialised
         .resolution_facts
         .lookup(frozen.canonical_donor_file_id(), path_id)
@@ -477,12 +480,17 @@ fn missing_content_fold_fails_loudly_during_capture() {
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "synthetic content constant was not folded before capture",
-            ))
+            )
+            .into())
         },
     ) {
         Ok(_) => panic!("capture must reject content without a folded value"),
         Err(error) => error,
     };
+    let PreparedFailure::Infrastructure(errors) = error else {
+        panic!("expected infrastructure failure, got {error:?}");
+    };
+    let error = errors.primary;
     assert!(
         error
             .message
@@ -492,7 +500,7 @@ fn missing_content_fold_fails_loudly_during_capture() {
 }
 
 #[test]
-fn non_string_content_fold_fails_loudly_during_capture() {
+fn non_content_fold_fails_loudly_during_capture() {
     let (body, source_file, path_fork, source_table, facts, _, _) = direct_content_body_fixture();
     let body = body_view(&body, source_file);
     let donor_identity = SharedDonorIdentity::freeze(&source_table);
@@ -512,13 +520,17 @@ fn non_string_content_fold_fails_loudly_during_capture() {
             ))
         },
     ) {
-        Ok(_) => panic!("capture must reject a non-string content value"),
+        Ok(_) => panic!("capture must reject a scalar content value"),
         Err(error) => error,
     };
+    let PreparedFailure::Infrastructure(errors) = error else {
+        panic!("expected infrastructure failure, got {error:?}");
+    };
+    let error = errors.primary;
     assert!(
-        error
-            .message
-            .contains("synthetic content constant did not fold to a String value"),
+        error.message.contains(
+            "synthetic content constant did not retain a portable String or open template"
+        ),
         "unexpected content capture error: {error:?}"
     );
 }
@@ -739,10 +751,11 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
         &|_| {
-            Err::<PublicFoldedValue, InfrastructureFailure>(InfrastructureFailure::internal(
+            Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "remapping fixture has no content values",
-            ))
+            )
+            .into())
         },
     )
     .expect("remapping fixture body should freeze");
@@ -889,7 +902,7 @@ fn source_body_captures_share_donor_strings_after_construction_owners_drop() {
         direct_content_body_fixture();
     let body = body_view(&body_file, source_file);
     let donor_identity = SharedDonorIdentity::freeze(&source_table);
-    let content_value = |_path: &PathId| -> Result<PublicFoldedValue, InfrastructureFailure> {
+    let content_value = |_path: &PathId| -> Result<PublicFoldedValue, PreparedFailure> {
         Ok(PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text("retained".to_owned()),
         ])))
@@ -996,6 +1009,7 @@ fn a_materialised_body_with_only_a_path_identity_is_rejected() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::new(path_fork.snapshot_table())),
             source_string_table: None,
+            construction_facts: None,
         },
     ) {
         Ok(_) => panic!("a path identity without its string owner must be rejected"),
@@ -1045,6 +1059,7 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_string_table.freeze())),
+            construction_facts: None,
         },
     )
     .expect("canonical body should retain its donor strings");
@@ -1063,7 +1078,8 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "no content rows",
-            ))
+            )
+            .into())
         },
     )
     .expect("a string-only canonical donor should capture");
@@ -1150,6 +1166,7 @@ fn malformed_materialised_donor_text_handle_is_infrastructure_failure() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(empty_donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("malformed donor body should retain its checked owner");
@@ -1215,6 +1232,7 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a numeric donor body should retain its donor strings");
@@ -1233,7 +1251,8 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
             Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "no content rows",
-            ))
+            )
+            .into())
         },
     )
     .expect("a numeric donor body should capture");
@@ -1392,6 +1411,7 @@ fn a_segmented_donor_body_borrows_its_source_sequence() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a segmented donor body should retain its donor strings");
@@ -1454,8 +1474,7 @@ fn a_segmented_donor_body_borrows_its_source_sequence() {
 
     let _donor_strings = parse_owner
         .payload_origin
-        .expect("materialised bodies retain donor string identity")
-        .strings;
+        .expect("materialised bodies retain donor string identity");
     let alpha = cursor
         .current_string_id_in(&mut requester_strings)
         .expect("the first donor symbol should translate")
@@ -1510,6 +1529,7 @@ fn donor_path_handles_render_through_borrowed_origin() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::clone(&donor_path_table)),
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("a path-bearing donor body should retain its donor pair");
@@ -1537,8 +1557,7 @@ fn donor_path_handles_render_through_borrowed_origin() {
         .expect("the current token should carry a path row");
     let donor_strings = parse_owner
         .payload_origin
-        .expect("path-bearing bodies retain donor identity")
-        .strings;
+        .expect("path-bearing bodies retain donor identity");
     let mut scratch = Vec::new();
     assert_eq!(
         donor_path_table.render_portable_frozen(donor_row.root, donor_strings, &mut scratch),
@@ -1657,9 +1676,9 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
         "$fast_math\n",
-        "draw type T |name T, fallback String = [:donor-default[$slot]]| -> String:\n",
+        "draw type T {name T, fallback String = [[:donor-default[$slot]]:]  -> String:\n",
         "    return suffix\n",
-        ";\n",
+        "}\n",
     );
     let (mut build_result, donor_paths, donor_strings) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -1720,20 +1739,12 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         "the provider declaration's arithmetic mode must cross the frozen boundary with its body"
     );
     assert_eq!(artefact.signature.parameters.len(), 2);
-    let Some(PublicFoldedValue::ConstTemplate { template, folded }) =
-        artefact.signature.parameters[1].folded_default.as_ref()
-    else {
-        panic!("the source default must retain its canonical template value");
-    };
-    assert!(matches!(
-        template.pieces.first(),
-        Some(PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text))) if text == "donor-default"
-    ));
     assert_eq!(
-        folded,
-        &Some(OwnedFoldedString::Text("donor-default".to_owned()))
+        artefact.signature.parameters[1].folded_default.as_ref(),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Text(
+            "donor-default".to_owned()
+        )))
     );
-    let expected_template = template.clone();
     assert!(!artefact.body.token_range.is_empty());
     let donor_function = artefact.function_path;
 
@@ -1775,7 +1786,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
 
     let string_identity = GeneratedFunctionIdentity::new(
         identity.declaration().clone(),
-        Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        Box::new([CanonicalTypeIdentity::string()]),
         Box::new([]),
     );
     for (use_frozen_provider, identity, expected_type) in [
@@ -1848,10 +1859,8 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
             materialised.build_result.ast.const_values.payload(
                 signature.parameters[1].default.expect("fallback retains its default"),
             ),
-            Some(ConstValuePayload::Template {
-                template,
-                folded: Some(ConstStringValue::Text(text)),
-            }) if template == &expected_template && sibling_strings.resolve(*text) == "donor-default"
+            Some(ConstValuePayload::String(ConstStringValue::Text(text)))
+                if sibling_strings.resolve(*text) == "donor-default"
         ));
         let lowered = lower_module(
             materialised.build_result.ast,
@@ -1895,7 +1904,7 @@ fn published_siblings_materialise_independently_and_leave_the_retained_context_f
         .clone();
     let string_identity = GeneratedFunctionIdentity::new(
         declaration_identity,
-        Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        Box::new([CanonicalTypeIdentity::string()]),
         Box::new([]),
     );
     let materialise = |identity: &GeneratedFunctionIdentity| {
@@ -2001,9 +2010,9 @@ fn resource_default_materialisation_fixture(
     const_template_default: bool,
 ) -> ResourceDefaultMaterialisationFixture {
     let source = if const_template_default {
-        "draw type T |name T, suffix String = [:donor-prefix[$slot]]| -> String:\n    return suffix\n;\n"
+        "draw type T {name T, suffix String = [[:donor-prefix[$slot]]:]  -> String:\n    return suffix\n}\n"
     } else {
-        "draw type T |name T, suffix String = \"fallback\"| -> String:\n    return \"ok\"\n;\n"
+        "draw type T {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
     };
     let (mut build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -2070,32 +2079,17 @@ fn resource_default_materialisation_fixture(
     let resource_default = if const_template_default {
         let original = parameter
             .default
-            .expect("the authored wrapper has a default");
-        let Some(ConstValuePayload::Template { template, .. }) =
-            build_result.ast.const_values.payload(original)
-        else {
-            panic!("the source must supply an actual const-template default");
-        };
-        let mut template = template.clone();
-        template.pieces.insert(
-            1,
-            PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
-            ])),
-        );
+            .expect("the settled template supplies the source default");
         let metadata = build_result
             .ast
             .const_values
             .metadata(original)
             .expect("the source default retains its metadata")
             .clone();
-        build_result.ast.const_values.insert_value(
-            metadata,
-            ConstValuePayload::Template {
-                template,
-                folded: Some(folded),
-            },
-        )
+        build_result
+            .ast
+            .const_values
+            .insert_value(metadata, ConstValuePayload::String(folded))
     } else {
         build_result.ast.const_values.insert_resolved(
             builtin_type_ids::STRING,
@@ -2162,7 +2156,7 @@ struct ResourceBodyMaterialisationFixture {
 }
 
 fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture {
-    let source = "draw type T |name T| -> String:\n    return \"placeholder\"\n;\n";
+    let source = "draw type T {name T  -> String:\n    return \"placeholder\"\n}\n";
     let (mut build_result, mut path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
 
@@ -2578,12 +2572,10 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
         resource_origin,
     } = resource_default_materialisation_fixture(true);
     let donor_parameter = &context.artefacts[0].signature.parameters[1];
-    let Some(PublicFoldedValue::ConstTemplate {
-        template: expected_template,
-        folded: Some(OwnedFoldedString::Pieces(expected_pieces)),
-    }) = donor_parameter.folded_default.as_ref()
+    let Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(expected_pieces))) =
+        donor_parameter.folded_default.as_ref()
     else {
-        panic!("detachment must preserve the source template and its structural folded default");
+        panic!("detachment must preserve the settled template's structural String");
     };
     assert_eq!(
         expected_pieces,
@@ -2592,7 +2584,6 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
             OwnedFoldedStringPiece::Resource(resource_origin.clone()),
         ],
     );
-    let expected_template = expected_template.clone();
     let expected_span = donor_parameter.span;
     let donor_text = preparation
         .string_table
@@ -2660,16 +2651,11 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
         .default
         .expect("the sidecar signature retains the actual default");
     let constants = &materialised.build_result.ast.const_values;
-    let Some(ConstValuePayload::Template {
-        template,
-        folded: Some(ConstStringValue::Pieces(pieces)),
-    }) = constants.payload(default)
+    let Some(ConstValuePayload::String(ConstStringValue::Pieces(pieces))) =
+        constants.payload(default)
     else {
-        panic!(
-            "the generated default must retain template structure and structural string content"
-        );
+        panic!("the generated default must retain ordinary structural String content");
     };
-    assert_eq!(template, &expected_template);
     assert_eq!(
         constants
             .metadata(default)
@@ -2759,10 +2745,11 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             },
             &|_| {
-                Err::<PublicFoldedValue, InfrastructureFailure>(InfrastructureFailure::internal(
+                Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
                     "collision fixture has no content values",
-                ))
+                )
+                .into())
             },
         )
         .expect("collision fixture body should freeze");
@@ -3603,6 +3590,7 @@ fn materialised_body_declaration_cursor_translates_colliding_symbol_payloads() {
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
+            construction_facts: None,
         },
     )
     .expect("the materialised body should retain its donor strings");
@@ -3753,14 +3741,14 @@ HANDLER must:
     handle |This, request Request| -> String
 ;
 
-keep type T |value T| -> T:
+keep type T {value T  -> T:
     return value
-;
+}
 
 $export
-show type T |value T| -> T:
+show type T {value T  -> T:
     return keep(value)
-;
+}
 "#,
             "provider/@mod.moth",
         )
@@ -3882,8 +3870,8 @@ show type T |value T| -> T:
 fn callable_only_nominal_signature_retains_private_blueprint() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Packet = |text String|\n",
-        "make || -> Packet:\n    return Packet(text = \"retained\")\n;\n",
-        "draw type T |value T| -> String:\n    return make().text\n;\n",
+        "make {  -> Packet:\n    return Packet(text = \"retained\")\n}\n",
+        "draw type T {value T  -> String:\n    return make().text\n}\n",
     ))
     .expect("private callable nominal source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4013,13 +4001,8 @@ fn assert_nested_closure_materialises(
         inner.build_result.ast.const_values.payload(
             signature.parameters[1].default.expect("the nested helper keeps its omitted default"),
         ),
-        Some(ConstValuePayload::Template {
-            template,
-            folded: Some(ConstStringValue::Text(text)),
-        }) if strings.resolve(*text) == "inner-only" && template.pieces.iter().any(|piece| matches!(
-            piece,
-            PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text)) if text == "inner-only"
-        ))
+        Some(ConstValuePayload::String(ConstStringValue::Text(text)))
+            if strings.resolve(*text) == "inner-only"
     ));
     let lowered = lower_module(
         inner.build_result.ast,
@@ -4075,7 +4058,7 @@ fn detached_generic_retains_only_installed_string_constants_after_store_release(
     // The required constant's value is inlined from its sibling, not a retained path edge.
     source.push_str(concat!(
         "required #String = fixture_constant_0000\n",
-        "probe type T |value T| -> String:\n    return required\n;\n",
+        "probe type T {value T  -> String:\n    return required\n}\n",
     ));
     let (build_result, paths, mut strings) =
         parse_single_file_ast_build_result(&source).expect("string constants should build");
@@ -4159,7 +4142,7 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
     let source = format!(
         "unused #String = \"{text}\"\n\
          TextAlias as String\n\
-         echo |value String = unused| -> String:\n    return value\n;\n",
+         echo {{value String = unused  -> String:\n    return value\n}}\n",
     );
     let (build_result, paths, _) =
         parse_single_file_ast_build_result(&source).expect("non-generic source should build");
@@ -4189,8 +4172,8 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
 fn nested_template_retains_helper_only_constant_after_declaring_capture_release() {
     let (build_result, paths, strings) = parse_single_file_ast_build_result(concat!(
         "hidden #String = \"inner-only\"\n",
-        "inner type T |value T, suffix String = [:[hidden][$slot]]| -> String:\n    return hidden\n;\n",
-        "outer type T |value T| -> String:\n    return inner(value)\n;\n",
+        "inner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
+        "outer type T {value T  -> String:\n    return inner(value)\n}\n",
     ))
     .expect("nested generic source should build");
     assert_nested_closure_materialises(build_result, paths, strings, false);
@@ -4321,11 +4304,11 @@ fn nested_template_retains_distinct_source_dependency_visibility() {
         ("@entry.moth", "@outer outer\n"),
         (
             "outer.moth",
-            "@inner inner\nouter type T |value T| -> String:\n    return inner(value)\n;\n",
+            "@inner inner\nouter type T {value T  -> String:\n    return inner(value)\n}\n",
         ),
         (
             "inner.moth",
-            "@secret hidden\ninner type T |value T, suffix String = [:[hidden][$slot]]| -> String:\n    return hidden\n;\n",
+            "@secret hidden\ninner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
         ),
         ("secret.moth", "hidden #String = \"inner-only\"\n"),
     ]);
@@ -4355,8 +4338,8 @@ fn lower_closure_request(
 fn callable_only_choice_signature_retains_private_hir_shell() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Signal ::\n    Ready,\n    Waiting,\n;\n",
-        "make || -> Signal:\n    return Signal::Ready\n;\n",
-        "draw type T |value T| -> Bool:\n    return make() is make()\n;\n",
+        "make {  -> Signal:\n    return Signal::Ready\n}\n",
+        "draw type T {value T  -> Bool:\n    return make() is make()\n}\n",
     ))
     .expect("private callable choice source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4405,12 +4388,12 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "@label DISPLAY_TEXT, Label\n@box Box\n",
                 "LabelBox as Box of Label\n",
-                "inner type InnerValue is DISPLAY_TEXT |value InnerValue| -> String:\n",
-                "    return value.display()\n;\n",
-                "middle type MiddleValue is DISPLAY_TEXT |value MiddleValue| -> String:\n",
-                "    return inner(value)\n;\n",
-                "outer type OuterValue is DISPLAY_TEXT |value OuterValue| -> String:\n",
-                "    return middle(value)\n;\n",
+                "inner type InnerValue is DISPLAY_TEXT {value InnerValue  -> String:\n",
+                "    return value.display()\n}\n",
+                "middle type MiddleValue is DISPLAY_TEXT {value MiddleValue  -> String:\n",
+                "    return inner(value)\n}\n",
+                "outer type OuterValue is DISPLAY_TEXT {value OuterValue  -> String:\n",
+                "    return middle(value)\n}\n",
                 "result = outer(Box(Label(\"ok\")))\n",
             ),
         ),
@@ -4419,7 +4402,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "DISPLAY_TEXT must:\n    display |This| -> String\n;\n",
                 "Label = |text String|\n",
-                "display |this Label| -> String:\n    return this.text\n;\n",
+                "display {this Label  -> String:\n    return this.text\n}\n",
                 "Label must DISPLAY_TEXT\n",
             ),
         ),
@@ -4428,8 +4411,8 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "@label DISPLAY_TEXT\n",
                 "Box type T is DISPLAY_TEXT = |value T|\n",
-                "display type T is DISPLAY_TEXT |this Box of T| -> String:\n",
-                "    return this.value.display()\n;\n",
+                "display type T is DISPLAY_TEXT {this Box of T  -> String:\n",
+                "    return this.value.display()\n}\n",
                 "Box must DISPLAY_TEXT\n",
             ),
         ),
@@ -4760,11 +4743,11 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
 #[test]
 fn materialised_generic_body_does_not_republish_local_docs() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "draw type T |value T| -> String:\n",
+        "draw type T {value T  -> String:\n",
         "    $doc [:Authored local docs.]\n",
         "    text #String = \"x\"\n",
         "    return text\n",
-        ";\n",
+        "}\n",
     ))
     .expect("the generic declaration should build");
     let mut paths = path_fork;

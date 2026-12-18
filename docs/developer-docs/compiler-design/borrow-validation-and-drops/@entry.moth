@@ -6,15 +6,15 @@
 [$in description:["How Moth analyses HIR for safe access and inferred ownership."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Borrow validation proves which accesses can coexist and when a value has its last use. It records the results beside HIR. The memory planner uses them to decide how to clean up storage.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../memory-management-and-gc (Previous) / @../module-artefacts-and-reuse (Next)

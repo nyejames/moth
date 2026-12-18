@@ -313,13 +313,15 @@ pub(super) fn stable_body_symbol_names(
             && let Some(symbol) = token.string_id()
         {
             let name = string_table.resolve(symbol);
-            names.symbols.insert(name.to_owned());
-            if previous == Some(TokenTag::DOT)
-                && cursor
+            if previous == Some(TokenTag::DOT) {
+                if cursor
                     .current()
                     .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
-            {
-                names.member_calls.insert(name.to_owned());
+                {
+                    names.member_calls.insert(name.to_owned());
+                }
+            } else {
+                names.symbols.insert(name.to_owned());
             }
         }
         previous = Some(token.tag());
@@ -904,6 +906,7 @@ impl ModuleMaterialisationCapture {
         &self,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
         path_fork: &PathInternerFork,
     ) -> Result<FxHashSet<PathId>, InfrastructureFailure> {
         let visibility = self.binding_environment.visibility_for(source_file)?;
@@ -916,13 +919,14 @@ impl ModuleMaterialisationCapture {
             .map(|(_, target)| *target.local_path())
             .collect::<FxHashSet<_>>();
         for (name, methods) in &visibility.visible_receiver_methods {
-            if referenced_names.contains(self.string_table.resolve(*name)) {
+            let name = self.string_table.resolve(*name);
+            if referenced_names.contains(name) || member_calls.contains(name) {
                 selected.extend(methods.iter().map(|method| *method.target.local_path()));
             }
         }
         // WHY: a value-carried method reaches the body through its receiver value, so a referenced
         // name selects it whether or not the name is visible in the body's file.
-        selected.extend(self.value_carried_paths_for_names(referenced_names));
+        selected.extend(self.value_carried_paths_for_names(referenced_names, member_calls));
         for (name, record) in &visibility.visible_namespace_records {
             if referenced_names.contains(self.string_table.resolve(*name)) {
                 collect_namespace_source_paths(record, &mut selected);
@@ -960,9 +964,11 @@ impl ModuleMaterialisationCapture {
     pub(super) fn value_carried_paths_for_names(
         &self,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
     ) -> Vec<PathId> {
         self.receiver_methods.value_carried_paths_named(|name| {
-            referenced_names.contains(self.string_table.resolve(name))
+            let name = self.string_table.resolve(name);
+            referenced_names.contains(name) || member_calls.contains(name)
         })
     }
 

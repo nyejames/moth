@@ -2,9 +2,9 @@ Problem = |
     detail String,
 |
 
-to_error |this Problem| -> Error:
+to_error {this Problem  -> Error:
     return Error(message = this.detail, code = 0)
-;
+}
 
 Problem must CASTABLE_TO_ERROR
 

@@ -1,0 +1,8 @@
+choose #{
+    first I32 = cast "4" catch:
+        then 4
+    ;
+    second I32 = choose()
+    -> I32: return first
+}
+result = choose()

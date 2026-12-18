@@ -1,6 +1,7 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
+rendered_output_exact = "Positional 1: P1\nDefault:  Body Text\nPositional 1: 42\nDefault:  Numeric Body\nPositional 1: ab\nDefault:  Fixed Body\nabcPositional 1: 2\nDefault: 35 Routed"
 
 [[backends.html.artifact_assertions]]
 path = "index.html"

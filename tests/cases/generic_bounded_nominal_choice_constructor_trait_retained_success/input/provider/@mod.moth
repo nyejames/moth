@@ -20,13 +20,13 @@ Wrapper type T = |
     name String,
 |
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT
 
-caption type T |this Wrapper of T| -> String:
+caption type T {this Wrapper of T  -> String:
     selected = Pick::Some(Label(this.name))
     return if selected is Some(value) then value.display() else "missing"
-;
+}

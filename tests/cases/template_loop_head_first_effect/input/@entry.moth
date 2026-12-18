@@ -1,0 +1,19 @@
+card #= [:[$slot 1]|[$slot]|[$slot 1]]
+
+checked_prefix {allowed Bool, n I32 -> String:
+    assert(n > 0, "zero-count prefix must not run")
+    assert(allowed, "prefix-first")
+    return "prefix"
+}
+
+checked_head {allowed Bool -> String:
+    assert(allowed, "head-first")
+    return "head"
+}
+
+checked_order {n I32, allowed Bool -> String:
+    return [..checked_prefix(allowed, n), card, checked_head(allowed), loop 0 to n |i|:[i]]
+}
+
+~[:[checked_order(0, false)]]
+~[:[checked_order(1, false)]]

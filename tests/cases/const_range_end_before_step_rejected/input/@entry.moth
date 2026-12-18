@@ -1,18 +1,18 @@
-range_end #|| -> I32:
+range_end #{  -> I32:
     assert(false, "end")
     return 0
-;
+}
 
-range_step #|| -> I32:
+range_step #{  -> I32:
     assert(false, "step")
     return 1
-;
+}
 
-probe #|| -> I32:
+probe #{  -> I32:
     loop 4 to range_end() by range_step():
         return 1
     ;
     return 0
-;
+}
 
 result #I32 = probe()

@@ -1,16 +1,16 @@
 chosen #= false
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-message type T |marker T, value I32| -> String:
+message type T {marker T, value I32  -> String:
     if chosen:
         recovered = identity(value) catch then 0
         return "assertion proof marker"
     ;
     return "assertion proof without executable work"
-;
+}
 
 assert(true, message(true, 3))
 io.line("start")

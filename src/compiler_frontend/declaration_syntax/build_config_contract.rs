@@ -16,6 +16,7 @@ use crate::compiler_frontend::compiler_messages::InvalidConfigReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -54,29 +55,40 @@ pub(crate) struct SourceBuildConfigContract {
 /// Only one primitive or one optional primitive is accepted. Keeping this conversion beside the
 /// contract syntax lets source-header preparation and declaration-owned resolution share exactly
 /// the same type boundary.
-pub(crate) fn build_input_type_from_parsed(parsed: &ParsedTypeRef) -> Option<BuildInputType> {
-    let primitive = match parsed {
-        ParsedTypeRef::BuiltinString { .. } => PrimitiveBuildInputType::String,
+pub(crate) fn build_input_type_from_parsed(
+    parsed: &ParsedTypeRef,
+    string_table: &StringTable,
+) -> Option<BuildInputType> {
+    if let ParsedTypeRef::Optional { inner, .. } = parsed {
+        return primitive_build_input_type(inner, string_table).map(BuildInputType::Optional);
+    }
+    primitive_build_input_type(parsed, string_table).map(BuildInputType::Primitive)
+}
+
+fn primitive_build_input_type(
+    parsed: &ParsedTypeRef,
+    string_table: &StringTable,
+) -> Option<PrimitiveBuildInputType> {
+    Some(match parsed {
+        ParsedTypeRef::Named { name, .. }
+            if string_table.resolve(*name) == STRING_TYPE_SPELLING =>
+        {
+            PrimitiveBuildInputType::String
+        }
+        ParsedTypeRef::Collection {
+            element,
+            fixed_capacity: None,
+            ..
+        } if matches!(element.as_ref(), ParsedTypeRef::BuiltinChar { .. }) => {
+            PrimitiveBuildInputType::String
+        }
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             PrimitiveBuildInputType::from_fixed_scalar(*scalar)?
         }
         ParsedTypeRef::BuiltinBool { .. } => PrimitiveBuildInputType::Bool,
         ParsedTypeRef::BuiltinChar { .. } => PrimitiveBuildInputType::Char,
-        ParsedTypeRef::Optional { inner, .. } => {
-            let primitive = match inner.as_ref() {
-                ParsedTypeRef::BuiltinString { .. } => PrimitiveBuildInputType::String,
-                ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
-                    PrimitiveBuildInputType::from_fixed_scalar(*scalar)?
-                }
-                ParsedTypeRef::BuiltinBool { .. } => PrimitiveBuildInputType::Bool,
-                ParsedTypeRef::BuiltinChar { .. } => PrimitiveBuildInputType::Char,
-                _ => return None,
-            };
-            return Some(BuildInputType::Optional(primitive));
-        }
         _ => return None,
-    };
-    Some(BuildInputType::Primitive(primitive))
+    })
 }
 
 /// Return the canonical source spelling for a build-input contract type.
@@ -95,7 +107,6 @@ pub(crate) fn parsed_type_span(parsed: &ParsedTypeRef) -> Option<SourceSpan> {
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span, .. }
-        | ParsedTypeRef::BuiltinString { span, .. }
         | ParsedTypeRef::BuiltinChar { span, .. }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -128,13 +139,14 @@ pub(crate) fn normalize_source_build_config_contract_from_token(
             Some(name_span),
         ))
     })?;
-    let value_type = build_input_type_from_parsed(type_annotation).ok_or_else(|| {
-        HeaderParseFailure::Diagnostic(project_config::invalid_config_reason(
-            Some(name),
-            InvalidConfigReason::ConfigQualifierUnsupportedType,
-            parsed_type_span(type_annotation),
-        ))
-    })?;
+    let value_type =
+        build_input_type_from_parsed(type_annotation, string_table).ok_or_else(|| {
+            HeaderParseFailure::Diagnostic(project_config::invalid_config_reason(
+                Some(name),
+                InvalidConfigReason::ConfigQualifierUnsupportedType,
+                parsed_type_span(type_annotation),
+            ))
+        })?;
 
     let (required, default) = match token {
         None => (!value_type.is_optional(), None),
@@ -291,13 +303,14 @@ pub(crate) fn normalize_source_build_config_contract_non_primitive(
             Some(name_span),
         ))
     })?;
-    let value_type = build_input_type_from_parsed(type_annotation).ok_or_else(|| {
-        HeaderParseFailure::Diagnostic(project_config::invalid_config_reason(
-            Some(name),
-            InvalidConfigReason::ConfigQualifierUnsupportedType,
-            parsed_type_span(type_annotation),
-        ))
-    })?;
+    let value_type =
+        build_input_type_from_parsed(type_annotation, string_table).ok_or_else(|| {
+            HeaderParseFailure::Diagnostic(project_config::invalid_config_reason(
+                Some(name),
+                InvalidConfigReason::ConfigQualifierUnsupportedType,
+                parsed_type_span(type_annotation),
+            ))
+        })?;
     Err(HeaderParseFailure::Diagnostic(
         source_default_type_mismatch(name, value_type, "non-primitive", Some(span), string_table),
     ))

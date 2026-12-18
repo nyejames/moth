@@ -54,8 +54,10 @@ default or positional slot anywhere in the value, including in a nested
 template, is rejected at the offending slot. The child insertion point is implicit.
 
 The operand must be compile-time known and compatible with the constructed
-output. Text template whitespace follows the usual body rules, including
-any space after the colon.
+output. Moth completes each `$before` and `$after` operand once when it is
+declared, even if no child emits output. Each selected child reuses the
+completed value. Text template whitespace follows the usual body rules,
+including any space after the colon.
 
 ### No output and loops
 
@@ -63,6 +65,22 @@ A false or absent condition and a zero-iteration loop emit no wrapper. A selecte
 empty collection still counts as output and is wrapped. A direct child loop is
 wrapped once around its aggregate output. Put a wrapper inside the loop body to
 wrap each iteration.
+
+Grouping keeps this rule. An inline grouped application whose content emits
+nothing is structural no-output, so the parent wrapper is skipped. Binding the
+application first materialises an ordinary empty value, which is wrapped like
+any selected empty value. Either way the contribution still occupies its slot
+and suppresses that slot's default. An `$in` contribution also satisfies a
+`$supplied` guard for its key.
+
+[codeblock, $code "moth":
+    frame #String = [:[$slot]]
+    outer #String = [$before "<", $after ">":B[$slot]E]
+
+    skipped = [outer:[[frame:]]]    -- BE
+    held = [frame:]
+    wrapped = [outer:[held]]        -- B<>E
+]
 
 ### Direct-child scope
 
@@ -81,9 +99,30 @@ containing `Mothdocs`. The grouping survives compile-time folding.
 
 Literal body text is not individually wrapped.
 
-A selected child becomes an opaque contribution to its parent.
+A parent wraps its direct child once. Filling a loose slot inside that child
+does not give the value another copy of the parent's wrapper. This holds
+whether the child contributes one value or splices several elements.
 
-The parent's wrapper does not descend into that child's nested templates.
+[codeblock, $code "moth":
+    base #String = [:[$slot]]
+    outer #[3 Char] = [$before "B", $after "b":[base:[$slot]]]
+    result #[3 Char] = [outer:['x']]    -- Bxb
+]
+
+The child's own decorators still apply. If `base` declares its own prefix,
+that prefix appears inside `B` and `b` and counts towards the required capacity.
+
+When a decorator and an open receiver share a head, the decorator wraps the
+application once. It does not also wrap the arguments or the slots they
+forward. The receiver's own decorators still apply to its direct children.
+
+[codeblock, $code "moth":
+    frame #String = [$before "A":[$slot key]]
+    forward #String = [frame, $before "B":[$in key:[$slot key]]]
+    result #String = [forward:[$in key:["x"]]]    -- BAx
+]
+
+Storing the insert first or reading it from a field gives the same result.
 
 A nested helper may declare its own `$before` and `$after` wrapper.
 

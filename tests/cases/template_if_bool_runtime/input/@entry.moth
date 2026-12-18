@@ -1,8 +1,8 @@
-render |show_details Bool| -> String:
+render {show_details Bool  -> String:
     return [if show_details:
         selected runtime branch
     ]
-;
+}
 
 ~[:
     template_if_bool_runtime

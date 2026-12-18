@@ -236,9 +236,6 @@ unit_code! {
         UnexpectedEndAfterParameters = 2,
         MissingReturnType = 3,
         MissingTraitRequirementReturnType = 4,
-        TrailingCommaInReturns = 5,
-        UnexpectedEndAfterComma = 6,
-        UnexpectedEndInReturns = 7,
         MissingColonAfterReturns = 8,
         UnexpectedArrowInReturns = 9,
         MissingCommaOrColon = 10,
@@ -269,9 +266,6 @@ impl InvalidFunctionSignatureCode {
             Reason::MissingTraitRequirementReturnType => {
                 (Self::MissingTraitRequirementReturnType, None)
             }
-            Reason::TrailingCommaInReturns => (Self::TrailingCommaInReturns, None),
-            Reason::UnexpectedEndAfterComma => (Self::UnexpectedEndAfterComma, None),
-            Reason::UnexpectedEndInReturns => (Self::UnexpectedEndInReturns, None),
             Reason::MissingColonAfterReturns => (Self::MissingColonAfterReturns, None),
             Reason::UnexpectedArrowInReturns => (Self::UnexpectedArrowInReturns, None),
             Reason::MissingCommaOrColon { found } => (Self::MissingCommaOrColon, Some(*found)),
@@ -295,9 +289,6 @@ impl InvalidFunctionSignatureCode {
             Self::UnexpectedEndAfterParameters => Reason::UnexpectedEndAfterParameters,
             Self::MissingReturnType => Reason::MissingReturnType,
             Self::MissingTraitRequirementReturnType => Reason::MissingTraitRequirementReturnType,
-            Self::TrailingCommaInReturns => Reason::TrailingCommaInReturns,
-            Self::UnexpectedEndAfterComma => Reason::UnexpectedEndAfterComma,
-            Self::UnexpectedEndInReturns => Reason::UnexpectedEndInReturns,
             Self::MissingColonAfterReturns => Reason::MissingColonAfterReturns,
             Self::UnexpectedArrowInReturns => Reason::UnexpectedArrowInReturns,
             Self::MissingCommaOrColon => Reason::MissingCommaOrColon { found: found? },

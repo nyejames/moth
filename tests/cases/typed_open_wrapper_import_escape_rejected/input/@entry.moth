@@ -1,0 +1,7 @@
+@typed numbers
+
+escape {-> I32:
+    -- An imported open wrapper cannot become an ordinary stored value.
+    stored = numbers
+    return 1
+}

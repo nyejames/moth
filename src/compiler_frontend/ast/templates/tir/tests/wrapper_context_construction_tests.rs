@@ -230,7 +230,7 @@ fn fresh_child_suppresses_inherited_wrappers() {
     };
     let mut parent_reference = reference(parent, empty);
 
-    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], &store)
+    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], false, &store)
         .expect("fresh child should be represented by an overlay context");
 
     let store = store.borrow();
@@ -268,7 +268,7 @@ fn control_flow_child_uses_if_child_emits_wrapper_mode() {
     };
     let mut parent_reference = reference(parent, empty);
 
-    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], &store)
+    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], false, &store)
         .expect("control-flow child should receive an inherited context");
 
     let store = store.borrow();
@@ -310,7 +310,7 @@ fn overlay_records_direct_child_inside_conditional_body() {
     };
     let mut parent_reference = reference(parent, empty);
 
-    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], &store)
+    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], false, &store)
         .expect("conditional-body child should receive an inherited context");
 
     let store = store.borrow();
@@ -326,7 +326,10 @@ fn overlay_records_direct_child_inside_conditional_body() {
     let (_, context) = &overlay.contexts[0];
     assert!(!context.skip_parent_child_wrappers);
     assert!(context.inherited_wrapper_set.is_some());
-    assert_eq!(context.application_mode, TirWrapperApplicationMode::Always);
+    assert_eq!(
+        context.application_mode,
+        TirWrapperApplicationMode::IfChildEmits
+    );
 }
 
 #[test]
@@ -350,7 +353,7 @@ fn overlay_records_direct_child_inside_loop_body() {
     };
     let mut parent_reference = reference(parent, empty);
 
-    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], &store)
+    attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], false, &store)
         .expect("loop-body child should receive an inherited context");
 
     let store = store.borrow();
@@ -366,7 +369,10 @@ fn overlay_records_direct_child_inside_loop_body() {
     let (_, context) = &overlay.contexts[0];
     assert!(!context.skip_parent_child_wrappers);
     assert!(context.inherited_wrapper_set.is_some());
-    assert_eq!(context.application_mode, TirWrapperApplicationMode::Always);
+    assert_eq!(
+        context.application_mode,
+        TirWrapperApplicationMode::IfChildEmits
+    );
 }
 
 #[test]
@@ -375,7 +381,7 @@ fn missing_parent_template_is_an_internal_error() {
     let empty = TemplateViewContext::default();
     let mut reference = reference(TemplateIrId::new(99), empty);
 
-    let error = attach_wrapper_context_overlay(&mut reference, &[], &store)
+    let error = attach_wrapper_context_overlay(&mut reference, &[], false, &store)
         .expect_err("missing parent should be rejected");
     assert!(error.message.contains("owning template"));
 }
@@ -392,7 +398,7 @@ fn missing_child_template_is_an_internal_error() {
     };
     let mut reference = reference(parent, empty);
 
-    let error = attach_wrapper_context_overlay(&mut reference, &[wrapper], &store)
+    let error = attach_wrapper_context_overlay(&mut reference, &[wrapper], false, &store)
         .expect_err("missing child should be rejected");
     assert!(error.message.contains("child template"));
 }
@@ -409,7 +415,7 @@ fn template_without_child_contexts_keeps_its_view_context() {
     };
     let mut reference = reference(parent, empty);
 
-    attach_wrapper_context_overlay(&mut reference, &[wrapper], &store)
+    attach_wrapper_context_overlay(&mut reference, &[wrapper], false, &store)
         .expect("templates without child occurrences should be valid");
     assert_eq!(reference.context, empty);
 }
@@ -431,7 +437,7 @@ fn missing_current_overlay_is_rejected_before_allocation() {
     let mut reference = reference(parent, missing);
     let wrapper_count = store.borrow().wrapper_set_count();
 
-    let error = attach_wrapper_context_overlay(&mut reference, &[wrapper], &store)
+    let error = attach_wrapper_context_overlay(&mut reference, &[wrapper], false, &store)
         .expect_err("missing current overlay should be rejected");
     assert!(error.message.contains("expression overlay"));
     assert_eq!(store.borrow().wrapper_set_count(), wrapper_count);
@@ -457,7 +463,7 @@ fn missing_child_overlay_is_rejected_before_allocation() {
     let wrapper_count = store.borrow().wrapper_set_count();
     let mut parent_reference = reference(parent, empty);
 
-    let error = attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], &store)
+    let error = attach_wrapper_context_overlay(&mut parent_reference, &[wrapper], false, &store)
         .expect_err("missing child overlay should fail before allocation");
 
     assert!(

@@ -3,9 +3,8 @@
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
-    COLLECTION_GET_HOST_NAME, COLLECTION_LENGTH_HOST_NAME, COLLECTION_PUSH_FIXED_HOST_NAME,
-    COLLECTION_PUSH_GROWABLE_HOST_NAME, COLLECTION_REMOVE_HOST_NAME, COLLECTION_SET_HOST_NAME,
-    ExternalFunctionId,
+    COLLECTION_GET_HOST_NAME, COLLECTION_LENGTH_HOST_NAME, COLLECTION_REMOVE_HOST_NAME,
+    COLLECTION_SET_HOST_NAME, ExternalFunctionId,
 };
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalNumericContract, ExternalParameter,
@@ -27,6 +26,26 @@ fn index_parameter() -> ExternalParameter {
     ExternalParameter {
         language_type: ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::I32)),
         access_kind: ExternalAccessKind::Shared,
+    }
+}
+
+fn push_definition(id: ExternalFunctionId) -> ExternalFunctionDef {
+    let name = id.name().to_owned();
+    ExternalFunctionDef {
+        parameters: vec![
+            inferred_parameter(ExternalAccessKind::Mutable),
+            inferred_parameter(ExternalAccessKind::Shared),
+        ],
+        return_contract: external_returns(
+            external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
+            None,
+        ),
+        const_eval: None,
+        numeric_contract: ExternalNumericContract::Unknown,
+        lowerings: ExternalFunctionLowerings {
+            js: Some(ExternalJsLowering::RuntimeFunction(name.clone())),
+        },
+        name,
     }
 }
 
@@ -99,45 +118,15 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
         ),
         (
             ExternalFunctionId::CollectionPushGrowable,
-            ExternalFunctionDef {
-                name: COLLECTION_PUSH_GROWABLE_HOST_NAME.to_owned(),
-                parameters: vec![
-                    inferred_parameter(ExternalAccessKind::Mutable),
-                    inferred_parameter(ExternalAccessKind::Shared),
-                ],
-                return_contract: external_returns(
-                    external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_PUSH_GROWABLE_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
+            push_definition(ExternalFunctionId::CollectionPushGrowable),
         ),
         (
             ExternalFunctionId::CollectionPushFixed,
-            ExternalFunctionDef {
-                name: COLLECTION_PUSH_FIXED_HOST_NAME.to_owned(),
-                parameters: vec![
-                    inferred_parameter(ExternalAccessKind::Mutable),
-                    inferred_parameter(ExternalAccessKind::Shared),
-                ],
-                return_contract: external_returns(
-                    external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_PUSH_FIXED_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
+            push_definition(ExternalFunctionId::CollectionPushFixed),
+        ),
+        (
+            ExternalFunctionId::CollectionAppendProven,
+            push_definition(ExternalFunctionId::CollectionAppendProven),
         ),
         (
             ExternalFunctionId::CollectionRemove,

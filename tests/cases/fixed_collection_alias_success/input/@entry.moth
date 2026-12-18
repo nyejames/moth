@@ -1,8 +1,8 @@
 capacity #I32 = 4
-Names as {capacity String}
+Names as [capacity String]
 
-render_alias || -> String:
-    names ~Names = {"a"}
+render_alias {  -> String:
+    names ~Names = ["a"]
     ~names.push("b") catch:
     ;
     first = names.get(1) catch:
@@ -10,6 +10,6 @@ render_alias || -> String:
     ;
     len = names.length()
     return [:fixed_collection_alias_success first=[first] length=[len]]
-;
+}
 
 ~[:[render_alias()]]

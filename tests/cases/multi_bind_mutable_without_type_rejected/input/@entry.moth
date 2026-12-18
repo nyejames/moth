@@ -1,6 +1,6 @@
-pair || -> I32, I32:
+pair {  -> I32, I32:
     return 1, 2
-;
+}
 
 a, c ~= pair()
 io.line([: [a]])

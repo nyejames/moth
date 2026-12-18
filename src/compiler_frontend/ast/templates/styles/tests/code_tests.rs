@@ -627,6 +627,11 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
         incompatibility.contains("<span class='moth-code-contract'>FROZEN</span>"),
         "must-not trait must be a contract, got: {incompatibility}"
     );
+
+    let interrupted = highlight_code_html("Label must FIRST String,\nPI", CodeLanguage::Moth);
+    assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
+    assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
+    assert!(interrupted.ends_with("\nPI"), "{interrupted}");
 }
 
 #[test]
@@ -789,6 +794,34 @@ fn moth_highlighter_marks_delimiters() {
         );
     }
     assert_eq!(highlight_code_html("a ; b", CodeLanguage::Moth), "a ; b");
+}
+
+#[test]
+fn moth_highlighter_enters_body_only_at_the_brackets_own_colon() {
+    let highlighted = highlight_code_html(
+        "[f(Status::Ready, {: return [:false]}):true -- text]",
+        CodeLanguage::Moth,
+    );
+    for fragment in [
+        "<span class='moth-code-operator'>::</span>",
+        "<span class='moth-code-keyword'>return</span>",
+        ">:</span>false<span",
+        ">:</span>true -- text<span",
+    ] {
+        assert!(
+            highlighted.contains(fragment),
+            "missing {fragment:?} in {highlighted}"
+        );
+    }
+
+    // The mismatched `}` must leave the outer `(` open, and the child `]`
+    // must discard the inner `(` without affecting that outer group.
+    let highlighted = highlight_code_html("[f(}:false, [g(]):true]", CodeLanguage::Moth);
+    assert!(
+        highlighted.contains("<span class='moth-code-literal'>false</span>"),
+        "{highlighted}"
+    );
+    assert!(highlighted.contains(">:</span>true<span"), "{highlighted}");
 }
 
 #[test]

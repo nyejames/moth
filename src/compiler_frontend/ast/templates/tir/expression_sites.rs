@@ -2,11 +2,13 @@
 //! Exact TIR identities and named structural transitions remain the authority for
 //! overlays. Nested template values enter their independently retained view.
 
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
+use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::ast::templates::tir::collect_tir_slot_schema_with_context;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, TemplateSlotPlanId,
@@ -18,13 +20,11 @@ use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirSlotResolutionKind, TirWrapperApplicationMode,
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
-use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TirView, TirViewIdentity};
-use crate::compiler_frontend::ast::templates::tir::{TemplateIrNodeId, TemplateTirReference};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 /// One item emitted by the structural payload walk in authored order.
@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) enum TemplatePayload<'expressions> {
     Expression(ExpressionView<'expressions>),
     LoopFailure(LoopFailureSite),
+    Retained(TemplateIrNodeId),
 }
 
 /// The generated-failure inputs of one structurally reachable loop header.
@@ -70,10 +71,40 @@ pub(crate) fn walk_tir_view_expression_payloads<'expressions>(
 ) -> Result<(), InfrastructureFailure> {
     let mut payload_visitor = |payload| match payload {
         TemplatePayload::Expression(expression) => visitor(expression),
-        TemplatePayload::LoopFailure(_) => Ok(()),
+        TemplatePayload::LoopFailure(_) | TemplatePayload::Retained(_) => Ok(()),
     };
     let mut state = PayloadWalkState::new(expressions, &mut payload_visitor, true);
     walk_view(&mut state, view, None, None)
+}
+
+/// Inspect the routed sources before expansion can repeat or reorder them.
+/// This is a dependency query, not execution: selectors and bodies stay intact.
+pub(super) fn sources_have_required_call(
+    view: &TirView<'_>,
+    expressions: &AstExpressionBuilder,
+    sources: impl Iterator<Item = TemplateIrNodeId>,
+) -> Result<bool, InfrastructureFailure> {
+    let found = Cell::new(false);
+    let mut visitor = |payload| {
+        if let TemplatePayload::Expression(expression) = payload
+            && !found.get()
+        {
+            found.set(has_required_call(
+                expression.id(),
+                expressions,
+                view.store(),
+            )?);
+        }
+        Ok(())
+    };
+    let mut state = PayloadWalkState::new(expressions, &mut visitor, true);
+    for source in sources {
+        walk_node(&mut state, view, source, None, None)?;
+        if found.get() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Walks expression payloads and loop generated-failure sites in authored order.
@@ -84,69 +115,6 @@ pub(crate) fn walk_tir_view_failure_payloads<'expressions>(
 ) -> Result<(), InfrastructureFailure> {
     let mut state = PayloadWalkState::new(expressions, visitor, false);
     walk_view(&mut state, view, None, None)
-}
-
-/// Expression payloads reached from independently retained nested template values.
-///
-/// WHAT: inspects one expression tree, deferring each nested template value to an exact
-///       `TirView` walk, then follows the same effective render traversal for those views.
-/// WHY: nested template values own their own view context. Reusing the shared view walk keeps
-///      slot plans, inherited wrappers and slot resolutions in the same emitted order the
-///      runtime handoff later renders.
-pub(crate) fn walk_expression_payloads_with_nested_tir_views<'expressions>(
-    expression: ExpressionView<'expressions>,
-    store: &TemplateIrStore,
-    expressions: &'expressions AstExpressionBuilder,
-    visitor: &mut impl FnMut(ExpressionView<'expressions>) -> Result<(), InfrastructureFailure>,
-) -> Result<(), InfrastructureFailure> {
-    // The worklist and the view walk share one completed-view set, so a template reached
-    // through both a TIR child and an expression operand is entered once.
-    let pending = RefCell::new(Vec::new());
-    inspect_expression(expression, visitor, &mut pending.borrow_mut())?;
-
-    let mut inspect = |payload| match payload {
-        TemplatePayload::Expression(expression) => {
-            inspect_expression(expression, visitor, &mut pending.borrow_mut())
-        }
-        TemplatePayload::LoopFailure(_) => Ok(()),
-    };
-    let mut state = PayloadWalkState::new(expressions, &mut inspect, true);
-    loop {
-        let Some(reference) = pending.borrow_mut().pop() else {
-            break;
-        };
-        let view = TirView::new(store, reference.root, reference.phase, reference.context)?;
-        walk_view(&mut state, &view, None, None)?;
-    }
-    Ok(())
-}
-
-fn inspect_expression<'expressions>(
-    expression: ExpressionView<'expressions>,
-    visitor: &mut impl FnMut(ExpressionView<'expressions>) -> Result<(), InfrastructureFailure>,
-    pending: &mut Vec<TemplateTirReference>,
-) -> Result<(), InfrastructureFailure> {
-    match expression.operation() {
-        ExpressionOperationView::Template(template) => pending.push(template.tir_reference),
-        ExpressionOperationView::Coerce { value, .. } => {
-            inspect_expression(value, visitor, pending)?
-        }
-        ExpressionOperationView::NumericUnary { .. }
-        | ExpressionOperationView::NumericBinary { .. }
-        | ExpressionOperationView::LogicalNot { .. }
-        | ExpressionOperationView::LogicalBinary { .. }
-        | ExpressionOperationView::Compare { .. } => {
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    result = inspect_expression(child, visitor, pending);
-                }
-            });
-            result?;
-        }
-        _ => visitor(expression)?,
-    }
-    Ok(())
 }
 
 /// Shared state for the effective render walk.
@@ -171,12 +139,9 @@ struct PayloadWalkState<'expressions, V> {
     /// One `$before`/`$after` wrapper set is applied to every direct child, and each application
     /// would otherwise rebuild the full slot layout for the same wrapper template.
     wrapper_fill_targets: HashMap<TemplateWrapperReference, Option<SlotKey>>,
-    /// Whether an absent `$supplied` guard body is structurally reachable.
-    ///
-    /// Failure classification skips it because composition removes an unselected guard. Pure
-    /// payload consumers such as type validation and dead-span collection still visit authored
-    /// body code so validation and liveness remain structural.
-    walk_absent_supplied_guard_body: bool,
+    /// Validation and required-call discovery include structural sources.
+    /// Runtime failure classification follows only the emitted tree and plans.
+    include_structural_sources: bool,
 }
 
 impl<'expressions, V> PayloadWalkState<'expressions, V>
@@ -186,7 +151,7 @@ where
     fn new(
         expressions: &'expressions AstExpressionBuilder,
         visitor: V,
-        walk_absent_supplied_guard_body: bool,
+        include_structural_sources: bool,
     ) -> Self {
         Self {
             expressions,
@@ -194,7 +159,7 @@ where
             completed_views: HashSet::new(),
             active_injected_views: HashSet::new(),
             wrapper_fill_targets: HashMap::new(),
-            walk_absent_supplied_guard_body,
+            include_structural_sources,
         }
     }
 }
@@ -263,13 +228,17 @@ where
                     "TIR payload walk referenced a missing runtime slot plan.",
                 )
             })?;
-            for source in &slot_plan.contribution_sources {
-                walk_node(state, view, source.render_root, Some(slot_plan_id), None)?;
-            }
-            for site in &slot_plan.slot_sites {
-                walk_node(state, view, site.render_root, Some(slot_plan_id), None)?;
+            for render_root in slot_plan.render_roots() {
+                walk_node(state, view, render_root, Some(slot_plan_id), None)?;
             }
         } else {
+            // A value slot inside an absent guard can disappear entirely.
+            // Its captured argument still executes and needs its callee ready.
+            if state.include_structural_sources {
+                for &source in view.store().retained_slot_sources(view.root_ref()) {
+                    walk_node(state, view, source, inherited_active_plan, None)?;
+                }
+            }
             walk_node(state, view, root, inherited_active_plan, injection)?;
         }
 
@@ -354,7 +323,7 @@ where
             // A guard that reaches the runtime handoff is absent: composition replaces a
             // selected guard with its body. Its body therefore emits nothing and owns no
             // executable failure at this position, but validation still walks authored code.
-            if state.walk_absent_supplied_guard_body {
+            if state.include_structural_sources {
                 walk_node(state, view, *body, active_slot_plan, injection)?;
             }
         }
@@ -409,11 +378,24 @@ where
         TemplateIrNodeKind::Slot { placeholder } => {
             walk_slot(state, view, placeholder, active_slot_plan, injection)?;
         }
+        kind @ TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            (state.visitor)(TemplatePayload::Retained(node))?;
+            if let Some((body, aggregate)) = kind.control_roots() {
+                for root in std::iter::once(body).chain(aggregate) {
+                    walk_node(
+                        state,
+                        view,
+                        root,
+                        active_slot_plan,
+                        injection.as_deref_mut(),
+                    )?;
+                }
+            }
+        }
         TemplateIrNodeKind::Text { .. }
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_)
         | TemplateIrNodeKind::Provenance(_) => {}
     }
     Ok(())
@@ -618,7 +600,7 @@ where
     let wrapper_view = view.wrapper(reference)?;
     let root = wrapper_view.root_template()?.root;
     let fill_target = match state.wrapper_fill_targets.get(&reference) {
-        Some(fill_target) => fill_target.clone(),
+        Some(fill_target) => *fill_target,
         None => {
             let schema = collect_tir_slot_schema_with_context(
                 view.store(),
@@ -626,9 +608,7 @@ where
                 reference.context,
             )?;
             let fill_target = schema.loose_fill_target_key();
-            state
-                .wrapper_fill_targets
-                .insert(reference, fill_target.clone());
+            state.wrapper_fill_targets.insert(reference, fill_target);
             fill_target
         }
     };

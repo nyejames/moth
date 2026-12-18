@@ -8,7 +8,10 @@
 use crate::compiler_frontend::declaration_syntax::choice::{
     ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
 };
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureMemberKind,
+    SignatureMemberSyntax,
+};
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 
@@ -87,7 +90,7 @@ impl HeaderStats {
             } => {
                 self.structs += 1;
                 self.generic_parameters += generic_parameters.parameters.len();
-                self.signature_members += fields.len();
+                self.signature_members += member_count(fields);
             }
 
             HeaderKind::Choice {
@@ -136,10 +139,23 @@ impl HeaderStats {
 }
 
 fn function_signature_member_count(signature: &FunctionSignatureSyntax) -> usize {
-    signature
-        .parameters
-        .len()
-        .saturating_add(signature.ordinary_return_slots().len())
+    member_count(&signature.parameters) + signature.ordinary_return_slots().len()
+}
+
+fn member_count(members: &[SignatureMemberSyntax]) -> usize {
+    let mut count = members.len();
+    for member in members {
+        match &member.kind {
+            SignatureMemberKind::DeclaredType(_) => {}
+            SignatureMemberKind::Callback(callback) => {
+                count += member_count(&callback.parameters);
+                if let FunctionReturnContractSyntax::Returns(slots) = &callback.return_contract {
+                    count += slots.len();
+                }
+            }
+        }
+    }
+    count
 }
 
 /// Trait extension to count payload fields without leaking variant internals.
@@ -154,7 +170,7 @@ impl ChoiceVariantFieldCount for ChoiceVariantSyntax {
     fn payload_field_count(&self) -> usize {
         match &self.payload {
             ChoiceVariantPayloadSyntax::Unit => 0,
-            ChoiceVariantPayloadSyntax::Record { fields } => fields.len(),
+            ChoiceVariantPayloadSyntax::Record { fields } => member_count(fields),
         }
     }
 }

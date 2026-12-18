@@ -276,7 +276,8 @@ fn selected_template_scalar_publication_retains_only_ast_rows() {
                     bindings: &[],
                 },
             )
-            .expect("publish selected template scalar");
+            .expect("publish selected template scalar")
+            .expect("the selected site returns without a transfer");
             assert!(matches!(
                 builder.view(replacement).expect("replacement").operation(),
                 ExpressionOperationView::Constant(value) if value == shape

@@ -10,9 +10,10 @@
 //! - `$raw` provides an explicit opt-out for templates where authored whitespace must be
 //!   preserved exactly as written. Raw strings inside templates use [`raw string`] syntax.
 
-use crate::compiler_frontend::ast::templates::template::BodyWhitespacePolicy;
+use crate::compiler_frontend::ast::templates::template::{BodyWhitespacePolicy, RAW_STYLE_ID};
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 
 pub(crate) fn configure_raw_style(build_state: &mut TemplateBuildState) {
+    build_state.style.id = RAW_STYLE_ID;
     build_state.style.body_whitespace_policy = BodyWhitespacePolicy::StyleDirectiveControlled;
 }

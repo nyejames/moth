@@ -25,6 +25,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::{
     InvalidFieldAccessReason, NamespaceMemberRole, NamespaceTypeValueMisuseKind,
@@ -50,7 +51,7 @@ pub(super) struct NamespaceAccessInput<'a, 'env, 'tokens> {
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
     pub(super) allow_boundary_catch: bool,
     pub(super) expected_result_evidence_allowed: bool,
-    pub(super) template_head_item: bool,
+    pub(super) stored_template_use: StoredTemplateUse,
     pub(super) root_name: StringId,
     pub(super) root_record: &'a NamespaceRecord,
     pub(super) string_table: &'a mut StringTable,
@@ -79,7 +80,7 @@ pub(super) fn parse_namespace_access(
         expression,
         allow_boundary_catch,
         expected_result_evidence_allowed,
-        template_head_item,
+        stored_template_use,
         root_name,
         root_record,
         string_table,
@@ -171,7 +172,7 @@ pub(super) fn parse_namespace_access(
                     const_values,
                     expression,
                     allow_boundary_catch,
-                    template_head_item,
+                    stored_template_use,
                     string_table,
                     path_fork,
                 };

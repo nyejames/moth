@@ -129,7 +129,6 @@ define_source_words! {
     FalseLiteral => ("false", Literal, Some(false));
     NoneLiteral => ("none", Literal, None);
     BoolType => ("Bool", BuiltinType, None);
-    StringType => ("String", BuiltinType, None);
     CharType => ("Char", BuiltinType, None);
     NoneType => ("None", BuiltinType, None);
     TrueType => ("True", BuiltinType, None);

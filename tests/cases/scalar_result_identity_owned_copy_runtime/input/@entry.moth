@@ -16,17 +16,17 @@
 -- independent of the immutable source: `target = 2` is accepted and `source`
 -- still renders 1.
 
-bool_echo |flag Bool| -> Bool:
+bool_echo {flag Bool  -> Bool:
     return flag
-;
+}
 
-f64_echo |value F64| -> F64:
+f64_echo {value F64  -> F64:
     return value
-;
+}
 
-i32_echo |value I32| -> I32:
+i32_echo {value I32  -> I32:
     return value
-;
+}
 
 same = 1 is 2
 same_value = bool_echo(same)

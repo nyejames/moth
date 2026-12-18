@@ -1,141 +1,141 @@
-f32_add |left F32, right F32| -> F32:
+f32_add {left F32, right F32  -> F32:
     return left + right
-;
+}
 
-f32_subtract |left F32, right F32| -> F32:
+f32_subtract {left F32, right F32  -> F32:
     return left - right
-;
+}
 
-f32_multiply |left F32, right F32| -> F32:
+f32_multiply {left F32, right F32  -> F32:
     return left * right
-;
+}
 
-f32_divide |left F32, right F32| -> F32:
+f32_divide {left F32, right F32  -> F32:
     return left / right
-;
+}
 
-f32_remainder |dividend F32, divisor F32| -> F32:
+f32_remainder {dividend F32, divisor F32  -> F32:
     return dividend % divisor
-;
+}
 
-f32_power |base F32, exponent F32| -> F32:
+f32_power {base F32, exponent F32  -> F32:
     return base ^ exponent
-;
+}
 
-f32_unary_minus |value F32| -> F32:
+f32_unary_minus {value F32  -> F32:
     return -value
-;
+}
 
-f64_add |left F64, right F64| -> F64:
+f64_add {left F64, right F64  -> F64:
     return left + right
-;
+}
 
-f64_subtract |left F64, right F64| -> F64:
+f64_subtract {left F64, right F64  -> F64:
     return left - right
-;
+}
 
-f64_multiply |left F64, right F64| -> F64:
+f64_multiply {left F64, right F64  -> F64:
     return left * right
-;
+}
 
-f64_divide |left F64, right F64| -> F64:
+f64_divide {left F64, right F64  -> F64:
     return left / right
-;
+}
 
-f64_remainder |dividend F64, divisor F64| -> F64:
+f64_remainder {dividend F64, divisor F64  -> F64:
     return dividend % divisor
-;
+}
 
-f64_power |base F64, exponent F64| -> F64:
+f64_power {base F64, exponent F64  -> F64:
     return base ^ exponent
-;
+}
 
-f64_unary_minus |value F64| -> F64:
+f64_unary_minus {value F64  -> F64:
     return -value
-;
+}
 
-i32_to_f32 |value I32| -> F32:
+i32_to_f32 {value I32  -> F32:
     converted F32 = cast value
     return converted
-;
+}
 
-u32_to_f32 |value U32| -> F32:
+u32_to_f32 {value U32  -> F32:
     converted F32 = cast value
     return converted
-;
+}
 
-i64_to_f32 |value I64| -> F32:
+i64_to_f32 {value I64  -> F32:
     converted F32 = cast value
     return converted
-;
+}
 
-u64_to_f32 |value U64| -> F32:
+u64_to_f32 {value U64  -> F32:
     converted F32 = cast value
     return converted
-;
+}
 
-i32_to_f64 |value I32| -> F64:
+i32_to_f64 {value I32  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-u32_to_f64 |value U32| -> F64:
+u32_to_f64 {value U32  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-i64_to_f64 |value I64| -> F64:
+i64_to_f64 {value I64  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-u64_to_f64 |value U64| -> F64:
+u64_to_f64 {value U64  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-f32_to_f64 |value F32| -> F64:
+f32_to_f64 {value F32  -> F64:
     converted F64 = cast value
     return converted
-;
+}
 
-byte_to_u8 |value Byte| -> U8:
+byte_to_u8 {value Byte  -> U8:
     converted U8 = cast value
     return converted
-;
+}
 
-u8_to_byte |value U8| -> Byte:
+u8_to_byte {value U8  -> Byte:
     converted Byte = cast value
     return converted
-;
+}
 
-i32_to_i64 |value I32| -> I64:
+i32_to_i64 {value I32  -> I64:
     converted I64 = cast value
     return converted
-;
+}
 
-u32_to_i64 |value U32| -> I64:
+u32_to_i64 {value U32  -> I64:
     converted I64 = cast value
     return converted
-;
+}
 
-u8_to_u16 |value U8| -> U16:
+u8_to_u16 {value U8  -> U16:
     converted U16 = cast value
     return converted
-;
+}
 
-int_to_i64 |value I32| -> I64:
+int_to_i64 {value I32  -> I64:
     converted I64 = cast value
     return converted
-;
+}
 
-u64_u32_divide |numerator U64, denominator U32| -> F64:
+u64_u32_divide {numerator U64, denominator U32  -> F64:
     return numerator / denominator
-;
+}
 
-int_divide |numerator I32, denominator I32| -> F64:
+int_divide {numerator I32, denominator I32  -> F64:
     return numerator / denominator
-;
+}
 
 fractional_power_base #F32 = 1.1
 fractional_power_exponent #F32 = 2.5

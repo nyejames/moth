@@ -1,9 +1,9 @@
-recover_product |left I32, right I32| -> I32:
+recover_product {left I32, right I32  -> I32:
     product = left * right catch:
         then -7
     ;
     return product
-;
+}
 
 recovered = recover_product(50000, 50000)
 exact = recover_product(6, 7)

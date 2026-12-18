@@ -2,64 +2,64 @@
 -- match the same casts performed by ordinary runtime calls. `scalar` covers a `Char` argument;
 -- `parse_or` covers both success and recovery.
 
-stringify #|value I32| -> String:
+stringify #{value I32  -> String:
     return cast value
-;
+}
 
-parse #|value String| -> I32:
+parse #{value String  -> I32:
     return cast value
-;
+}
 
-scalar #|letter Char| -> I32:
+scalar #{letter Char  -> I32:
     return cast letter
-;
+}
 
-parse_or #|value String| -> I32:
+parse_or #{value String  -> I32:
     return cast value catch then 0
-;
+}
 
-take_left #|left U32, right U32| -> U32:
+take_left #{left U32, right U32  -> U32:
     return left + right
-;
+}
 
-verify #|ok Bool| -> U32:
+verify #{ok Bool  -> U32:
     assert(ok, "later cast argument executed")
     return 0
-;
+}
 
 -- A conversion failure in the first argument skips the second and the containing call.
-parse_code #|value String| -> U32:
+parse_code #{value String  -> U32:
     number = take_left(cast value, verify(false)) catch |err|:
         return err.code
     ;
     return number
-;
+}
 
-parse_optional #|value String| -> I32?:
+parse_optional #{value String  -> I32?:
     return cast value catch then 2
-;
+}
 
-stringify_runtime |value I32| -> String:
+stringify_runtime {value I32  -> String:
     return cast value
-;
+}
 
-parse_runtime |value String| -> I32:
+parse_runtime {value String  -> I32:
     return cast value
-;
+}
 
-scalar_runtime |letter Char| -> I32:
+scalar_runtime {letter Char  -> I32:
     return cast letter
-;
+}
 
-parse_or_runtime |value String| -> I32:
+parse_or_runtime {value String  -> I32:
     return cast value catch then 0
-;
+}
 
-parse_code_runtime |value String| -> U32:
+parse_code_runtime {value String  -> U32:
     return cast value catch |err|:
         then err.code
     ;
-;
+}
 
 rendered #String = stringify(42)
 parsed #I32 = parse("37")

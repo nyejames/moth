@@ -1,0 +1,15 @@
+fill #= [$in who:X]
+card #= [:P[$slot]Q]
+
+insert { -> String:
+    out #= [$fresh, (fill)]
+    return out
+}
+
+wrapper { -> String:
+    out #= [$fresh, ((card))]
+    return out
+}
+
+body_bare { -> String: return [card:[card]] }
+body_grouped { -> String: return [card:[((card))]] }

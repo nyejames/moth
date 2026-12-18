@@ -2,7 +2,7 @@ single_slot #= [: before [$slot] after]
 
 prefix = "runtime"
 
-runtime_wrapper = [prefix:
+runtime_wrapper #= [:[$slot prefix]
     BEFORE [:
         first slot lives here [$slot first]
         bridge [$slot]
@@ -13,9 +13,10 @@ runtime_wrapper = [prefix:
 ]
 
 using_runtime_slots = [runtime_wrapper:
+    [$in prefix:[prefix]]
     [$in first: first]
     in between
     [$in second: second]
 ]
 
-~[:template_docs_examples_runtime_coverage [single_slot] [using_runtime_slots]]
+~[:template_docs_examples_runtime_coverage [single_slot:] [using_runtime_slots]]

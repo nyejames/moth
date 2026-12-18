@@ -747,7 +747,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
     method.evaluation = CallableEvaluation::Const;
     method.return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
         }],
         error: None,
     };
@@ -806,10 +806,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
         "receiver parameter",
     );
     reject(
-        |methods| {
-            methods[0].parameters[0].type_identity =
-                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)
-        },
+        |methods| methods[0].parameters[0].type_identity = CanonicalTypeIdentity::string(),
         "receiver parameter",
     );
     reject(
@@ -836,7 +833,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
             else {
                 unreachable!("fixture has ordinary results");
             };
-            *error = Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String));
+            *error = Some(CanonicalTypeIdentity::string());
         },
         "success results",
     );
@@ -873,7 +870,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
     let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
         unreachable!("function declaration fixture");
     };
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     function.parameters.push(PublicParameterTypeSlot {
         name: None,
         type_identity: CanonicalTypeIdentity::GenericInstance {
@@ -998,7 +995,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         "Hidden".to_owned(),
         OriginTypeCategory::Struct,
     );
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     let layout = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(hidden.clone()),
         synthetic_interface_provenance: Default::default(),
@@ -1433,7 +1430,7 @@ fn scalar_result_cannot_publish_an_allocation_source() {
     };
     let mut interface = evidence_interface(&[]);
     interface.declarations.push(declaration);
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     let allocation = result_object();
     interface
         .concrete_call_summaries
@@ -1482,7 +1479,7 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
     };
     function.parameters.push(PublicParameterTypeSlot {
         name: None,
-        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        type_identity: CanonicalTypeIdentity::string(),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
     });
@@ -1557,7 +1554,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "text".to_owned(),
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_default: None,
             }],
             receiver_methods: Vec::new(),
@@ -1727,7 +1724,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
     };
     target.receiver_methods[0].return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
         }],
         error: None,
     };
@@ -1736,10 +1733,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
         FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: returning_post(Post {
                 results: vec![(0, value(ValueSource::Allocation(result.clone())))],
-                retained: vec![(
-                    result,
-                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
-                )],
+                retained: vec![(result, Some(CanonicalTypeIdentity::string()))],
                 ..Default::default()
             }),
             support_count: 1,

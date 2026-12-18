@@ -1,4 +1,4 @@
 $export
-greet_from_child || -> String:
+greet_from_child {  -> String:
     return "hello from child"
-;
+}

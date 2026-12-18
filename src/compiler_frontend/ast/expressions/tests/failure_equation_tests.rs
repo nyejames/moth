@@ -20,7 +20,7 @@ use std::collections::HashSet;
 fn authored_failure_equation_closes_recursive_calls_and_gates_the_handler_tail() {
     let source = "routed #= ROUTED
 
-probe |value I32, again Bool| -> I32:
+probe {value I32, again Bool  -> I32:
     if again:
         return relay(value)
     ;
@@ -28,28 +28,28 @@ probe |value I32, again Bool| -> I32:
         return value * 2
     ;
     return value
-;
+}
 
-relay |value I32| -> I32:
+relay {value I32  -> I32:
     return probe(value, false)
-;
+}
 
-helper |value I32| -> I32:
+helper {value I32  -> I32:
     loop true:
         matches = probe(value, false) is relay(value) catch:
             break
         ;
     ;
     return value * 3
-;
+}
 
-handler |value I32| -> I32:
+handler {value I32  -> I32:
     matches = probe(value, false) is relay(value) catch:
         product = value * 5
         then product is 1
     ;
     return value
-;
+}
 ";
 
     for routed in [false, true] {
@@ -110,23 +110,23 @@ fn failure_equation_demands_generic_calls_only_through_selected_routes() {
     let (build, paths, strings) = parse_single_file_ast_build_result(
         "excluded #= false
 
-left_probe |value I32| -> I32:
+left_probe {value I32  -> I32:
     return value * 2
-;
+}
 
-right_probe |value I32| -> I32:
+right_probe {value I32  -> I32:
     return value * 3
-;
+}
 
-handler_identity type T |value T| -> T:
+handler_identity type T {value T  -> T:
     return value
-;
+}
 
-discarded_identity type T |value T| -> T:
+discarded_identity type T {value T  -> T:
     return value
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     matches = left_probe(value) is right_probe(value) catch:
         if excluded:
             then discarded_identity(\"discarded\") is \"ignored\"
@@ -134,7 +134,7 @@ recover |value I32| -> I32:
         then handler_identity(\"handled\") is \"ok\"
     ;
     return value
-;
+}
 ",
     )
     .unwrap();

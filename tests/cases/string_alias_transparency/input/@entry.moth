@@ -1,0 +1,13 @@
+@labels Label, ExportText, duplicate
+
+Text as String
+
+render {value String -> [Char]:
+    return duplicate(value)
+}
+
+string Text = ['M', 'o', 't', 'h']
+_string ExportText = "!"
+label = Label(render(string))
+result [Char] = [..label.text, .._string]
+~[:[result]]

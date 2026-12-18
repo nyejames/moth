@@ -759,6 +759,54 @@ impl<'a> HirBuilder<'a> {
 
         let region = self.current_region_or_error()?;
         let ty = self.lower_type_id(expr.value_type_id()?)?;
+        if ty == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+            let span = expr.span();
+            let append = |builder: &mut Self, left, right| {
+                builder.make_expression(
+                    &span,
+                    HirExpressionKind::BinOp {
+                        left,
+                        op: crate::compiler_frontend::hir::operators::HirBinOp::StringAppend,
+                        right,
+                    },
+                    ty,
+                    ValueKind::RValue,
+                    region,
+                )
+            };
+            // Pair neighbours without copying the operand run. Every consumer still visits
+            // leaves left to right, but flat authored literals use logarithmic append depth.
+            let mut len = lowered_items.len();
+            while len > 1 {
+                for index in 0..len / 2 {
+                    lowered_items[index] =
+                        append(self, lowered_items[2 * index], lowered_items[2 * index + 1])?;
+                }
+                if len % 2 != 0 {
+                    lowered_items[len / 2] = lowered_items[len - 1];
+                }
+                len = len.div_ceil(2);
+            }
+            let text = if lowered_items.len() >= 2 {
+                lowered_items[0]
+            } else {
+                let empty = self.make_expression(
+                    &span,
+                    HirExpressionKind::StringLiteral(String::new()),
+                    ty,
+                    ValueKind::RValue,
+                    region,
+                )?;
+                match lowered_items.first() {
+                    Some(&scalar) => append(self, empty, scalar)?,
+                    None => empty,
+                }
+            };
+            return Ok(LoweredExpression {
+                prelude: prelude.statements,
+                value: text,
+            });
+        }
         let item_range = self
             .module
             .expressions
@@ -1951,6 +1999,20 @@ impl<'a> HirBuilder<'a> {
             source_info,
             HirLocalOriginKind::CompilerTemp,
             true,
+            None,
+            None,
+        )
+    }
+
+    pub(crate) fn allocate_read_only_temp_local(
+        &mut self,
+        ty: TypeId,
+    ) -> Result<LocalId, HirConstructionFailure> {
+        self.allocate_compiler_local(
+            ty,
+            None,
+            HirLocalOriginKind::CompilerTemp,
+            false,
             None,
             None,
         )

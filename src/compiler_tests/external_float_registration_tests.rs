@@ -62,9 +62,9 @@ const CONFIG_SOURCE: &str = concat!(
 const FINITE_SOURCE: &str = concat!(
     "@builder/test/default raw_f64_finite\n",
     "\n",
-    "finite_width || -> F64:\n",
+    "finite_width {  -> F64:\n",
     "    return raw_f64_finite()\n",
-    ";\n",
+    "}\n",
 );
 
 /// Fallible lane: the raw boundary declares the builtin `Error!` slot and the source forwards the
@@ -72,9 +72,9 @@ const FINITE_SOURCE: &str = concat!(
 const FORWARD_SOURCE: &str = concat!(
     "@builder/test/default raw_f64_forward\n",
     "\n",
-    "forward || -> F64, Error!:\n",
+    "forward {  -> F64, Error!:\n",
     "    return raw_f64_forward()!\n",
-    ";\n",
+    "}\n",
 );
 
 /// One directly registered raw fixed F64 external function for a fixture.

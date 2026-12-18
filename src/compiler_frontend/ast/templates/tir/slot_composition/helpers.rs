@@ -3,31 +3,44 @@
 //! Owns wrapper-application orchestration and the slot-routing diagnostics used
 //! by routing and expansion.
 
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_slots::{
-    RuntimeSlotPlanningServices, materialize_tir_native_runtime_slot_plan,
-    tir_contributions_need_runtime,
+    materialize_tir_native_runtime_slot_plan, tir_contributions_need_runtime,
 };
+use crate::compiler_frontend::ast::templates::tir::expression_sites::sources_have_required_call;
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateWrapperReference,
 };
-use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotLayout;
+use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 use crate::compiler_frontend::ast::templates::tir::{
     DerivedTemplateMetadata, TemplateIrId, TemplateIrNode, TemplateIrNodeId, TemplateIrStore,
+    TirView,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use rustc_hash::FxHashMap;
 
-use super::head_chain::HeadChainResolutionInputs;
+use super::contributions::TirSlotContributions;
+
+pub(in crate::compiler_frontend::ast::templates) struct WrapperApplicationInputs<'a> {
+    pub(in crate::compiler_frontend::ast::templates) string_table: &'a StringTable,
+    pub(in crate::compiler_frontend::ast::templates) expressions: &'a AstExpressionBuilder,
+    pub(in crate::compiler_frontend::ast::templates) const_values: &'a ConstValueStore,
+    pub(in crate::compiler_frontend::ast::templates) external_package_registry:
+        Option<&'a ExternalPackageRegistry>,
+    pub(in crate::compiler_frontend::ast::templates) allow_runtime_plans: bool,
+}
 
 type SlotCompositionResult<T> = Result<T, TemplateError>;
 
@@ -106,36 +119,21 @@ pub(super) fn extra_loose_content_without_default_slot_error(
     )
 }
 
-/// Returns the root node ID for a template, or an internal compiler error.
-pub(crate) fn root_node_id_for_template(
-    store: &TemplateIrStore,
-    template_id: TemplateIrId,
-) -> SlotCompositionResult<TemplateIrNodeId> {
-    store
-        .get_template(template_id)
-        .map(|template| template.root)
-        .ok_or_else(|| {
-            internal_infrastructure_failure(
-                "TIR slot routing: template ID was not present in the store.",
-            )
-        })
-}
-
-/// Returns the direct children of a node, or a single-element list for
+/// Returns the direct children of a node, or a single-element slice for
 /// non-sequence roots.
-pub(crate) fn children_of_node(
-    store: &TemplateIrStore,
-    node_id: TemplateIrNodeId,
-) -> SlotCompositionResult<Vec<TemplateIrNodeId>> {
-    let Some(node) = store.get_node(node_id) else {
+pub(crate) fn children_of_node<'a>(
+    store: &'a TemplateIrStore,
+    node_id: &'a TemplateIrNodeId,
+) -> SlotCompositionResult<&'a [TemplateIrNodeId]> {
+    let Some(node) = store.get_node(*node_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot routing: node ID was not present in the store.",
         ));
     };
 
     match &node.kind {
-        TemplateIrNodeKind::Sequence { children } => Ok(children.to_owned()),
-        _ => Ok(vec![node_id]),
+        TemplateIrNodeKind::Sequence { children } => Ok(children),
+        _ => Ok(std::slice::from_ref(node_id)),
     }
 }
 
@@ -149,6 +147,10 @@ pub(crate) fn stored_insert_contribution_templates(
             "TIR slot composition: stored insert carrier referenced a missing template.",
         )
     })?;
+    // Only an ordinary reference carrier is transparent. A fill owns its key.
+    if matches!(template.kind, TemplateType::SlotInsert(_)) {
+        return Ok(None);
+    }
     let root = store.get_node(template.root).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -214,9 +216,7 @@ pub(super) fn rebuild_root_sequence(
     resolved_children: Vec<TemplateIrNodeId>,
 ) -> SlotCompositionResult<TemplateIrNodeId> {
     let original_root_node = store.get_node(original_root_node_id).ok_or_else(|| {
-        internal_infrastructure_failure(
-            "TIR head-chain composition: original root node ID was not present in the store.",
-        )
+        internal_infrastructure_failure("Head receiver application referenced an absent sequence.")
     })?;
 
     Ok(store.push_node(TemplateIrNode::new(
@@ -237,59 +237,53 @@ pub(super) fn rebuild_root_sequence(
 /// occurrence-keyed wrapper context rather than passing through slot expansion.
 pub(super) fn compose_wrapper_application(
     store: &mut TemplateIrStore,
-    inputs: &HeadChainResolutionInputs,
+    inputs: &WrapperApplicationInputs<'_>,
     wrapper_reference: TemplateWrapperReference,
-    layout: &TirSlotLayout,
-    fill_nodes: Vec<TemplateIrNodeId>,
+    schema: &TirSlotSchema,
+    mut routed: TirSlotContributions,
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-    fill_span: Option<SourceSpan>,
+    loop_head: Option<(TemplateIrNodeId, super::super::ConstructionOutput)>,
 ) -> SlotCompositionResult<TemplateTirChildReference> {
-    let mut routed = super::contributions::route_tir_fill_nodes_against_schema(
-        store,
-        &layout.schema,
-        &fill_nodes,
-        fill_span,
-        inputs.string_table,
-    )?;
-
     // A wrapper applied around routed content replays the receiving application's named
     // contributions at the wrapper's own named slots. Only names the wrapper declares are
     // accepted so unrelated receiver names do not leak into this nested application.
-    for (name, nodes) in named_fill {
-        if layout.schema.named_slots.contains(name) {
-            routed.extend_named_nodes(*name, nodes.clone());
+    if !named_fill.is_empty() {
+        for key in schema.ordered_slot_keys(inputs.string_table) {
+            if let SlotKey::Named(name) = key
+                && let Some(nodes) = named_fill.get(&name)
+            {
+                routed.extend_nodes(&SlotKey::Named(name), nodes.iter().copied());
+            }
         }
     }
 
     // A guard-only payload has no occurrence that can render it; drop it before deciding
     // whether this application needs a runtime plan. The dropped nodes are kept beside the
     // composed application so const preparation still validates them.
-    let presence_only_payloads = routed.discard_presence_only_payloads(&layout.schema);
-
+    let presence_only_payloads = routed.discard_presence_only_payloads(schema);
+    // A plan seals all occurrences. Expand structurally while a routed
+    // source can still expose a slot to the next application.
     let needs_runtime = inputs.allow_runtime_plans
+        && !routed.leaves_open_occurrences
         && tir_contributions_need_runtime(
-            &layout.schema,
             &routed,
-            inputs.string_table,
+            routed.check_required_calls,
             store,
             inputs.expressions,
             inputs.const_values,
             inputs.external_package_registry,
         )?;
+    let mut head_source_count = 0;
     let (composed_template_id, composed_context) = if needs_runtime {
-        let services = RuntimeSlotPlanningServices {
-            string_table: inputs.string_table,
-            external_package_registry: inputs.external_package_registry,
-        };
         let (runtime_template_id, rebased_context) = materialize_tir_native_runtime_slot_plan(
             store,
             inputs.expressions,
             inputs.const_values,
             wrapper_reference.root,
             wrapper_reference.context,
-            &layout.schema,
+            schema,
             &routed,
-            &services,
+            inputs.string_table,
         )?;
 
         // The runtime plan replaced the receiver root with a scratch copy whose fixed direct
@@ -298,12 +292,59 @@ pub(super) fn compose_wrapper_application(
         // contributions as plan source markers.
         (runtime_template_id, rebased_context)
     } else {
-        let expanded_root = super::schema::expand_tir_slot_placeholders_into(
+        // An absent guard can erase the last use of a consumed argument.
+        // Prepare captured runtime sources even when no required call remains:
+        // otherwise a closed result can fold past a hidden runtime effect.
+        let retain_sources = if inputs.allow_runtime_plans && routed.leaves_open_occurrences {
+            true
+        } else if routed.check_required_calls {
+            let child = wrapper_reference.into_composed_child_reference(wrapper_reference.root);
+            let view = TirView::new(store, child.root, child.phase, child.context)?;
+            sources_have_required_call(
+                &view,
+                inputs.expressions,
+                routed.authored_nodes().map(|(_, node)| node),
+            )?
+        } else {
+            false
+        };
+
+        // Attach capture identity before expansion: occurrence decorators must
+        // replay the same source even if a later application selects its guard.
+        // Keep one authored order across both slot kinds. A shared const loop
+        // captures all arguments on entry, even if it never emits output.
+        let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
+        let capture_text = loop_entry || retain_sources;
+        let mut ordered_sources = Vec::new();
+        for (key, node) in routed.authored_nodes() {
+            let Some(receiving) = schema.receiving_type(key) else {
+                continue;
+            };
+            if receiving.output.is_text() && !capture_text {
+                continue;
+            }
+            let source = store.node_mut(node)?;
+            match source.kind {
+                TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
+                TemplateIrNodeKind::Text { .. } | TemplateIrNodeKind::Provenance(_)
+                    if receiving.output.is_text() && !loop_entry =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            source
+                .ordered_slot_capture
+                .get_or_insert((node, receiving.output));
+            ordered_sources.push(node);
+        }
+        let replay = routed.replay_buckets();
+        let (expanded_root, capture_remaps) = super::schema::expand_tir_slot_placeholders_into(
             store,
             inputs.expressions,
             inputs.const_values,
             wrapper_reference.root,
-            &routed,
+            &replay,
             inputs.string_table,
         )?;
 
@@ -312,7 +353,7 @@ pub(super) fn compose_wrapper_application(
         // slot placeholders cannot reach a fixed child authored before the slot. When the
         // whole receiver schema has no named target, the overlay can carry no named fill:
         // skip the preparation walk and keep the exact context.
-        let composed_context = if layout.schema.named_slots.is_empty() {
+        let composed_context = if schema.named_slots.is_empty() {
             wrapper_reference.context
         } else {
             super::schema::fill_direct_child_wrapper_names_into(
@@ -320,17 +361,27 @@ pub(super) fn compose_wrapper_application(
                 inputs.expressions,
                 inputs.const_values,
                 wrapper_reference.context,
-                &routed.named_nodes,
+                &replay.named_nodes,
                 inputs.string_table,
             )?
         };
 
         let composed_template_id =
             build_composed_wrapper_template(store, wrapper_reference.root, expanded_root)?;
+        store.remap_ordered_slot_fold_sources(composed_template_id, &capture_remaps);
+        head_source_count = ordered_sources.len();
+        store.record_ordered_slot_fold_sources(
+            composed_template_id,
+            ordered_sources,
+            retain_sources,
+        );
 
         (composed_template_id, composed_context)
     };
 
+    if let Some((marker, output)) = loop_head {
+        store.record_loop_head(composed_template_id, marker, output, head_source_count);
+    }
     if !presence_only_payloads.is_empty() {
         store.record_presence_only_payloads(composed_template_id, &presence_only_payloads);
     }

@@ -1,11 +1,7 @@
-//! Function call argument parser and source-span regression tests.
-//!
-//! WHAT: protects raw parsed argument shape, call-access mode classification, and the distinct
-//! named-target, value-expression and authored-marker spans produced by the call argument parser.
-//! WHY: parser-local facts and the parser-to-final-validation retained-slot handoff are internal
-//! invariants that end-to-end integration output cannot inspect. Whole-source call acceptance
-//! and rejection behavior is owned by canonical integration cases under
-//!      `tests/cases/function_call_*`.
+//! Call argument shapes, access markers and retained parameter slots.
+//! Whole-source probes here isolate exact operand spans and parser storage.
+//! Executable receiver behaviour belongs in `tests/cases/`, including
+//! `aggregate_parameter_projection_receivers_runtime`.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_argument::{
@@ -19,6 +15,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::{
     AstTypeInterner, ContextKind, ScopeContext, TopLevelDeclarationTable,
 };
@@ -50,6 +47,7 @@ use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -65,10 +63,12 @@ type OwnedTestArguments = (
     Vec<CallArgument<OwnedExpr>>,
     crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder,
     crate::compiler_frontend::ast::const_values::store::ConstValueStore,
+    Rc<RefCell<TemplateIrStore>>,
 );
 fn parse_args(source: &str) -> Vec<CallArgument<OwnedExpr>> {
     parse_owned_args_with_syntax(
         source,
+        &mut TypeEnvironment::new(),
         None,
         super::CallArgumentSyntax::Supported { callee_name: None },
     )
@@ -79,10 +79,12 @@ fn parse_args_with_syntax(
     source: &str,
     argument_syntax: super::CallArgumentSyntax,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    parse_owned_args_with_syntax(source, None, argument_syntax).map(|owned| owned.0)
+    parse_owned_args_with_syntax(source, &mut TypeEnvironment::new(), None, argument_syntax)
+        .map(|owned| owned.0)
 }
 fn parse_owned_args_with_syntax(
     source: &str,
+    type_environment: &mut TypeEnvironment,
     expectations: Option<&[ParameterExpectation]>,
     argument_syntax: super::CallArgumentSyntax,
 ) -> Result<OwnedTestArguments, ExpressionParseError> {
@@ -130,9 +132,8 @@ fn parse_owned_args_with_syntax(
             .unwrap();
     let mut const_values =
         crate::compiler_frontend::ast::const_values::store::ConstValueStore::default();
-    let mut type_environment = TypeEnvironment::new();
     let mut compatibility_cache = TypeCompatibilityCache::new();
-    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
+    let mut type_interner = AstTypeInterner::new(type_environment, &mut compatibility_cache);
     super::parse_call_arguments_ready(
         &mut token_stream,
         &context,
@@ -144,7 +145,14 @@ fn parse_owned_args_with_syntax(
         argument_syntax,
         &mut path_fork,
     )
-    .map(|arguments| (arguments, expression_builder, const_values))
+    .map(|arguments| {
+        (
+            arguments,
+            expression_builder,
+            const_values,
+            context.template_ir_store,
+        )
+    })
 }
 
 fn parse_args_with_parameter_names(
@@ -314,8 +322,12 @@ fn parse_args_diagnostic(source: &str) -> DiagnosticDraft {
         ExpressionParseError::Infrastructure(error) => {
             panic!("expected user diagnostic, found infrastructure error: {error:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("expected user diagnostic, found numeric deferral: {deferral:?}")
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("expected user diagnostic, found incomplete expression: {error:?}")
         }
     }
 }
@@ -456,24 +468,23 @@ fn positional_only_without_signature_rejects_named_arguments() {
 
 #[test]
 fn anonymous_const_record_arguments_reuse_expression_const_classification() {
-    let args = parse_args_with_syntax(
-        "record(value = 1 + 2)",
-        super::CallArgumentSyntax::AnonymousConstRecord,
-    )
-    .expect("constant arguments should parse");
+    for source in ["record(value = 1 + 2)", "record(value = [1 = 2])"] {
+        let args = parse_args_with_syntax(source, super::CallArgumentSyntax::AnonymousConstRecord)
+            .expect("constant arguments should parse");
 
-    assert_eq!(args.len(), 1);
-    assert!(args[0].target_param.is_some());
-    assert!(args[0].parameter_slot.is_none());
+        assert_eq!(args.len(), 1);
+        assert!(args[0].target_param.is_some());
+        assert!(args[0].parameter_slot.is_none());
+    }
 }
 
 #[test]
 fn anonymous_const_record_arguments_reject_non_constant_values() {
     let error = parse_args_with_syntax(
-        "record(value = {1 = 2})",
+        "record(value = [1, 2].length())",
         super::CallArgumentSyntax::AnonymousConstRecord,
     )
-    .expect_err("const-required arguments must reject map literals");
+    .expect_err("const-required arguments must reject runtime operations");
 
     let ExpressionParseError::Diagnostic(diagnostic) = error else {
         panic!("expected a user diagnostic for a non-constant argument");
@@ -487,6 +498,62 @@ fn anonymous_const_record_arguments_reject_non_constant_values() {
         facts.reason,
         CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable
     );
+}
+
+#[test]
+fn ordinary_staged_arguments_execute_in_authored_order_before_parameter_delivery() {
+    let header =
+        "divide #{n I32 -> I32: return 6 // n}\noverflow #{n I32 -> I32: return 2147483647 + n}\n";
+    let free = "take {a I32, b I32 -> I32: return a - b}\n";
+    let method = "Item = |x I32|\ntake {this Item, a I32, b I32 -> I32: return this.x + a - b}\n";
+    for (owner, call, reason, marker) in [
+        (
+            free,
+            "result = take(b = overflow(1), a = divide(0))",
+            "integer_overflow",
+            "+",
+        ),
+        (
+            method,
+            "result = Item(1).take(b = overflow(1), a = divide(0))",
+            "integer_overflow",
+            "+",
+        ),
+        (
+            method,
+            "result = Item(divide(0)).take(b = overflow(1), a = divide(2))",
+            "divide_by_zero",
+            "//",
+        ),
+        (
+            free,
+            "read {-> I32:\n amount = 2\n return take(b = divide(0), a = amount + overflow(1)) }",
+            "divide_by_zero",
+            "//",
+        ),
+    ] {
+        let source = format!("{header}{owner}{call}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some(&format!("compile_time_evaluation_error.{reason}")),
+        );
+        let span = ast_error_primary_span(diagnostic)
+            .unwrap()
+            .local()
+            .inline_range()
+            .unwrap();
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            marker,
+            "{source}"
+        );
+    }
+    let source =
+        format!("{header}{method}result = Item(divide(1)).take(b = divide(3), a = divide(2))\n");
+    let (ast, _, _) = parse_single_file_ast(&source);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 3);
 }
 
 #[test]
@@ -624,17 +691,91 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
 #[test]
 fn optional_call_context_is_limited_to_bare_none_arguments() {
     let _ = parse_single_file_ast(
-        "consume |first String?, second String?|:\n    io.line(\"ok\")\n;\n\nconsume(\n    none\n    ,\n    none\n)\n",
+        "consume {first String?, second String? :\n    io.line(\"ok\")\n}\n\nconsume(\n    none\n    ,\n    none\n)\n",
     );
 
     let failure = parse_single_file_ast_diagnostic(
-        "consume |message String?|:\n    io.line(\"ok\")\n;\n\nmaybe Bool? = none\nconsume(none is maybe)\n",
+        "consume {message String? :\n    io.line(\"ok\")\n}\n\nmaybe Bool? = none\nconsume(none is maybe)\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
         .expect("function-argument type mismatch should retain typed facts");
     assert_eq!(facts.context, TypeMismatchContext::FunctionArgument);
+}
+
+#[test]
+fn flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans() {
+    let mut types = TypeEnvironment::new();
+    let sequence = types.intern_collection(builtin_type_ids::BOOL, None);
+    let map = types.intern_map(
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        builtin_type_ids::BOOL,
+    );
+    let destinations = [sequence, map, sequence, map];
+    let expectations = destinations.map(|ty| ParameterExpectation {
+        name: None,
+        expected_type: ExpectedParameterType::Known(ty),
+        access_mode: ExpectedAccessMode::Shared,
+        default_value: None,
+    });
+    let (arguments, builder, _, store) = parse_owned_args_with_syntax(
+        "take([true, false], [1 = true], [], [=])",
+        &mut types,
+        Some(&expectations),
+        super::CallArgumentSyntax::Supported { callee_name: None },
+    )
+    .expect("ordinary list and map arguments");
+    assert_eq!(arguments.len(), destinations.len());
+    for (argument, ty) in arguments.iter().zip(destinations) {
+        assert_eq!(
+            builder.view_owned(argument.value).unwrap().success_types(),
+            &[ty]
+        );
+    }
+    let mut store = store.borrow_mut();
+    assert_eq!(store.node_count(), 0);
+    assert_eq!(
+        store.reserve_slot_plan().index(),
+        0,
+        "the first slot plan is still available"
+    );
+}
+
+#[test]
+fn empty_argument_syntax_cannot_switch_container_kinds() {
+    for (receiver, argument) in [("[String = I32]", "[]"), ("[I32]", "[=]")] {
+        let source = format!("take {{items {receiver}:}}\ntake({argument})\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        let span = ast_error_primary_span(diagnostic).expect("empty literal");
+        assert_eq!(
+            span.local().inline_range().unwrap().start() as usize,
+            source.rfind(argument).unwrap()
+        );
+    }
+}
+
+#[test]
+fn argument_shape_does_not_type_independent_bracket_operands() {
+    for argument in [
+        "(([])).length()",
+        "([] is none)",
+        "[]\n    is \"a\"",
+        "\"a\" is ([])",
+        "cast []",
+    ] {
+        let source = format!("take {{items String:}}\ntake({argument})\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        let span = ast_error_primary_span(diagnostic).expect("untyped empty literal");
+        let range = span.local().inline_range().expect("short argument");
+        assert_eq!(
+            range.start() as usize,
+            source.find("[]").unwrap(),
+            "{argument}"
+        );
+    }
 }
 
 #[test]
@@ -647,8 +788,9 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
         access_mode: ExpectedAccessMode::Shared,
         default_value: None,
     }];
-    let (arguments, expression_builder, const_values) = parse_owned_args_with_syntax(
+    let (arguments, expression_builder, const_values, _) = parse_owned_args_with_syntax(
         "identity(18_446_744_073_709_551_615)",
+        &mut TypeEnvironment::new(),
         Some(&expectation),
         super::CallArgumentSyntax::Supported { callee_name: None },
     )
@@ -679,7 +821,7 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
 fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
     let function_name = "f".repeat(1024);
     let source = format!(
-        "{function_name} type T || -> {{T}}:\n    return {{}}\n;\n\nprefix = \"é\"\nvalue = {function_name}()\n"
+        "{function_name} type T {{  -> [T]:\n    return []\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let call_start = source
@@ -703,8 +845,8 @@ fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
 fn rejects_mutable_marker_on_named_argument_target() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-take |value ~I32|:
-;
+take {value ~I32 :
+}
 
 value ~= 1
 take(~value = value)
@@ -717,7 +859,7 @@ take(~value = value)
 fn grouped_semicolon_keeps_its_expression_diagnostic_before_scope_layout() {
     // Stage 2 leaves the grouped `;` to the expression parser, which can name the token inside
     // the parentheses. The trailing `next` must not become a scope-layout error first.
-    let source = "take |value I32|:\n;\n\nrun ||:\n    take(1; 2)\n; next\n";
+    let source = "take {value I32 :\n}\n\nrun { :\n    take(1; 2)\n} next\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     let semicolon_start = source.find("1; 2").expect("grouped semicolon") as u32 + 1;
@@ -733,8 +875,8 @@ fn grouped_semicolon_keeps_its_expression_diagnostic_before_scope_layout() {
 #[test]
 fn named_argument_position_rejects_doubled_equals_as_comparison() {
     let source = "\
-take |value I32|:
-;
+take {value I32 :
+}
 take(value == 1)
 ";
     let failure = parse_single_file_ast_diagnostic(source);
@@ -806,9 +948,9 @@ fn rejects_tilde_on_left_side_of_named_arg() {
 #[test]
 fn mutable_marker_on_immutable_argument_uses_authored_marker_span() {
     let source = r#"
-mutate |value ~I32|:
+mutate {value ~I32 :
     ~value = 5
-;
+}
 
 x = 1
 mutate(~x)
@@ -828,10 +970,28 @@ mutate(~x)
 }
 
 #[test]
+fn explicit_generic_call_type_arguments_reject_text_alias_at_its_name() {
+    let source = "duplicate type T {item T -> T: return item}\n\
+                  value = duplicate(\"Moth\" String)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.explicit_call_type_arguments_unsupported"),
+    );
+    let type_start = source.find("String").unwrap() as u32;
+    let type_span = LocalSpan::exact(type_start, 6, &mut ExtendedSpanBuilder::new()).unwrap();
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, type_span))
+    );
+}
+
+#[test]
 fn mutable_marker_on_fresh_value_uses_authored_marker_span() {
     for argument in ["~12", "~copy source"] {
         let source =
-            format!("mutate |value ~I32|:\n    ~value = 5\n;\nsource ~= 1\nmutate({argument})\n");
+            format!("mutate {{value ~I32 :\n    ~value = 5\n}}\nsource ~= 1\nmutate({argument})\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -851,9 +1011,9 @@ fn mutable_marker_on_fresh_value_uses_authored_marker_span() {
 #[test]
 fn unmarked_immutable_argument_uses_value_expression_span() {
     let source = r#"
-mutate |value ~I32|:
+mutate {value ~I32 :
     ~value = 5
-;
+}
 
 x = 1
 mutate(x)
@@ -885,7 +1045,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
         ),
     ] {
         let source = format!(
-            "Box = |\n    value I32,\n|\n\nmutate |value ~I32|:\n    ~value = 5\n;\n\nbox = Box(1)\nmutate({argument})\n"
+            "Box = |\n    value I32,\n|\n\nmutate {{value ~I32 :\n    ~value = 5\n}}\n\nbox = Box(1)\nmutate({argument})\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(&failure, "MOTH-RULE-0054", Some(reason));
@@ -901,7 +1061,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
 
 #[test]
 fn projected_mutable_receiver_missing_marker_uses_generic_repair() {
-    let source = "Counter = |\n    value I32,\n|\n\nHolder = |\n    counter Counter,\n|\n\nreset |this ~Counter|:\n    ~this.value = 0\n;\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
+    let source = "Counter = |\n    value I32,\n|\n\nHolder = |\n    counter Counter,\n|\n\nreset {this ~Counter :\n    ~this.value = 0\n}\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -920,8 +1080,8 @@ fn projected_mutable_receiver_missing_marker_uses_generic_repair() {
 #[test]
 fn mutable_marker_on_shared_parameter_is_rejected_at_authored_marker() {
     let source = r#"
-inspect |value I32|:
-;
+inspect {value I32 :
+}
 
 x ~= 1
 inspect(~x)
@@ -998,9 +1158,9 @@ value = Status::Failed("a", "b")
 #[test]
 fn extra_positional_argument_counts_all_remaining_positionals() {
     let source = r#"
-add |left I32, right I32| -> I32:
+add {left I32, right I32  -> I32:
     return left + right
-;
+}
 
 value = add(1, 2, 3, 4)
 "#;
@@ -1026,13 +1186,13 @@ value = add(1, 2, 3, 4)
 #[test]
 fn extra_positional_argument_count_skips_nested_commas_and_stops_at_named_arguments() {
     let cases = [
-        ("add(1, 2, add(3, 4), {5, 6})", 4),
-        ("add(1, 2, [: one, two], \"x, y\", {1, 2})", 5),
+        ("add(1, 2, add(3, 4), [5, 6])", 4),
+        ("add(1, 2, [: one, two], \"x, y\", [1, 2])", 5),
         ("add(1, 2, 3, right = 4)", 3),
     ];
     for (call, expected_count) in cases {
         let source = format!(
-            "add |left I32, right I32| -> I32:\n    return left + right\n;\n\nvalue = {call}\n"
+            "add {{left I32, right I32  -> I32:\n    return left + right\n}}\n\nvalue = {call}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(
@@ -1053,8 +1213,8 @@ fn extra_positional_argument_count_skips_nested_commas_and_stops_at_named_argume
 #[test]
 fn extra_positional_argument_on_zero_parameter_function_uses_singular_wording() {
     let source = r#"
-empty ||:
-;
+empty { :
+}
 
 value = empty(1)
 "#;

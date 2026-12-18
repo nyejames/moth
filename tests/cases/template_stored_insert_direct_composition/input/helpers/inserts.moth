@@ -2,3 +2,7 @@
 
 module_insert #= [$in title:[name]]
 imported_pattern #= (title = [$in title:imported record])
+pair #String = [$in cell, $before "<", $after ">":["a"]["b"]]
+fresh_pair #String = [$in cell, $fresh, $before "<", $after ">":["a"]["b"]]
+loop_pair #String = [$in cell, loop 0 to 2:["a"]["b"]]
+guarded #String = [$in cell, $before "<", $after ">":[$supplied live, $html:X]]

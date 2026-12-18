@@ -1,23 +1,23 @@
 -- Validate function declarations/calls by rendering computed results.
 
-add |x I32, y I32| -> I32:
+add {x I32, y I32  -> I32:
     return x + y
-;
+}
 
-multiply |x I32, y I32| -> I32:
+multiply {x I32, y I32  -> I32:
     return x * y
-;
+}
 
-greet |name String| -> String:
+greet {name String  -> String:
     return [:Hello, [name]]
-;
+}
 
-factorial |n I32| -> I32:
+factorial {n I32  -> I32:
     if n <= 1:
         return 1
     ;
     return n * factorial(n - 1)
-;
+}
 
 sum = add(5, 3)
 product = multiply(4, 6)

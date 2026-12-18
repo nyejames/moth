@@ -21,8 +21,8 @@
 [$in description:["Collections, fixed capacity, builtin operations and insertion-ordered maps in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Collections and maps

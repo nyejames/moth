@@ -1,11 +1,11 @@
-private_label || -> String:
+private_label {  -> String:
     return "support"
-;
+}
 
 $export
 value #= "support"
 
 $export
-public_label || -> String:
+public_label {  -> String:
     return private_label()
-;
+}

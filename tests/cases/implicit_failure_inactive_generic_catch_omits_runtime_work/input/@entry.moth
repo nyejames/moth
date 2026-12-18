@@ -1,15 +1,15 @@
 selected #= false
 
-multiply type T |marker T, operand I32| -> I32:
+multiply type T {marker T, operand I32  -> I32:
     io.line("discarded-generic-runtime-marker")
     return operand * 2
-;
+}
 
-recover |value I32| -> I32:
+recover {value I32  -> I32:
     if selected:
         return multiply(true, value) catch then -7
     ;
     return value
-;
+}
 
 ~[: proof:[recover(3)]]

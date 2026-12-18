@@ -1,6 +1,6 @@
-retain_u8 |value U8| -> U8:
+retain_u8 {value U8  -> U8:
     return value
-;
+}
 
 -- The U8 parameter constrains the named binding. Each wider receiver reaches
 -- its raw 300 leaf through grouping without changing that named operand.

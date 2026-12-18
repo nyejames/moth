@@ -54,9 +54,7 @@ pub(crate) enum AstCounter {
     TemplateNormalizationNodesVisited,
     TemplatesFoldedDuringFinalization,
 
-    // TIR-native head-chain composition counters.
-    TemplateTirHeadChainCompositionCalls,
-    TemplateTirHeadChainCompositionHits,
+    TemplateTirHeadReceiverApplications,
 
     // TIR-native child-wrapper application counters.
     TemplateTirChildWrapperCalls,
@@ -361,8 +359,7 @@ mod detailed {
             AstCounter::TemplateFoldLoopIterations,
             AstCounter::TemplateNormalizationNodesVisited,
             AstCounter::TemplatesFoldedDuringFinalization,
-            AstCounter::TemplateTirHeadChainCompositionCalls,
-            AstCounter::TemplateTirHeadChainCompositionHits,
+            AstCounter::TemplateTirHeadReceiverApplications,
             AstCounter::TemplateTirChildWrapperCalls,
             AstCounter::TemplateTirChildWrapperHits,
             AstCounter::RuntimeTemplateHandoffsRefreshedForHir,
@@ -476,11 +473,8 @@ mod detailed {
                 "ast_templates_folded_during_finalization"
             }
 
-            AstCounter::TemplateTirHeadChainCompositionCalls => {
-                "ast_template_tir_head_chain_composition_calls"
-            }
-            AstCounter::TemplateTirHeadChainCompositionHits => {
-                "ast_template_tir_head_chain_composition_hits"
+            AstCounter::TemplateTirHeadReceiverApplications => {
+                "ast_template_tir_head_receiver_applications"
             }
             AstCounter::TemplateTirChildWrapperCalls => "ast_template_tir_child_wrapper_calls",
             AstCounter::TemplateTirChildWrapperHits => "ast_template_tir_child_wrapper_hits",

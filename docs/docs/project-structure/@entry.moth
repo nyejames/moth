@@ -29,8 +29,8 @@
 [$in description:["How Moth projects are structured, how modules are discovered and how the HTML builder emits pages."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Project structure

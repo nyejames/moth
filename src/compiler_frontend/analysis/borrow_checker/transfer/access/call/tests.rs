@@ -32,7 +32,7 @@ use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
 fn pending_arguments_execute_without_settling_optional_transfer_or_a_lane() {
     use crate::compiler_frontend::hir::ids::{FunctionId, HirNodeId};
     let (ast, mut paths, mut strings) =
-        parse_single_file_ast("probe |x I32| -> I32:\n    return x\n;");
+        parse_single_file_ast("probe {x I32  -> I32:\n    return x\n}");
     let packages = default_external_package_registry(&mut strings);
     let (module, types) = lower_ast(ast, &mut strings, &mut paths, &packages).unwrap();
     let (argument, local) = (0..module.expressions.expression_count())

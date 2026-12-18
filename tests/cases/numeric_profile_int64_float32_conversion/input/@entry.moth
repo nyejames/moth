@@ -1,6 +1,6 @@
-convert |value I64| -> F32:
+convert {value I64  -> F32:
     return cast value
-;
+}
 
 runtime_value = convert(18014399583223809)
 constant_integer #I64 = 18014399583223809

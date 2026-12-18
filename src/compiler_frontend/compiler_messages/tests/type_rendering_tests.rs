@@ -201,7 +201,7 @@ fn receiver_declaration_reason_renders_the_receiver_type_identity() {
         guidance
             .iter()
             .any(|line| line
-                .contains("Function 'describe' uses unsupported receiver type '{String}'")),
+                .contains("Function 'describe' uses unsupported receiver type '[String]'")),
         "receiver declaration message must render the receiver type identity: {guidance:?}"
     );
 }
@@ -431,7 +431,7 @@ fn frozen_snapshot_renders_constructed_type_names() {
         path_fork.snapshot_table(),
     );
 
-    assert_eq!(type_names, vec!["{I32}", "String?"]);
+    assert_eq!(type_names, vec!["[I32]", "String?"]);
 }
 
 #[test]
@@ -602,7 +602,10 @@ fn type_mismatch_constructor_carries_type_facts_without_rendering() {
         view.types().shape(facts.expected),
         TypeDisplayShape::FixedScalar(FixedScalar::I32)
     );
-    assert_eq!(view.types().shape(facts.found), TypeDisplayShape::String);
+    assert!(crate::compiler_frontend::datatypes::display::is_text_type(
+        view.types(),
+        facts.found
+    ));
 }
 
 #[test]

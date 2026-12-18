@@ -339,7 +339,7 @@ impl<'a> TokenCursor<'a> {
         logical_position: usize,
         logical_length: usize,
     ) -> Result<Self, TokenSequenceError> {
-        let ranges = view.tokens.sequence_store.ranges(view.id)?;
+        let ranges = view.entries;
         if logical_position > logical_length {
             return Err(TokenSequenceError::OutOfRange {
                 raw: u32::try_from(logical_position).unwrap_or(u32::MAX),
@@ -459,7 +459,7 @@ impl<'a> TokenCursor<'a> {
                 let index = TokenIndex::try_from_index(index)?;
                 self.tokens.token(index).ok()
             }
-            TokenCursorBounds::Segmented(view) => {
+            TokenCursorBounds::Segmented(_) => {
                 if index == self.logical_position {
                     return self.current();
                 }
@@ -469,9 +469,9 @@ impl<'a> TokenCursor<'a> {
                 if index.checked_add(1) == Some(self.logical_position) {
                     return self.parser_previous();
                 }
-                Self::from_sequence_position(view, index, self.logical_length)
-                    .ok()?
-                    .current()
+                let mut cursor = self;
+                cursor.set_parser_position(index).ok()?;
+                cursor.current()
             }
         }
     }
@@ -538,11 +538,7 @@ impl<'a> TokenCursor<'a> {
         if position == self.logical_position {
             return Ok(());
         }
-        let ranges = view
-            .tokens
-            .sequence_store
-            .ranges(view.id)
-            .expect("validated token sequence view has a valid handle");
+        let ranges = view.entries;
 
         if position > self.logical_position {
             loop {
@@ -638,11 +634,7 @@ impl<'a> TokenCursor<'a> {
         let TokenCursorBounds::Segmented(view) = self.bounds else {
             return;
         };
-        let ranges = view
-            .tokens
-            .sequence_store
-            .ranges(view.id)
-            .expect("validated token sequence view has a valid handle");
+        let ranges = view.entries;
         loop {
             let Some(range) = ranges.get(self.segment_index).copied() else {
                 self.segment_start_position = self.logical_length;
@@ -732,11 +724,7 @@ impl<'a> TokenCursor<'a> {
                 Ok(())
             }
             TokenCursorBounds::Segmented(view) => {
-                let ranges = view
-                    .tokens
-                    .sequence_store
-                    .ranges(view.id)
-                    .expect("validated token sequence view has a valid handle");
+                let ranges = view.entries;
                 let logical_length = self.logical_length;
                 let mut logical_start = 0usize;
                 let mut previous_segment_index = None;

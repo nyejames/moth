@@ -114,6 +114,8 @@ pub(crate) fn build_emit_plan(
             WasmRuntimeHelper::FloatRemainder => float_remainder_needed,
             WasmRuntimeHelper::F32ToF16Bits => f32_to_f16_bits_needed,
             WasmRuntimeHelper::F16BitsToF32 => f16_bits_to_f32_needed,
+            WasmRuntimeHelper::StringFromChar => helper_requirements.string_from_char,
+            WasmRuntimeHelper::StringScan => helper_requirements.string_scan,
             WasmRuntimeHelper::FloatToDecimal | WasmRuntimeHelper::StringFromFloat => {
                 float_format_needed
             }
@@ -173,7 +175,7 @@ pub(crate) fn build_emit_plan(
     })
 }
 
-pub(crate) fn helper_emit_order() -> [WasmRuntimeHelper; 22] {
+pub(crate) fn helper_emit_order() -> [WasmRuntimeHelper; 24] {
     // WHAT: canonical helper declaration order.
     // WHY: helper function indices must be deterministic for stable exports/debug output.
     [
@@ -199,6 +201,8 @@ pub(crate) fn helper_emit_order() -> [WasmRuntimeHelper; 22] {
         WasmRuntimeHelper::F16BitsToF32,
         WasmRuntimeHelper::FloatToDecimal,
         WasmRuntimeHelper::StringFromFloat,
+        WasmRuntimeHelper::StringFromChar,
+        WasmRuntimeHelper::StringScan,
     ]
 }
 
@@ -249,6 +253,14 @@ pub(crate) fn helper_signature(helper: WasmRuntimeHelper) -> WasmLirSignature {
         WasmRuntimeHelper::StringEqual => WasmLirSignature {
             params: vec![Handle, Handle],
             results: vec![I32],
+        },
+        WasmRuntimeHelper::StringFromChar => WasmLirSignature {
+            params: vec![I32],
+            results: vec![Handle],
+        },
+        WasmRuntimeHelper::StringScan => WasmLirSignature {
+            params: vec![Handle, I32, I32, I32],
+            results: vec![I32, I32],
         },
         WasmRuntimeHelper::StringFromI64 | WasmRuntimeHelper::StringFromU64 => WasmLirSignature {
             params: vec![I64],
@@ -325,6 +337,8 @@ pub(crate) fn helper_name(helper: WasmRuntimeHelper) -> &'static str {
         WasmRuntimeHelper::F16BitsToF32 => "rt_f16_bits_to_f32",
         WasmRuntimeHelper::FloatToDecimal => "rt_float_to_decimal",
         WasmRuntimeHelper::StringFromFloat => "rt_string_from_float",
+        WasmRuntimeHelper::StringFromChar => "rt_string_from_char",
+        WasmRuntimeHelper::StringScan => "rt_string_scan",
     }
 }
 
@@ -335,6 +349,8 @@ struct RuntimeHelperRequirements {
     f32_to_f16_bits: bool,
     f16_bits_to_f32: bool,
     float_format: bool,
+    string_from_char: bool,
+    string_scan: bool,
 }
 
 fn runtime_helper_requirements(
@@ -348,6 +364,8 @@ fn runtime_helper_requirements(
         f32_to_f16_bits: false,
         f16_bits_to_f32: false,
         float_format: false,
+        string_from_char: false,
+        string_scan: false,
     };
 
     for function in &module.functions {
@@ -377,6 +395,14 @@ fn runtime_helper_requirements(
                     | WasmLirStmt::VecNew { .. }
                     | WasmLirStmt::VecPushHandle { .. }
                     | WasmLirStmt::DropIfOwned { .. } => requirements.memory = true,
+                    WasmLirStmt::StringFromChar { .. } => {
+                        requirements.memory = true;
+                        requirements.string_from_char = true;
+                    }
+                    WasmLirStmt::StringScalarLength { .. } | WasmLirStmt::StringScalarAt { .. } => {
+                        requirements.memory = true;
+                        requirements.string_scan = true;
+                    }
                     WasmLirStmt::StringFromFloat { .. } => {
                         requirements.memory = true;
                         requirements.float_format = true;

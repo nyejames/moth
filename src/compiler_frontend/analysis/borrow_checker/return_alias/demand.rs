@@ -165,7 +165,7 @@ impl From<PlaceUse> for ValidationAccess {
     fn from(usage: PlaceUse) -> Self {
         match usage {
             PlaceUse::Read => Self::ReadGraph,
-            PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
+            PlaceUse::ReadValue | PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
             PlaceUse::Mutate { deep: true } => Self::MutateGraph,
             PlaceUse::Mutate { deep: false } | PlaceUse::WriteEntries | PlaceUse::Acquire => {
                 Self::Mutate

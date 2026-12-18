@@ -239,13 +239,13 @@ pub(crate) fn render_invalid_generic_application(
     }
 }
 
-pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> &'static str {
+fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> String {
     match reason {
         InvalidCollectionTypeReason::NegativeCapacity => {
             "Fixed collection capacity must be greater than zero."
         }
         InvalidCollectionTypeReason::ShorthandCapacityNotAllowed => {
-            "Capacity-only shorthand is not allowed in type signatures, aliases, fields, or return types."
+            "A fixed collection type requires both a capacity and an element type."
         }
         InvalidCollectionTypeReason::ZeroCapacity => {
             "Fixed collection capacity must be greater than zero."
@@ -255,19 +255,25 @@ pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReaso
             "Collection capacity must be a positive integer literal or the bare name of a visible compile-time integer constant."
         }
         InvalidCollectionTypeReason::CapacityOverflow => "Collection capacity is too large.",
-        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { .. } => {
-            "Collection literal has more items than the fixed collection capacity allows."
-        }
         InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
             "Immutable binding initialized with an empty fixed collection literal is not allowed."
         }
-        InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred."
-        }
-        InvalidCollectionTypeReason::ShorthandNonLiteralRhs => {
-            "Capacity-only shorthand requires a collection literal initializer."
-        }
-    }
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: Some(length),
+        } => return format!(
+            "Collection construction has an upper bound of {length} elements, exceeding fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: None,
+        } => return format!(
+            "Collection construction bound overflows and exceeds fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity } => return format!(
+            "Collection construction has no proven bound for fixed capacity {capacity}."
+        ),
+    }.to_owned()
 }
 
 /// WHAT: renders collection-type diagnostics from a typed reason code and its details.
@@ -280,7 +286,7 @@ pub(crate) fn render_invalid_collection_type(
 ) -> RenderedPayload {
     let reason = view.reason.to_reason(view.capacity, view.length);
     RenderedPayload {
-        message: invalid_collection_type_message(reason).to_owned(),
+        message: invalid_collection_type_message(reason),
         guidance: Vec::new(),
     }
 }
@@ -347,6 +353,12 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         }
         InvalidMapLiteralReason::MissingKeyExpression => {
             "Map literal entry is missing a key expression before '='.".to_owned()
+        }
+        InvalidMapLiteralReason::BodyNotAllowed => {
+            "A map literal cannot have a template body.".to_owned()
+        }
+        InvalidMapLiteralReason::SpreadNotAllowed => {
+            "A map literal cannot spread entries, keys or values. Use `key = value` for each entry.".to_owned()
         }
         InvalidMapLiteralReason::MissingValueExpression => {
             "Map literal entry is missing a value expression after '='.".to_owned()
@@ -523,6 +535,9 @@ pub(crate) fn invalid_template_directive_message(
         InvalidTemplateDirectiveReason::InvalidSlotDefault => {
             "A `$slot` default must be a compile-time `String` value.\n                 Use `$slot title = \"Untitled\"`.".to_owned()
         }
+        InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+            "A `$slot` default must be a completed compile-time value of the slot's receiving type.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
             "`$supplied` accepts no target, a name, or a positive whole-number position.\n                 Use `$supplied: ...`, `$supplied title: ...`, or `$supplied 1: ...`.".to_owned()
         }
@@ -530,7 +545,20 @@ pub(crate) fn invalid_template_directive_message(
             "`$supplied` does not accept a slot default. Remove the `= ...` assignment; the guard's body is selected by routed presence.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingSuppliedBody => {
-            "`$supplied` requires a `:` body. Add `: ...` after the directive.".to_owned()
+            "`$supplied` requires a `:` body. Add `:` before `]`, as in `[$supplied title:]`.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::MissingDirectiveBody => match name {
+            "in" => "`$in` requires a `:` body. Add `:` before `]`, as in `[$in title:]`.".to_owned(),
+            _ => format!("`${name}` requires a `:` body. Add `:` before `]`, as in `[${name} x:]`."),
+        },
+        InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
+            format!("`${name}` needs a `:` body. Add `:` and supply body content.")
+        }
+        InvalidTemplateDirectiveReason::MissingFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `\"\"` for empty text.")
+        }
+        InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `[:[\"\"]]` for an empty entry fragment.")
         }
         InvalidTemplateDirectiveReason::InvalidInsertTarget => {
             "`$in` requires a slot name.\n                 Use `$in title: ...`.".to_owned()
@@ -546,6 +574,9 @@ pub(crate) fn invalid_template_directive_message(
                 "`${name}` requires one bare compile-time `String` or constant template wrapper."
             ),
         },
+        InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
+            format!("`${name}` requires one compatible compile-time element or collection.")
+        }
         InvalidTemplateDirectiveReason::WrongContext => match name {
             "config" => {
                 "`$config` is a source modifier and cannot appear in a template head.".to_owned()
@@ -561,6 +592,9 @@ pub(crate) fn invalid_template_directive_message(
             }
             "note" => {
                 "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
+            }
+            "in" => {
+                "Move `[$in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
             }
             "supplied" => {
                 "`$supplied` is only allowed as a child template in a template body. Write `[$supplied title: ...]` inside the template body.".to_owned()
@@ -863,7 +897,7 @@ fn exactly_one_operand_is_plain_string(
 }
 
 fn is_plain_string(types: &TypeDisplaySnapshot, type_id: TypeDisplayId) -> bool {
-    matches!(types.shape(type_id), TypeDisplayShape::String)
+    crate::compiler_frontend::datatypes::display::is_text_type(types, type_id)
 }
 
 /// The generic parameter an operand names, if its captured type snapshot records one.
@@ -1177,6 +1211,7 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::AsyncBlock => {
             "`async:` blocks are reserved for future language support, but are not implemented yet."
         }
+        DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::RuntimeAnonymousRecord => {
             "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }
@@ -1311,6 +1346,15 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         }
         InvalidExpressionReason::NotAfterOperand => {
             "`not` negates the value after it, so it cannot follow a value. Write `not value`, or `left is not right` to compare.".to_owned()
+        }
+        InvalidExpressionReason::MisplacedSpread => {
+            "Spread `..` is only valid as an ordinary collection head item.".to_owned()
+        }
+        InvalidExpressionReason::SpreadTypo => {
+            "Use two dots (`..`), not three (`...`), to spread a collection head item.".to_owned()
+        }
+        InvalidExpressionReason::MissingSpreadOperand => {
+            "Spread `..` must be followed by the collection or text to spread.".to_owned()
         }
     }
 }

@@ -1,0 +1,154 @@
+card #= [:<p>[$slot]</p>]
+wide #I64 = 7
+choose {n I64 -> Char: return 'a' }
+stringify {n I64 -> String: return "a" }
+take {n I64:}
+lab {values [I64] -> String:
+    first = values.get(0) catch then -1
+    second = values.get(1) catch then -1
+    return [:[first]/[second]/[values.length()]]
+}
+
+wrapped_ready {n I64 -> String:
+    chars = [card:[[..[:[choose(n)]['b']]]]]
+    strings = [card:[[..[:[stringify(n)]]]]]
+    return [:[chars]/[strings]]
+}
+wrapped_late { -> String:
+    n = 3
+    chars = [card:[[..[:[choose(n)]['b']]]]]
+    strings = [card:[[..[:[stringify(n)]]]]]
+    take(n)
+    return [:[chars]/[strings]]
+}
+folded #= [card:[[..[:['a']['b']]]]]
+
+ordered_ready {n I64, m I64 -> String:
+    spread = [n, ..[:[m]]:[1]]
+    arithmetic = [wide:[n + 1]]
+    return [:[lab(spread)]/[lab(arithmetic)]]
+}
+ordered_late { -> String:
+    n = 3
+    m = 4
+    spread = [n, ..[:[m]]:[1]]
+    take(n)
+    seed = 3
+    arithmetic = [wide:[seed + 1]]
+    take(seed)
+    return [:[lab(spread)]/[lab(arithmetic)]]
+}
+
+join type T {values [T] -> [T]:
+    out = [:[..values:[values]]]
+    return out
+}
+rows_ready {n I64 -> [[I64]]:
+    return join([[n]])
+}
+rows_late { -> [[I64]]:
+    n = 3
+    rows = join([[n]])
+    take(n)
+    return rows
+}
+
+Failure = | detail I32 |
+load {n I32 -> I32, Failure!: return! Failure(n) }
+mark {n I32 -> Char: return 'x' }
+catch_ready {n I32 -> String:
+    result = [:[([:prefix [load(n)]])][mark(n)]] catch |err| then [:recovered [err.detail]]
+    return result
+}
+catch_late { -> String:
+    n = 3
+    grouped = [:[([:prefix [load(n)]])][mark(n)]] catch |err| then [:recovered [err.detail]]
+    direct = [:[:prefix [load(n)]][mark(n)]] catch |err| then [:recovered [err.detail]]
+    return [:[grouped]/[direct]]
+}
+
+slots #= [:<i>[$slot 1]</i>|[$slot]]
+fixed {n I64 -> [4 Char]: return ['a'] }
+on {n I64 -> Bool: return n is 3 }
+head_ready {n I64 -> String:
+    plain = [slots, [:[choose(n)]]:x]
+    spread = [slots, [..[:[choose(n)]]]:x]
+    deep = [slots, [..[..[:[choose(n)]]]]:x]
+    scalar = [slots, n:x]
+    buffer = [:['b'][fixed(n)]]
+    selected = [slots, [:[if on(n):[choose(n)]]]:x]
+    return [:[plain]/[spread]/[deep]/[scalar]/[buffer]/[selected]]
+}
+head_late { -> String:
+    n = 3
+    plain = [slots, [:[choose(n)]]:x]
+    spread = [slots, [..[:[choose(n)]]]:x]
+    deep = [slots, [..[..[:[choose(n)]]]]:x]
+    scalar = [slots, n:x]
+    buffer = [:['b'][fixed(n)]]
+    selected = [slots, [:[if on(n):[choose(n)]]]:x]
+    take(n)
+    return [:[plain]/[spread]/[deep]/[scalar]/[buffer]/[selected]]
+}
+need_i32 {n I32:}
+control_ready {flag Bool, n I32 -> String:
+    before = [:[if flag:word][n]]
+    after = [:[n][if flag:word]]
+    prefixed_before = [:['a', if flag:word][n]]
+    prefixed_after = [:[n]['a', if flag:word]]
+    return [:[before]/[after]/[prefixed_before]/[prefixed_after]]
+}
+control_late {flag Bool -> String:
+    n = 3
+    before = [:[if flag:word][n]]
+    after = [:[n][if flag:word]]
+    prefixed_before = [:['a', if flag:word][n]]
+    prefixed_after = [:[n]['a', if flag:word]]
+    need_i32(n)
+    return [:[before]/[after]/[prefixed_before]/[prefixed_after]]
+}
+
+named_prefix_ready {lead Char, flag Bool, n I32 -> String:
+    out = [:[:[n]][lead, if flag:word]]
+    return out
+}
+named_prefix_late {flag Bool -> String:
+    lead = 'a'
+    n = 3
+    out = [:[:[n]][lead, if flag:word]]
+    need_i32(n)
+    return out
+}
+spread_prefix_ready {lead_text String, flag Bool, n I32 -> String:
+    out = [:[:[n]][..lead_text, if flag:word]]
+    return out
+}
+spread_prefix_late {lead_text String, flag Bool -> String:
+    n = 3
+    out = [:[:[n]][..lead_text, if flag:word]]
+    need_i32(n)
+    return out
+}
+grouped_prefix_ready {flag Bool, n I32 -> String:
+    out = [:[:[n]][('a'), .."b", if flag:word]]
+    return out
+}
+grouped_prefix_late {flag Bool -> String:
+    n = 3
+    out = [:[:[n]][('a'), .."b", if flag:word]]
+    need_i32(n)
+    return out
+}
+fresh_prefix_ready {flag Bool, n I32 -> String:
+    out = [:[:[n]][$fresh, if flag:word]]
+    return out
+}
+fresh_prefix_late {flag Bool -> String:
+    n = 3
+    out = [:[:[n]][$fresh, if flag:word]]
+    need_i32(n)
+    return out
+}
+rows_a = rows_ready(3)
+rows_b = rows_late()
+~[:wrap=[wrapped_ready(3)]/[wrapped_late()]/[folded] order=[ordered_ready(3, 4)]/[ordered_late()] generic=[rows_a.length()]/[rows_b.length()] catch=[catch_ready(3)]/[catch_late()] head=[head_ready(3)]/[head_late()] controls=[control_ready(true, 3)]/[control_late(true)]/[control_ready(false, 3)]/[control_late(false)] named=[named_prefix_ready('a', true, 3)]/[named_prefix_late(true)]/[named_prefix_ready('a', false, 3)]/[named_prefix_late(false)] spread-prefix=[spread_prefix_ready("a", true, 3)]/[spread_prefix_late("a", true)]/[spread_prefix_ready("a", false, 3)]/[spread_prefix_late("a", false)] grouped=[grouped_prefix_ready(true, 3)]/[grouped_prefix_late(true)]/[grouped_prefix_ready(false, 3)]/[grouped_prefix_late(false)] fresh=[fresh_prefix_ready(true, 3)]/[fresh_prefix_late(true)]/[fresh_prefix_ready(false, 3)]/[fresh_prefix_late(false)]]

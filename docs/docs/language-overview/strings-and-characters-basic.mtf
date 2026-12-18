@@ -9,6 +9,7 @@ collection of characters. These two values are equal.
 
 `String` is a built-in alias for `["[Char]"]`. Both names mean the same
 type. Use double quotes for a string and single quotes for a character.
+A fixed character buffer such as `["[16 Char]"]` is not a `String`.
 
 Write each literal backslash as a pair of backslashes inside double quotes.
 
@@ -45,6 +46,7 @@ its characters. The `+` operator only adds numbers.
 ### Editing text
 
 Use a mutable binding to add characters or replace the whole string.
+An edit needs exclusive access and writes the result back to that place.
 
 [codeblock, $code "moth":
     message ~= "Hello"

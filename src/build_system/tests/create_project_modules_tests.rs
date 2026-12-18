@@ -1290,7 +1290,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
     for name in ["alpha", "beta"] {
         fs::write(
             root.join(format!("{name}.moth")),
-            "greet||:\n    io.line([: [\"hello\"]])\n;\n",
+            "greet {: \n    io.line([: [\"hello\"]])\n}\n",
         )
         .expect("should write synthetic provider");
     }
@@ -2037,7 +2037,7 @@ fn direct_selection_resolves_cross_module_child_facade() {
     fs::write(src.join("@entry.moth"), "@child greet\n[:entry]\n").expect("should write entry");
     fs::write(
         src.join("child/@mod.moth"),
-        "$export\ngreet || -> String:\n    return \"hi\"\n;\n",
+        "$export\ngreet {  -> String:\n    return \"hi\"\n}\n",
     )
     .expect("should write child module root");
 
@@ -2450,7 +2450,7 @@ fn direct_selection_resolves_source_package_facade() {
         .expect("should write entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nadd |a I32, b I32| -> I32:\n    return a + b\n;\n",
+        "$export\nadd {a I32, b I32  -> I32:\n    return a + b\n}\n",
     )
     .expect("should write helper package root");
 
@@ -2528,7 +2528,7 @@ fn underscore_prefixed_source_package_prefix_precedes_hidden_directory_rejection
     .expect("should write entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nadd |a I32, b I32| -> I32:\n    return a + b\n;\n",
+        "$export\nadd {a I32, b I32  -> I32:\n    return a + b\n}\n",
     )
     .expect("should write toolkit package root");
 

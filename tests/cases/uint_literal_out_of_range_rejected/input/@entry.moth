@@ -1,5 +1,5 @@
-hidden ||:
+hidden { :
     v U32 = 4294967296
-;
+}
 
 ~[:unreachable]

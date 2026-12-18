@@ -8,7 +8,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateTirReference, TirView, walk_tir_view_expression_payloads,
+    TemplateIrStore, TemplateTirReference, TirView, walk_tir_view_expression_payloads,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -40,7 +40,8 @@ pub(crate) fn required_const_callees(
 ) -> Result<Vec<PathId>, InfrastructureFailure> {
     let mut callees = Vec::new();
     let mut seen = FxHashSet::default();
-    let _ = visit_required_calls(root.into(), expressions, context, |path| {
+    let store = context.template_ir_store.borrow();
+    let _ = visit_required_calls(root.into(), expressions, &store, |path| {
         if seen.insert(path) {
             callees.push(path);
         }
@@ -54,22 +55,27 @@ pub(crate) fn has_deferred_required_call(
     expressions: &AstExpressionBuilder,
     context: &ScopeContext,
 ) -> Result<bool, InfrastructureFailure> {
-    if !context.shared.defer_required_const_calls {
+    if !context.retains_required_calls() {
         return Ok(false);
     }
-    Ok(visit_required_calls(
-        root.into(),
-        expressions,
-        context,
-        |_| ControlFlow::Break(()),
-    )?
-    .is_break())
+    has_required_call(root, expressions, &context.template_ir_store.borrow())
+}
+
+pub(crate) fn has_required_call(
+    root: impl Into<ConstDependencyRoot>,
+    expressions: &AstExpressionBuilder,
+    store: &TemplateIrStore,
+) -> Result<bool, InfrastructureFailure> {
+    Ok(
+        visit_required_calls(root.into(), expressions, store, |_| ControlFlow::Break(()))?
+            .is_break(),
+    )
 }
 
 fn visit_required_calls(
     root: ConstDependencyRoot,
     expressions: &AstExpressionBuilder,
-    context: &ScopeContext,
+    store: &TemplateIrStore,
     mut visit: impl FnMut(PathId) -> ControlFlow<()>,
 ) -> Result<ControlFlow<()>, InfrastructureFailure> {
     let mut work = Vec::new();
@@ -99,8 +105,7 @@ fn visit_required_calls(
             }
             ConstDependencyRoot::Template(reference) => reference,
         };
-        let store = context.template_ir_store.borrow();
-        let tir = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+        let tir = TirView::new(store, reference.root, reference.phase, reference.context)?;
         walk_tir_view_expression_payloads(&tir, expressions, &mut |payload| {
             work.push(payload.id().into());
             Ok(())

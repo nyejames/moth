@@ -6,15 +6,15 @@
 [$in description:["How target backends lower validated semantic inputs."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Lowerers translate validated HIR into target code without reopening source or rewriting language meaning.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../target-planning-and-validation (Previous) / @../html-assembly-and-output (Next)

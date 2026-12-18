@@ -1,0 +1,10 @@
+frame #[8 Char] = [:[$slot]]
+html #= (
+    dev_output = "../outside",
+    html_lang = frame,
+)
+project #= (
+    name = "invalid name",
+    author = frame,
+    const_work_limit = 0,
+)

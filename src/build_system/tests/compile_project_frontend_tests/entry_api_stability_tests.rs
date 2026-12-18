@@ -13,11 +13,11 @@ use crate::compiler_frontend::public_interface::{
 };
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 
-const BASE_HELPER: &str = "compute |value I32| -> I32:\n    return value\n;\n";
+const BASE_HELPER: &str = "compute {value I32  -> I32:\n    return value\n}\n";
 
 const BASE_FACADE: &str = "@impl compute\n\n$export\n@impl compute\n";
 
-const SUPPORT_FACADE: &str = "$export\nsupport_label || -> String:\n    return \"support\"\n;\n";
+const SUPPORT_FACADE: &str = "$export\nsupport_label {  -> String:\n    return \"support\"\n}\n";
 
 /// Returns the single project module artefact for a one-module fixture.
 fn only_project_artifact(frontend: &ProjectFrontendCompilation) -> &CompiledModuleArtifact {
@@ -33,13 +33,18 @@ fn only_project_artifact(frontend: &ProjectFrontendCompilation) -> &CompiledModu
 }
 
 /// The accepted public-interface fingerprint content excludes source locations, so diagnostic
-/// provenance is not part of the invalidation decision. Everything else is the complete
-/// canonical interface.
+/// provenance and template declaration sites are not part of the invalidation decision.
+/// Everything else is the complete canonical interface.
 pub(super) fn interface_fingerprint_content(
     interface: &PublicSemanticInterface,
 ) -> PublicSemanticInterface {
     let mut canonical = interface.clone();
     canonical.export_diagnostic_provenance.clear();
+    for declaration in &mut canonical.declarations {
+        if let PublicDeclarationSemantics::Constant(constant) = &mut declaration.semantics {
+            constant.template_sites.clear();
+        }
+    }
     canonical
 }
 
@@ -160,8 +165,8 @@ pub(super) fn reachable_external_functions(
 ///       entry edit must not invalidate normal or support API consumers.
 #[test]
 fn entry_implementation_edits_preserve_facade_interface_fingerprints() {
-    let entry_before = "@impl compute\n\nresult = compute(1)\n~[1]\n";
-    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n~[2]\n~[3]\n";
+    let entry_before = "@impl compute\n\nresult = compute(1)\n~[:[1]]\n";
+    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n~[:[2]]\n~[:[3]]\n";
 
     let before = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
@@ -251,26 +256,26 @@ fn entry_implementation_edits_preserve_facade_interface_fingerprints() {
 ///       alone.
 #[test]
 fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() {
-    let base_entry = "@impl compute\n\nresult = compute(1)\n[1]\n";
+    let base_entry = "@impl compute\n\nresult = compute(1)\n[:[1]]\n";
     let base = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         ("src/@entry.moth", base_entry),
         ("src/impl.moth", BASE_HELPER),
     ]);
 
-    let private_body_change = "compute |value I32| -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n;\n";
+    let private_body_change = "compute {value I32  -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n}\n";
     let private_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         ("src/@entry.moth", base_entry),
         ("src/impl.moth", private_body_change),
     ]);
 
-    let exported_surface_change = "compute |text String| -> String:\n    return text\n;\n";
+    let exported_surface_change = "compute {text String  -> String:\n    return text\n}\n";
     let exported_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         (
             "src/@entry.moth",
-            "@impl compute\n\nresult = compute(\"changed\")\n[1]\n",
+            "@impl compute\n\nresult = compute(\"changed\")\n[:[1]]\n",
         ),
         ("src/impl.moth", exported_surface_change),
     ]);
@@ -301,6 +306,42 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
     assert_ne!(
         base_interface, exported_interface,
         "an exported shared-helper signature change must change the provider public interface"
+    );
+}
+
+/// WHAT: changing only a published typed wrapper's slot type or slot default changes the provider
+///       interface and the consumer's folded output follows the new default.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Both the
+///       private typed child wrapper and the slot default are part of the published pattern.
+#[test]
+fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
+    let compile = |capacity: u8, tone: &str| {
+        let child = format!(
+            "frame #[{capacity} Char] = [:<[$slot]>]\n$export\nwrap #String = [:[frame:[$slot tone = \"{tone}\"]]]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            ("src/@entry.moth", "@child wrap\n[:[wrap:]]\n"),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile(8, "q");
+    let retyped = compile(9, "q");
+    let redefaulted = compile(8, "r");
+
+    assert_entry_folded_output(&base, "<q>");
+    assert_entry_folded_output(&retyped, "<q>");
+    assert_entry_folded_output(&redefaulted, "<r>");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&retyped, "child")),
+        "a typed child wrapper's slot type is part of the published template"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&redefaulted, "child")),
+        "a published slot default is part of the published template"
     );
 }
 
@@ -482,8 +523,8 @@ fn qualified_cross_module_constant_edit_changes_the_consumer_and_provider_only()
 #[test]
 fn const_function_private_body_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
-    let before_provider = "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = 1\n";
-    let after_provider = "$export\nanswer #|value I32| -> I32:\n    return plus(value) + 10\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = 1\n";
+    let before_provider = "$export\nanswer #{value I32  -> I32:\n    return plus(value)\n}\n\nplus #{value I32  -> I32:\n    return value * 2 + private_increment\n}\n\nprivate_increment #I32 = 1\n";
+    let after_provider = "$export\nanswer #{value I32  -> I32:\n    return plus(value) + 10\n}\n\nplus #{value I32  -> I32:\n    return value * 2 + private_increment\n}\n\nprivate_increment #I32 = 1\n";
 
     let before = compile_template_fixture(&[
         ("src/@mod.moth", "$export\nunrelated #= 1\n"),
@@ -507,6 +548,482 @@ fn const_function_private_body_edit_changes_consumer_folded_content() {
     );
 }
 
+#[test]
+fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child greeting\nshown = greeting(42)\n~[:[shown]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\ngreeting type T {unused T -> String:\n    label = [:Hello]\n    return label\n}\n",
+        ),
+    ]);
+    assert_eq!(entry_runtime_fragment_pushes(entry_artifact(&compiled)), 1);
+}
+
+#[test]
+fn eager_ordered_splices_charge_the_cumulative_const_memory_ceiling() {
+    let source = format!(
+        "row #[I32] = [{}]\nitems #[I32] = [:{}]\n",
+        ["1"; 450].join(", "),
+        "[row]".repeat(750),
+    );
+    let result = compile_ordered_members_with_memory_limits(&source);
+    assert_ordered_const_memory_exhaustion(result, "1 MiB");
+}
+
+#[test]
+fn published_ordered_members_share_the_module_memory_ceiling() {
+    let mut source = format!("row #[I32] = [{}]\n", ["1"; 450].join(", "));
+    let members = "[row]".repeat(500);
+    for index in 0..10 {
+        use std::fmt::Write;
+        writeln!(source, "items_{index} #[I32] = [:{members}]").unwrap();
+    }
+    assert_ordered_const_memory_exhaustion(
+        compile_ordered_members_with_memory_limits(&source),
+        "8 MiB",
+    );
+}
+
+#[test]
+fn eager_ordered_fresh_rows_exhaust_attempt_memory_before_publication() {
+    let entries = ["i"; 16].join(", ");
+    let compile = |iterations| {
+        let source = format!("rows #[[I32]] = [loop 0 to {iterations} |i|:[[{entries}]]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 4 << 10;
+        })
+    };
+    successful_compilation_value(compile(1));
+    assert_ordered_const_memory_exhaustion(compile(80), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_fresh_rows_retain_contributions_against_the_module_memory_limit() {
+    use std::fmt::Write;
+    let row = format!("[loop 0 to 8 |i|:[[{}]]]", ["i"; 16].join(", "));
+    let compile = |source: &str| {
+        compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+            limits.max_total_memory_bytes = 16 << 10;
+        })
+    };
+    successful_compilation_value(compile(&format!("rows #[[I32]] = {row}\n")));
+    let mut source = String::new();
+    for index in 0..32 {
+        writeln!(source, "rows_{index} #[[I32]] = {row}").unwrap();
+    }
+    assert_ordered_const_memory_exhaustion(compile(&source), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_fresh_row_ingestion_charges_work_per_member() {
+    let source = format!("rows #[[I32]] = [:[[{}]]]\n", ["1"; 16].join(", "));
+    let result = compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+        limits.max_attempt_steps = 10;
+    });
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("fresh row must exhaust its const work limit");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_work_limit") && line.contains("10 steps")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn eager_ordered_promotion_does_not_charge_untouched_destination_spare() {
+    let padding = ["7"; 260].join(", ");
+    for construction in ["[padding, [1, 2]]", "[padding:[[1, 2]]]"] {
+        let source = format!("padding #[I32] = [{padding}]\nrows #[[I32]] = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 4 << 10,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_inline_splice_does_not_retain_the_temporary_source() {
+    let row = ["0"; 24].join(", ");
+    let ordinary = format!("[{}]", ["0"; 24 * 64].join(", "));
+    let inline = format!("[loop 0 to 64 |i|:[[{row}]]]");
+    let named = "[loop 0 to 64 |i|:[zeros]]";
+    for construction in [&*ordinary, &*inline, named] {
+        let source = format!("zeros #[I32] = [{row}]\nitems #[I32] = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 12 << 10,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_numeric_aggregate_fits_the_ordinary_work_limit() {
+    for (receiver, construction) in [
+        ("[I32]", "[a, b]"),
+        ("[I32]", "[: [[a, b]]]"),
+        ("[[I32]]", "[[a, b]]"),
+        ("[[I32]]", "[: [[a, b]]]"),
+    ] {
+        let source = format!("a #I32 = 4\nb #I32 = 5\nrows #{receiver} = {construction}\n");
+        successful_compilation_value(compile_with_ordered_limits(
+            &[("src/@entry.moth", &source)],
+            |limits| limits.max_attempt_steps = 13,
+        ));
+    }
+}
+
+#[test]
+fn eager_ordered_members_charge_geometric_capacity_before_growth() {
+    let row = ["1"; 257].join(", ");
+    let compile = |iterations| {
+        let source =
+            format!("row #[I32] = [{row}]\nitems #[I32] = [loop 0 to {iterations} |i|:[row]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 24 << 10;
+        })
+    };
+    successful_compilation_value(compile(16));
+    assert_ordered_const_memory_exhaustion(compile(17), "0 MiB");
+}
+
+#[test]
+fn published_ordered_members_keep_the_charge_for_spare_capacity() {
+    let row = ["1"; 257].join(", ");
+    let loop_value = "[loop 0 to 17 |i|:[row]]";
+    let one = format!("row #[I32] = [{row}]\nfirst #[I32] = {loop_value}\n");
+    let two = format!("{one}second #[I32] = {loop_value}\n");
+    let compile = |source: &str| {
+        compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+            limits.max_total_memory_bytes = 56 << 10;
+        })
+    };
+    successful_compilation_value(compile(&one));
+    assert_ordered_const_memory_exhaustion(compile(&two), "0 MiB");
+}
+
+#[test]
+fn eager_ordered_text_children_charge_their_published_rows() {
+    let compile = |iterations| {
+        let source = format!("items #[String] = [loop 0 to {iterations} |x|:[[:[x]]]]\n");
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 4 << 10;
+        })
+    };
+    successful_compilation_value(compile(1));
+    assert_ordered_const_memory_exhaustion(compile(256), "0 MiB");
+}
+
+#[test]
+fn even_an_empty_ordered_result_charges_its_published_row() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValue;
+
+    let source = "items #[I32] = [if false:[1]]\n";
+    let result = compile_with_ordered_limits(&[("src/@entry.moth", source)], |limits| {
+        limits.max_attempt_memory_bytes = std::mem::size_of::<ConstValue>() - 1;
+    });
+    assert_ordered_const_memory_exhaustion(result, "0 MiB");
+}
+
+#[test]
+fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
+    let source = format!(
+        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n",
+        ["1"; 450].join(", "),
+    );
+    let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
+        ("src/@entry.moth", "@data items\n"),
+        ("src/data/@mod.moth", &source),
+    ]));
+    let provider = normal_interface_for(&compiled, "data");
+    let PublicDeclarationSemantics::Constant(constant) = &provider.declarations.iter().find(|declaration| {
+        matches!(&declaration.origin, OriginDeclarationId::Constant(origin) if origin.defining_name() == "items")
+    }).expect("ordered collection export").semantics else {
+        panic!("expected a constant export");
+    };
+    let PublicFoldedValue::Collection(items) = &constant.folded_value else {
+        panic!("expected folded collection membership");
+    };
+    assert_eq!(items.len(), 157_500);
+}
+
+fn compile_ordered_members_with_memory_limits(
+    source: &str,
+) -> CompilationResult<ProjectFrontendCompilation> {
+    compile_with_ordered_memory_limits(&[("src/@entry.moth", source)])
+}
+
+fn compile_with_ordered_memory_limits(
+    files: &[(&str, &str)],
+) -> CompilationResult<ProjectFrontendCompilation> {
+    compile_with_ordered_limits(files, |limits| {
+        limits.max_attempt_memory_bytes = 1 << 20;
+        limits.max_total_memory_bytes = 8 << 20;
+    })
+}
+
+fn compile_with_ordered_limits(
+    files: &[(&str, &str)],
+    configure: impl FnOnce(&mut crate::compiler_frontend::module_compilation::ConstExecutionLimits),
+) -> CompilationResult<ProjectFrontendCompilation> {
+    let directory = write_project_fixture(files);
+    let mut config = Config::new(directory.path().to_path_buf());
+    configure(&mut config.const_execution_limits);
+    let mut frontend_surface = HtmlProjectBuilder::new().frontend_surface();
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut frontend_surface,
+        &mut warning_owner,
+    )
+}
+
+fn assert_ordered_const_memory_exhaustion(
+    result: CompilationResult<ProjectFrontendCompilation>,
+    limit: &str,
+) {
+    let reports = match result {
+        Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+        Ok(CompilationOutcome::Success { .. }) => {
+            panic!("ordered construction exceeded its budget but compiled")
+        }
+        Err(error) => panic!("ordered construction reported an infrastructure error: {error:?}"),
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains(limit)),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn live_ordered_head_reads_an_imported_module_constant() {
+    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch: then [0];\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
+    let compiled = compile_template_fixture(&[
+        ("src/@entry.moth", entry),
+        ("src/child/@mod.moth", "$export\nrow #[I32] = [1, 2]\n"),
+    ]);
+    assert_entry_folded_output(&compiled, "22");
+}
+
+#[test]
+fn exported_ordered_asset_collection_keeps_member_origins_across_modules() {
+    use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
+
+    let provider = (
+        "src/child/@mod.moth",
+        "$export\nlabels #[String] = [:[@assets/first.svg][@assets/second.svg]]\n",
+    );
+    let first = (
+        "src/child/assets/first.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    );
+    let second = (
+        "src/child/assets/second.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    );
+    let entry = "@child labels\nlength #{r [String] -> I32: return r.length() }\ncount #I32 = length(labels)\n[:[count]]\n";
+    let compiled = compile_template_fixture(&[("src/@entry.moth", entry), provider, first, second]);
+    assert_entry_folded_output(&compiled, "2");
+    let constant = normal_interface_for(&compiled, "child")
+        .declarations
+        .iter()
+        .find_map(
+            |declaration| match (&declaration.origin, &declaration.semantics) {
+                (
+                    OriginDeclarationId::Constant(origin),
+                    PublicDeclarationSemantics::Constant(constant),
+                ) if origin.defining_name() == "labels" => Some(constant),
+                _ => None,
+            },
+        )
+        .expect("provider must publish labels");
+    let PublicFoldedValue::Collection(items) = &constant.folded_value else {
+        panic!("labels must publish ordinary folded membership");
+    };
+    let [first_value, second_value] = items.as_slice() else {
+        panic!("expected both assets")
+    };
+    let assets = [first_value, second_value].map(|value| {
+        let PublicFoldedValue::String(OwnedFoldedString::Pieces(pieces)) = value else {
+            panic!("resource membership must not publish as a template or plain text");
+        };
+        let [OwnedFoldedStringPiece::Resource(origin)] = pieces.as_slice() else {
+            panic!("each string must retain exactly one resource origin");
+        };
+        origin
+    });
+    assert_ne!(assets[0], assets[1]);
+
+    let entry = "\
+@child labels
+read #{r [String] -> Bool:
+    item = r.get(0) catch: then \"fallback\";
+    return item is \"fallback\"
+}
+flag #Bool = read(labels)
+[:[flag]]
+";
+    let reports =
+        compile_template_fixture_reports(&[("src/@entry.moth", entry), provider, first, second]);
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("MOTH-RULE-0053") && line.contains("no final text")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn formatted_string_operand_preserves_canonical_public_insert_value() {
+    use crate::compiler_frontend::folded_template::TemplateOutput;
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+        PublicTemplateSlotKey,
+    };
+
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child fill\nwrap #String = [:[$slot key]]\n[wrap:[fill]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\nfill #String = [$in key, $md:[\"**word**\"]]\n",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    let value = interface
+        .declarations
+        .iter()
+        .find_map(
+            |declaration| match (&declaration.origin, &declaration.semantics) {
+                (
+                    OriginDeclarationId::Constant(origin),
+                    PublicDeclarationSemantics::Constant(constant),
+                ) if origin.defining_name() == "fill" => Some(&constant.folded_value),
+                _ => None,
+            },
+        )
+        .expect("provider publishes the insert");
+    let text = |value: &str| PublicConstTemplatePiece::Text(OwnedFoldedString::Text(value.into()));
+    assert_eq!(
+        value,
+        &PublicFoldedValue::ConstTemplate {
+            template: Box::new(PublicConstTemplate {
+                kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
+                    "key".into()
+                )),
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
+                pieces: vec![
+                    text("<p>"),
+                    PublicConstTemplatePiece::InsertChild {
+                        skip_parent_child_wrappers: false,
+                        body: vec![text("**word**")],
+                    },
+                    text("</p>"),
+                ],
+                conditional_child_wrappers: Vec::new(),
+                folded_provenance: Default::default(),
+            }),
+            folded: None,
+        }
+    );
+}
+
+#[test]
+fn exported_text_keeps_decorators_from_record_projected_insert() {
+    let compiled = compile_template_fixture(&[
+        ("src/@entry.moth", "@child out\n[:[out]]\n"),
+        (
+            "src/child/@mod.moth",
+            "piece #String = [$in key, $md, $before \"{\", $after \"}\":[\"x\"]]\n\
+         fills #= (piece = piece)\n\
+         wrap #String = [:[$slot key]]\n\
+         $export\nout #String = [wrap:[fills.piece]]\n",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    assert_eq!(exported_constant_text(interface, "out"), "<p>{x}</p>");
+}
+
+#[test]
+fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
+    use crate::compiler_frontend::folded_value::{
+        OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece,
+    };
+
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child bare, padded\n[:[bare:][padded:]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "$export\nbare #String = [:[$supplied icon:[@/][@anchor.svg]]]\n\
+             $export\npadded #String = [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
+        ),
+        (
+            "src/child/anchor.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    let [bare, padded] = ["bare", "padded"].map(|name| {
+        interface
+            .declarations
+            .iter()
+            .find_map(
+                |declaration| match (&declaration.origin, &declaration.semantics) {
+                    (
+                        OriginDeclarationId::Constant(origin),
+                        PublicDeclarationSemantics::Constant(constant),
+                    ) if origin.defining_name() == name => {
+                        let PublicFoldedValue::ConstTemplate { template, .. } =
+                            &constant.folded_value
+                        else {
+                            panic!("{name} must publish an open wrapper");
+                        };
+                        Some(template)
+                    }
+                    _ => None,
+                },
+            )
+            .expect("the provider must publish both wrappers")
+    });
+
+    assert_eq!(
+        bare, padded,
+        "redundant empty pieces must not change the public contract"
+    );
+    let [PublicConstTemplatePiece::SuppliedGuard { body, .. }] = bare.pieces.as_slice() else {
+        panic!("the wrapper must keep its unresolved guard");
+    };
+    let [PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(pieces))] = body.as_slice()
+    else {
+        panic!("the guard must retain a single structural run");
+    };
+    assert!(matches!(
+        pieces.as_slice(),
+        [
+            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(_)
+        ]
+    ));
+}
+
 /// WHAT: editing only a private const helper body reachable from an exported const function
 ///       changes the consumer's folded result while the exported body and private constant stay
 ///       fixed.
@@ -517,7 +1034,7 @@ fn const_function_private_helper_body_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
     let provider = |helper_body: &str| {
         format!(
-            "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    {helper_body}\n;\n\nprivate_increment #I32 = 1\n"
+            "$export\nanswer #{{value I32  -> I32:\n    return plus(value)\n}}\n\nplus #{{value I32  -> I32:\n    {helper_body}\n}}\n\nprivate_increment #I32 = 1\n"
         )
     };
     let before = compile_template_fixture(&[
@@ -550,7 +1067,7 @@ fn const_function_private_constant_edit_changes_consumer_folded_content() {
     let entry = "@child answer\nresult #I32 = answer(1)\n[: [result] ]\n";
     let provider = |increment: &str| {
         format!(
-            "$export\nanswer #|value I32| -> I32:\n    return plus(value)\n;\n\nplus #|value I32| -> I32:\n    return value * 2 + private_increment\n;\n\nprivate_increment #I32 = {increment}\n"
+            "$export\nanswer #{{value I32  -> I32:\n    return plus(value)\n}}\n\nplus #{{value I32  -> I32:\n    return value * 2 + private_increment\n}}\n\nprivate_increment #I32 = {increment}\n"
         )
     };
     let before = compile_template_fixture(&[
@@ -587,7 +1104,7 @@ fn private_const_helper_closure_is_not_an_importable_declaration() {
         ("src/helper/@mod.moth", "$export\n@internal public_double\n"),
         (
             "src/helper/internal.moth",
-            "private_double #|value I32| -> I32:\n    return value * 2\n;\n\npublic_double #|value I32| -> I32:\n    return private_double(value) + 1\n;\n",
+            "private_double #{value I32  -> I32:\n    return value * 2\n}\n\npublic_double #{value I32  -> I32:\n    return private_double(value) + 1\n}\n",
         ),
     ]);
 
@@ -617,7 +1134,7 @@ fn private_const_helper_closure_is_not_an_importable_declaration() {
 fn repeated_import_aliases_install_one_provider_const_closure() {
     let entry = "@helper phase5_provider_reuse_marker\n@helper phase5_provider_reuse_marker as phase5_alias\n\nfirst #I32 = phase5_provider_reuse_marker(20)\nsecond #I32 = phase5_alias(2)\n\n[: first=[first] second=[second] ]\n";
     let provider_module = "$export\n@internal phase5_provider_reuse_marker\n@internal phase5_unused_provider_marker\n";
-    let provider_body = "private_increment #I32 = 1\n\nphase5_provider_reuse_marker #|value I32| -> I32:\n    return value + private_increment\n;\n\nphase5_unused_provider_marker #|value I32| -> I32:\n    return value * 99\n;\n";
+    let provider_body = "private_increment #I32 = 1\n\nphase5_provider_reuse_marker #{value I32  -> I32:\n    return value + private_increment\n}\n\nphase5_unused_provider_marker #{value I32  -> I32:\n    return value * 99\n}\n";
 
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", entry),
@@ -799,6 +1316,93 @@ fn qualified_cycle_diagnostics_are_deterministic_across_repeated_compiles() {
     );
 }
 
+#[test]
+fn inactive_template_controls_keep_slot_default_and_capacity_dependencies() {
+    // Removing any one of these edges breaks the cycle:
+    // frame -> fallback -> fixed -> capacity -> values -> frame.
+    let files = |values| {
+        [
+            (
+                "src/@entry.moth",
+                "@frames frame\n[loop [frame:] |v|:[v]]\n",
+            ),
+            (
+                "src/frames.moth",
+                "@data fallback\nframe #[I32] = [:[$slot key = fallback]]\n",
+            ),
+            (
+                "src/data.moth",
+                "@sizes capacity\nfixed #[capacity I32] = [7]\nfallback #[I32] = [..fixed]\n",
+            ),
+            (
+                "src/sizes.moth",
+                "size #{items [I32] -> I32: return items.length() + 1}\ncapacity #I32 = size(@items values)\n",
+            ),
+            ("src/items.moth", values),
+        ]
+    };
+    for source in [
+        "values #[I32] = [if false:[@frames frame:]]\n",
+        "values #[I32] = [loop 0 to 0:[@frames frame:]]\n",
+    ] {
+        let reports = compile_template_fixture_reports(&files(source));
+        // The sorter may reach the same cycle from several entry points.
+        assert!(reports.counts().errors > 0, "{source}");
+        for (_, error) in reports.iter_severity(DiagnosticSeverity::Error) {
+            assert_eq!(error.descriptor().code, "MOTH-RULE-0033", "{source}");
+            assert!(error.durable_labels().count() >= 4, "{source}");
+        }
+    }
+
+    let acyclic = compile_template_fixture(&files("values #[I32] = [if false:[3]]\n"));
+    assert_eq!(entry_folded_output(&acyclic), "7");
+}
+
+#[test]
+fn fragment_captures_hide_no_root_local_errors_in_sibling_controls() {
+    let facade = ("src/@mod.moth", "$export\nlimit #I32 = 1\n");
+    let nested = "[loop 0 to 2 |limit|:[loop 0 to limit |i|:[i]]]\
+                  [loop [loop 0 to 2 |limit|:[limit]] |item|:[item]]";
+    let valid = compile_template_fixture(&[facade, ("src/@entry.moth", &format!("[:{nested}]\n"))]);
+    assert_eq!(entry_folded_output(&valid), "001");
+
+    let entry = format!("[:{nested}\n[if limit > 0:X]\n]\n");
+    let reports = compile_template_fixture_reports(&[facade, ("src/@entry.moth", &entry)]);
+    assert_eq!(reports.counts().errors, 1);
+    let (report, error) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(error.descriptor().code, "MOTH-IMPORT-0030");
+    let render = DiagnosticRenderContext::for_report(report);
+    let declaration = error.durable_labels().next().expect("facade declaration");
+    assert_eq!(
+        render.site_position(declaration.site).unwrap().line,
+        "limit #I32 = 1"
+    );
+    assert_eq!(
+        render.site_position(error.primary_site()).unwrap().line,
+        "[if limit > 0:X]"
+    );
+}
+
+#[test]
+fn runtime_fragment_selector_reaches_template_const_validation() {
+    let reports = compile_template_fixture_reports(&[(
+        "src/@entry.moth",
+        "enabled {-> Bool: return true}\n[if enabled():X]\n",
+    )]);
+    assert_eq!(reports.counts().errors, 1);
+    let (_, error) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(
+        error.reason_key(),
+        Some("invalid_template_structure.template_if_condition_not_const")
+    );
+}
+
 /// Returns the published call summary for one free exported function.
 fn exported_summary<'a>(
     interface: &'a PublicSemanticInterface,
@@ -814,9 +1418,9 @@ fn exported_summary<'a>(
 
 /// Compiles one exported callable whose private helper body is the only changing source fact.
 fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCompilation {
-    let entry = "@impl compute\n\nresult = compute(1) catch:\n    then 0\n;\n~[result]\n";
+    let entry = "@impl compute\n\nresult = compute(1) catch:\n    then 0\n;\n~[:[result]]\n";
     let provider = format!(
-        "compute |value I32| -> I32, Error!:\n    result = helper(value)!\n    return result\n;\n\nhelper |value I32| -> I32, Error!:\n{helper_body}\n;\n"
+        "compute {{value I32  -> I32, Error!:\n    result = helper(value)!\n    return result\n}}\n\nhelper {{value I32  -> I32, Error!:\n{helper_body}\n}}\n"
     );
     compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
@@ -895,7 +1499,7 @@ fn public_receiver_method_constraint_bits_are_published() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek |this Box| -> I32:\n    return this.value + 1\n;\n",
+            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
         ),
     ];
     let compiled = compile_fixture(&files);

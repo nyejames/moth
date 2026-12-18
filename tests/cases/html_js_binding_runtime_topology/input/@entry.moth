@@ -2,17 +2,17 @@
 @outer note as record_alias, choose as choose_alias, limit as binding_limit, read_limit, generated_label
 @alternate alternate_value
 
-unused_private ||:
+unused_private { :
     api.private_only()
-;
+}
 
-generated_call type Value |value Value| -> String:
+generated_call type Value {value Value  -> String:
     return generated_label()
-;
+}
 
-validation_message type Value |value Value| -> String:
+validation_message type Value {value Value  -> String:
     return api.assertion_only()
-;
+}
 
 api.note("namespace")
 record_alias("alias")

@@ -1,12 +1,12 @@
-marker || -> I32:
+marker {  -> I32:
     return 5
-;
+}
 
-seed |first ~I32, second ~I32, stamp I32|:
+seed {first ~I32, second ~I32, stamp I32 :
     local ~= 2
     ~first = local
     ~second = first
-;
+}
 
 first ~= 0
 second ~= 1

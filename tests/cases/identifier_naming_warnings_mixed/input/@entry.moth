@@ -1,9 +1,9 @@
 SITE_TITLE #= "Moth"
 
-badFunc |Wire I32, Route String|:
+badFunc {Wire I32, Route String :
     BadLocal = Wire
     io.line([:former parameter names [BadLocal]/[Route]])
-;
+}
 
 person_record = |
     name String,

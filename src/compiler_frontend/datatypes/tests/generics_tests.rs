@@ -132,7 +132,7 @@ fn generic_scope_accepts_pascal_case_and_single_uppercase_names() {
 }
 
 #[test]
-fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
+fn generic_parameters_protect_predefined_names_and_reclaim_number_names() {
     use crate::compiler_frontend::compiler_messages::DiagnosticBag;
     use crate::compiler_frontend::compiler_messages::diagnostics::{
         families::names_declarations::{self, InvalidDeclarationCode, InvalidDeclarationView},
@@ -140,7 +140,7 @@ fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
     };
 
     for name in [
-        "Dec", "dec", "DEC", "_Dec", "__dec0", "Dec2", "DEC256", "Dec01", "Dec257",
+        "Dec", "dec", "DEC", "_Dec", "__dec0", "Dec2", "DEC256", "Dec01", "Dec257", "String",
     ] {
         let mut string_table = StringTable::new();
         let (list, _) = single_generic_parameter_list(name, &mut string_table);
@@ -173,7 +173,14 @@ fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
         );
     }
 
-    for name in ["DecBox", "Decimal", "Number", "Number2", "Number256"] {
+    for name in [
+        "DecBox",
+        "Decimal",
+        "Number",
+        "Number2",
+        "Number256",
+        "StringBox",
+    ] {
         let mut string_table = StringTable::new();
         let (list, parameter_name) = single_generic_parameter_list(name, &mut string_table);
         let scope = GenericParameterScope::from_parameter_list(
@@ -232,7 +239,10 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
         .try_intern_portable_path("Pair", &mut string_table)
         .expect("test path fits");
     let int_key = TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let string_key = TypeIdentityKey::Builtin(BuiltinTypeKey::String);
+    let string_key = TypeIdentityKey::Collection {
+        element: Box::new(TypeIdentityKey::Builtin(BuiltinTypeKey::Char)),
+        fixed_capacity: None,
+    };
 
     let int_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path.to_owned(),
@@ -244,19 +254,19 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
     });
     let string_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path,
-        arguments: vec![string_key],
+        arguments: vec![string_key.clone()],
     });
     let pair_int_string = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path.to_owned(),
         arguments: vec![
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key.clone(),
         ],
     });
     let pair_string_int = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path,
         arguments: vec![
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key,
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
         ],
     });

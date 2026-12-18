@@ -17,7 +17,9 @@ it like a body. A text slot joins the characters of each text argument. A
 slot collecting texts stores each text as one element.
 
 `$in` accepts one bare name. The receiving application routes it to that named
-slot. Multiple inserts for the same key contribute in source order. Any routed
+slot. An insert targets only its immediate receiver, so an insert nested in
+another insert's body must fill a wrapper inside that payload and never reaches
+the outer application. Multiple inserts for the same key contribute in source order. Any routed
 contribution, including an explicitly empty one, suppresses the default at
 each occurrence of that key. Without a contribution, each occurrence uses its
 own default or emits its type's empty result. A stored constant insert can
@@ -61,6 +63,10 @@ type. The compiler validates the supplied payload but skips its evaluation. A
 slot that also consumes the payload restores ordinary evaluation. A guard
 inside supplied content tests keys in the application that authored that
 content.
+
+A loop inside a guard-only `$in` is part of that payload. A loop that shares
+the receiver's head runs normally. Only its aggregate goes to the slot.
+See @../templates/#template-control-flow (Template control flow).
 
 A stored or exported wrapper keeps its unresolved guards. A guard in a plain
 loop body can survive storage, but compilation rejects a guard that would have

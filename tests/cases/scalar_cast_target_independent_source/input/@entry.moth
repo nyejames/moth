@@ -1,10 +1,10 @@
-receive_u32 |value U32| -> String:
+receive_u32 {value U32  -> String:
     return cast value
-;
+}
 
-receive_i64 |value I64| -> String:
+receive_i64 {value I64  -> String:
     return cast value
-;
+}
 
 -- The binding is cast to U32 before its later uncast I64 use. The cast target
 -- is not a source constraint: the source resolves I64 from the uncast use and

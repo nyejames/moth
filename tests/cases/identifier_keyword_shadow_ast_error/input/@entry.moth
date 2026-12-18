@@ -1,5 +1,5 @@
-pair || -> I32, I32:
+pair {  -> I32, I32:
     return 1, 2
-;
+}
 
 ok_name, _if = pair()

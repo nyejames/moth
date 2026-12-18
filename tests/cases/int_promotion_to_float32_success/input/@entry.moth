@@ -3,13 +3,13 @@
 -- 16777217 lands on 16777216; the snapshot row pins that the converted F32
 -- binding is a copy, not an alias of the mutable I32.
 
-round |value I32| -> F32:
+round {value I32  -> F32:
     return cast value
-;
+}
 
-explicit_round |value I32| -> F32:
+explicit_round {value I32  -> F32:
     return cast value
-;
+}
 
 small F32 = round(16777217)
 small_explicit F32 = explicit_round(16777217)

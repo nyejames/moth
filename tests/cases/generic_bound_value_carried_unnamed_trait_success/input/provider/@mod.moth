@@ -9,17 +9,17 @@ Label = |
 |
 
 $export
-make_label |text String| -> Label:
+make_label {text String  -> Label:
     return Label(text)
-;
+}
 
 $export
-show type Item is LABELED |item Item| -> String:
+show type Item is LABELED {item Item  -> String:
     return item.label()
-;
+}
 
-label |this Label| -> String:
+label {this Label  -> String:
     return this.text
-;
+}
 
 Label must LABELED

@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# A wrapper reached through a facade alias labels its donor slot, as a local wrapper does.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.text_collection_argument_mismatch"
+path = "input/@entry.moth"
+line = 6
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/images/provider/@mod.moth"
+line = 3

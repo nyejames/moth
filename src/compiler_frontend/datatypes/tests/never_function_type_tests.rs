@@ -118,7 +118,7 @@ fn never_function_type_display_spells_a_bare_bang_after_the_arrow() {
 #[test]
 fn declared_function_value_type_preserves_the_never_contract() {
     let (mut ast, path_fork, string_table) = parse_single_file_ast(
-        "fatal || -> !:\n    assert(false, \"fatal\")\n;\n\nplain ||:\n    return\n;\n",
+        "fatal {  -> !:\n    assert(false, \"fatal\")\n}\n\nplain { :\n    return\n}\n",
     );
     let fatal_signature =
         function_signature_by_name(&ast, &path_fork, &string_table, "fatal").clone();

@@ -1,0 +1,5 @@
+Widget = |value I32|
+
+configure {this Widget, on_ready {prepare {value I32 = 1}}, on_close {-> !}: }
+
+choose_value type T {format {value T -> T}, later T -> T: return later}

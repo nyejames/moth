@@ -2,27 +2,27 @@
 -- Pending literal origins take their I32 or U64 type from the annotation or
 -- receiver that reaches them. Presence and payload are read by full match.
 
-wrap type T |value T| -> T?:
+wrap type T {value T  -> T?:
     return value
-;
-read_i32 |value I32| -> String:
+}
+read_i32 {value I32  -> String:
     return cast value
-;
-read_u64 |value U64| -> String:
+}
+read_u64 {value U64  -> String:
     return cast value
-;
-read_optional_i32 |value I32?| -> String:
+}
+read_optional_i32 {value I32?  -> String:
     return if value is:
         |present| => then read_i32(present)
         none => then "none"
     ;
-;
-read_optional_u64 |value U64?| -> String:
+}
+read_optional_u64 {value U64?  -> String:
     return if value is:
         |present| => then read_u64(present)
         none => then "none"
     ;
-;
+}
 
 annotated I32? = 21
 annotated_text = read_optional_i32(annotated)

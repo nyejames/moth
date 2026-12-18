@@ -3,17 +3,17 @@
 -- rendering and exact U64/I64 comparisons. Literal arithmetic folds before the
 -- backend; dynamic comparisons, conversions and formatting exercise the
 -- supported scalar paths.
-compare_below |limit I64, edge U64| -> String:
+compare_below {limit I64, edge U64  -> String:
     return if limit < edge then "yes" else "no"
-;
+}
 
-compare_above |edge U64, limit I64| -> String:
+compare_above {edge U64, limit I64  -> String:
     return if edge > limit then "yes" else "no"
-;
+}
 
-compare_equal |edge U64, other U64| -> String:
+compare_equal {edge U64, other U64  -> String:
     return if edge is other then "yes" else "no"
-;
+}
 
 above U64 = 9223372036854775808 + 0
 kept_above U64 = 9223372036854775808 + 100
@@ -29,13 +29,13 @@ zero_above_min_text String = compare_above(0, min_signed)
 
 -- A U64 function parameter converts to exact F64 at runtime. Under
 -- F64, 9007199254740993 rounds to 9007199254740992.
-converted_to_float |value U64| -> F64:
+converted_to_float {value U64  -> F64:
     return cast value
-;
+}
 
-explicit_to_float |value U64| -> F64:
+explicit_to_float {value U64  -> F64:
     return cast value
-;
+}
 
 witness U64 = 9007199254740993
 converted_witness F64 = converted_to_float(witness)

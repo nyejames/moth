@@ -1,23 +1,60 @@
-//! HTML-Wasm numeric capability predicates.
+//! HTML-Wasm capability classification for numeric and text operations.
 //!
-//! WHAT: the one owner of which numeric domains, arithmetic operations and fast compound
-//!       write-backs the experimental Wasm backend can lower.
-//! WHY: backend feature validation must reject exactly what lowering refuses. Restating the
-//!      supported domain sets in validation and lowering lets one edit accept a program the other
-//!      rejects, so it fails with an internal lowering error instead of the precise target
-//!      capability diagnostic.
+//! Target validation and lowering share the numeric capability predicates. For exact text
+//! receivers, validation, import discovery and statement lowering share the call
+//! classification so supported collection methods bypass host imports consistently.
+//! `$fast_math` does not widen the supported numeric domains or operators.
 //!
-//! `$fast_math` does not widen target support: fast and ordinary arithmetic share the same
-//! domains and operators. The predicate therefore never inspects the operation's semantics.
+//! Text stays compact. The target rejects projected text mutation and aggregate text
+//! storage, so its supported operations cannot observe aliases that need a shared cell.
+//! HIR marks guarded scalar iteration captures. That fact does not admit general indexing.
 
 use crate::backends::wasm::lir::instructions::{WasmFastStoreConversion, WasmIntegerOperationKind};
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::external_packages::ExternalFunctionId;
+use crate::compiler_frontend::hir::expression_store::HirProjection;
+use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{
     FastStoreConversionClass, HirFastStoreConversion, HirNumericOp,
 };
+use crate::compiler_frontend::hir::places::HirPlace;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
+
+pub(crate) enum WasmTextCall {
+    Length,
+    Push,
+}
+
+/// These ordinary collection calls lower directly on the text handle, not to host imports.
+pub(crate) fn classify_text_call(
+    id: ExternalFunctionId,
+    receiver: Option<TypeId>,
+) -> Option<WasmTextCall> {
+    if receiver != Some(builtin_type_ids::STRING) {
+        return None;
+    }
+    match id {
+        ExternalFunctionId::CollectionLength => Some(WasmTextCall::Length),
+        ExternalFunctionId::CollectionPushGrowable => Some(WasmTextCall::Push),
+        _ => None,
+    }
+}
+
+/// An iteration load is a single guaranteed-in-bounds Char read from a direct text local.
+pub(crate) fn text_scalar_projection(hir: &HirModule, place: HirPlace) -> Option<HirValueId> {
+    let [HirProjection::Index(index)] = hir.expressions.projections(place.projections) else {
+        return None;
+    };
+    is_text_iteration_capture(hir, place.root).then_some(*index)
+}
+
+pub(crate) fn is_text_iteration_capture(hir: &HirModule, root: LocalId) -> bool {
+    hir.side_table.is_guarded_text_iteration(root)
+}
 
 /// Map one exact integer domain onto the LIR operation kind Wasm implements.
 ///

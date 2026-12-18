@@ -2,4 +2,4 @@
 
 author_name = if author is |value| then value else "missing"
 license_status = if license is |value| then value else "unlicensed"
-io.line([: [name, ":", author_name, ":", license_status]])
+io.line([: [name][":"][author_name][":"][license_status]])

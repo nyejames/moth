@@ -5,7 +5,7 @@ hollow #= [$html:<div[$supplied icon:[" data-icon=\""][@assets/hidden.svg]["\""]
 drop #= [$html:<p[$supplied mark:[" marked"]]></p>]
 
 shown = [probe: [$in icon:[@assets/shown.svg]]]
-hidden = [hollow]
+hidden = [hollow:]
 discarded = [drop: [$in mark:[@assets/dropped.svg]]]
 
 ~[:shown=[shown]|hidden=[hidden]|discarded=[discarded]]

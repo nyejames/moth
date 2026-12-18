@@ -1,76 +1,76 @@
-add_u8_in_u16 |left U8, right U8| -> U16:
+add_u8_in_u16 {left U8, right U8  -> U16:
     wide_left U16 = cast left
     wide_right U16 = cast right
     return wide_left + wide_right
-;
+}
 
-add_i8_i16 |left I8, right I16| -> I16:
+add_i8_i16 {left I8, right I16  -> I16:
     return left + right
-;
+}
 
-increment_i64 |value I64| -> I64, Error!:
+increment_i64 {value I64  -> I64, Error!:
     return value + 1
-;
+}
 
-decrement_u64 |value U64| -> U64, Error!:
+decrement_u64 {value U64  -> U64, Error!:
     return value - 1
-;
+}
 
-divide_by_three |value I32| -> I32, Error!:
+divide_by_three {value I32  -> I32, Error!:
     return value // 3
-;
+}
 
-remainder_by_three |value I32| -> I32, Error!:
+remainder_by_three {value I32  -> I32, Error!:
     return value % 3
-;
+}
 
-divide_by_negative_three |value I32| -> I32, Error!:
+divide_by_negative_three {value I32  -> I32, Error!:
     return value // -3
-;
+}
 
-remainder_by_negative_three |value I32| -> I32, Error!:
+remainder_by_negative_three {value I32  -> I32, Error!:
     return value % -3
-;
+}
 
-divide_fixed |value U8| -> F64, Error!:
+divide_fixed {value U8  -> F64, Error!:
     divisor U8 = 2
     return value / divisor
-;
+}
 
-equal_u8_i64 |left U8, right I64| -> Bool:
+equal_u8_i64 {left U8, right I64  -> Bool:
     return left is right
-;
+}
 
-less_i64_u64 |left I64, right U64| -> Bool:
+less_i64_u64 {left I64, right U64  -> Bool:
     return left < right
-;
+}
 
-less_u32_u64 |left U32, right U64| -> Bool:
+less_u32_u64 {left U32, right U64  -> Bool:
     return left < right
-;
+}
 
 -- Parameters prevent the extrema witnesses from becoming literal-only folds.
 -- Compare directly in both orders: subtraction can overflow and F64 can erase
 -- the difference between 2^53 and 2^53 + 1.
-signed_below_unsigned |signed I64, unsigned U64| -> Bool:
+signed_below_unsigned {signed I64, unsigned U64  -> Bool:
     return signed < unsigned and unsigned > signed and signed <= unsigned and unsigned >= signed and signed is not unsigned and unsigned is not signed
-;
+}
 
-signed_above_unsigned |signed I64, unsigned U64| -> Bool:
+signed_above_unsigned {signed I64, unsigned U64  -> Bool:
     return signed > unsigned and unsigned < signed and signed >= unsigned and unsigned <= signed and signed is not unsigned and unsigned is not signed
-;
+}
 
-equal_signed_unsigned |signed I64, unsigned U64| -> Bool:
+equal_signed_unsigned {signed I64, unsigned U64  -> Bool:
     return signed is unsigned and unsigned is signed and signed <= unsigned and unsigned >= signed and signed >= unsigned and unsigned <= signed
-;
+}
 
-signed_extrema_order |low I64, high I64| -> Bool:
+signed_extrema_order {low I64, high I64  -> Bool:
     return low < high and high > low and low is not high
-;
+}
 
-unsigned_extrema_order |low U64, high U64| -> Bool:
+unsigned_extrema_order {low U64, high U64  -> Bool:
     return low < high and high > low and low is not high
-;
+}
 
 u8_left #U8 = 200
 u8_right #U8 = 100

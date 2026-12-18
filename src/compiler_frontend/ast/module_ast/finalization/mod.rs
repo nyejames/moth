@@ -12,7 +12,6 @@ pub(super) mod debug_type_validation;
 mod expression_census;
 pub(in crate::compiler_frontend::ast) mod finalizer;
 pub(in crate::compiler_frontend::ast) mod normalize_ast;
-pub(in crate::compiler_frontend::ast) mod public_const_templates;
 pub(super) mod static_if_specialization;
 pub(super) mod template_helpers;
 pub(super) mod validate_types;

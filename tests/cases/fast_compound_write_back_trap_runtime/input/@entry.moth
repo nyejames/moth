@@ -1,7 +1,7 @@
 $fast_math
-scale_i32 |target ~I32, divisor I32|:
+scale_i32 {target ~I32, divisor I32 :
     ~target /= divisor
-;
+}
 
 io.line([:before=[1]])
 

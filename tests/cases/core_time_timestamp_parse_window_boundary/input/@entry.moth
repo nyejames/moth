@@ -1,18 +1,18 @@
 @core/time Timestamp, timestamp_from_iso_string, timestamp_from_unix_milliseconds, unix_milliseconds, to_iso_string
 
-parse_first || -> Timestamp, Error!:
+parse_first {  -> Timestamp, Error!:
     return timestamp_from_iso_string("0000-01-01T00:00:00.000Z")!
-;
+}
 
-parse_last || -> Timestamp, Error!:
+parse_last {  -> Timestamp, Error!:
     return timestamp_from_iso_string("9999-12-31T23:59:59.999Z")!
-;
+}
 
 -- An accepted text whose offset pushes the instant past the last renderable one
-parse_past_last || -> I32, Error!:
+parse_past_last {  -> I32, Error!:
     ts = timestamp_from_iso_string("9999-12-31T23:59:59.999-00:01")!
     return 0
-;
+}
 
 first = parse_first() catch |first_err|:
     then timestamp_from_unix_milliseconds(0.0)

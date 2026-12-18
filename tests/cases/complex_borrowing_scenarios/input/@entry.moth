@@ -4,7 +4,7 @@
 -- rebound after the last shared read on each side. Every value that proves one
 -- of those steps is named in one output event.
 
-render_complex_borrowing || -> String:
+render_complex_borrowing {  -> String:
     user_name = "Bob"
     user_score ~= 100
     user_active = true
@@ -30,6 +30,6 @@ render_complex_borrowing || -> String:
     final_score = user_score
 
     return [:complex_borrowing_scenarios welcome=[welcome_msg] status=[status_msg] scope=[scope_msg] final_name=[final_name] final_score=[final_score]]
-;
+}
 
 ~[:[render_complex_borrowing()]]

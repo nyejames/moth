@@ -20,8 +20,8 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplatePreparationMode, TemplateTirPhase, TirView, prepare_tir_view,
-    prepare_tir_view_with_source_scope,
+    TemplateIrStore, TemplatePreparation, TemplatePreparationMode, TemplateTirPhase, TirView,
+    prepare_tir_view, prepare_tir_view_with_source_scope_and_bindings,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -310,13 +310,61 @@ pub(crate) fn classify_template_from_effective_tir<'a>(
             TemplatePreparationMode::Value,
             registry,
         )?,
-        ConstTemplateScope::Required(scope) => prepare_tir_view_with_source_scope(
-            &view,
-            expression_builder,
-            const_values,
-            TemplatePreparationMode::ConstRequired,
-            scope,
-        )?,
+        ConstTemplateScope::Required(scope) => {
+            let mode = if scope.retains_required_calls() {
+                TemplatePreparationMode::ConstRequired
+            } else {
+                TemplatePreparationMode::Value
+            };
+            let prepared =
+                prepare_required_template(&view, expression_builder, const_values, scope, mode)?;
+            // The selector can itself be a staged call. Validate an otherwise
+            // eligible argument even when selection will skip the callee.
+            if scope.stages_expression_calls()
+                && mode == TemplatePreparationMode::Value
+                && prepared.facts.needs_const_validation
+                && prepared.facts.final_value_kind != TemplateConstValueKind::NonConst
+            {
+                prepare_required_template(
+                    &view,
+                    expression_builder,
+                    const_values,
+                    scope,
+                    TemplatePreparationMode::ConstRequired,
+                )?
+            } else {
+                prepared
+            }
+        }
     };
     Ok(preparation.facts.final_value_kind)
+}
+
+/// An eager argument can retain typed calls in discarded payloads. Its
+/// caller has executable evidence, but a runtime operand must still reach
+/// the call's nonconstant-argument diagnostic. Scheduled declarations instead
+/// check required shape before all their executables are available.
+pub(super) fn prepare_required_template(
+    view: &TirView<'_>,
+    builder: &AstExpressionBuilder,
+    constants: &ConstValueStore,
+    scope: &ScopeContext,
+    mode: TemplatePreparationMode,
+) -> Result<TemplatePreparation, TemplateError> {
+    let eager = scope.completes_calls_eagerly();
+    let executables = if eager {
+        scope.const_function_executables()
+    } else {
+        None
+    };
+    let prepared = executables.as_ref().map(|rows| rows.borrow());
+    prepare_tir_view_with_source_scope_and_bindings(
+        view,
+        builder,
+        constants,
+        mode,
+        scope,
+        &[],
+        prepared.as_deref(),
+    )
 }

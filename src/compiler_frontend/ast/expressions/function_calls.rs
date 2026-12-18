@@ -13,7 +13,8 @@
 //! expression, so the enclosing fragment owner retains it with the pending operand in place.
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
-    ExplicitConstantPayload, explicit_constant_operand, registered_external_const_eval_op,
+    ExplicitConstantPayload, FoldRequirement, const_cast_policy, explicit_constant_operand,
+    registered_external_const_eval_op,
 };
 use crate::compiler_frontend::ast::const_values::resolver::{
     ConstTemplateScope, classify_template_from_effective_tir,
@@ -737,7 +738,22 @@ pub(crate) fn validate_const_call_arguments(
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     if context.is_const_body() {
-        return Ok(());
+        // These declarations must finish before the enclosing executable
+        // exists. Its partial registry cannot decide which calls are legal.
+        // Removing a local `#` does not remove a directive's own obligation.
+        let reason = if context.in_required_declaration() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
+        } else if context.is_local_const_initializer() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
+        } else {
+            return Ok(());
+        };
+        return Err(choices_control_flow::compile_time_evaluation_error(
+            reason,
+            path_fork.component(*callee_path),
+            call_span,
+        )
+        .into());
     }
     for operand in operands {
         let kind = const_argument_kind(
@@ -780,6 +796,23 @@ pub(crate) fn const_argument_kind(
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<ConstValueKind, ExpressionParseError> {
+    // A runtime template can discard a required call before TIR const
+    // preparation. Its arguments must still have compile-time cast evidence.
+    if (context.in_discarded_payload() || context.stages_expression_calls())
+        && let ExpressionOperationView::Cast { facts, .. } = view.operation()
+    {
+        const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
+    }
+    // A scheduled declaration has no runtime parameters. Its lexical loop
+    // and pattern bindings become values only when TIR selects the body.
+    // Preparation checks the exact binding paths, including inactive sites.
+    if context.retains_required_calls()
+        && !context.in_discarded_payload()
+        && let ExpressionOperationView::Reference(path) = view.operation()
+        && context.is_body_local_path(path)
+    {
+        return Ok(ConstValueKind::Composite);
+    }
     // A const call may produce a nominal value that can also be used at runtime. Its
     // declaration still owns compile-time content even without the const-record classification.
     if let ExpressionOperationView::Reference(path) = view.operation()
@@ -823,17 +856,12 @@ pub(crate) fn const_argument_kind(
 
     let kind = view
         .const_value_kind_with_template_classifier(const_values, &mut |template| {
-            let scope = if context.shared.defer_required_const_calls {
-                ConstTemplateScope::Required(context)
-            } else {
-                ConstTemplateScope::Value(Some(context.external_package_registry.as_ref()))
-            };
             classify_template_from_effective_tir(
                 template,
                 &context.template_ir_store,
                 expression_builder,
                 const_values,
-                scope,
+                ConstTemplateScope::Required(context),
             )
         })
         .map_err(ExpressionParseError::from)?;
@@ -889,10 +917,7 @@ fn const_composite_argument_kind(
             }
         }
         ExpressionOperationView::Map(entries) => {
-            let mut values = entries
-                .iter()
-                .flat_map(|entry| [entry.key(), entry.value()]);
-            if all_constant(&mut values)? {
+            if all_constant(&mut entries.keys_and_values())? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)

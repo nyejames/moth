@@ -2,9 +2,9 @@ Point = |
     x I32,
 |
 
-pair |left Point, right Point| -> Point, Point:
+pair {left Point, right Point  -> Point, Point:
     return left, right
-;
+}
 
 original ~= Point(1)
 first, second = pair(original, original)

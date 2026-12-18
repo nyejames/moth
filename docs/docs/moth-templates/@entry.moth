@@ -21,8 +21,8 @@
 [$in description:["Moth-aware Markdown content files available under every project builder."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Moth template files

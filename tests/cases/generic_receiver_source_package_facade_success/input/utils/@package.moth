@@ -4,10 +4,10 @@ Wrapper type T = |
 |
 
 $export
-make_wrapper type T |value T| -> Wrapper of T:
+make_wrapper type T {value T  -> Wrapper of T:
     return Wrapper(value)
-;
+}
 
-label type T |this Wrapper of T| -> String:
+label type T {this Wrapper of T  -> String:
     return "generic package receiver"
-;
+}

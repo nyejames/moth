@@ -4,11 +4,11 @@
 --       needed by the `fixed()` call below. Charging the allowance while discovering this body
 --       would refuse that unrelated required call.
 
-fixed #|| -> I32:
+fixed #{  -> I32:
     return 7
-;
+}
 
-churn #|a Bool, b Bool| -> Bool:
+churn #{a Bool, b Bool  -> Bool:
     local_1 = a and b
     local_2 = a and b
     local_3 = a and b
@@ -110,7 +110,7 @@ churn #|a Bool, b Bool| -> Bool:
     local_99 = a and b
     local_100 = a and b
     return a and b
-;
+}
 
 value #I32 = fixed()
 

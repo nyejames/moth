@@ -45,6 +45,7 @@ fn empty_body_for_test(frozen_identity_handle: &FrozenIdentityHandle) -> StableB
         token_sequence: None,
         source_path_table: None,
         source_string_table: None,
+        construction_facts: None,
         resolved_file_references: Box::new([]),
         qualified_references: Box::new([]),
     }

@@ -1,0 +1,6 @@
+make {value Bool -> [Bool]:
+    return [:[value]]
+}
+
+items = make(true)
+~[:ordered construction reachable]

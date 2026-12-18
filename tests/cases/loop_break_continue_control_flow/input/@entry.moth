@@ -14,8 +14,8 @@ loop i < 10:
 
 -- Control flow inside a reversed strided collection loop: `continue` advances
 -- by the negative step and `break` exits without stepping to a smaller index.
-stride_items = {0, 1, 2, 3, 4, 5, 6}
-stride_seen ~= [:]
+stride_items = [0, 1, 2, 3, 4, 5, 6]
+stride_seen ~= ""
 stride_sum ~= 0
 loop stride_items by -2 |item, index|:
     ~stride_seen = [:[stride_seen][index],]
@@ -37,12 +37,12 @@ loop true:
     ;
 ;
 
-can_fail |value I32| -> I32, Error!:
+can_fail {value I32  -> I32, Error!:
     if value is 3:
         return! Error("stop")
     ;
     return value
-;
+}
 
 -- A value-if branch may continue or break the enclosing loop.
 value_if_sum ~= 0
@@ -64,9 +64,9 @@ loop value_if_i < 6:
     ~value_if_sum = value_if_sum + second
 ;
 
-fail_zero || -> Error!:
+fail_zero {  -> Error!:
     return! Error("zero")
-;
+}
 
 -- A zero-success catch statement hides its break inside an expression.
 zero_catch_count ~= 0
@@ -139,7 +139,7 @@ loop early_continue_count < 3:
 ;
 
 -- A mutable collection stays usable after a break leaves the value-if branch.
-borrow_items ~{I32} = {}
+borrow_items ~[I32] = []
 borrow_i ~= 0
 loop borrow_i < 5:
     ~borrow_i = borrow_i + 1

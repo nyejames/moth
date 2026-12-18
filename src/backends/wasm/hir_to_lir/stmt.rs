@@ -10,12 +10,13 @@ use crate::backends::wasm::lir::instructions::{
     WasmNumericOperationOperands, WasmRangeCandidateKind,
 };
 use crate::backends::wasm::lir::types::{WasmAbiType, WasmLirLocalId};
-use crate::backends::wasm::support;
+use crate::backends::wasm::support::{self, WasmTextCall};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::ids::{HirNodeId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::{
     HirFastStoreConversion, HirNumericOp, HirNumericOperands, NumericFailureMode,
@@ -50,6 +51,79 @@ pub(crate) fn lower_statement(
             for arg in args {
                 let lowered = lower_expression(context, *arg, statements)?;
                 lowered_args.push(lowered);
+            }
+
+            if let CallTarget::External(id) = target
+                && let Some(text_call) = support::classify_text_call(
+                    *id,
+                    args.first().map(|id| expression_type(context, *id)),
+                )
+            {
+                match text_call {
+                    WasmTextCall::Length => {
+                        if let HirExpressionKind::Load(place) = context
+                            .module_context
+                            .hir_module
+                            .expressions
+                            .expression(args[0])
+                            .kind
+                            && place.projections.is_empty()
+                            && support::is_text_iteration_capture(
+                                context.module_context.hir_module,
+                                place.root,
+                            )
+                        {
+                            // The capture can execute again (for example, an inner loop over a
+                            // different text). Its cursor must start at the new payload's origin.
+                            let (index, offset) = context.text_cursor(place.root);
+                            statements.push(WasmLirStmt::ConstI32 {
+                                dst: index,
+                                value: 0,
+                            });
+                            statements.push(WasmLirStmt::ConstI32 {
+                                dst: offset,
+                                value: 0,
+                            });
+                        }
+                        if let Some(result) = results.first() {
+                            let dst = context.local_map[&result.local()];
+                            statements.push(WasmLirStmt::StringScalarLength {
+                                dst,
+                                handle: lowered_args[0],
+                            });
+                        }
+                    }
+                    WasmTextCall::Push => {
+                        let receiver = context
+                            .module_context
+                            .hir_module
+                            .expressions
+                            .expression(args[0]);
+                        let HirExpressionKind::Load(place) = receiver.kind else {
+                            return Err(InfrastructureFailure::lir_transformation(
+                                "Wasm text push requires a receiver place",
+                            ));
+                        };
+                        let dst = context.local_map[&place.root];
+                        let buffer = context.alloc_temp(WasmAbiType::Handle);
+                        let scalar = context.alloc_temp(WasmAbiType::Handle);
+                        statements.push(WasmLirStmt::StringFromChar {
+                            dst: scalar,
+                            scalar: lowered_args[1],
+                        });
+                        statements.push(WasmLirStmt::StringNewBuffer { dst: buffer });
+                        statements.push(WasmLirStmt::StringPushHandle {
+                            buffer,
+                            handle: lowered_args[0],
+                        });
+                        statements.push(WasmLirStmt::StringPushHandle {
+                            buffer,
+                            handle: scalar,
+                        });
+                        statements.push(WasmLirStmt::StringFinish { dst, buffer });
+                    }
+                }
+                return Ok(());
             }
 
             let callee = lower_call_callee(context, target)?;

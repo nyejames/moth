@@ -1,11 +1,11 @@
 @labels/TOKEN TOKEN as Token
 
-flag_value |flag Bool| -> I32:
+flag_value {flag Bool  -> I32:
     if flag:
         return 1
     ;
     return 0
-;
+}
 
 greeting #= "ab"
 runtime_text = "cd"

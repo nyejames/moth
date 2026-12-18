@@ -1,9 +1,9 @@
-take |v U8? = "s"|:
+take {v U8? = "s" :
     sink = v
-;
+}
 
-hidden ||:
+hidden { :
     x = 1
-;
+}
 
 ~[:unreachable]

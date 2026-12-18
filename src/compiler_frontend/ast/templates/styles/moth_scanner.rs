@@ -10,8 +10,12 @@ use super::{
 };
 use crate::compiler_frontend::builtins::error_type::ERROR_TYPE_NAME;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
+use crate::compiler_frontend::tokenizer::tokens::{BracketHeadCatch, TemplateBodyMode, TokenTag};
+use moth_lexical::identifier::is_identifier_continue;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
 
@@ -59,44 +63,68 @@ pub(super) enum DependencyHighlightState {
     ExpectSelection,
 }
 
-/// One open Moth template in the presentation scanner.
+/// One open Moth bracket in the presentation scanner.
 ///
-/// WHAT: a `[` opens a head at `head_depth`. The first `:` at that same
-///       delimiter depth starts the body, and the matching `]` closes it.
-/// WHY: template bodies are authored text, so prose punctuation such as `!`,
-///      quotes or `--` must not take code roles. Only nested `[...]`
-///      templates inside a body are code again.
+/// Only an owned colon starts body text. A list, map, nested argument or type
+/// can otherwise stay in code mode all the way to its matching `]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TemplateFrame {
     head_depth: usize,
     in_body: bool,
+    body_mode: TemplateBodyMode,
+    catch: BracketHeadCatch,
 }
 
 impl<'source> CodeScanner<'source> {
-    /// True when the cursor sits in the body text of the innermost template.
-    pub(super) fn in_template_body(&self) -> bool {
+    fn ungrouped_template_head_mut(&mut self) -> Option<&mut TemplateFrame> {
         self.template_frames
-            .last()
-            .is_some_and(|frame| frame.in_body)
+            .last_mut()
+            .filter(|frame| !frame.in_body && frame.head_depth == self.moth_delimiter_closers.len())
     }
 
-    /// Opens, closes or enters the body of a template at one delimiter.
-    ///
-    /// Called after `update_moth_delimiter_depth`, so a `[` frame records the
-    /// depth its own head runs at.
-    pub(super) fn update_template_frames(&mut self) {
-        match self.bytes[self.index] {
-            b'[' => self.template_frames.push(TemplateFrame {
-                head_depth: self.moth_delimiter_depth,
-                in_body: false,
-            }),
+    pub(super) fn observe_bracket_head_catch(&mut self, tag: TokenTag) {
+        if let Some(frame) = self.ungrouped_template_head_mut() {
+            frame.catch.observe(tag);
+        }
+    }
+
+    /// Bracket heads need matched groups to recognise their body colon. Outside
+    /// brackets, recover declaration roles even after a mismatched closer.
+    pub(super) fn update_moth_delimiters(&mut self) {
+        let delimiter = self.bytes[self.index];
+        match delimiter {
+            b'(' => self.moth_delimiter_closers.push(b')'),
+            b'{' => {
+                self.observe_bracket_head_catch(TokenTag::OPEN_CURLY);
+                self.moth_delimiter_closers.push(b'}');
+            }
+            b')' | b'}'
+                if self.template_frames.is_empty()
+                    || self.moth_delimiter_closers.last() == Some(&delimiter) =>
+            {
+                self.moth_delimiter_closers.pop();
+            }
+            b'[' => {
+                // The bracket stops closers in this head from matching ancestor groups.
+                self.moth_delimiter_closers.push(b']');
+                self.template_frames.push(TemplateFrame {
+                    head_depth: self.moth_delimiter_closers.len(),
+                    in_body: false,
+                    body_mode: TemplateBodyMode::Normal,
+                    catch: BracketHeadCatch::default(),
+                });
+            }
             b']' => {
-                self.template_frames.pop();
+                if let Some(frame) = self.template_frames.pop() {
+                    self.moth_delimiter_closers.truncate(frame.head_depth - 1);
+                } else {
+                    self.moth_delimiter_closers.pop();
+                }
             }
             b':' => {
-                if let Some(frame) = self.template_frames.last_mut()
-                    && !frame.in_body
-                    && frame.head_depth == self.moth_delimiter_depth
+                let after_else = self.previous_moth_else;
+                if let Some(frame) = self.ungrouped_template_head_mut()
+                    && !frame.catch.owns_colon(after_else)
                 {
                     frame.in_body = true;
                     self.dependency_state = DependencyHighlightState::None;
@@ -106,13 +134,50 @@ impl<'source> CodeScanner<'source> {
         }
     }
 
-    /// Leaves body text up to the next template bracket in the plain run.
-    ///
-    /// WHY: brackets are ASCII, so stopping on them never splits a UTF-8
-    ///      scalar, and the whole stretch flushes with the surrounding run.
-    pub(super) fn skip_template_body_text(&mut self) {
-        self.index = consume_while(self.bytes, self.index, |byte| !matches!(byte, b'[' | b']'));
+    /// Leaves body text in the plain run, stopping before its next code boundary.
+    pub(super) fn skip_template_body_text(&mut self) -> bool {
+        let Some(frame) = self.template_frames.last().filter(|frame| frame.in_body) else {
+            return false;
+        };
+        let start = self.index;
+        if frame.body_mode.is_balanced_mode() {
+            // As in the lexer, quotes and group punctuation are payload; only
+            // square brackets can nest or close this body.
+            let mut nested_brackets = 0;
+            while let Some(&byte) = self.bytes.get(self.index) {
+                match byte {
+                    b'[' => nested_brackets += 1,
+                    b']' if nested_brackets == 0 => break,
+                    b']' => nested_brackets -= 1,
+                    _ => {}
+                }
+                self.index += 1;
+            }
+        } else {
+            self.index = consume_while(self.bytes, start, |byte| !matches!(byte, b'[' | b']'));
+        }
         self.expected_word_role = None;
+        self.index != start
+    }
+
+    pub(super) fn scan_moth_char_literal(&mut self, output: &mut String) {
+        let start = self.index;
+        let character_start = start + 1;
+        self.expected_word_role = None;
+        if let Some(character) = self.source[character_start..].chars().next() {
+            let closing_quote = character_start + character.len_utf8();
+            if self.bytes.get(closing_quote) == Some(&b'\'') {
+                self.emit_highlighted_range(
+                    output,
+                    start,
+                    closing_quote + 1,
+                    CodeHighlightRole::String,
+                );
+                return;
+            }
+        }
+        // An incomplete literal in a listing should not swallow later code.
+        self.index = character_start;
     }
 
     /// Returns the byte index just past one identifier word.
@@ -154,7 +219,6 @@ impl<'source> CodeScanner<'source> {
         if let Some(role) = self.dependency_word_role(word) {
             return Some(role);
         }
-
         let class = final_moth_word_class(word);
         let next = consume_while(self.bytes, word_end, |byte| matches!(byte, b' ' | b'\t'));
 
@@ -216,9 +280,11 @@ impl<'source> CodeScanner<'source> {
             return Some(role);
         }
 
-        // Builtins outside the fixed source-word table share their canonical
-        // spelling owner. In particular, Dec01 and Dec257 are not builtin types.
-        if word == ERROR_TYPE_NAME || NumberScale::from_name(word).is_some() {
+        // Predefined types outside the source-word table use their canonical spellings.
+        // In particular, Dec01 and Dec257 are not builtin types.
+        if matches!(word, ERROR_TYPE_NAME | STRING_TYPE_SPELLING)
+            || NumberScale::from_name(word).is_some()
+        {
             self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Type);
         }
@@ -266,7 +332,9 @@ impl<'source> CodeScanner<'source> {
         if rest.starts_with('(') || self.next_word_is(word_end, "type") {
             return Some(CodeHighlightRole::Function);
         }
-        if self.moth_delimiter_depth == 0 && (rest.starts_with('{') || rest.starts_with("#{")) {
+        if self.moth_delimiter_closers.is_empty()
+            && (rest.starts_with('{') || rest.starts_with("#{"))
+        {
             let prefix = self.source[..self.index].trim_end_matches([' ', '\t']);
             if prefix.is_empty() || prefix.ends_with('\n') {
                 return Some(CodeHighlightRole::Function);
@@ -280,17 +348,6 @@ impl<'source> CodeScanner<'source> {
     pub(super) fn reset_declaration_context(&mut self) {
         self.contract_state = ContractState::None;
         self.generic_declaration = false;
-    }
-
-    /// Tracks Moth delimiter nesting for declarations and template heads.
-    pub(super) fn update_moth_delimiter_depth(&mut self) {
-        match self.bytes[self.index] {
-            b'(' | b'[' | b'{' => self.moth_delimiter_depth += 1,
-            b')' | b']' | b'}' => {
-                self.moth_delimiter_depth = self.moth_delimiter_depth.saturating_sub(1);
-            }
-            _ => {}
-        }
     }
 
     /// Resets declaration context at a newline, preserving only a conformance
@@ -388,15 +445,17 @@ impl<'source> CodeScanner<'source> {
 
     pub(super) fn scan_moth_directive(&mut self, output: &mut String) {
         let run_start = self.index;
-        let mut end = self.index + 1;
-
-        while end < self.bytes.len() {
-            let byte = self.bytes[end];
-            if byte.is_ascii_alphanumeric() || byte == b'_' {
-                end += 1;
-            } else {
-                break;
-            }
+        let source = self.source;
+        let name_start = run_start + 1;
+        let end = source[name_start..]
+            .char_indices()
+            .find(|&(_, character)| !is_identifier_continue(character))
+            .map_or(source.len(), |(offset, _)| name_start + offset);
+        if let Some(frame) = self.ungrouped_template_head_mut()
+            && let Some(body_mode) =
+                StyleDirectiveRegistry::built_in_body_mode(&source[name_start..end])
+        {
+            frame.body_mode = body_mode;
         }
 
         self.expected_word_role = None;

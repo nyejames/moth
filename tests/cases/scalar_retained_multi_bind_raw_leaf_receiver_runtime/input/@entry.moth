@@ -16,24 +16,24 @@
 -- Forward producers; their natural result is validated instead, and the rejection
 -- fixtures pin that boundary.
 
-render_i32 |value I32| -> String:
+render_i32 {value I32  -> String:
     return cast value
-;
+}
 
-render_i64 |value I64| -> String:
+render_i64 {value I64  -> String:
     return cast value
-;
+}
 
-immediate_slots |base I32, ready Bool| -> String:
+immediate_slots {base I32, ready Bool  -> String:
     total I64, label String = if ready:
         then base + 1, "ready"
     else
         then base + 4_294_967_296, "waiting"
     ;
     return [:total=[render_i64(total)] label=[label] base=[render_i32(base)]]
-;
+}
 
-immediate_known_first_slots |base I32, ready Bool| -> String:
+immediate_known_first_slots {base I32, ready Bool  -> String:
     wide I64 = 0
     total I64, label String = if ready:
         then wide, "ready"
@@ -41,9 +41,9 @@ immediate_known_first_slots |base I32, ready Bool| -> String:
         then base + 4_294_967_296, "waiting"
     ;
     return [:total=[render_i64(total)] label=[label] base=[render_i32(base)]]
-;
+}
 
-immediate_forward_first_slots |base I32, ready Bool| -> String:
+immediate_forward_first_slots {base I32, ready Bool  -> String:
     wide I64 = 0
     total I64, label String = if ready:
         then base + 4_294_967_296, "waiting"
@@ -51,6 +51,6 @@ immediate_forward_first_slots |base I32, ready Bool| -> String:
         then wide, "ready"
     ;
     return [:total=[render_i64(total)] label=[label] base=[render_i32(base)]]
-;
+}
 
 ~[:immediate_ready=[immediate_slots(10, true)] immediate_waiting=[immediate_slots(10, false)] immediate_known_first_ready=[immediate_known_first_slots(10, true)] immediate_known_first_waiting=[immediate_known_first_slots(10, false)] immediate_forward_first_ready=[immediate_forward_first_slots(10, true)] immediate_forward_first_waiting=[immediate_forward_first_slots(10, false)]]

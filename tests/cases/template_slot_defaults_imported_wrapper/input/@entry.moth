@@ -1,6 +1,6 @@
 @helpers/cards card, stored_title
 
-plain #= [card]
+plain #= [card:]
 filled #= [card:[$in title:Local title]]
 stored #= [card:[stored_title]]
 ~[:plain=[plain]|filled=[filled]|stored=[stored]]

@@ -72,12 +72,13 @@ static bool possible_label_start(int32_t ch) {
 
 enum SourceWordClass {
     SOURCE_SYMBOL, SOURCE_RESERVED, SOURCE_RESERVED_PREFIX, SOURCE_AS, SOURCE_CONFIG_TYPE,
+    SOURCE_CONFIG_ALIAS,
 };
 
 static enum SourceWordClass scan_source_word(TSLexer *lexer) {
     static const char *const input_types[] = {
         "Bool", "Char", "F16", "F32", "F64", "I8", "I16", "I32", "I64",
-        "String", "U8", "U16", "U32", "U64",
+        "U8", "U16", "U32", "U64",
     };
     static const char *const words[] = {
         "Byte", "False", "None", "This", "True", "_", "and", "assert", "break", "by",
@@ -101,6 +102,8 @@ static enum SourceWordClass scan_source_word(TSLexer *lexer) {
     for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
         if (strcmp(word, words[i]) == 0) return non_ascii_tail ? SOURCE_RESERVED_PREFIX : SOURCE_RESERVED;
     }
+    // String is an ordinary symbol whose exact spelling also names a text input.
+    if (!non_ascii_tail && strcmp(word, "String") == 0) return SOURCE_CONFIG_ALIAS;
     for (size_t i = 0; i < sizeof(input_types) / sizeof(input_types[0]); i++) {
         if (strcmp(word, input_types[i]) == 0) return non_ascii_tail ? SOURCE_RESERVED_PREFIX : SOURCE_CONFIG_TYPE;
     }
@@ -109,7 +112,7 @@ static enum SourceWordClass scan_source_word(TSLexer *lexer) {
 
 #ifdef SCAN_MOTH_BINDINGS
 static bool source_word_is_symbol(enum SourceWordClass word) {
-    return word == SOURCE_SYMBOL || word == SOURCE_RESERVED_PREFIX;
+    return word == SOURCE_SYMBOL || word == SOURCE_CONFIG_ALIAS || word == SOURCE_RESERVED_PREFIX;
 }
 
 static bool advance_source_name(TSLexer *lexer) {
@@ -196,9 +199,19 @@ static bool starts_configuration_target(TSLexer *lexer) {
     advance_horizontal_whitespace(lexer);
     if (lexer->lookahead != '#') return false;
     lexer->advance(lexer, false);
-    // A contract is a primitive word and at most one attached optional marker.
-    // The existing type grammar still owns the target's authored CST.
-    if (scan_source_word(lexer) != SOURCE_CONFIG_TYPE) return false;
+    // Recognise the direct growable text spelling without admitting other bracket types.
+    // The type grammar still owns the authored CST.
+    if (lexer->lookahead == '[') {
+        lexer->advance(lexer, false);
+        advance_horizontal_whitespace(lexer);
+        if (!match_word(lexer, "Char")) return false;
+        advance_horizontal_whitespace(lexer);
+        if (lexer->lookahead != ']') return false;
+        lexer->advance(lexer, false);
+    } else {
+        const enum SourceWordClass type = scan_source_word(lexer);
+        if (type != SOURCE_CONFIG_TYPE && type != SOURCE_CONFIG_ALIAS) return false;
+    }
     if (lexer->lookahead == '?') lexer->advance(lexer, false);
     if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return true;
     const bool gap = is_whitespace(lexer->lookahead);
@@ -521,6 +534,7 @@ static bool scan_symbol_start(TSLexer *lexer, const bool *valid, int symbol, int
     lexer->mark_end(lexer);
     switch (scan_source_word(lexer)) {
         case SOURCE_SYMBOL:
+        case SOURCE_CONFIG_ALIAS:
             lexer->result_symbol = symbol;
             return valid[symbol];
         case SOURCE_RESERVED_PREFIX:
@@ -577,7 +591,7 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
     if (valid[INVALID_DEPENDENCY_NAME] && possible_label_start(ch)) {
         lexer->mark_end(lexer);
         const enum SourceWordClass word = scan_source_word(lexer);
-        if (word == SOURCE_SYMBOL) return false;
+        if (word == SOURCE_SYMBOL || word == SOURCE_CONFIG_ALIAS) return false;
         // The generated identifier lexer, not this approximate probe, owns
         // whether the non-ASCII scalar belongs to a longer identifier.
         if (word == SOURCE_RESERVED_PREFIX) {

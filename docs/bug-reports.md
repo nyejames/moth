@@ -6,28 +6,218 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Map progress row misidentifies the float-key rejection
+### Retained map key conflicts point at the map declaration
 
-- Found: Syntax Phase 2 Documentation audit. `docs/docs/progress/@entry.moth` describes the float-key fixtures as target rejections. `moth check tests/cases/hashmap_unsupported_f64_key_rejected/input/@entry.moth --terse` instead reports the frontend `MOTH-SYNTAX-0016-MAP` at `1:5`, before target validation.
-- Keep frontend-invalid key types distinct from backend refusal of an otherwise legal map when revising the progress wording.
+- Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
+
+### HIR lowering of a wide folded constant grows faster than its width
+
+Measured lead, cause unverified. With release `timers` builds, `frontend.hir` for a module constant of 1,024 and 4,096 strings rises from 0.5 to 4.5 ms on both `fe87d5d5a` and the Phase 7 candidate. A folded map of 1,024 and 4,096 entries rises from 1.7 to 15.7 ms. Constant payload lowering in `hir_statement/declarations.rs` is linear, so profile the rest of HIR construction for that module before changing it.
+
+### Nested ordinary calls can revisit an already dynamic prefix
+
+Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.
+
+### Type advice can suggest a correction that cannot satisfy the receiver
+
+- With `take` expecting `[String = I32]`, `take([])` gives `MOTH-TYPE-0002` and recommends annotating the empty sequence. `take([=])` at a sequence parameter gives the same advice. Distinguish a known opposite shape from a lack of type evidence in the literal owner. Keep genuinely untyped, generic and sibling cases separate.
+- `constant_local_mutated_text_head_rejected` correctly reports `MOTH-RULE-0053` on `text`, but the recommendation to add `#` would invalidate the mutation. Check guidance for non-constant references without assuming an immutable binding.
+
+### Timer tests can report `CollectorBusy` under the parallel gate
+
+- `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
+- Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
+
+### Imported text inserts only fill character-text slots
+
+- In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
+- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Phase 8 supports imported collection inserts with matching ordered slots. Text inserts still need receiver-dependent operand facts. Track that extension under [builder slots and template constraints](roadmap/roadmap.md#builder-slot-and-template-constraints).
+
+### Receiver-dependent template operands need an operand draft
+
+- The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
+- Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.
+- A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
+
+
+### Deferred return mismatches can lose the receiving context
+
+- In `run {-> [String]: ... }` write `counter ~= 2`, `output = [:[if counter > 0:A]]`, then `return output`. With an unrelated `Record = |value I32|` and `number #{this Record -> I32: return this.value}`, `MOTH-TYPE-0001` changes from “in return value” to “in general” at `output`. The span and types agree. `counter ~I32 = 2` preserves the return context on both schedules. No slots are needed. `numeric_body_completion.rs` evaluates retained expressions with `General` before the return boundary can apply `ReturnValue`.
+
+### Unmatched integration filters have different list and run exit statuses
+
+On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.
+
+### Integration testing standards leave backend order unspecified
+
+On `17eaa6626`, an isolated fixture with `[backends.html_wasm]` before `[backends.html]` listed `html` first. The expectation loader iterates backend keys in sorted order (`src/compiler_tests/integration_test_runner/expectations.rs:40,187-195`). [Testing standards](./developer-docs/style-guide/testing.mtf) require filters to preserve backend order at line 331 but do not distinguish canonical backend order from authored table order. Clarify that contract before making either interpretation a regression requirement.
+
+### Integration manifests accept metadata the CLI cannot select
+
+On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and `contract = "--contracted"` loaded and listed all three values. `--case --probe`, `--tag --tagged` and `--contract --contracted` each exited 1 with a missing-value error. The CLI also accepted a padded ordinary tag argument but found no matches, whereas the unpadded tag selected the case. Compare manifest validation (`src/compiler_tests/integration_test_runner/manifest.rs:54-65,92-135`) with value parsing (`crates/moth-cli/src/cli.rs:770-813`). No registered metadata currently uses a `--` prefix. Decide which values are valid at both boundaries before changing either parser.
+
+### Generic capture treats a body-local record label as a module reference
+
+- Originally confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
+- Syntax Phase 8 made typed wrappers publishable, so that repro now succeeds. The over-capture remains. `stable_body_symbol_names` (`src/compiler_frontend/ast/generic_functions/materialisation/semantic_closure.rs:310-325`) collects every symbol not preceded by `.`, so the label still selects and freezes the module constant into the sidecar. Select only names that resolve as references.
+
+### Captured open wrappers keep no declaration sites
+
+Syntax Phase 8 publishes each exported template's declaration and slot sites, so an imported wrapper's mismatch labels its donor slot. A wrapper frozen into a generic sidecar or a captured content file is materialised with `materialize_owned_const_template(.., None, ..)` (`src/compiler_frontend/ast/file_value_resolution.rs`), and a generic sidecar constant goes through `convert_const_value_to_folded_value`, which drops sites. A mismatch raised against such a rebuilt wrapper would carry a label with no site. Generic definition checks catch the obvious cases first, so whether a specialised application can reach this is unverified. The fix is to carry the sites beside the sidecar constant.
+
+### Private captured wrapper edits may not change a generic interface
+
+Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by an exported generic function is frozen into its sidecar. The public interface fingerprint did not change when the probe edited that private wrapper, so the evidence came from code reading instead. Check whether the sidecar's implementation fingerprint invalidates consumers that instantiate the generic.
+
+### Inline literal loop sources can fail constant classification
+
+`out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
+
+### Read-only iteration can reject rows from repeated splices
+
+- With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.
+- The slot-free equivalent also fails on base `d67d73cfb`. Replace the wrapper and `get` with a `get` body that defines `captured [[I32]] = [:[if flag:[row]]]` and returns `[..captured, ..captured, [6]]`. Repeated replay legitimately retains the members once. Fix the shared splice and alias reasoning in the borrow validator rather than re-evaluating the control or copying its rows.
+- A loop producing rows can also trigger `MOTH-BORROW-0007` on a generated temporary. In `run {-> [[U64]]: ... }` set `value ~U64 = 4294967296`, `output = [[[value]:[$slot]]:[loop 0 to 2:[:[3]]]]` and `return output`. Consume with `~[:[loop run() |row|:([loop row |v|:([v])])]]`. Replacing the loop with two `[:[3]]` siblings permits the read. Whether this shares the splice cause is unverified.
+- A mutable scalar call can be rejected inside a wrapper forwarding a nested slot. Define `masked #[I32] = [:[$supplied show:[$slot 1]]]` and a function `count` that increments its `value ~I32` parameter by one and returns the new `I32`. In a function with `value ~I32 = 0`, `output [[I32]] = [[:[[count(~value)]][masked:[$in show:][$slot x]]]:[$in x:[value]]]` reports `MOTH-BORROW-0007` on the call. It also fails with a direct `[$supplied y:]` before `[masked:...]`. Replacing the argument with `[9]` or using a direct `[$slot x]` with `[$in x:[[value]]]` succeeds. Whether the forwarded argument requires a live alias is unverified.
+
+### Runtime borrow validation slows sharply with nested ordered constructions
+
+- Confirmed during the V4.3a r3 audit. At depth 12, borrow validation exceeded 1.5 s on base `db667b80b` when the construction had an explicit receiver. AST replay did not account for the slowdown.
+- The typed baseline repro in debug `moth check --terse` is `probe {n I64 -> I32:` followed by `items [I64] = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]`, `return items.length()` and the closing `}`.
+- A slot-free probe on `d67d73cfb` shows the same scaling with repeated runtime loops. In `@entry.moth` declare `rows {r [I32], rs [[I32]] -> [[I32]]: return [r, ..rs]}`. In one `~[:...]` body repeat `[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]` two, four or eight times. Isolated debug checks took 167 ms, 1.89 s and more than 6 s, respectively. A larger slot-free fragment used to compare S17 lowering spent 460 ms in borrow convergence and took 570 ms end-to-end on the base compiler. Inspect how returned collection aliases interact with successive loop joins.
+
+The same-source receiverless timings used the following declaration and 100 copies of `f0` with distinct names.
+
+```moth
+take {n I64:}
+f0 {:
+    n = 3
+    items = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]
+    take(n)
+}
+```
+
+| Probe | Base wall time | V4.3a r2 wall time |
+| --- | ---: | ---: |
+| Const late-width nesting, 3 / 6 / 12 levels | 0.086 / 0.083 / 0.131 s | 0.069 / 0.084 / 0.121 s |
+| Const structural controls, 3 / 6 / 12 levels | 0.063 / 0.081 / 0.143 s | 0.055 / 0.059 / 0.076 s |
+| Declared ordered body, 2,000 children | 0.066 s | 0.066 s |
+| Receiverless body, 2,000 children | 0.076 s | 0.066 s |
+| Runtime late-width nesting, 3 / 6 / 12 levels | 0.030 / 0.031 / 0.032 s | 0.033 / 0.074 / >1 s |
+
+The base renders the receiverless probes as text. Those rows compare the same source, not the same result type. Check how nested collection materialisation grows the borrow validator's input on the explicitly typed probe.
+
+### Type names receive generic diagnostics in signatures and optional patterns
+
+- Found in the syntax Phase 4 V4.2 audit. With `Label as [Char]` on the preceding line, `f {x I32 Label:}` reports `MOTH-SYNTAX-0001` (expected a comma). `f {x I32 String:}` reports the same diagnostic. Investigate whether signature parsing can point to the missing `->` or `:` instead.
+- After `Label as [Char]` and `value Label? = "x"` on separate lines, an `if value is:` arm `Label => io.line("match")` before an `else` arm reports `MOTH-RULE-0049` and suggests a capture. The same happens with `String` instead of `Label` and no alias declaration. Wrapping either name in capture delimiters fails because the name already denotes a visible type. Investigate suggesting a fresh binding instead.
+
+### Moth editor requires optional type markers to touch the type
+
+- Pre-existing editor mismatch found during the V4.2 review. In `@entry.moth`, put `$config` on one line and `label #[Char] ? = "ok"` on the next. `moth check` accepts it, but Tree-sitter marks the directive as `invalid_source_annotations` and exits 1. Removing the space before `?` makes both accept it.
+- Check both the shared optional type rule in `editors/tree-sitter-moth/common/types.js` and the `$config` attachment gate in `editors/tree-sitter-moth/common/scanner.h`. They currently expect an attached `?`.
+
+### All-targets Clippy reports needless borrows in header tests
+
+- Found during the syntax Phase 4 gates. `cargo clippy --all-targets` reports two pre-existing `needless_borrow` lints in `src/compiler_frontend/headers/tests/parse_file_headers_declaration_tests.rs` near lines 985 and 1005. `just clippy` does not lint those test targets, so it stays green.
+- Remove the borrows and consider whether `just clippy` should cover test targets.
 
 ### The compiler design still shows the retired runtime-fragment spelling once
 
 - Found: Syntax Phase 2 Documentation audit. The stored `$in` paragraph in `docs/compiler-design-overview.md` names `~[...]`, while the surrounding AST finalisation contract and final surface design specify the preceding source `$runtime` directive.
 - Align the design paragraph with final syntax; retain the separate Alpha support account until cutover.
 
-### Template handoff validation repeats the slot-application boundary walk
+### JavaScript text may allocate cells on a final named handoff
 
-- Found: Syntax Phase 3 Redundancy audit by source trace; no cost measurement. `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` validates slot-application handoffs and then the general runtime handoffs. `src/compiler_frontend/ast/templates/tir/handoff_materialization.rs` rechecks the exact runtime view and root in both walks.
-- Check whether the runtime handoff can reuse the validated slot facts without weakening either boundary. Keep this out of operand lowering.
+- Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.
 
-### AST handoff comment assigns output policy ownership to HIR
+```moth
+id {value String -> String:
+    return value
+}
+named_call {n I32 -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = id(new_text)
+    ;
+    return out
+}
+named_branch {n I32, flag Bool -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = if flag then new_text else new_text
+    ;
+    return out
+}
+~[:[named_call(3)]|[named_branch(3, true)]]
+```
 
-- Found: Syntax Phase 3 Comments audit by source trace. The comment in `src/compiler_frontend/ast/module_ast/finalization/normalize_ast.rs` above runtime output preparation calls the policy HIR-owned even though AST/TIR prepares the typed output and HIR consumes it.
+Replace the two loop bodies with `~out = id([:x[out]])` and `~out = if flag then [:x[out]] else [:x[out]]`, respectively.
 
-### Alpha collection progress overstates the HTML-Wasm refusal
+### A call may conservatively keep a map key live across its last use
 
-- Found: Syntax Phase 3 Documentation audit by source trace. `docs/docs/progress/@entry.moth` says HTML-Wasm rejects collection lowering. Backend validation has a narrow empty Alpha String collection exception. Document the exact supported case independently of the verified rejection of nonempty folded collections.
+- A mutable call must preserve a retained map key if the caller or callee may still look it up. The checker does not yet distinguish the order of key observations and writes inside a callee. It therefore rejects `edit(~owned, seed)` below even though `contains` runs before the mutation and the caller never uses the table again. Ordered key-observation summaries could distinguish this from the unsafe reversed order.
+
+```moth
+Graph = |text String, table [String = I32]|
+edit {graph ~Graph, seed String -> Bool:
+    found = graph.table.contains(seed)
+    ~graph.text.push('!')
+    return found
+}
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    found = edit(~owned, seed)
+    return [:[found]/[owned.text]]
+}
+~[:[run("Hi")]]
+```
+
+The checker also assumes a callee may read keys whenever it receives the map. It rejects each call below even though `count` reads only the entry count and `ignore` reads nothing. A helper that only clears the map has the same gap. A per-parameter key-observation summary could rule out those reads without requiring ordering information for these helpers.
+
+```moth
+Graph = |text String, table [String = I32]|
+count {table [String = I32] -> I32:
+    return table.length
+}
+ignore {table [String = I32]:
+}
+run {seed String -> I32:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    ignore(owned.table)
+    return count(owned.table)
+}
+~[:[run("Hi")]]
+```
+
+Remove either call to reproduce the rejection with the other one alone. If you remove `count`, return `0` instead.
+
+### Disjoint edits check unrelated locals when an allocation edge exists
+
+In `transfer/access/conflicts.rs`, `matches_plain_origin` accepts every live plain local with nonempty value roots once the state has any allocation edge. Final borrow validation still runs the full overlap test for each candidate. This is conservative but can make a run of disjoint edits quadratic.
+
+For example, repeat each numbered line below for `0` through `255`, keeping the five groups in order. Include every `readN` in the returned template so the tables stay live through the edits.
+
+```moth
+run {seed String -> String:
+    key0 = [..seed]
+    tab0 = [key0 = 0]
+    edit0 ~= [..seed]
+    ~edit0.push('!')
+    read0 = tab0.contains(seed)
+    return [:[read0]]
+}
+~[:[run("Hi")]]
+```
+
+On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap calls and 413 ms in final borrow validation. The scalar-key control produced 769 calls and 64 ms. Non-text edges already trigger the same fallback on `f6fc85d51`: 64 `tabN [[I32]] = [keyN]` bindings, with `keyN [I32] = [seed]`, independent `[I32]` pushes and later `tabN.length()` reads produced 4,161 overlap calls, versus 65 with flat `[I32]` bindings holding scalar keys. Investigate indexing alias candidates by reachable allocation and retaining the existing fallback where provenance is incomplete.
 
 ### Const freeze comment conflates access and result type validation
 
@@ -84,11 +274,44 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Observed: `capacity_a #I32 = calculate()`, then `calculate #|| -> I32:` with `cell = Cell({1, 2, 3})` and `return cell.items.length()`, then `k #I32 = 2` and `Cell = |items {k I32}|`. `moth check` is clean and the built page renders `3`, exceeding the fixed capacity. With `k` and `Cell` declared first, the constructor argument reports `MOTH-TYPE-0001`, expecting `{2 I32}`.
 - Investigate: the early constructor reads the struct shell before its exact field contract exists. Post-syntax preparation Task 3 requires early and late construction to receive the same exact contract. Add this late-declaration control there.
 
-### A body-local constant calling a const function in a const body is a compiler bug
+### One exported constant loses allocation identity through two public routes
 
-- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
-- Observed: with `one #|| -> I32: return 1 ;` declared first, `calculate #|| -> I32:` containing `n #I32 = one()` and `return n`, reached from `result #I32 = calculate()`, fails with `MOTH-INFRA-0001` "Unfolded operation reached constant ingestion" (stage: constant evaluation). The same local in an ordinary function builds.
-- Investigate: trace how a body-local `#` initializer with a required const call reaches constant ingestion in `src/compiler_frontend/ast/const_values/store.rs`. It must fold or report a source diagnostic, not an infrastructure failure.
+- Found: V4.4 audit r13. The current compiler and the saved `tmp/s14-base-moth` baseline both reproduce it.
+- Observed: `BEGIN1END`. Expected `BEGIN2END`, because both routes name the same constant. Importing `@facade as two` for the second route gives `BEGIN2END`.
+
+```moth
+# facade/provider/@mod.moth
+$export
+word #String = "a"
+
+# facade/@mod.moth
+$export
+@provider word
+$export @origin
+@provider word
+
+# @entry.moth
+@facade as one
+@facade/origin as two
+Duo = |left String, right String|
+probe #{value Duo -> I32:
+    owned ~= copy value
+    writer ~= owned.left
+    ~writer.push('x')
+    return owned.right.length()
+}
+pair #= Duo(one.word, two.word)
+result #= probe(pair)
+~[:BEGIN[result]END]
+```
+
+- Investigate: key imported folded allocations by the stable constant identity rather than by the public route that projected them.
+
+### Repeated reads of a wide runtime template take longer during AST emission
+
+- Found: V4.4 audit r10. In an ordinary function `render {seed String -> String: ...}`, bind `line` to a text template containing 220 repetitions of `x[seed]`, then return a text template containing 220 `[line]` reads. Render the result of `render("z")` at entry.
+- Observed: six alternating warm `moth check --terse` runs per locked debug build with `detailed_timers`, comparing V4.3b (`90439221b`) with V4.4, increased the median from 185.390 ms to 195.020 ms. AST emission rose from 122.104 ms to 130.373 ms; HIR and borrow convergence were essentially unchanged. The one-wide-read and repeated-narrow-read controls rose by 0.420 ms and 0.270 ms respectively in AST emission.
+- Investigate: profile repeated wide-template intake and emission to isolate the extra AST work. A separate A/B build bypassing the runtime binding's storage verdict lookup did not recover the cost.
 
 ### Borrow diagnostic names an internal HIR temporary
 
@@ -119,22 +342,13 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
 - Observed: `holder ~= Pair({1}, {0}); writer ~= holder.first; ~holder = Pair({2}, {3}); read = holder.first.length(); return read + writer.length()` is rejected with MOTH-BORROW-0003 even though `writer` observes the old allocation and the read observes the replacement. The value-backed form `holder ~= same_pair(original)` is rejected the same way when the rebound holder is read before the final writer read (`mutable_projected_alias_rebound_holder_while_writer_live_rejected`). Allocation-root-only targets accepted unsafe programs wherever the fresh alternative was lost: a join (`mutable_projected_alias_join_fresh_alternative_rejected`), a whole-binding alias transport (`mutable_projected_alias_join_alias_chain_rejected`), a loop back edge (`mutable_projected_alias_loop_back_edge_rejected`) and a scope exit (`mutable_projected_alias_scope_exit_conflict_rejected`). Those rejection cases are now pinned in debug and release. A projection that is only read after the rebind, with no live mutable alias, still passes (`projected_alias_survives_source_rebinding_accepted`).
 - Investigate: represent a freshly built allocation as an explicit transported root, for example a generation carried with the projected referent, so targets can stay allocation-rooted through joins, alias chains, calls and scope exits. Then drop the holder-cell union and restore the accepted F1 shape.
 
-### Unused generic function bodies accept standalone `$in` helpers
-
-- Resolution: deferred to the [syntax migration bug closure gate](./roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure). Validate authored structural escapes even in unused generic bodies. Keep open until verified on the migrated compiler.
-- Found: runtime template helper escape fix review, 2026-11. Confirmed by probes on this branch and pre-dates the fix.
-- Where: generic function body validation. A generic function's body is finalized only when an instance is materialised, so an unused generic body never reaches the final-value helper rejection in `normalize_expression_template_node`.
-- Observed: `render type T |value T| -> String: return [$in style: [: red]];` with no call is accepted, while `result = render("x"); ~[:[result]]` reports MOTH-SYNTAX-0022 at the helper. The same split occurs for a runtime-dependent helper: `render type T |value T, x String| -> String: return [$in style: [x]];` is accepted while unused and rejected once instantiated.
-- Recheck: a nested call receiving a bare helper also passes in an unused body and fails when rendered after instantiation. The same nested call under an absent `$supplied` guard succeeds after instantiation. A helper inside a template condition can report either `MOTH-RULE-0052` at the template or `MOTH-SYNTAX-0022` at the helper, depending on which enclosing payload first requires runtime preparation.
-- Investigate: expose the existing prepared, placed template payloads to authored generic validation before HIR handoff. Preserve absent guards, stored helpers and immediate-child composition, and retain the same diagnostic order after nested templates are normalised. This avoids materialising unused instances or guessing placement from raw TIR.
-
 ### Imported const template helper defaults lack a donor `$in` label
 
 - Resolution: deferred to the [syntax migration bug closure gate](./roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure). Preserve the donor directive's diagnostic provenance. Keep open until verified on the migrated compiler.
 - Found: runtime template helper escape fix verification, 2026-11. Confirmed by a two-module probe and pre-dates this branch.
-- Where: `fold_signature_default` in `src/compiler_frontend/ast/statements/functions.rs` validates the rebuilt default template, and `PublicConstTemplate` in `src/compiler_frontend/folded_value.rs` carries no donor `$in` site. The primary diagnostic correctly points at the importing reference because the stored const insert is legal in its donor, but there is no related label at the authored directive.
+- Where: `fold_signature_default` in `src/compiler_frontend/ast/statements/functions.rs` validates the rebuilt default template, and the original public projection carried no donor `$in` site. The primary diagnostic correctly points at the importing reference because the stored const insert is legal in its donor, but there is no related label at the authored directive.
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
-- Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
+- Phase 8 now publishes declaration and receiver sites beside the pattern. Recheck this signature-default path with the supported grammar. Verify that a declaration site identifies the intended insert, attach the related label where available and keep the primary at the invalid use. Use the caller span when no authored site survives.
 
 ### JavaScript function symbol construction repeatedly searches identity maps
 
@@ -206,3 +420,51 @@ A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declar
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
+
+### Raw template whitespace selects decorators only during const folding
+
+- Reproduction: define `box #= [$before "<b>", $after "</b>":[$slot]]` and `card #= [:[$supplied flag:[if true: ]][$slot]]`. Fold `[box:[card:[$in flag:]]]` as a const. Then return `[box:[card:[$in flag:][if show:extra]]]` from a runtime function with a `Bool` parameter and pass `false`.
+- Observed: const folding renders `"<b> </b>"`. Runtime rendering produces `""`. The optional `extra` text only forces the runtime path.
+- Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
+- Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
+- Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
+
+### A Markdown inline code span splits across an empty printed slot
+
+- Reproduction in `@entry.moth`: define ``card #= [$md:Use `a[$slot label]b` here.]`` and `fill #= [$in label:]`, then render `~[:out=[card:[fill]]]`.
+- Observed before and during V4.4: the formatter splits and escapes parts of the surrounding Markdown where a selected empty insert occurs. The expected inline span is `<code>ab</code>` inside one paragraph. The Markdown formatter should preserve the enclosing run across the empty splice without changing slot selection or ownership.
+
+### A generic call with a deferred argument can abandon its request inside a wrapper
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `card #= [:<p>[$slot]</p>]`, `ch {n I64 -> Char: return 'a' }`, `keep type T {x T -> T: return x }` and `take {n I64:}`. In a function, write `n = 3`, `out = [card:[:[keep(ch(n))]]]` and `take(n)`. AST construction reports `MOTH-INFRA-0001`: the generic request ticket was abandoned after publication.
+
+### A deferred catch can diagnose its producers in different orders
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |`, `Other = | other I32 |`, `load {n I32 -> I32, Failure!: return! Failure(n) }` and `other {n I32 -> I32, Other!: return! Other(n) }`. With a local `n = 3` and `wide #I32 = 7`, `load(n) + other(wide) catch |err| then err.other` reports `MOTH-RULE-0048`. Reversing the operands reports `MOTH-RULE-0051` for incompatible error producers.
+- Check the protected producers for incompatibility before using the first producer to type the deferred handler.
+
+### Deferred catch fallbacks can lose their receiving type
+
+- Confirmed on V4.2 baseline `db667b80b` without receiverless template syntax. Define `Failure = | detail I32 |`, `load {arg I32 -> I64, Failure!: return! Failure(arg) }` and `need {n I32:}`. With `n = 3` and a later `need(n)`, `out = [load(n)] catch then []` reports `MOTH-TYPE-0002`. Using `catch |err| then [cast err.detail]` instead reports `MOTH-RULE-0083`. Both pass with an `I32` parameter in place of the local.
+- Carry the protected result's collection type to the fallback when it becomes available, without relying on a later use of the recovered value.
+
+### Deferred ordinary collections hide typed catch producers
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |` and `load {n I32 -> I32, Failure!: return! Failure(n) }`. Inside a function, follow `n = 3` with `values = [load(n), n] catch |err| then [err.detail]`. `MOTH-RULE-0048` reports that built-in `Error` has no `detail` field.
+- Include deferred collection entries in the protected expression's typed-producer walk.
+
+### Mixed numeric literals in a nested collection can depend on order
+
+- Confirmed on V4.2 baseline `db667b80b`. In a function, `out = [:[[3, 2.5]]]` reports `MOTH-TYPE-0001` for the collection element. Reversing the elements to `out = [:[[2.5, 3]]]` clears the nested element mismatch, but the baseline then rejects the ordered value in the outer text template with `MOTH-SYNTAX-0022`. The V4.3a compiler accepts this reversed order.
+- Check literal-family joining before the nested collection chooses its element type.
+
+### Bare propagation after a template reports different codes when operands defer
+
+- Confirmed on V4.2 baseline `db667b80b`. Define `Failure = | detail I32 |` and `load {n I32 -> I32, Failure!: return! Failure(n) }`. With an `I32` parameter `n`, `out = [:[load(n)]]!` reports `MOTH-RULE-0051` at the inner unhandled call. With a local unannotated `n = 3` instead, the same suffix reports `MOTH-SYNTAX-0002` at `!`.
+- The bare suffix is rejected either way. Check whether a single authored operand-boundary diagnostic can retain the inner error when appropriate without depending on numeric completion.
+
+### Deferred numeric template contributions do not reach an enclosing `catch`
+
+- Reproduction: inside a const function, write `source = [1, 2]`, then `values [I32] = [:[source.get(9)][2]] catch: return 7;`, and otherwise return `values.length()`. Call the function at compile time.
+- Observed: `catch` reports `invalid_fallible_handling.catch_on_non_fallible`. The ordinary bracket `[source.get(9), 2]` recovers and returns `7`. Annotating `source [I32]` also lets the colon body recover.
+- Where: the unannotated local makes `NumericTemplateIntake` retain the contribution until numeric body-root completion. The enclosing catch is built before that phase and sees no typed failure. Replay currently validates typed failures at the retained contribution, before the enclosing catch can consume them.

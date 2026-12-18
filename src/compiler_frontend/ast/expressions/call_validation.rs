@@ -6,7 +6,9 @@
 //! same final argument policy even though they build different AST nodes afterward. Named and
 //! positional syntax is owned by `call_arguments` and is not reconstructed here.
 
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValueStore, ConstValueStoreError,
+};
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, CallPassingMode, ParameterSlot,
     order_owned_call_arguments_by_retained_slot,
@@ -64,6 +66,15 @@ impl From<InfrastructureFailure> for CallValidationError {
 impl From<Box<InfrastructureErrors>> for CallValidationError {
     fn from(errors: Box<InfrastructureErrors>) -> Self {
         Self::Infrastructure(errors)
+    }
+}
+
+impl From<ConstValueStoreError> for CallValidationError {
+    fn from(error: ConstValueStoreError) -> Self {
+        match error {
+            ConstValueStoreError::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
+            ConstValueStoreError::Infrastructure(errors) => Self::Infrastructure(errors),
+        }
     }
 }
 
@@ -591,17 +602,14 @@ fn resolve_call_arguments_with_type_policy(
                 increment_frontend_counter(FrontendCounter::CensusDefaultApplicationClones);
                 let defaulted = match default_value {
                     ParameterDefault::Folded(default_value) => {
-                        // Canonical parameter defaults are content metadata; occurrence facts are projected
-                        // from that content onto the call site.
-                        let metadata = const_values
-                            .metadata(default_value)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "default argument constant ID outside owner",
-                                )
-                            })?
-                            .clone();
+                        let default_value =
+                            const_values.instantiate_default(default_value, span)?;
+                        let metadata = const_values.metadata(default_value).ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "instantiated default constant ID outside owner",
+                            )
+                        })?;
                         expression_builder.constant(
                             default_value,
                             metadata.type_id,

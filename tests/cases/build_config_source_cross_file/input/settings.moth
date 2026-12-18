@@ -1,7 +1,7 @@
 $config
 enabled #Bool = true
 
-configured_result || -> I32:
+configured_result {  -> I32:
     result ~= 0
     if enabled:
         ~result = 1
@@ -9,4 +9,4 @@ configured_result || -> I32:
         ~result = 2
     ;
     return result
-;
+}

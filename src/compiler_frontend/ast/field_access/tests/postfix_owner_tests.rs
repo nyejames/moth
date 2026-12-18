@@ -1,6 +1,8 @@
 //! Postfix entry rejects foreign receiver handles before their owner token is erased.
 
-use super::{ParsedPostfixExpression, PostfixChainAccess, parse_postfix_chain_expression};
+use super::{
+    ParsedPostfixExpression, PostfixChainAccess, StoredTemplateUse, parse_postfix_chain_expression,
+};
 use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -95,7 +97,7 @@ fn foreign_postfix_receiver_at_eof_is_rejected_before_token_erasure() {
         None,
         PostfixChainAccess::shared(),
         false,
-        false,
+        StoredTemplateUse::ORDINARY,
         &context,
         &mut type_interner,
         &mut second,
@@ -116,7 +118,7 @@ fn foreign_postfix_receiver_at_eof_is_rejected_before_token_erasure() {
         None,
         PostfixChainAccess::shared(),
         false,
-        false,
+        StoredTemplateUse::ORDINARY,
         &context,
         &mut type_interner,
         &mut second,

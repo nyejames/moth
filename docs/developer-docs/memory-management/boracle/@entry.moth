@@ -6,8 +6,8 @@
 [$in description:["Moth's permanent slow reference borrow solver, its borrow-analysis laboratory and the operational contract for its bounded oracle."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
@@ -20,6 +20,6 @@ listed = sync_navigation(sidebar_id)!
     @../checked-proof-budget-research (Checked proof-budget research) records how current experiments should preserve room for a future opt-in deep analysis tier without turning Boracle into a public fallback checker.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
-[section, operational_content]
+[section, operational_content:]

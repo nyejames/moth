@@ -91,6 +91,8 @@ pub(crate) struct WasmFunctionLoweringContext<'a, 'b> {
 
     /// HIR local -> LIR local mapping for this function.
     pub local_map: FxHashMap<LocalId, WasmLirLocalId>,
+    /// Scalar index and UTF-8 byte offset per compiler-owned text iteration capture.
+    text_cursors: FxHashMap<LocalId, (WasmLirLocalId, WasmLirLocalId)>,
     /// HIR block -> LIR block mapping for this function.
     pub block_map: FxHashMap<BlockId, WasmLirBlockId>,
     /// Fast index lookup for mutable block access.
@@ -123,6 +125,7 @@ impl<'a, 'b> WasmFunctionLoweringContext<'a, 'b> {
                 linkage: crate::backends::wasm::lir::linkage::WasmFunctionLinkage::Internal,
             },
             local_map: FxHashMap::default(),
+            text_cursors: FxHashMap::default(),
             block_map: FxHashMap::default(),
             block_index_by_id: FxHashMap::default(),
             local_type_by_id: FxHashMap::default(),
@@ -152,6 +155,18 @@ impl<'a, 'b> WasmFunctionLoweringContext<'a, 'b> {
 
     pub(crate) fn alloc_temp(&mut self, ty: WasmAbiType) -> WasmLirLocalId {
         self.alloc_local(None, ty, WasmLocalRole::Temp)
+    }
+
+    pub(crate) fn text_cursor(&mut self, source: LocalId) -> (WasmLirLocalId, WasmLirLocalId) {
+        if let Some(cursor) = self.text_cursors.get(&source) {
+            return *cursor;
+        }
+        let cursor = (
+            self.alloc_temp(WasmAbiType::I32),
+            self.alloc_temp(WasmAbiType::I32),
+        );
+        self.text_cursors.insert(source, cursor);
+        cursor
     }
 
     pub(crate) fn alloc_block(&mut self, source_block: BlockId) -> WasmLirBlockId {

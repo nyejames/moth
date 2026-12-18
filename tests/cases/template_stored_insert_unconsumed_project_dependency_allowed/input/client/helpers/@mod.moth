@@ -1,7 +1,9 @@
 @project name
 
+guarded #String = [:[$supplied extra:[name]]]
+
 $export
-project_text #= [$in title:prefix[$supplied extra:[name]]]
+project_text #= [$in title:prefix[guarded:]]
 
 $export
 presence_only #= [$in presence:[name]]

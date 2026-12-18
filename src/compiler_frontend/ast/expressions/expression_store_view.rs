@@ -118,6 +118,20 @@ impl<'a> MapListView<'a> {
             .iter()
             .map(move |record| MapEntryView { owner, record })
     }
+    /// Every key and value in authored order: key, value, key, value.
+    pub(crate) fn keys_and_values(self) -> impl ExactSizeIterator<Item = ExpressionView<'a>> + 'a {
+        let owner = self.owner;
+        let values = self.values;
+        (0..values.len() * 2).map(move |index| {
+            let entry = &values[index / 2];
+            let id = if index % 2 == 0 {
+                entry.key
+            } else {
+                entry.value
+            };
+            owner.view(id).expect("validated map entry")
+        })
+    }
 }
 #[derive(Clone, Copy)]
 pub(crate) struct CallView<'a> {

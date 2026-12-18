@@ -7,9 +7,9 @@
 -- the member symbol, or that skipped the following statement, would report the literal's
 -- range or the defaulted receiver instead of the unknown-member diagnostic on U64.
 
-render_count |value U64| -> String:
+render_count {value U64  -> String:
     return cast value
-;
+}
 
 count = 4_294_967_296
 result = count.unsupported

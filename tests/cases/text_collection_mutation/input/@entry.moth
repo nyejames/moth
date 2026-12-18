@@ -1,0 +1,472 @@
+Box = |text String|
+Pair = |left String, right String|
+Retained = |text String, list [String], map [I32 = String]|
+
+const_pair #{text String -> String:
+    pair = Pair(text, text)
+    cloned ~= copy pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[text]]
+}
+
+runtime_pair {text String -> String:
+    pair = Pair(text, text)
+    cloned ~= copy pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[text]]
+}
+
+runtime_retained_values {text String -> String:
+    list ~[String] = [text]
+    ~list.push(text)
+
+    map ~[I32 = String] = [0 = text]
+    ~map.set(1, text) catch:
+    ;
+    graph = Retained(text, list, map)
+    cloned ~= copy graph
+    ~cloned.text.push('!')
+    list_first = cloned.list.get(0) catch then ""
+    list_second = cloned.list.get(1) catch then ""
+    map_first = cloned.map.get(0) catch then ""
+    map_second = cloned.map.get(1) catch then ""
+    return [:[list_first]/[list_second]/[map_first]/[map_second]/[text]]
+}
+
+constant #{start String -> String:
+    box ~= Box([..start])
+    edit ~= box.text
+    original = copy edit
+    ~edit.push('!')
+    ~edit.set(1, '🙂') catch:
+    ;
+    removed = ~edit.remove(2) catch then '?'
+    view = box.text
+    ~edit.set(99, 'X') catch:
+    ;
+    bad = ~edit.remove(99) catch then '-'
+    item = view.get(1) catch then '?'
+    missing = view.get(99) catch then '-'
+    scanned ~= ""
+    loop view |scalar|:
+        ~scanned.push(scalar)
+    ;
+    return [:[scanned]/[item]/[missing]/[removed]/[bad]/[original]/[view.length()]]
+}
+
+runtime {start String -> String:
+    box ~= Box([..start])
+    edit ~= box.text
+    original = copy edit
+    ~edit.push('!')
+    ~edit.set(1, '🙂') catch:
+    ;
+    removed = ~edit.remove(2) catch then '?'
+    ~edit.set(99, 'X') catch:
+    ;
+    bad = ~edit.remove(99) catch then '-'
+    current = box.text
+    item = current.get(1) catch then '?'
+    missing = current.get(99) catch then '-'
+    reverse ~= ""
+    loop current by -2 |scalar|:
+        ~reverse.push(scalar)
+    ;
+    return [:[current]/[item]/[missing]/[removed]/[bad]/[original]/[current.length()]/[reverse]]
+}
+
+duplicate type T {source [T] -> [T]:
+    return [..source, ..source]
+}
+
+nested #{n I32 -> String:
+    words ~[String] = [:[:value [n]]]
+    word ~= ~words.remove(0) catch then ""
+    ~word.push('!')
+    return word
+}
+
+same #Bool = ['H', 'i'] is "Hi"
+eager #String = [loop "A🙂é" by -1 |ch|:[ch]]
+eager_source #String = "A🙂"
+eager_named #String = [loop eager_source |ch|:[ch]]
+shifted #String = nested(7)
+paired #String = const_pair("Hi")
+folded #String = constant("A🙂é")
+letters [Char] = ['A', '🙂', 'e', '́']
+fixed [4 Char] = ['A', '🙂', 'e', '́']
+through_spread String = [..fixed]
+through_body String = [:[fixed]]
+keys ~[String = I32] = [letters = 1]
+lookup = keys.get(through_spread) catch then -1
+before = lookup + 0
+~keys.set(through_body, 2) catch:
+;
+~keys.set("new", 3) catch:
+;
+after = keys.get("A🙂é") catch then -1
+new = keys.get("new") catch then -1
+absent = keys.get("missing") catch then -1
+~[:[folded]|[runtime("A🙂é")]|[before]/[after]/[new]/[absent]|[duplicate("Hi")]|[same]|[eager]|[shifted]|[paired]|[runtime_pair("Hi")]|[runtime_retained_values("Hi")]]
+
+const_pass #{text String -> String:
+    return text
+}
+const_relay #{text String -> String:
+    return const_pass(const_pass(text))
+}
+const_returns #{text String -> String:
+    direct_pair = Pair(text, const_pass(text))
+    direct ~= copy direct_pair
+    chained_source = copy text
+    nested_pair = Pair(chained_source, const_relay(chained_source))
+    chained ~= copy nested_pair
+    ~direct.left.push('!')
+    ~chained.left.push('?')
+    return [:[direct.right]/[chained.right]/[text]]
+}
+
+pass {text String -> String:
+    return text
+}
+relay {text String -> String:
+    return pass(pass(text))
+}
+runtime_returns {text String -> String:
+    direct_pair = Pair(text, pass(text))
+    direct ~= copy direct_pair
+    chained_source = copy text
+    nested_pair = Pair(chained_source, relay(chained_source))
+    chained ~= copy nested_pair
+    ~direct.left.push('!')
+    ~chained.left.push('?')
+    return [:[direct.right]/[chained.right]/[text]]
+}
+const_returned #String = const_returns("Hi")
+~[:[const_returned]|[runtime_returns("Hi")]]
+
+const_snapshot #{flag Bool, left String, right String -> String:
+    selected = if flag then left else right
+    source_pair = Pair(left, selected)
+    cloned ~= copy source_pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[left]]
+}
+runtime_snapshot {flag Bool, left String, right String -> String:
+    selected = if flag then left else right
+    source_pair = Pair(left, selected)
+    cloned ~= copy source_pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[left]]
+}
+const_twice #{start String -> String, String:
+    fresh = [..start]
+    return fresh, fresh
+}
+runtime_twice {start String -> String, String:
+    fresh = [..start]
+    return fresh, fresh
+}
+observe_pair {first String, second String -> String:
+    source_pair = Pair(first, second)
+    cloned ~= copy source_pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[first]]
+}
+const_writer #{source String -> String:
+    target ~= Box("old")
+    writer ~= target.text
+    ~writer = source
+    source_pair = Pair(target.text, source)
+    cloned ~= copy source_pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[source]]
+}
+runtime_writer {source String -> String:
+    target ~= Box("old")
+    writer ~= target.text
+    ~writer = source
+    source_pair = Pair(target.text, source)
+    cloned ~= copy source_pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[source]]
+}
+fallible_pass {text String, success Bool -> String, Error!:
+    if success:
+        return text
+    ;
+    return! Error("boom")
+}
+fallible_return {text String, success Bool -> String:
+    supplied = fallible_pass(text, success) catch then "fallback"
+    return observe_pair(text, supplied)
+}
+authored_error {text String -> String:
+    failure = Error(text)
+    message String = cast failure
+    return message
+}
+snapshot_true #String = const_snapshot(true, "Hi", "different")
+snapshot_false #String = const_snapshot(false, "Hi", "different")
+writer_folded #String = const_writer("Hi")
+const_first, const_second = const_twice("Hi")
+first, second = runtime_twice("Hi")
+~[:[eager_named]|[snapshot_true]|[runtime_snapshot(true, "Hi", "different")]|[snapshot_false]|[runtime_snapshot(false, "Hi", "different")]]
+~[:[observe_pair(const_first, const_second)]|[observe_pair(first, second)]|[writer_folded]|[runtime_writer("Hi")]]
+~[:[fallible_return("Hi", true)]|[fallible_return("Hi", false)]|[authored_error("boom")]]
+
+const_box_result #{input String -> String, Box:
+    source = [..input]
+    return source, Box(source)
+}
+runtime_box_result {input String -> String, Box:
+    source = [..input]
+    return source, Box(source)
+}
+const_optional_result #{input String -> String, String?:
+    source = [..input]
+    return source, source
+}
+runtime_optional_result {input String -> String, String?:
+    source = [..input]
+    return source, source
+}
+fallible_optional_result {input String, succeeds Bool -> String, String?, Error!:
+    if succeeds:
+        source = [..input]
+        return source, source
+    ;
+    return! Error("missing")
+}
+aliased_return {input String -> String, Box:
+    source = [..input]
+    alias = source
+    return alias, Box(source)
+}
+observe_optional {text String, optional String? -> String:
+    enclosed = if optional is |part| then part else "none"
+    return observe_pair(text, enclosed)
+}
+const_direct, const_boxed = const_box_result("Hi")
+direct, boxed = runtime_box_result("Hi")
+const_unwrapped, const_optional = const_optional_result("HiX")
+unwrapped, optional = runtime_optional_result("HiX")
+fallible_unwrapped, fallible_optional = fallible_optional_result("HiX", true) catch then "fallback", none
+fallback_text, fallback_value = fallible_optional_result("HiX", false) catch then "fallback", none
+aliased, aliased_box = aliased_return("Hi")
+record #Box = Box("A🙂")
+field_folded #String = [loop record.text |ch|:[ch]]
+~[:[observe_pair(const_direct, const_boxed.text)]|[observe_pair(direct, boxed.text)]|[observe_pair(aliased, aliased_box.text)]|[field_folded]]
+~[:[observe_optional(const_unwrapped, const_optional)]|[observe_optional(unwrapped, optional)]|[observe_optional(fallible_unwrapped, fallible_optional)]|[observe_optional(fallback_text, fallback_value)]]
+
+replace_literal {out ~String -> String:
+    ~out = "new"
+    return out
+}
+literal_rewritten {input String -> String:
+    out ~= [..input]
+    returned = replace_literal(~out)
+    return observe_pair(out, returned)
+}
+folded_rewritten #{-> String:
+    out ~= "old"
+    ~out = "new"
+    pair = Pair(out, out)
+    cloned ~= copy pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[out]]
+}
+
+const_match #{-> String:
+    text ~= "a"
+    ~text.push('b')
+    present String? = text
+    direct = if text is:
+        "ab" => then "live"
+        "a" => then "stale"
+        else => then "unexpected"
+    ;
+    optional = if present is:
+        "ab" => then "live"
+        "a" => then "stale"
+        else => then "unexpected"
+    ;
+    return [:[direct]/[optional]]
+}
+empty_child {-> Bool:
+    words [String] = [:[]]
+    got = words.get(0) catch then "missing"
+    return got is ""
+}
+rewritten_folded #String = folded_rewritten()
+match_folded #String = const_match()
+~[:[rewritten_folded]|[literal_rewritten("old")]|[match_folded]|[empty_child()]]
+
+wrap_box {text String -> Box:
+    return Box(text)
+}
+wrap_optional {text String -> String?:
+    return text
+}
+wrap_list {text String -> [String]:
+    return [text]
+}
+wrap_map {text String -> [I32 = String]:
+    return [0 = text]
+}
+raise_box {text String -> String, Box!:
+    return! Box(text)
+}
+runtime_nested_returns {seed String -> String:
+    field_source = [..seed]
+    box = wrap_box(field_source)
+    option_source = [..seed]
+    optional = wrap_optional(option_source)
+    present = if optional is |value| then value else "none"
+    list_source = [..seed]
+    list = wrap_list(list_source)
+    member = list.get(0) catch then "none"
+    map_source = [..seed]
+    map = wrap_map(map_source)
+    mapped = map.get(0) catch then "none"
+    error_source = [..seed]
+    caught = raise_box(error_source) catch |error| then error.text
+    return [:[observe_pair(field_source, box.text)]|[observe_pair(option_source, present)]|[observe_pair(list_source, member)]|[observe_pair(map_source, mapped)]|[observe_pair(error_source, caught)]]
+}
+wrap_const #{text String -> Box, String?, [String]:
+    return Box(text), text, [text]
+}
+const_observe_nested #{first String, second String -> String:
+    pair = Pair(first, second)
+    cloned ~= copy pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[first]]
+}
+const_nested_returns #{seed String -> String:
+    text = [..seed]
+    box, optional, list = wrap_const(text)
+    present = if optional is |value| then value else "none"
+    member = list.get(0) catch then "none"
+    return [:[const_observe_nested(text, box.text)]|[const_observe_nested(text, present)]|[const_observe_nested(text, member)]]
+}
+runtime_builtin_error {index I32 -> Bool:
+    available = "A"
+    value = available.get(index) catch |error|:
+        pair = Pair(error.message, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+const_builtin_error #{index I32 -> Bool:
+    available = "A"
+    value = available.get(index) catch |error|:
+        pair = Pair(error.message, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+runtime_cast_error {text String -> Bool:
+    value I32 = cast text catch |error|:
+        pair = Pair(error.message, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+const_cast_error #{text String -> Bool:
+    value I32 = cast text catch |error|:
+        pair = Pair(error.message, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+runtime_error_write_through {index I32 -> Bool:
+    value = "A".get(index) catch |error|:
+        box ~= Box("old")
+        writer ~= box.text
+        ~writer = error.message
+        pair = Pair(box.text, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+const_error_write_through #{index I32 -> Bool:
+    value = "A".get(index) catch |error|:
+        box ~= Box("old")
+        writer ~= box.text
+        ~writer = error.message
+        pair = Pair(box.text, error.message)
+        cloned ~= copy pair
+        ~cloned.left.push('!')
+        return cloned.left is cloned.right and cloned.left is not error.message
+    ;
+    return false
+}
+KeyGraph = |text String, table [String = I32]|
+last_map_use {seed String -> String:
+    key = [..seed]
+    graph = KeyGraph(key, [key = 1])
+    owned ~= copy graph
+    found = owned.table.contains(seed)
+    ~owned.text.push('!')
+    return [:[found]/[owned.text]]
+}
+scalar_key_value {seed I32 -> Bool:
+    key ~= seed + 0
+    table [I32 = I32] = [key = 1]
+    ~key = key + 1
+    return table.contains(seed) and not table.contains(key)
+}
+folded_nested #String = const_nested_returns("Hi")
+folded_builtin #Bool = const_builtin_error(99)
+folded_cast #Bool = const_cast_error("bad")
+~[:[folded_nested]]
+~[:[runtime_nested_returns("Hi")]]
+~[:[folded_builtin]|[runtime_builtin_error(99)]|[folded_cast]|[runtime_cast_error("bad")]|[last_map_use("Hi")]|[scalar_key_value(7)]]
+folded_write_through #Bool = const_error_write_through(99)
+~[:[folded_write_through]|[runtime_error_write_through(99)]]
+
+count_after_edit {seed String -> String:
+    key = [..seed]
+    graph = KeyGraph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    return [:[owned.table.length]/[owned.text]]
+}
+clear_after_edit {seed String -> String:
+    key = [..seed]
+    graph = KeyGraph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    ~owned.table.clear()
+    return [:[owned.table.contains(seed)]/[owned.table.length]/[owned.text]]
+}
+CountedGraph = |text String, count ~I32, table [String = I32]|
+increment_count {graph ~CountedGraph:
+    ~graph.count += 1
+}
+read_after_disjoint_call {seed String -> String:
+    key = [..seed]
+    graph = CountedGraph(key, 2, [key = 1])
+    owned ~= copy graph
+    increment_count(~owned)
+    return [:[owned.table.contains(seed)]/[owned.count]/[owned.text]]
+}
+~[:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
+
+inline_map_pair {text String -> String:
+    pair = ["entry" = Pair(text, text)].get("entry") catch then Pair("missing", "missing")
+    cloned ~= copy pair
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[text]]
+}
+~[:[inline_map_pair("Hi")]]

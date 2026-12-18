@@ -4,13 +4,13 @@
 panel #= [$html:<div[$supplied style:[" style=\""][$slot style]["\""]]>[$slot]</div>]
 strip #= [$html:<p[$supplied:[" data-filled"]]></p>]
 
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
-probe |value Bool| -> Bool:
+probe {value Bool  -> Bool:
     return value
-;
+}
 
 absent_branch = probe(false)
 present_branch = probe(true)

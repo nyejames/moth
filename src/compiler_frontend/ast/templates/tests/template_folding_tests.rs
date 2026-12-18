@@ -52,6 +52,7 @@ fn context<'a>(
         prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings,
         required_call_rewriter: None,
+        eager_ordered_types: None,
     }
 }
 

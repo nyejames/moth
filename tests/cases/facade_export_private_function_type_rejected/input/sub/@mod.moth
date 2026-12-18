@@ -3,6 +3,6 @@ PrivateData = |
 |
 
 $export
-render |data PrivateData| -> String:
+render {data PrivateData  -> String:
     return "private"
-;
+}

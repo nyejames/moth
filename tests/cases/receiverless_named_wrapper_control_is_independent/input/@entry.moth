@@ -1,0 +1,4 @@
+lead #= [:<i>[$slot]</i>]
+probe {flag Bool, n I32:
+    out = [:[lead, if flag:word][n]]
+}

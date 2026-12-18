@@ -17,6 +17,8 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
+use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::NumericFailureMode;
@@ -91,6 +93,29 @@ impl HirValidator<'_> {
                     return Err(self.error_with_hir(
                         "Collection push operation does not match receiver capacity",
                     ));
+                }
+                if op == CollectionBuiltinOp::AppendProven {
+                    let receiver = self.expression_row(*receiver)?;
+                    let HirExpressionKind::Load(place) = receiver.kind else {
+                        return Err(self.error_with_hir(
+                            "Fixed construction append requires its private accumulator",
+                        ));
+                    };
+                    let Some(HirLocalOriginKind::CompilerFixedConstruction { upper_bound }) =
+                        self.module.side_table.local_origin_kind(place.root)
+                    else {
+                        return Err(self.error_with_hir(
+                            "Fixed construction append is missing its capacity proof",
+                        ));
+                    };
+                    if receiver.value_kind != ValueKind::Place
+                        || !place.projections.is_empty()
+                        || shape
+                            .fixed_capacity
+                            .is_none_or(|capacity| upper_bound > capacity)
+                    {
+                        return Err(self.error_with_hir("Fixed construction append does not match its proven accumulator capacity"));
+                    }
                 }
                 let rule = op.rule(
                     shape.element_type,

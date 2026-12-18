@@ -1,4 +1,4 @@
-wrapper #= [:
+wrapper #String = [:
     [$before [:H: ]:[$slot 1]]
     [$before [:R: ]:[$slot]]
 ]

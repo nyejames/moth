@@ -6,6 +6,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
+use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueField, ConstValueMetadata,
     try_visit_payload_children,
@@ -13,21 +14,32 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
+use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
+use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_capacity_erasure;
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotDefault, SlotReceiver,
+    TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    TemplateSlot,
+};
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplateKind, PublicFoldedField,
-    PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicFoldedField,
+    PublicFoldedValue, PublicTemplateSlotKey,
 };
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::project_globals::PROJECT_GLOBALS_DEPENDENCY_NAME;
-use crate::compiler_frontend::semantic_identity::{ModuleRootRole, OriginDeclarationId};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginDeclarationId, StablePackageIdentity,
+};
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
 };
@@ -197,9 +209,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
         // Imported constants are explicit compile-time values: a named record root is a nominal
         // const record, and declaration provenance attaches to that root node only.
+        // A site without an owner belongs to the package that defined this constant; a receiver
+        // keeps its own donor package when a wrapper composes another one.
+        let mut site_owners = ImportedSiteOwners::new(origin.module_origin().package().clone());
+        let mut template_sites = Vec::with_capacity(constant.template_sites.len());
+        for sites in &constant.template_sites {
+            let receivers = sites
+                .receivers
+                .iter()
+                .map(|site| TemplateReceiverSite {
+                    span: site.span,
+                    owner: site_owners.handle(site.owner.as_ref()),
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            template_sites.push(TemplateSites {
+                declaration: sites.declaration,
+                receivers,
+                owner: site_owners.handle(sites.owner.as_ref()),
+            });
+        }
         let root = ImportedRootMetadata {
             const_record: true,
             synthetic_interface_provenance,
+            template_sites,
         };
         let id = self
             .with_owned_const_values(|builder, const_values| {
@@ -329,6 +362,236 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_folded_string(
     }
 }
 
+/// Materialise an imported const template as a stored template payload.
+///
+/// WHAT: maps the public pattern to consumer-local leaves once and keeps the folded String and
+///       any published declaration sites.
+/// WHY: every later reference rebuilds from the stored local pattern, so no consumer path reads
+///      canonical identities or owned strings again.
+pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
+    M: FoldedValueMaterialiser,
+>(
+    materialiser: &mut M,
+    template: &PublicConstTemplate,
+    sites: Option<Box<LocalTemplateSites>>,
+    folded: Option<&OwnedFoldedString>,
+    const_values: &mut ConstValueStore,
+    strings: &mut StringTable,
+    span: Option<SourceSpan>,
+) -> Result<(ConstValueKind, ConstValuePayload), ConstValueStoreError> {
+    let kind = match template.kind {
+        TemplatePatternKind::Wrapper => ConstValueKind::TemplateWrapper,
+        TemplatePatternKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
+    };
+    let folded = folded
+        .map(|value| {
+            materialize_owned_folded_string(value, strings, |origin| {
+                materialiser.intern_resource_origin(origin, span)
+            })
+        })
+        .transpose()?;
+    let pattern = TemplateImport {
+        materialiser,
+        const_values,
+        strings,
+        span,
+    }
+    .pattern(template)?;
+    Ok((
+        kind,
+        ConstValuePayload::Template {
+            template: StoredConstTemplate::Portable {
+                pattern: Box::new(pattern),
+                authored_insert: None,
+                sites,
+            },
+            folded,
+        },
+    ))
+}
+
+struct TemplateImport<'a, M> {
+    materialiser: &'a mut M,
+    const_values: &'a mut ConstValueStore,
+    strings: &'a mut StringTable,
+    span: Option<SourceSpan>,
+}
+
+impl<M: FoldedValueMaterialiser> TemplateImport<'_, M> {
+    fn pattern(
+        &mut self,
+        pattern: &PublicConstTemplate,
+    ) -> Result<ConstTemplatePattern<LocalLeaves>, ConstValueStoreError> {
+        Ok(ConstTemplatePattern {
+            kind: match &pattern.kind {
+                TemplatePatternKind::Wrapper => TemplatePatternKind::Wrapper,
+                TemplatePatternKind::SlotInsert(key) => {
+                    TemplatePatternKind::SlotInsert(self.key(key))
+                }
+            },
+            output: self.output(&pattern.output)?,
+            receivers: pattern
+                .receivers
+                .iter()
+                .map(|receiver| {
+                    let replay_condition = receiver.replay_condition.as_ref().map(|chains| {
+                        chains
+                            .iter()
+                            .map(|chain| chain.iter().map(|key| self.key(key)).collect())
+                            .collect()
+                    });
+                    Ok(SlotReceiver {
+                        key: self.key(&receiver.key),
+                        output: self.output(&receiver.output)?,
+                        consumes_value: receiver.consumes_value,
+                        replay_condition,
+                    })
+                })
+                .collect::<Result<_, ConstValueStoreError>>()?,
+            pieces: self.pieces(&pattern.pieces, &pattern.output)?,
+            conditional_child_wrappers: self.patterns(&pattern.conditional_child_wrappers)?,
+            folded_provenance: pattern.folded_provenance.clone(),
+        })
+    }
+
+    fn patterns(
+        &mut self,
+        patterns: &[PublicConstTemplate],
+    ) -> Result<Vec<ConstTemplatePattern<LocalLeaves>>, ConstValueStoreError> {
+        patterns
+            .iter()
+            .map(|pattern| self.pattern(pattern))
+            .collect()
+    }
+
+    fn pieces(
+        &mut self,
+        pieces: &[TemplatePiece<PublicLeaves>],
+        output: &TemplateOutput<CanonicalTypeIdentity>,
+    ) -> Result<Vec<TemplatePiece<LocalLeaves>>, ConstValueStoreError> {
+        pieces
+            .iter()
+            .map(|piece| self.piece(piece, output))
+            .collect()
+    }
+
+    fn piece(
+        &mut self,
+        piece: &TemplatePiece<PublicLeaves>,
+        output: &TemplateOutput<CanonicalTypeIdentity>,
+    ) -> Result<TemplatePiece<LocalLeaves>, ConstValueStoreError> {
+        Ok(match piece {
+            TemplatePiece::Text(value) => {
+                let span = self.span;
+                let materialiser = &mut *self.materialiser;
+                TemplatePiece::Text(materialize_owned_folded_string(
+                    value,
+                    self.strings,
+                    |origin| materialiser.intern_resource_origin(origin, span),
+                )?)
+            }
+            TemplatePiece::Provenance(provenance) => TemplatePiece::Provenance(provenance.clone()),
+            TemplatePiece::Slot(slot) => TemplatePiece::Slot(TemplateSlot {
+                key: self.key(&slot.key),
+                default: match &slot.default {
+                    Some(default) => {
+                        let type_id = self
+                            .materialiser
+                            .intern_canonical_type(&default.type_id, self.strings)?;
+                        Some(SlotDefault {
+                            type_id,
+                            value: self.value(&default.value, type_id, &default.provenance)?,
+                            provenance: default.provenance.clone(),
+                        })
+                    }
+                    None => None,
+                },
+                applied_child_wrappers: self.patterns(&slot.applied_child_wrappers)?,
+                child_wrappers: self.patterns(&slot.child_wrappers)?,
+                skip_parent_child_wrappers: slot.skip_parent_child_wrappers,
+            }),
+            TemplatePiece::InsertChild {
+                skip_parent_child_wrappers,
+                body,
+            } => TemplatePiece::InsertChild {
+                skip_parent_child_wrappers: *skip_parent_child_wrappers,
+                body: self.pieces(body, output)?,
+            },
+            TemplatePiece::SuppliedGuard { key, body } => TemplatePiece::SuppliedGuard {
+                key: self.key(key),
+                body: self.pieces(body, output)?,
+            },
+            TemplatePiece::Splice(value) => {
+                let collection =
+                    ConstructionOutput::from_pattern_output(&self.output(output)?).result_type();
+                TemplatePiece::Splice(self.value(
+                    value,
+                    collection,
+                    &SyntheticInterfaceProvenance::empty(),
+                )?)
+            }
+            TemplatePiece::Member {
+                output,
+                inline,
+                body,
+            } => TemplatePiece::Member {
+                output: self.output(output)?,
+                inline: *inline,
+                body: self.pieces(body, output)?,
+            },
+            TemplatePiece::Group {
+                output,
+                wrappers,
+                body,
+            } => TemplatePiece::Group {
+                output: self.output(output)?,
+                wrappers: self.patterns(wrappers)?,
+                body: self.pieces(body, output)?,
+            },
+        })
+    }
+
+    fn output(
+        &mut self,
+        output: &TemplateOutput<CanonicalTypeIdentity>,
+    ) -> Result<TemplateOutput<TypeId>, ConstValueStoreError> {
+        output.try_map(|identity| {
+            self.materialiser
+                .intern_canonical_type(identity, self.strings)
+        })
+    }
+
+    /// A fallback keeps its donor provenance on the fresh root it materialises.
+    fn value(
+        &mut self,
+        value: &PublicFoldedValue,
+        expected_type_id: TypeId,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        import_folded_value(
+            self.materialiser,
+            value,
+            expected_type_id,
+            self.const_values,
+            self.strings,
+            self.span,
+            ImportedRootMetadata {
+                const_record: false,
+                synthetic_interface_provenance: provenance.clone(),
+                template_sites: Vec::new(),
+            },
+        )
+    }
+
+    fn key(&mut self, key: &PublicTemplateSlotKey) -> SlotKey {
+        match key {
+            PublicTemplateSlotKey::Default => SlotKey::Default,
+            PublicTemplateSlotKey::Named(name) => SlotKey::Named(self.strings.intern(name)),
+            PublicTemplateSlotKey::Positional(position) => SlotKey::Positional(*position),
+        }
+    }
+}
+
 /// Rebuild one stable folded value as interned nodes in the consumer's constant store.
 ///
 /// WHAT: walks the public value against consumer-local canonical types and inserts each node once.
@@ -372,14 +635,46 @@ pub(in crate::compiler_frontend::ast) fn materialize_folded_value<M: FoldedValue
     )
 }
 
+/// One frozen identity handle per distinct donor package within one imported constant.
+///
+/// WHY: every site of the same package resolves through one late-bound handle instead of a fresh
+///      handle per declaration or receiver.
+struct ImportedSiteOwners {
+    donor: StablePackageIdentity,
+    handles: Vec<(StablePackageIdentity, FrozenIdentityHandle)>,
+}
+
+impl ImportedSiteOwners {
+    fn new(donor: StablePackageIdentity) -> Self {
+        let handle = FrozenIdentityHandle::for_domain(donor.clone());
+        Self {
+            handles: vec![(donor.clone(), handle)],
+            donor,
+        }
+    }
+
+    fn handle(&mut self, owner: Option<&StablePackageIdentity>) -> Option<FrozenIdentityHandle> {
+        let package = owner.unwrap_or(&self.donor);
+        if let Some((_, handle)) = self.handles.iter().find(|(known, _)| known == package) {
+            return Some(handle.clone());
+        }
+        let handle = FrozenIdentityHandle::for_domain(package.clone());
+        let returned = handle.clone();
+        self.handles.push((package.clone(), handle));
+        Some(returned)
+    }
+}
+
 /// Declaration-level facts applied only to the outermost node of one imported projection.
 ///
-/// WHAT: carries declaration provenance and whether a named record is a nominal const record.
+/// WHAT: carries declaration provenance, whether a named record is a nominal const record and
+///       the published sites of each template the value holds.
 /// WHY: nested folded children never inherit declaration facts, so only the root node stores them.
 #[derive(Default)]
 struct ImportedRootMetadata {
     const_record: bool,
     synthetic_interface_provenance: SyntheticInterfaceProvenance,
+    template_sites: Vec<LocalTemplateSites>,
 }
 
 /// Converts a constant-store failure raised while projecting an imported value.
@@ -405,6 +700,8 @@ struct ImportedAllocations {
     // A reserved index is None until its definition has completed.
     definitions: Vec<Option<ConstValueId>>,
     has_capacity_erasure: bool,
+    // One published entry per template, met in fold order. None when nothing was published.
+    template_sites: Option<std::vec::IntoIter<LocalTemplateSites>>,
 }
 
 fn import_folded_value<M: FoldedValueMaterialiser>(
@@ -414,9 +711,13 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
-    root: ImportedRootMetadata,
+    mut root: ImportedRootMetadata,
 ) -> Result<ConstValueId, ConstValueStoreError> {
-    let mut allocations = ImportedAllocations::default();
+    let template_sites = std::mem::take(&mut root.template_sites);
+    let mut allocations = ImportedAllocations {
+        template_sites: (!template_sites.is_empty()).then(|| template_sites.into_iter()),
+        ..ImportedAllocations::default()
+    };
     let id = import_folded_occurrence(
         materialiser,
         folded,
@@ -429,6 +730,16 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
     )?;
     if allocations.has_capacity_erasure {
         validate_imported_collection_views::<M>(const_values, materialiser.type_environment(), id)?;
+    }
+    if allocations
+        .template_sites
+        .is_some_and(|mut sites| sites.next().is_some())
+    {
+        return Err(InfrastructureFailure::internal(
+            M::IMPORT_STAGE,
+            "Imported constant published more template sites than templates",
+        )
+        .into());
     }
     Ok(id)
 }
@@ -551,7 +862,7 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
                 root,
                 allocations,
             )?;
-            const_values.mark_imported_allocation(id)?;
+            const_values.require_owned_allocation(id)?;
             allocations.definitions[*index] = Some(id);
             Ok(id)
         }
@@ -642,26 +953,28 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
             )
         }
         PublicFoldedValue::ConstTemplate { template, folded } => {
-            let value_kind = match template.kind {
-                PublicConstTemplateKind::Wrapper => ConstValueKind::TemplateWrapper,
-                PublicConstTemplateKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
-            };
-            let folded = folded
-                .as_ref()
-                .map(|value| {
-                    materialize_owned_folded_string(value, string_table, |origin| {
-                        materialiser.intern_resource_origin(origin, span)
+            let sites = allocations
+                .template_sites
+                .as_mut()
+                .map(|sites| {
+                    sites.next().map(Box::new).ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            M::IMPORT_STAGE,
+                            "Imported constant published fewer template sites than templates",
+                        )
                     })
                 })
                 .transpose()?;
-            let metadata = node(value_kind);
-            const_values.insert_value(
-                metadata,
-                ConstValuePayload::Template {
-                    template: template.clone(),
-                    folded,
-                },
-            )
+            let (kind, payload) = materialize_owned_const_template(
+                materialiser,
+                template,
+                sites,
+                folded.as_ref(),
+                const_values,
+                string_table,
+                span,
+            )?;
+            const_values.insert_value(node(kind), payload)
         }
         PublicFoldedValue::Collection(values) => {
             let element_type_id = materialiser
@@ -690,6 +1003,45 @@ fn import_folded_occurrence<M: FoldedValueMaterialiser>(
             const_values.insert_value(
                 node(ConstValueKind::Composite),
                 ConstValuePayload::Collection(items),
+            )
+        }
+        PublicFoldedValue::Map(entries) => {
+            let shape = materialiser
+                .type_environment()
+                .map_shape(expected_type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        M::IMPORT_STAGE,
+                        "Imported folded map value has a non-map canonical type",
+                    )
+                })?;
+            let mut imported = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let key = import_folded_occurrence(
+                    materialiser,
+                    &entry.key,
+                    shape.key_type,
+                    const_values,
+                    string_table,
+                    span,
+                    ImportedRootMetadata::default(),
+                    allocations,
+                )?;
+                let value = import_folded_occurrence(
+                    materialiser,
+                    &entry.value,
+                    shape.value_type,
+                    const_values,
+                    string_table,
+                    span,
+                    ImportedRootMetadata::default(),
+                    allocations,
+                )?;
+                imported.push(MapEntry { key, value });
+            }
+            const_values.insert_value(
+                node(ConstValueKind::Composite),
+                ConstValuePayload::Map(imported),
             )
         }
         PublicFoldedValue::Record(fields) => {

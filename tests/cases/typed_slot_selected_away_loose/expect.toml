@@ -1,0 +1,21 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+# An unconditional selected-away occurrence beside a guarded consumer rejects loose content in imported and local twins.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 12

@@ -2,18 +2,18 @@ DomainError ::
     Missing,
 ;
 
-as_domain_value |value I32| -> I32, DomainError!:
+as_domain_value {value I32  -> I32, DomainError!:
     return value
-;
+}
 
-forwarded |left I32, right I32| -> I32:
+forwarded {left I32, right I32  -> I32:
     return as_domain_value(forward(left, right)) catch then 0
-;
+}
 
-forward |left I32, right I32| -> I32:
+forward {left I32, right I32  -> I32:
     return multiply(left, right)
-;
+}
 
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
+}

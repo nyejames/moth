@@ -943,6 +943,10 @@ impl<'a> HirDisplayContext<'a> {
             return format!("t{}", ty.0);
         }
 
+        if ty == type_environment.builtins().string {
+            return "String".to_owned();
+        }
+
         let Some(definition) = type_environment.get(ty) else {
             return format!("t{}", ty.0);
         };
@@ -952,7 +956,6 @@ impl<'a> HirDisplayContext<'a> {
                 BuiltinTypeKey::Bool => "Bool".to_owned(),
                 BuiltinTypeKey::Number(scale) => scale.to_string(),
                 BuiltinTypeKey::Char => "Char".to_owned(),
-                BuiltinTypeKey::String => "String".to_owned(),
                 BuiltinTypeKey::Range => "Range".to_owned(),
                 BuiltinTypeKey::None => "()".to_owned(),
                 BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),
@@ -1034,8 +1037,8 @@ impl<'a> HirDisplayContext<'a> {
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element}}}"),
-                        None => format!("{{{element}}}"),
+                        Some(capacity) => format!("[{capacity} {element}]"),
+                        None => format!("[{element}]"),
                     }
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap) => {
@@ -1047,7 +1050,7 @@ impl<'a> HirDisplayContext<'a> {
                         || "?".to_owned(),
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
-                    format!("{{{key} = {value}}}")
+                    format!("[{key} = {value}]")
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => {
                     let inner = arguments.first().map_or_else(

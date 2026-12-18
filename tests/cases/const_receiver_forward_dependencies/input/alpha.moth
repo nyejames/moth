@@ -2,6 +2,6 @@
 
 Alpha = |value I32|
 
-step #|this Alpha| -> I32:
+step #{this Alpha  -> I32:
     return Beta(this.value).step() + this.value
-;
+}

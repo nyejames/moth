@@ -1,0 +1,11 @@
+$export @origin
+@insert_examples empty_member, empty_fill, rendered_number, inferred_guard, explicit_guard, inferred_multiline, explicit_multiline, markdown_word
+
+$export
+forwarded_empty #= empty_member
+
+$export
+forwarded_number #= rendered_number
+
+$export
+forwarded_markdown #= markdown_word

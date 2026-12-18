@@ -307,7 +307,6 @@ fn projects_every_builtin_scalar() {
             builtin_type_ids::fixed_scalar(FixedScalar::F64),
             CanonicalBuiltinType::FixedScalar(FixedScalar::F64),
         ),
-        (env.builtins().string, CanonicalBuiltinType::String),
         (env.builtins().char, CanonicalBuiltinType::Char),
         (env.builtins().range, CanonicalBuiltinType::Range),
         (env.builtins().none, CanonicalBuiltinType::None),
@@ -643,11 +642,32 @@ fn projects_growable_collection() {
     assert_eq!(
         identity,
         CanonicalTypeIdentity::Collection {
-            element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+            element: Box::new(CanonicalTypeIdentity::string()),
             fixed_capacity: None,
         },
-        "growable {{String}} must project with fixed_capacity = None"
+        "growable [String] must project with fixed_capacity = None"
     );
+}
+
+#[test]
+fn growable_char_projects_to_seeded_string_in_inherited_environments() {
+    let mut environment = TypeEnvironment::new();
+    let mut inherited = environment.fork_for_generated();
+    let registry = ExternalPackageRegistry::new();
+    let resolver = MapNominalOriginResolver::new();
+    let generic_resolver = MapGenericParameterOriginResolver::new();
+    let context = projection_context(&resolver, &generic_resolver, &registry);
+
+    for target in [&mut environment, &mut inherited] {
+        let text = target.intern_collection(builtin_type_ids::CHAR, None);
+        let fixed = target.intern_collection(builtin_type_ids::CHAR, Some(4));
+        assert_eq!(text, builtin_type_ids::STRING);
+        assert_ne!(fixed, text);
+        assert_eq!(
+            project_type_id_to_canonical_identity(text, target, &context).unwrap(),
+            CanonicalTypeIdentity::string(),
+        );
+    }
 }
 
 #[test]
@@ -697,14 +717,14 @@ fn projects_ordered_map_preserving_key_value_order() {
         .expect("map projection should succeed");
 
     let expected = CanonicalTypeIdentity::OrderedMap {
-        key: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+        key: Box::new(CanonicalTypeIdentity::string()),
         value: Box::new(CanonicalTypeIdentity::Builtin(
             CanonicalBuiltinType::FixedScalar(FixedScalar::I32),
         )),
     };
     assert_eq!(
         identity, expected,
-        "{{String = I32}} must preserve key/value order"
+        "[String = I32] must preserve key/value order"
     );
 
     // Swapping key and value must produce a distinct identity.
@@ -787,7 +807,7 @@ fn generic_instance_distinguishes_different_concrete_arguments() {
     };
     let string_instance = CanonicalTypeIdentity::GenericInstance {
         base: struct_origin("Box"),
-        arguments: Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        arguments: Box::new([CanonicalTypeIdentity::string()]),
     };
     assert_ne!(
         int_instance, string_instance,
@@ -1105,8 +1125,11 @@ fn equal_construction_yields_equal_and_hash_equal_identity() {
 #[test]
 fn distinct_builtins_are_distinct_identities() {
     let int = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
-    assert_ne!(int, string, "distinct builtins must be distinct");
+    let string = CanonicalTypeIdentity::string();
+    assert_ne!(
+        int, string,
+        "integer and string identities must be distinct"
+    );
 }
 
 #[test]
@@ -1390,7 +1413,6 @@ fn projects_collection_of_exported_generic_parameter() {
         (param.id, type_id)
     };
 
-    // {T} — a growable collection around an exported parameter.
     let collection_id = env.intern_collection(param_type_id, None);
 
     let identity = struct_parameter_identity("Container", 0, "T");
@@ -1411,7 +1433,7 @@ fn projects_collection_of_exported_generic_parameter() {
     };
     assert_eq!(
         projected, expected,
-        "{{T}} must recursively project the inner exported generic parameter"
+        "[T] must recursively project the inner exported generic parameter"
     );
 }
 

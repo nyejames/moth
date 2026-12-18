@@ -1,4 +1,4 @@
-integer_targets |value Dec0| -> String:
+integer_targets {value Dec0  -> String:
     as_int I64 = cast value catch:
         then -1
     ;
@@ -27,35 +27,35 @@ integer_targets |value Dec0| -> String:
         then 0
     ;
     return [:[as_int]/[as_i8]/[as_i16]/[as_i32]/[as_i64]/[as_u8]/[as_u16]/[as_u32]/[as_u64]]
-;
+}
 
-int_to_number |value I64| -> Dec0:
+int_to_number {value I64  -> Dec0:
     return cast value
-;
-u64_to_number |value U64| -> Dec2:
+}
+u64_to_number {value U64  -> Dec2:
     return cast value
-;
-integer_to_number256 |value I64| -> Dec256:
+}
+integer_to_number256 {value I64  -> Dec256:
     return cast value
-;
-widen_to_number4 |value Dec1| -> Dec4:
+}
+widen_to_number4 {value Dec1  -> Dec4:
     return cast value
-;
-narrow_to_number2 |value Dec4| -> Dec2, Error!:
+}
+narrow_to_number2 {value Dec4  -> Dec2, Error!:
     return cast value
-;
-number_to_u64 |value Dec0| -> U64, Error!:
+}
+number_to_u64 {value Dec0  -> U64, Error!:
     return cast value
-;
-fraction_to_i8 |value Dec1| -> I8, Error!:
+}
+fraction_to_i8 {value Dec1  -> I8, Error!:
     return cast value
-;
-number_to_int |value Dec0| -> I64, Error!:
+}
+number_to_int {value Dec0  -> I64, Error!:
     return cast value
-;
-add_float |value F64, increment F64| -> F64:
+}
+add_float {value F64, increment F64  -> F64:
     return value + increment
-;
+}
 
 
 all_targets = integer_targets(42)

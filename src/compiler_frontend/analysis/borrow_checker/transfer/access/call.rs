@@ -239,7 +239,7 @@ pub(super) fn transfer_call_arguments_and_result(
         CallResultTransfer::Edge(local) => Some(HirLocalDestination::Define(local)),
         _ => None,
     };
-    let success_lane = if matches!(storage, CallStorage::Get) {
+    let success_lane = if matches!(storage, CallStorage::Get { .. }) {
         CallLane::Lookup
     } else {
         CallLane::new(returns, InvokeLane::Success)
@@ -305,6 +305,7 @@ pub(super) fn transfer_call_arguments_and_result(
             (retains_success && success_lane.may_retain(arg_index, &arg_value_roots))
                 || (retains_error && error_lane.may_retain(arg_index, &arg_value_roots))
         },
+        None,
         error.is_some(),
     )?;
     if any_mutable && input.permissions.is_some() {
@@ -337,7 +338,10 @@ pub(super) fn transfer_call_arguments_and_result(
     }
     // Capture both posts before closing the operand scope. Capture receiving
     // addresses after closing it and before either outcome can publish.
-    let member_call = matches!(storage, CallStorage::Remove { .. } | CallStorage::Get);
+    let member_call = matches!(
+        storage,
+        CallStorage::Remove { .. } | CallStorage::Get { .. }
+    );
     let success_post = match storage {
         CallStorage::Store(positions) => CapturedPost {
             edits: capture_builtin_store(input, &mut actuals, positions)?,
@@ -358,17 +362,19 @@ pub(super) fn transfer_call_arguments_and_result(
             }
             post
         }
-        CallStorage::Remove { .. } | CallStorage::Get => CapturedPost::default(),
-        CallStorage::User | CallStorage::Native | CallStorage::Plain | CallStorage::Builtin => {
-            capture_native_post(
-                input,
-                &mut actuals,
-                results.clone(),
-                success_lane,
-                InvokeLane::Success,
-                &arg_value_roots,
-            )?
-        }
+        CallStorage::Remove { .. } | CallStorage::Get { .. } => CapturedPost::default(),
+        CallStorage::User
+        | CallStorage::Native
+        | CallStorage::Plain
+        | CallStorage::Builtin
+        | CallStorage::MapContains => capture_native_post(
+            input,
+            &mut actuals,
+            results.clone(),
+            success_lane,
+            InvokeLane::Success,
+            &arg_value_roots,
+        )?,
     };
     let error_post = error
         .map(|error| {
@@ -449,49 +455,52 @@ pub(super) fn record_executed_retention(
         materialise_contents: false,
         materialise_replacement: false,
     };
-    layer::visit_retained_places(context.expressions, value, &mut |place, value| {
-        let Some(local) = view.index_of(place.root) else {
-            return Ok(());
-        };
-        retained.insert(local);
-        retained.extend(state.effective_roots(local).iter_ones());
-        if context.diagnostics.local_origin_kind(place.root)
-            != Some(HirLocalOriginKind::CompilerTemp)
-            || (!state.has_alloc_edges() && !state.has_dependency_carriers())
-        {
-            return Ok(());
-        }
+    context
+        .expressions
+        .try_visit_retained_places(value, &mut |place, value| {
+            let Some(local) = view.index_of(place.root) else {
+                return Ok(());
+            };
+            retained.insert(local);
+            retained.extend(state.effective_roots(local).iter_ones());
+            if context.diagnostics.local_origin_kind(place.root)
+                != Some(HirLocalOriginKind::CompilerTemp)
+                || (!state.has_alloc_edges() && !state.has_dependency_carriers())
+            {
+                return Ok(());
+            }
 
-        // A load can name a staged construction; its local roots don't name its children.
-        let captured = layer::stored_place(
-            &values,
-            state,
-            place,
-            !layer::is_heap_value(context, value)?,
-        );
-        let entry_local = |id| {
-            let (ports, parameters) = context.retention_ports?;
-            let port = PortId(state.retained_entry_source(id)?);
-            view.index_of(parameters[port.parameter(ports)])
-        };
-        if context.retention_ports.is_some() && state.has_dependency_carriers() {
-            let mut dependencies = DependencySet::new();
-            state.extend_possible_dependencies(&captured, &mut dependencies);
-            retained.extend(
-                dependencies
-                    .iter()
-                    .flat_map(|dependency| dependency.entries.as_slice())
-                    .filter_map(|&source| entry_local(source)),
+            // A load can name a staged construction; its local roots don't name its children.
+            let captured = layer::stored_place(
+                &values,
+                state,
+                place,
+                !layer::is_heap_value(context, value)?,
             );
-        }
-        let allocations: InlineVec<_> = captured.values.iter().map(|stored| stored.id).collect();
-        retained.extend(captured.views.into_iter().filter_map(entry_local));
-        state.visit_retained_allocations(&allocations, |id| {
-            let origin = entry_local(id).or_else(|| state.alloc_origin_local(id));
-            retained.extend(origin);
-        });
-        Ok(())
-    })
+            let entry_local = |id| {
+                let (ports, parameters) = context.retention_ports?;
+                let port = PortId(state.retained_entry_source(id)?);
+                view.index_of(parameters[port.parameter(ports)])
+            };
+            if context.retention_ports.is_some() && state.has_dependency_carriers() {
+                let mut dependencies = DependencySet::new();
+                state.extend_possible_dependencies(&captured, &mut dependencies);
+                retained.extend(
+                    dependencies
+                        .iter()
+                        .flat_map(|dependency| dependency.entries.as_slice())
+                        .filter_map(|&source| entry_local(source)),
+                );
+            }
+            let allocations: InlineVec<_> =
+                captured.values.iter().map(|stored| stored.id).collect();
+            retained.extend(captured.views.into_iter().filter_map(entry_local));
+            state.visit_retained_allocations(&allocations, |id| {
+                let origin = entry_local(id).or_else(|| state.alloc_origin_local(id));
+                retained.extend(origin);
+            });
+            Ok(())
+        })
 }
 
 /// Record argument execution once, not once per feasible continuation. For a
@@ -520,14 +529,7 @@ fn account_typed_call_arguments<'descriptor>(
                 record_executed_retention(input, args[parameter].argument)?;
             }
         }
-        check_call_arguments(
-            input,
-            actuals,
-            plans,
-            CallStorage::User,
-            |index| facts.executed_may_retain(index) || selected_retention(index),
-            false,
-        )?;
+        let check_keys = input.validation.is_some() && input.state.has_retained_map_keys();
         let check_permissions = !facts.permissions.is_empty()
             && (input.permissions.is_some()
                 || input
@@ -535,21 +537,33 @@ fn account_typed_call_arguments<'descriptor>(
                     .is_some_and(|projected| !projected.observed.is_empty())
                 || input.validation.is_some()
                     && facts.permissions.iter().any(|requirement| {
-                        !root_permission_already_checked(
-                            &requirement.target,
-                            &facts.ports,
-                            args,
-                            input.context,
-                        )
+                        (check_keys
+                            && super::call_match::permission_may_edit_map_key(&requirement.target))
+                            || !root_permission_already_checked(
+                                &requirement.target,
+                                &facts.ports,
+                                args,
+                                input.context,
+                            )
                     }));
+        let mut key_writes = Vec::new();
         let entries = if check_permissions {
             let entries =
                 capture_typed_actuals(input, actuals, &facts.ports, qualified, site, true)?;
-            account_permissions(input, facts, &entries, args, site)?;
+            key_writes = account_permissions(input, facts, &entries, args, site)?;
             Some(entries)
         } else {
             None
         };
+        check_call_arguments(
+            input,
+            actuals,
+            plans,
+            CallStorage::User,
+            |index| facts.executed_may_retain(index) || selected_retention(index),
+            Some(key_writes),
+            false,
+        )?;
         if args.iter().any(CallArgumentTransfer::may_write) {
             input.stats.mutable_call_sites += 1;
             input.state.invalidate_detachments();

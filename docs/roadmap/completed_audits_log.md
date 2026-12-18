@@ -8,6 +8,110 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 7 exit: [AUD-0175 Diagnostics](./audits/closed_audits/AUD-0175-folded-maps-diagnostics.md). `965e9f69da`. Const-function refusals name the unsupported operation and duplicate map keys point at the earlier key.
+
+- Syntax Phase 7 exit: [AUD-0176 Performance](./audits/closed_audits/AUD-0176-folded-maps-performance.md). `965e9f69da`. Folded the const-body check into the content walk. Matched controls moved by -1.9% to +0.4%.
+
+- Syntax Phase 7 exit: [AUD-0177 Redundancy](./audits/closed_audits/AUD-0177-folded-maps-redundancy.md). `965e9f69da`. Public folded maps reuse the generic map entry.
+
+- Syntax Phase 7 exit: [AUD-0178 Tests](./audits/closed_audits/AUD-0178-folded-maps-tests.md). `965e9f69da`. Map order, key mutation, HIR identity, key locations and graph accounting have independent oracles. Two-route identity stays with its existing witness.
+
+- Syntax Phase 7 exit: [AUD-0179 Style](./audits/closed_audits/AUD-0179-folded-maps-style.md). `965e9f69da`. No findings. New map arms sit beside their collection and record equivalents.
+
+- Syntax Phase 7 exit: [AUD-0180 Comments](./audits/closed_audits/AUD-0180-folded-maps-comments.md). `965e9f69da`. Corrected the MON parity explanation of folded maps.
+
+- Syntax Phase 7 exit: [AUD-0181 Documentation](./audits/closed_audits/AUD-0181-folded-maps-documentation.md). `965e9f69da`. The Const functions reference states the map pass-through and construction boundary.
+
+- Syntax Phase 8 exit: [AUD-0182 Diagnostics](./audits/closed_audits/AUD-0182-typed-template-publication-diagnostics.md). `e3d0d73151`. Donor and conflict sites label imported wrappers at their donor slots through aliases, guard children, composed owners and nested decorators.
+
+- Syntax Phase 8 exit: [AUD-0183 Performance](./audits/closed_audits/AUD-0183-typed-template-publication-performance.md). `e3d0d73151`. Published template sites are charged in the const execution budget and ordered runs publish once.
+
+- Syntax Phase 8 exit: [AUD-0184 Redundancy](./audits/closed_audits/AUD-0184-typed-template-publication-redundancy.md). `e3d0d73151`. Mixed-config leftovers are gone and the default-template sidecar and nonportable refusal path are deleted.
+
+- Syntax Phase 8 exit: [AUD-0185 Tests](./audits/closed_audits/AUD-0185-typed-template-publication-tests.md). `e3d0d73151`. Parity, rejection lines, directory mode, lowering copy reads and ancestry evaluation counts have independent oracles.
+
+- Syntax Phase 8 exit: [AUD-0186 Style](./audits/closed_audits/AUD-0186-typed-template-publication-style.md). `e3d0d73151`. The const-template payload is boxed and harvest sites live in the layout walk.
+
+- Syntax Phase 8 exit: [AUD-0187 Comments](./audits/closed_audits/AUD-0187-typed-template-publication-comments.md). `e3d0d73151`. No findings. Pattern, site, replay and deletion comments match current ownership.
+
+- Syntax Phase 8 exit: [AUD-0188 Documentation](./audits/closed_audits/AUD-0188-typed-template-publication-documentation.md). `e3d0d73151`. No findings. Progress, roadmap, overview and index match typed publication and the imported text-insert limit.
+
+- Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
+
+- Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
+
+- Syntax Phase 6 exit: [AUD-0170 Redundancy](./audits/closed_audits/AUD-0170-template-receiver-replay-redundancy.md). `a20017b1e8`. No findings. The direct-child rule removed the wrapper lending chain and its parallel state.
+
+- Syntax Phase 6 exit: [AUD-0171 Tests](./audits/closed_audits/AUD-0171-template-receiver-replay-tests.md). `a20017b1e8`. No findings. Nested fills have exact output and capacity oracles beside named and shared-head controls.
+
+- Syntax Phase 6 exit: [AUD-0172 Style](./audits/closed_audits/AUD-0172-template-receiver-replay-style.md). `a20017b1e8`. Named the two decisions behind the runtime handoff early return.
+
+- Syntax Phase 6 exit: [AUD-0173 Comments](./audits/closed_audits/AUD-0173-template-receiver-replay-comments.md). `a20017b1e8`. Removed the stale equivalence claim from the wrapper-set module header.
+
+- Syntax Phase 6 exit: [AUD-0174 Documentation](./audits/closed_audits/AUD-0174-template-receiver-replay-documentation.md). `a20017b1e8`. No findings. The direct-child rule matches canonical owners, executable probes and rendered output.
+
+- Syntax Phase 6: [AUD-0161 Diagnostics](./audits/closed_audits/AUD-0161-template-receiver-replay-diagnostics.md). `267827cb9a`. All three receiver mismatches report both types. The typed reason, primary range and declaration label are unchanged.
+
+- Syntax Phase 6: [AUD-0162 Performance](./audits/closed_audits/AUD-0162-template-receiver-replay-performance.md). `267827cb9a`. Distinct slot sites reuse the resolved conditional set, not source attachments. Matched traversal and copy counts are unchanged.
+
+- Syntax Phase 6: [AUD-0164 Tests](./audits/closed_audits/AUD-0164-template-receiver-replay-tests.md). `267827cb9a`. Copied pending text, retained control summaries, generic Markdown calls and overflow sites have independent oracles.
+
+- Syntax Phase 6: [AUD-0165 Style](./audits/closed_audits/AUD-0165-template-receiver-replay-style.md). `267827cb9a`. Seven fixes cover failure lanes, signature clarity, named intake and replay state, guard order, declaration cursors and prose. Three proposed extractions were rejected.
+
+- Syntax Phase 6: [AUD-0166 Comments](./audits/closed_audits/AUD-0166-template-receiver-replay-comments.md). `267827cb9a`. Verified insert-child projection, retained prefix boundaries and inherited wrapper emission.
+
+- Syntax Phase 6: [AUD-0167 Documentation](./audits/closed_audits/AUD-0167-template-receiver-replay-documentation.md). `267827cb9a`. Verified rendered code markup, application versus child decoration and explicit freshness qualifiers.
+
+- Syntax Phase 6: [AUD-0163 Redundancy](./audits/closed_audits/AUD-0163-template-receiver-replay-redundancy.md). `267827cb9a`. No findings. One retained operand owner and shared control-root traversal replace the parallel paths. Pending schemas and completed layouts serve different decisions.
+
+- Syntax Phase 5: [AUD-0155 Tests](./audits/closed_audits/AUD-0155-discarded-operands-tests.md). `45bade7668`. The first unbounded argument wins at column 36. Making only that receiver fit selects its sibling at column 54 in both schedules.
+- Syntax Phase 5: [AUD-0157 Comments](./audits/closed_audits/AUD-0157-discarded-operands-comments.md). `45bade7668`. Removed the unconditional eligibility claim from the accessor. The retained field contract distinguishes ordinary and required checks.
+- Syntax Phase 5: [AUD-0159 Tests](./audits/closed_audits/AUD-0159-discarded-validation-tests.md). `45bade7668`. No findings. Confirmed sibling-order regression protection.
+- Syntax Phase 5: [AUD-0160 Comments](./audits/closed_audits/AUD-0160-discarded-validation-comments.md). `45bade7668`. No findings. The field and both consumers agree.
+
+- Syntax Phase 5: [AUD-0146 Performance](./audits/closed_audits/AUD-0146-template-boundaries-performance.md). `57dda1eb78`. Only static non-entry proof is shared within one initializer, keyed by exact view, body and head. A changing selector executes four times and calls the selected value once. Matched debug checks with repeated inactive receivers support retaining the narrow index, not a throughput claim. Ordinary guard-only operands bypass const-only work. Operand discovery and shared header eligibility keep expression depth off the native stack.
+- Syntax Phase 5: [AUD-0148 Tests](./audits/closed_audits/AUD-0148-template-boundaries-tests.md). `57dda1eb78`. Both selector and range expressions now contain independent fixed applications. Fitting twins enter no calls. Unknown and oversized returns give one diagnostic at the opening bracket. The latter must report capacity two and bound three, not the literal result.
+- Syntax Phase 5: [AUD-0150 Comments](./audits/closed_audits/AUD-0150-template-boundaries-comments.md). `57dda1eb78`. The payload-range comment names preparation and static proof rather than preparation alone. Loop-header sites accompany the expressions supplied by the caller, structural or effective.
+- Syntax Phase 5: [AUD-0152 Diagnostics](./audits/closed_audits/AUD-0152-discarded-operands-diagnostics.md). `57dda1eb78`. No findings. Ordinary casts pass, required casts and deep controls keep their first source diagnostic.
+- Syntax Phase 5: [AUD-0153 Performance](./audits/closed_audits/AUD-0153-discarded-operands-performance.md). `57dda1eb78`. No findings. Scoped static proof reuse and iterative traversal verified.
+- Syntax Phase 5: [AUD-0154 Redundancy](./audits/closed_audits/AUD-0154-discarded-operands-redundancy.md). `57dda1eb78`. No findings. Deleted recursion has no adapter. Discovery, eligibility and constant membership serve distinct consumers.
+- Syntax Phase 5: [AUD-0156 Style](./audits/closed_audits/AUD-0156-discarded-operands-style.md). `57dda1eb78`. No findings. Proof identity and expression child policies remain explicit.
+- Syntax Phase 5: [AUD-0158 Documentation](./audits/closed_audits/AUD-0158-discarded-operands-documentation.md). `57dda1eb78`. No findings. Runtime and required cast support is distinguished in source and rendered progress.
+
+- Syntax Phase 5: [AUD-0140 Redundancy](./audits/closed_audits/AUD-0140-template-corrections-redundancy.md). `aa633530c6`. `finish_ordinary_template` tests the installed context against the intake, still validates capacity and tries folding. An unchanged runtime view keeps its expression. A required argument still goes through materialisation; both schedules preserve the skipped call, and the selected twin diagnoses division by zero.
+- Syntax Phase 5: [AUD-0142 Style](./audits/closed_audits/AUD-0142-template-corrections-style.md). `aa633530c6`. The numeric eligibility predicate compares the two changed positions separately from root ownership. Required content retains priority and Dec power still owns exponent validation. Independent static inspection confirmed the unchanged fold boundary.
+- Syntax Phase 5: [AUD-0144 Documentation](./audits/closed_audits/AUD-0144-template-corrections-documentation.md). `aa633530c6`. The canonical control-flow page, progress and compiler design now distinguish entry capture from checking a presence-only positional. The exact HTML fixture adds `#;;#Yxx;posxx;pos/`: neither source runs at zero, only the value-consuming source runs on entry. Both schedules pass the guard-only case and reject the consumed division on entry.
+- Syntax Phase 5: [AUD-0145 Diagnostics](./audits/closed_audits/AUD-0145-template-boundaries-diagnostics.md). `aa633530c6`. No findings. Capacity failures keep their application spans and negative twins preserve first refusals.
+- Syntax Phase 5: [AUD-0147 Redundancy](./audits/closed_audits/AUD-0147-template-boundaries-redundancy.md). `aa633530c6`. No findings. Unchanged views reuse expressions, and proof modes have distinct obligations.
+- Syntax Phase 5: [AUD-0149 Style](./audits/closed_audits/AUD-0149-template-boundaries-style.md). `aa633530c6`. No findings. Confirmed operand eligibility, root fold ownership and independent capture duties.
+- Syntax Phase 5: [AUD-0151 Documentation](./audits/closed_audits/AUD-0151-template-boundaries-documentation.md). `aa633530c6`. No findings. Rendered control-flow, fixed collection and progress passages agree with selected and skipped twins.
+
+- Syntax Phase 5: [AUD-0131 Diagnostics](./audits/closed_audits/AUD-0131-template-staging-diagnostics.md). `9561ad5789`. Twenty-four overlapping cases point once at the callee with the directive reason. Removing `#` is no longer suggested there. Direct local calls retain the local reason and the literal and completed-value controls pass.
+- Syntax Phase 5: [AUD-0132 Performance](./audits/closed_audits/AUD-0132-template-staging-performance.md). `9561ad5789`. The ordinary runtime arithmetic chain has two rather than four post-rewrite fold walks (10 versus 22 expression visits by trace); the four-site flat template adds one override rather than four. The late pending-proof index replaces scans per construction. Structural counts only, not throughput. Wider nested-call opportunities are tracked separately in the bug queue.
+- Syntax Phase 5: [AUD-0133 Redundancy](./audits/closed_audits/AUD-0133-template-staging-redundancy.md). `9561ad5789`. Immediate ordinary publication reuses its exact Value preparation. Required-to-value transitions, effective overlay changes and executable-aware preparation still run separately. The outer evaluator now owns the mixed root fold after provenance attachment.
+- Syntax Phase 5: [AUD-0134 Tests](./audits/closed_audits/AUD-0134-template-staging-tests.md). `9561ad5789`. Competing named, method and deferred failures, metered calls and exact HTML `123` distinguish execution from delivery. Hidden arguments produce `X` with one call. Entry, omission and guard-only controls distinguish zero from non-emitting iterations. Repeated `33` values, 21/22 capacity proofs and `[7,2]` versus `[7,7,2]` are asserted.
+- Syntax Phase 5: [AUD-0135 Style](./audits/closed_audits/AUD-0135-template-staging-style.md). `9561ad5789`. Lost call scheduling uses a structured compiler invariant at AST construction. The cited callers import staging types and operations rather than hiding argument order in repeated module paths.
+- Syntax Phase 5: [AUD-0136 Comments](./audits/closed_audits/AUD-0136-template-staging-comments.md). `9561ad5789`. Rebuild distinguishes owned unresolved text slots from local identities; preparation explains both discarded-argument eligibility and const-only loop checks. No policy changes.
+- Syntax Phase 5: [AUD-0137 Documentation](./audits/closed_audits/AUD-0137-template-staging-documentation.md). `9561ad5789`. The control reference, compiler design and progress distinguish loop header evaluation from first-entry capture and first output. Both declaration schedules and the loop integration primary agree.
+- Syntax Phase 5: [AUD-0138 Diagnostics](./audits/closed_audits/AUD-0138-template-corrections-diagnostics.md). `9561ad5789`. No findings. Verified directive precedence, placement, static zero and pending-proof attribution.
+- Syntax Phase 5: [AUD-0139 Performance](./audits/closed_audits/AUD-0139-template-corrections-performance.md). `9561ad5789`. No findings. Verified one lazy exact-key index and deterministic ordered drain instead of a whole-list scan at every retirement. Structural comparison only.
+- Syntax Phase 5: [AUD-0141 Tests](./audits/closed_audits/AUD-0141-template-corrections-tests.md). `9561ad5789`. No findings. Traced authored failures, metered calls, exact values, paired capacity and pending-order regressions.
+- Syntax Phase 5: [AUD-0143 Comments](./audits/closed_audits/AUD-0143-template-corrections-comments.md). `9561ad5789`. No findings. Verified portable slot and const-validation comments against both producers and consumers.
+
+- Syntax Phase 5: [AUD-0124 Diagnostics](./audits/closed_audits/AUD-0124-template-completion-diagnostics.md). Independently verified at `f5b9288c1f`. Static and selected capacity diagnostics moved to the receiver. Ten paired direct, forwarded, guard and nested witnesses retain the same 3 > 2 proof and one MOTH-SYNTAX-0016; fitting and exact opening spans have regression coverage.
+- Syntax Phase 5: [AUD-0125 Performance](./audits/closed_audits/AUD-0125-template-completion-performance.md). Independently verified at `f5b9288c1f`. A rebuild shares child summaries only within its immutable input. Arbitrary roots still validate. Ordered operands choose one schedule and restore slot order. Constant rows bypass registry and rewrite setup. No timing claim.
+- Syntax Phase 5: [AUD-0126 Redundancy](./audits/closed_audits/AUD-0126-template-completion-redundancy.md). Independently verified at `f5b9288c1f`. Removed duplicate state in style completion, the inference output copy and the second step search. Cursor and completed construction facts survive suspension. Resumed collection and range results remain covered.
+- Syntax Phase 5: [AUD-0127 Tests](./audits/closed_audits/AUD-0127-template-completion-tests.md). Independently verified at `f5b9288c1f`. Membership [1,4,2,5] and three entries distinguish the two defaults. Absent and present captures, mandatory discarded declarations, and exactly one opener rejection on inferred match distinguish the failure paths. An I32 head cannot stand for Char: the corrected String slot uses content interpolation and a closed application, with a success twin and exact execution count.
+- Syntax Phase 5: [AUD-0128 Style](./audits/closed_audits/AUD-0128-template-completion-style.md). Independently verified at `f5b9288c1f`. The two invariants now use the structured compiler bug channel. Required declaration ownership and discarded selection are separate. The previous Boolean policy and EagerValue path have no remaining callers.
+- Syntax Phase 5: [AUD-0129 Comments](./audits/closed_audits/AUD-0129-template-completion-comments.md). Independently verified at `f5b9288c1f`. Registry readiness, operand scheduling and slot restoration, local versus portable projection and delimiter ownership now agree with their implementation.
+- Syntax Phase 5: [AUD-0130 Documentation](./audits/closed_audits/AUD-0130-template-completion-documentation.md). No documentation findings at `4929e206f6`. The separate ordinary argument precedence lead is a correctness issue.
+
+- Syntax Phase 4 final test refresh: [AUD-0123 Tests](./audits/closed_audits/AUD-0123-bracket-corrections-tests.md). The missing-value control crosses a newline after the access marker. Independent replay confirmed both layouts identify the same call.
+
+- Syntax Phase 4 corrections: [AUD-0115 Diagnostics](./audits/closed_audits/AUD-0115-bracket-operands-diagnostics.md), [AUD-0117 Redundancy](./audits/closed_audits/AUD-0117-bracket-operands-redundancy.md), [AUD-0118 Tests](./audits/closed_audits/AUD-0118-bracket-operands-tests.md), [AUD-0120 Comments](./audits/closed_audits/AUD-0120-bracket-operands-comments.md) and [AUD-0122 Diagnostics refresh](./audits/closed_audits/AUD-0122-bracket-corrections-diagnostics.md). Independent replay verified the correct enclosing opener, unlabelled strays, missing values after prefixes and actual fixed Byte payload. Separate review traced both parser paths, the displaced cases and test-owner notes.
+
+- Syntax Phase 4: [AUD-0116 Performance](./audits/closed_audits/AUD-0116-bracket-operands-performance.md), [AUD-0119 Style](./audits/closed_audits/AUD-0119-bracket-operands-style.md) and [AUD-0121 Documentation](./audits/closed_audits/AUD-0121-bracket-operands-documentation.md). No findings for the immediate bracket operand boundary at `05aa643c60`.
+
 - Wiring retirement Phase 0: [AUD-0065 Diagnostics](./audits/closed_audits/AUD-0065-wiring-baseline-diagnostics.md), [AUD-0066 Performance](./audits/closed_audits/AUD-0066-wiring-baseline-performance.md), [AUD-0067 Redundancy](./audits/closed_audits/AUD-0067-wiring-baseline-redundancy.md), [AUD-0068 Tests](./audits/closed_audits/AUD-0068-wiring-baseline-tests.md), [AUD-0069 Style](./audits/closed_audits/AUD-0069-wiring-baseline-style.md), [AUD-0070 Comments](./audits/closed_audits/AUD-0070-wiring-baseline-comments.md) and [AUD-0071 Documentation](./audits/closed_audits/AUD-0071-wiring-baseline-documentation.md). Corrected the pre-removal owner and coverage map, clarified probe and baseline scope, and independently verified ordinary diagnostic controls and the Slice handoff. No production code or registered fixture changed.
 - Wiring retirement Phase 1: [AUD-0072 Diagnostics](./audits/closed_audits/AUD-0072-wiring-removal-diagnostics.md), [AUD-0073 Performance](./audits/closed_audits/AUD-0073-wiring-removal-performance.md), [AUD-0074 Redundancy](./audits/closed_audits/AUD-0074-wiring-removal-redundancy.md), [AUD-0075 Tests](./audits/closed_audits/AUD-0075-wiring-removal-tests.md), [AUD-0076 Style](./audits/closed_audits/AUD-0076-wiring-removal-style.md), [AUD-0077 Comments](./audits/closed_audits/AUD-0077-wiring-removal-comments.md) and [AUD-0078 Documentation](./audits/closed_audits/AUD-0078-wiring-removal-documentation.md). Removed the old call-parser context and duplicate retained choice payload, restored three intent comments and independently verified the stronger ordering, visibility and HIR witnesses.
 - Wiring retirement Phase 2: [AUD-0079 Diagnostics](./audits/closed_audits/AUD-0079-wiring-phase-2-diagnostics.md), [AUD-0080 Performance](./audits/closed_audits/AUD-0080-wiring-phase-2-performance.md), [AUD-0081 Redundancy](./audits/closed_audits/AUD-0081-wiring-phase-2-redundancy.md), [AUD-0082 Tests](./audits/closed_audits/AUD-0082-wiring-phase-2-tests.md), [AUD-0083 Style](./audits/closed_audits/AUD-0083-wiring-phase-2-style.md), [AUD-0084 Comments](./audits/closed_audits/AUD-0084-wiring-phase-2-comments.md) and [AUD-0085 Documentation](./audits/closed_audits/AUD-0085-wiring-phase-2-documentation.md). Restored required receiver expectations, added an ordinary value-parameter witness, corrected moved fixture metadata and preserved the links to historical evidence. The [official-worktree verification](./evidence/wiring-removal-baseline.md#phase-2-official-worktree-verification) records the passing gates.

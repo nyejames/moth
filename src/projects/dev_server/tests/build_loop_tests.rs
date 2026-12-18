@@ -718,7 +718,7 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
 
     fs::write(
         &config,
-        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n\
+        "roots #[String] = []\nproject #= (name = \"docs\", package_libraries = roots)\n\
          html #= (dev_output = \"_next\")\n",
     )
     .expect("expose the library as ordinary source and change output settings");
@@ -772,7 +772,7 @@ fn exact_selection_diagnostic_keeps_installs_out_of_ordinary_watch_dispatch() {
     let config = root.join("@config.moth");
     fs::write(
         &config,
-        "@renderer::2027.2-debug\nproject #= (name = \"docs\", package_libraries = {\"vendor\"})\n",
+        "@renderer::2027.2-debug\nproject #= (name = \"docs\", package_libraries = [\"vendor\"])\n",
     )
     .expect("configure a missing exact dependency");
     fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write app page");
@@ -861,7 +861,7 @@ fn config_entry_alias_can_disable_the_previous_default_library() {
 
     fs::write(
         staged.join("settings.moth"),
-        "roots #{String} = {}\nproject #= (name = \"docs\", package_libraries = roots)\n",
+        "roots #[String] = []\nproject #= (name = \"docs\", package_libraries = roots)\n",
     )
     .expect("stage valid config under an unrelated library path");
     let installed = root.join("packages/live");
@@ -2373,25 +2373,25 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
     .expect("write independent page");
 
     const PUBLIC_API: &str = "\n$export\n\
-        product |value I32| -> I32, Error!:\n\
+        product {value I32  -> I32, Error!:\n\
             return multiply(value)\n\
-        ;\n\
+        }\n\
         $export\n\
-        success_only |value I32| -> I32:\n\
+        success_only {value I32  -> I32:\n\
             return plain(value)\n\
-        ;\n";
+        }\n";
     let helper_path = source.join("support/@package.moth");
     let successful = format!(
-        "multiply |value I32| -> I32:\n    return value\n;\n\
-         plain |value I32| -> I32:\n    return value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value\n}}\n\
+         plain {{value I32  -> I32:\n    return value\n}}\n{PUBLIC_API}"
     );
     let failing_entry = format!(
-        "multiply |value I32| -> I32:\n    return value * value\n;\n\
-         plain |value I32| -> I32:\n    return value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value * value\n}}\n\
+         plain {{value I32  -> I32:\n    return value\n}}\n{PUBLIC_API}"
     );
     let invalid_export = format!(
-        "multiply |value I32| -> I32:\n    return value\n;\n\
-         plain |value I32| -> I32:\n    return value * value\n;\n{PUBLIC_API}"
+        "multiply {{value I32  -> I32:\n    return value\n}}\n\
+         plain {{value I32  -> I32:\n    return value * value\n}}\n{PUBLIC_API}"
     );
     fs::write(&helper_path, &successful).expect("write successful private helpers");
     let state = Arc::new(DevServerState::new(root.join("dev")));
@@ -2521,24 +2521,24 @@ const MODULE_LIMIT_CONFIG_SOURCE: &str =
 
 /// Two independent ordinary bodies whose unknown names end discovery after the first error.
 const TWO_FAILING_BODIES_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 ";
 
 /// The same two bodies repaired, plus a page, so a later cycle can publish a successful build.
 const REPAIRED_BODIES_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return 1
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return 2
-;
+}
 
 [:<main>repaired</main>]
 ";

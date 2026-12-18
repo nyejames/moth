@@ -2,6 +2,6 @@ $export
 @types Counter
 
 $export
-make_counter || -> Counter:
+make_counter {  -> Counter:
     return Counter(41)
-;
+}

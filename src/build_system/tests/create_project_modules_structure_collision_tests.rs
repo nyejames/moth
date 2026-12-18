@@ -621,7 +621,7 @@ fn explicit_moth_extension_still_reports_moth_import_0020() {
 
     fs::write(
         src.join("helper.moth"),
-        "greet || -> String:\n    return \"hi\"\n;\n",
+        "greet {  -> String:\n    return \"hi\"\n}\n",
     )
     .expect("should write helper");
 
@@ -796,7 +796,7 @@ fn extensionless_moth_dependency_and_virtual_package_dependency_still_work() {
 
     fs::write(
         src.join("helper.moth"),
-        "greet || -> String:\n    return \"hi\"\n;\n",
+        "greet {  -> String:\n    return \"hi\"\n}\n",
     )
     .expect("should write helper");
 

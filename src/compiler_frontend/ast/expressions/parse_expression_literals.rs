@@ -17,6 +17,7 @@ use super::parse_expression_dispatch::push_expression_operand;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
@@ -36,6 +37,7 @@ pub(super) struct LiteralParseState<'a> {
     /// The expected type from surrounding context, if known.
     /// Used by `none` literal resolution to determine the option inner type.
     pub(super) expected_type: &'a ExpectedType,
+    pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
 
     /// The current value mode (e.g. compile-time, runtime).
     /// Propagated to every literal expression so downstream stages know how to
@@ -201,8 +203,24 @@ pub(super) fn parse_literal_expression(
                     )
                 })?;
             let span = Some(token_stream.current_span());
-            let string_expr =
-                expression_builder.string_slice(const_values, string, span, *state.value_mode)?;
+            let receiver = state
+                .expected_type
+                .known_type_id()
+                .or(state.construction_receiver)
+                .and_then(|type_id| fixed_char_receiver(type_id, type_interner.environment()));
+            let string_expr = if let Some(receiver) = receiver {
+                construct_fixed_chars(
+                    string_table.resolve(string),
+                    receiver,
+                    span,
+                    *state.value_mode,
+                    type_interner.environment_mut_for_derived_types(),
+                    expression_builder,
+                    const_values,
+                )?
+            } else {
+                expression_builder.string_slice(const_values, string, span, *state.value_mode)?
+            };
             token_stream.advance();
             push_expression_operand(
                 token_stream,

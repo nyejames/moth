@@ -299,6 +299,8 @@ pub(super) fn into_footprint(resolved: PlaceResolution, usage: PlaceUse) -> Acce
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::compiler_frontend::analysis::borrow_checker) enum PlaceUse {
     Read,
+    /// Read a value with no observable retained descendants, such as a map key.
+    ReadValue,
     /// The enclosing variant is read, not the value carried in its payload.
     ReadDiscriminant,
     Acquire,
@@ -315,7 +317,9 @@ impl PlaceUse {
         self,
     ) -> AccessKind {
         match self {
-            Self::Read | Self::ReadDiscriminant | Self::ReadEntries => AccessKind::Shared,
+            Self::Read | Self::ReadValue | Self::ReadDiscriminant | Self::ReadEntries => {
+                AccessKind::Shared
+            }
             _ => AccessKind::Mutable,
         }
     }

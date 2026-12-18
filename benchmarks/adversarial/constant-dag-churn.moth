@@ -122,12 +122,12 @@ report #= [:
 ]
 
 -- Runtime entry
-run_constant_dag ||:
+run_constant_dag { :
     io.line("constant dag churn start")
     io.line([: [report] ])
     io.line([: sum=[layer_8_sum] tree=[layer_8_tree] final=[layer_8_final] ])
     io.line([: word=[word_9] ])
     io.line("constant dag churn complete")
-;
+}
 
 run_constant_dag()

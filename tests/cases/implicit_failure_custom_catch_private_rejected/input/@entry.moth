@@ -2,12 +2,12 @@ DomainError ::
     Missing,
 ;
 
-multiply |left I32, right I32| -> I32:
+multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
-as_domain_value |value I32| -> I32, DomainError!:
+as_domain_value {value I32  -> I32, DomainError!:
     return value
-;
+}
 
 value = as_domain_value(multiply(50000, 50000)) catch then 0

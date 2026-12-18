@@ -63,7 +63,7 @@ fn escape_html_preserves_runtime_head_references() {
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut path_fork = PathInternerFork::empty();
     let file_tokens = template_tokens_from_source_with_style_directives(
-        "[value, $escape_html:\n    <b>body</b>\n]",
+        "[..value, $escape_html:\n    <b>body</b>\n]",
         &style_directives,
         &mut string_table,
         &mut span_builder,
@@ -94,7 +94,6 @@ fn escape_html_preserves_runtime_head_references() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

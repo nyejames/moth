@@ -1,5 +1,5 @@
-count_const #|| -> I32, I32:
-    values ~= {1, 2}
+count_const #{  -> I32, I32:
+    values ~= [1, 2]
     visits ~= 0
     loop values:
         ~visits += 1
@@ -8,10 +8,10 @@ count_const #|| -> I32, I32:
         ;
     ;
     return visits, values.length()
-;
+}
 
-count_runtime || -> I32, I32:
-    values ~= {1, 2}
+count_runtime {  -> I32, I32:
+    values ~= [1, 2]
     visits ~= 0
     loop values:
         ~visits += 1
@@ -20,7 +20,7 @@ count_runtime || -> I32, I32:
         ;
     ;
     return visits, values.length()
-;
+}
 
 const_visits, const_length = count_const()
 runtime_visits, runtime_length = count_runtime()

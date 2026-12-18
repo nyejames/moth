@@ -4,9 +4,9 @@ DURATION_LABEL must:
     label |This| -> String
 ;
 
-label |this Duration| -> String:
+label {this Duration  -> String:
     return [:duration=[this.as_seconds()]]
-;
+}
 
 Duration must DURATION_LABEL
 

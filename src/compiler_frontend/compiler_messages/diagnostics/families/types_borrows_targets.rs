@@ -58,6 +58,7 @@ unit_code! {
         CatchRecoveryCollectionElement = 21,
         CatchRecoveryMapKey = 22,
         CatchRecoveryMapValue = 23,
+        RoutedSlotLiteralEntry = 24,
     }
 }
 
@@ -96,6 +97,7 @@ unit_code! {
         ImmutablePlace = 1,
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
+        RetainedMapKey = 4,
     }
 }
 
@@ -199,6 +201,17 @@ diagnostic_family! {
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+/// A receiving caller can retain the exact operand span while replacing a
+/// literal-entry mismatch with its own receiving-boundary diagnostic.
+pub(crate) fn draft_routed_slot_literal_mismatch(draft: &DiagnosticDraft) -> Option<TypeId> {
+    use super::super::facts::FactCodec;
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b10 == 0 {
+        return None;
+    }
+    let context = UnitFact::<TypeMismatchContext>::decode(&draft.core.facts[2..3])?;
+    (context == TypeMismatchContext::RoutedSlotLiteralEntry).then_some(TypeId(draft.core.facts[1]))
 }
 
 diagnostic_family! {
@@ -322,6 +335,12 @@ pub(crate) fn invalid_mutable_access(
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     let draft = invalid_mutable_access_draft(place, reason, conflicting_place, None, span);
+    if reason == InvalidMutableAccessReason::RetainedMapKey {
+        return match conflicting_span {
+            Some(span) => draft.with_label(Some(span), Some(LabelDraftMessage::MapKeyUse)),
+            None => draft,
+        };
+    }
     with_conflicting_access_label(draft, conflicting_span)
 }
 
@@ -594,7 +613,7 @@ diagnostic_family! {
             related_place: OptPlaceFact,
             read_only_access: OptUnitFact<ReadOnlyAccess>,
         ],
-        labels: [LabelMessageCode::CONFLICTING_ACCESS],
+        labels: [LabelMessageCode::CONFLICTING_ACCESS, LabelMessageCode::MAP_KEY_USE],
         extra: None,
         ctor: manual,
         reason_key: reason,

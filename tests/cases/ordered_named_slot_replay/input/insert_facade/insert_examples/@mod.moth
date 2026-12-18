@@ -1,0 +1,27 @@
+$export
+empty_member #= [$in key:[""]]
+
+$export
+empty_fill #= [$in key:]
+
+$export
+rendered_number #String = [$in key:[42]]
+
+$export
+inferred_guard #= [$in key:[$supplied live, $html:X]]
+
+$export
+explicit_guard #String = [$in key:[$supplied live, $html:X]]
+
+$export
+inferred_multiline #= [$in key:[$supplied live:
+    X
+  ]]
+
+$export
+explicit_multiline #String = [$in key:[$supplied live:
+    X
+  ]]
+
+$export
+markdown_word #String = [$in key, $md:["**word**"]]

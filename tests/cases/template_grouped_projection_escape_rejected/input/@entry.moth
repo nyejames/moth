@@ -1,0 +1,11 @@
+@provider as imported
+@provider holder as imported_holder
+
+card #String = [:[$slot]]
+holder #= (open = card, done = "local")
+
+local_bare { -> String: return holder.open }
+local_grouped { -> String: return ((holder)).open }
+imported_bare { -> String: return imported_holder.open }
+imported_grouped { -> String: return ((imported_holder)).open }
+namespace_grouped { -> String: return ((imported.holder)).open }

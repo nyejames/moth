@@ -19,8 +19,8 @@
 [$in description:["Compile-time bindings, folding, constant Custom Type values and const templates in Moth."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
+[:[navbar]]
+[:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Constants and compile-time behaviour

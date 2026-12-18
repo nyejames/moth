@@ -32,13 +32,13 @@ const MODULE_LIMIT_CONFIG_SOURCE: &str =
 
 /// Two independent ordinary bodies, so the first retained error ends discovery early.
 const TWO_FAILING_BODIES_PAGE_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 ";
 
 /// A record literal that is never closed, so the frontend rejects the project before any builder

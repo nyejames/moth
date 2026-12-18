@@ -1,24 +1,24 @@
 @core/text length, is_empty, contains, starts_with, ends_with
 
-runtime_length |value String| -> I32:
+runtime_length {value String  -> I32:
     return length(value)
-;
+}
 
-runtime_is_empty |value String| -> Bool:
+runtime_is_empty {value String  -> Bool:
     return is_empty(value)
-;
+}
 
-runtime_contains |value String, pattern String| -> Bool:
+runtime_contains {value String, pattern String  -> Bool:
     return contains(value, pattern)
-;
+}
 
-runtime_starts_with |value String, pattern String| -> Bool:
+runtime_starts_with {value String, pattern String  -> Bool:
     return starts_with(value, pattern)
-;
+}
 
-runtime_ends_with |value String, pattern String| -> Bool:
+runtime_ends_with {value String, pattern String  -> Bool:
     return ends_with(value, pattern)
-;
+}
 
 folded_len_nonbmp #= length("a😊b")
 folded_len_combining #= length("é")

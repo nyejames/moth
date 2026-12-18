@@ -1,30 +1,30 @@
 Counter = |count I32|
 Container = |counter Counter|
 
-score #|this Counter| -> I32:
+score #{this Counter  -> I32:
     sum ~= 0
     loop 0 to this.count:
         ~sum += 1
     ;
     return sum
-;
+}
 
-present #|this Counter| -> I32?:
+present #{this Counter  -> I32?:
     return this.count
-;
+}
 
-positive #|this Counter| -> Bool:
+positive #{this Counter  -> Bool:
     return this.count > 0
-;
+}
 
-echo #|this Counter, label String| -> String:
+echo #{this Counter, label String  -> String:
     return label
-;
+}
 
-fail #|| -> Bool:
+fail #{  -> Bool:
     assert(false, "unselected call executed")
     return true
-;
+}
 
 -- Each selected template site owns a fresh attempt. This work limit allows one score call.
 tens #= Counter(10)
@@ -35,4 +35,16 @@ guard #Bool = (Counter(0).score() > 0) and fail()
 result #String = [wrapper:ok]
 argument #String = tens.echo([:v[Counter(2).score()]])
 
-~[:[result] [captured] [guard] [argument]]
+-- Repeated keys retain their own defaults. Supplying an empty insert skips both.
+defaults #[I32] = [:[9][$slot key = [Counter(3).offset()]][$slot key = [Counter(5).offset()]]]
+base #I32 = 1
+offset #{this Counter -> I32:
+    return base + this.count
+}
+
+filled #[I32] = [defaults:]
+suppressed #[I32] = [defaults:[$in key:]]
+text #String = [:[$slot name = tens.echo("ok")]]
+labelled #String = [text:]
+
+~[:[result] [captured] [guard] [argument] [loop filled |v|:[v]]/[loop suppressed |v|:[v]] [labelled]]

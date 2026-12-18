@@ -1,5 +1,5 @@
 @facade maximum
 
-overflow || -> I32, Error!:
+overflow {  -> I32, Error!:
     return maximum + 1
-;
+}

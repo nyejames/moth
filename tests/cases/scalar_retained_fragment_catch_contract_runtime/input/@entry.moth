@@ -24,25 +24,25 @@
 -- `pending` and `dependent_fallback` stay unannotated so both origins are
 -- genuinely pending until their I32 receivers resolve them.
 
-recover_fragment |value I32| -> I32, Error!:
+recover_fragment {value I32  -> I32, Error!:
     return! Error("whole fragment failed")
-;
+}
 
-succeed_fragment |value I32| -> I32, Error!:
+succeed_fragment {value I32  -> I32, Error!:
     return value + 1
-;
+}
 
-recover_u64_fragment |value I32| -> U64, Error!:
+recover_u64_fragment {value I32  -> U64, Error!:
     return! Error("u64 fragment failed")
-;
+}
 
-succeed_u64_fragment |value I32| -> U64, Error!:
+succeed_u64_fragment {value I32  -> U64, Error!:
     return 41
-;
+}
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 pending = 1
 

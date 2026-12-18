@@ -393,8 +393,8 @@ fn selected_invoke_outcome_records_one_attributed_publication() {
         ),
     ] {
         let source = format!(
-            "sample || -> I32, Error!:\n    {body}\n;\n\
-             probe || -> I32:\n    return sample() catch then 0\n;"
+            "sample {{  -> I32, Error!:\n    {body}\n}}\n\
+             probe {{  -> I32:\n    return sample() catch then 0\n}}"
         );
         let fixture = PreparedHirFixture::new(&source);
         let module = &fixture.hir;

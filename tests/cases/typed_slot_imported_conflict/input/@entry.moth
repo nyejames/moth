@@ -1,0 +1,2 @@
+@lib deco
+outer #String = [$before deco:[$slot tone]]

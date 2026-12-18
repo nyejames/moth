@@ -45,7 +45,6 @@ use moth_lexical::numeric::parse::{
     parse_numeric_literal,
 };
 
-use crate::builder_surface::config_schema::ProjectFieldConfigPolicy;
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::cell::RefCell;
@@ -926,13 +925,11 @@ pub(crate) struct FoldedConfigProjectFieldDependency {
 
 /// Compiler-owned inputs used while config constants are folded.
 ///
-/// The service owns resolution; this carrier only snapshots typed inputs, builder globals and the
-/// schema-derived project-field policy. It deliberately contains no build `Config`, target or
-/// platform identity.
+/// The service snapshots typed inputs and builder globals, without owning
+/// the schemas that validate the resulting settings.
 pub(crate) struct ConfigResolutionServices {
     explicit_inputs: BuildConfigInputSet,
     builder_globals: BuilderConfigGlobalSet,
-    project_field_policies: crate::builder_surface::config_schema::ProjectFieldConfigPolicies,
     records: RefCell<Vec<ConfigResolutionRecord>>,
     input_provenances: RefCell<
         FxHashMap<
@@ -946,12 +943,10 @@ impl ConfigResolutionServices {
     pub(crate) fn new(
         explicit_inputs: &BuildConfigInputSet,
         builder_globals: &BuilderConfigGlobalSet,
-        project_field_policies: crate::builder_surface::config_schema::ProjectFieldConfigPolicies,
     ) -> Rc<Self> {
         Rc::new(Self {
             explicit_inputs: explicit_inputs.clone(),
             builder_globals: builder_globals.clone(),
-            project_field_policies,
             records: RefCell::new(Vec::new()),
             input_provenances: RefCell::new(FxHashMap::default()),
         })
@@ -963,13 +958,6 @@ impl ConfigResolutionServices {
 
     pub(crate) fn builder_global(&self, name: &BuildInputName) -> Option<&PrimitiveBuildValue> {
         self.builder_globals.get(name)
-    }
-
-    pub(crate) fn project_field_policy(
-        &self,
-        field_name: &str,
-    ) -> Option<ProjectFieldConfigPolicy> {
-        self.project_field_policies.policy_for(field_name)
     }
 
     pub(crate) fn record(&self, record: ConfigResolutionRecord) {

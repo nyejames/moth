@@ -11,7 +11,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::classify_tir_contribution_node;
-use crate::compiler_frontend::ast::templates::tir::node::TirSlotPlaceholder;
+use crate::compiler_frontend::ast::templates::tir::node::{
+    RetainedControlFlowRenderUnit, TirSlotPlaceholder,
+};
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TemplateViewContext, TirWrapperContextOverlay,
 };
@@ -26,15 +28,18 @@ use crate::compiler_frontend::ast::templates::tir::wrapper_sets::merge_wrapper_s
 use crate::compiler_frontend::ast::templates::tir::{
     DerivedCount, DerivedTemplateMetadata, TemplateIr, TemplateIrId, TemplateIrNode,
     TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateWrapperSetId,
-    conditional_wrapper_set_for_control_flow, tir_node_is_control_flow_root,
+    conditional_wrapper_set_for_contribution, tir_node_is_control_flow_root,
 };
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::child_wrappers::wrap_tir_node_in_wrappers_into;
-use super::contributions::TirSlotContributions;
-use super::helpers::{build_composed_wrapper_template, internal_infrastructure_failure};
+use super::contributions::{TirSlotContributions, TirSlotReplay};
+use super::helpers::{
+    build_composed_wrapper_template, internal_infrastructure_failure, rebuild_root_sequence,
+};
 
 type SlotSchemaResult<T> = Result<T, TemplateError>;
 
@@ -67,12 +72,12 @@ struct SlotFillServices<'a> {
 ///       plan copies the wrapper tree before the handoff store becomes read-only, so the
 ///       guards in that tree are the one composition fact it must fix up front; slots stay
 ///       open for the plan's own site planning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SlotExpansionScope {
-    All,
+#[derive(Clone, Copy)]
+enum SlotExpansionScope<'a> {
+    All(&'a TirSlotReplay<'a>),
     NamedOnly,
     ContextOnly,
-    GuardsOnly,
+    GuardsOnly(&'a TirSlotContributions),
 }
 
 // Boundary ownership: a runtime slot plan treats its template as a leaf. Constant
@@ -96,6 +101,7 @@ enum SlotExpansionScope {
 #[derive(Default)]
 struct NamedFilledWrapperSetCache {
     resolved: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
+    capture_remaps: FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
 }
 
 impl NamedFilledWrapperSetCache {
@@ -136,9 +142,12 @@ pub(crate) fn expand_tir_slot_placeholders_into(
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     wrapper_template_id: TemplateIrId,
-    routed_contributions: &TirSlotContributions,
+    replay: &TirSlotReplay<'_>,
     string_table: &StringTable,
-) -> SlotSchemaResult<TemplateIrNodeId> {
+) -> SlotSchemaResult<(
+    TemplateIrNodeId,
+    FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
+)> {
     let Some(template) = store.get_template(wrapper_template_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot expansion: wrapper template ID was not present in the store.",
@@ -153,16 +162,16 @@ pub(crate) fn expand_tir_slot_placeholders_into(
         string_table,
     };
 
-    expand_tir_slot_placeholders_from_node(
+    let root = expand_tir_slot_placeholders_from_node(
         store,
         services,
         root,
-        routed_contributions,
-        &routed_contributions.named_nodes,
+        &replay.named_nodes,
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
-        SlotExpansionScope::All,
-    )
+        SlotExpansionScope::All(replay),
+    )?;
+    Ok((root, named_filled_wrapper_sets.capture_remaps))
 }
 
 /// Resolves the `$supplied` guards of one wrapper application before runtime planning.
@@ -196,11 +205,10 @@ pub(crate) fn resolve_supplied_guards_in_wrapper_tree(
         store,
         services,
         wrapper_root,
-        routed_contributions,
-        &routed_contributions.named_nodes,
+        &FxHashMap::default(),
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
-        SlotExpansionScope::GuardsOnly,
+        SlotExpansionScope::GuardsOnly(routed_contributions),
     )
 }
 
@@ -259,14 +267,12 @@ fn fill_named_slot_placeholders_into_with_guard(
     }
 
     let original_root = template.root;
-    let no_routed_contributions = TirSlotContributions::default();
     let mut named_filled_wrapper_sets = NamedFilledWrapperSetCache::default();
 
     let expanded_root = expand_tir_slot_placeholders_from_node(
         store,
         services,
         original_root,
-        &no_routed_contributions,
         named_fill,
         &mut named_filled_wrapper_sets,
         visiting_wrapper_sets,
@@ -301,79 +307,141 @@ fn fill_named_slot_placeholders_into_with_guard(
 /// A child template that already owns a runtime slot plan is a leaf for every
 /// scope: its own plan resolved its sites and filled its child-edge overlays, so
 /// this fill must not enter its tree or rewrite its contexts.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the walk needs the store, the immutable fill services, the routes, the named fill and its application cache, the in-progress wrapper-set guard and the scope"
-)]
 fn expand_tir_slot_placeholders_from_node(
     store: &mut TemplateIrStore,
     services: SlotFillServices<'_>,
     node_id: TemplateIrNodeId,
-    routed_contributions: &TirSlotContributions,
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     named_filled_wrapper_sets: &mut NamedFilledWrapperSetCache,
     visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
-    scope: SlotExpansionScope,
+    scope: SlotExpansionScope<'_>,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
-    let Some(node) = store.get_node(node_id).cloned() else {
+    if let Some(&expanded) = named_filled_wrapper_sets.capture_remaps.get(&node_id) {
+        return Ok(expanded);
+    }
+    let capture = store
+        .get_node(node_id)
+        .and_then(|node| node.ordered_slot_capture);
+    let mut expanded = expand_slot_node_inner(
+        store,
+        services,
+        node_id,
+        named_fill,
+        named_filled_wrapper_sets,
+        visiting_wrapper_sets,
+        scope,
+    )?;
+    if let Some(capture) = capture {
+        if expanded != node_id {
+            // A selected guard can return an existing body (possibly another
+            // capture). Give the outer source its own edge, not the body's identity.
+            let mut source = TemplateIrNode::new(
+                TemplateIrNodeKind::Sequence {
+                    children: vec![expanded],
+                },
+                store.get_node(node_id).and_then(|node| node.span),
+            );
+            source.ordered_slot_capture = Some(capture);
+            expanded = store.push_node(source);
+        }
+        named_filled_wrapper_sets
+            .capture_remaps
+            .insert(node_id, expanded);
+    }
+    Ok(expanded)
+}
+
+/// Reborrow each edge by ID: recursive rewrites can grow the store but never
+/// mutate this sequence. Copy its unchanged prefix only at the first replacement.
+fn rewrite_slot_sequence(
+    store: &mut TemplateIrStore,
+    parent: TemplateIrNodeId,
+    count: usize,
+    splice_contributions: bool,
+    mut rewrite: impl FnMut(
+        &mut TemplateIrStore,
+        TemplateIrNodeId,
+    ) -> SlotSchemaResult<Option<TemplateIrNodeId>>,
+) -> SlotSchemaResult<Option<TemplateIrNodeId>> {
+    let mut replacement: Option<Vec<TemplateIrNodeId>> = None;
+    for index in 0..count {
+        let child = store.sequence_children(parent)?[index];
+        let Some(changed) = rewrite(store, child)? else {
+            if let Some(children) = &mut replacement {
+                children.push(child);
+            }
+            continue;
+        };
+        let children = if let Some(children) = &mut replacement {
+            children
+        } else {
+            let mut children = Vec::with_capacity(count);
+            children.extend_from_slice(&store.sequence_children(parent)?[..index]);
+            replacement.insert(children)
+        };
+        // Only expansion splices changed sequences. A capture always owns its edge.
+        if splice_contributions
+            && let Some(TemplateIrNode {
+                kind:
+                    TemplateIrNodeKind::Sequence {
+                        children: contributions,
+                    },
+                ordered_slot_capture: None,
+                ..
+            }) = store.get_node(changed)
+        {
+            children.extend_from_slice(contributions);
+        } else {
+            children.push(changed);
+        }
+    }
+    replacement
+        .map(|children| rebuild_root_sequence(store, parent, children))
+        .transpose()
+}
+
+fn expand_slot_node_inner(
+    store: &mut TemplateIrStore,
+    services: SlotFillServices<'_>,
+    node_id: TemplateIrNodeId,
+    named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
+    named_filled_wrapper_sets: &mut NamedFilledWrapperSetCache,
+    visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
+    scope: SlotExpansionScope<'_>,
+) -> SlotSchemaResult<TemplateIrNodeId> {
+    let Some(node) = store.get_node(node_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot expansion: node ID was not present in the store.",
         ));
     };
 
+    let span = node.span;
     match &node.kind {
         TemplateIrNodeKind::Sequence { children } => {
-            let mut expanded_children = Vec::with_capacity(children.len());
-            let mut any_child_changed = false;
-
-            for child_id in children {
-                let expanded_child_id = expand_tir_slot_placeholders_from_node(
-                    store,
-                    services,
-                    *child_id,
-                    routed_contributions,
-                    named_fill,
-                    named_filled_wrapper_sets,
-                    visiting_wrapper_sets,
-                    scope,
-                )?;
-
-                if expanded_child_id != *child_id {
-                    any_child_changed = true;
-
-                    // Slot placeholders expand into a Sequence containing their
-                    // contributions. Splice that Sequence into the parent so the
-                    // resulting tree keeps the composed sequence flat instead
-                    // of leaving nested sequences around every slot.
-                    if let Some(expanded_node) = store.get_node(expanded_child_id)
-                        && let TemplateIrNodeKind::Sequence {
-                            children: contribution_children,
-                        } = &expanded_node.kind
-                    {
-                        expanded_children.extend(contribution_children.iter().copied());
-                        continue;
-                    }
-                }
-
-                expanded_children.push(expanded_child_id);
-            }
-
-            if !any_child_changed {
-                return Ok(node_id);
-            }
-
-            Ok(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Sequence {
-                    children: expanded_children,
-                },
-                node.span,
-            )))
+            let count = children.len();
+            Ok(
+                rewrite_slot_sequence(store, node_id, count, true, |store, child| {
+                    let expanded = expand_tir_slot_placeholders_from_node(
+                        store,
+                        services,
+                        child,
+                        named_fill,
+                        named_filled_wrapper_sets,
+                        visiting_wrapper_sets,
+                        scope,
+                    )?;
+                    Ok((expanded != child).then_some(expanded))
+                })?
+                .unwrap_or(node_id),
+            )
         }
-
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             let presence = match scope {
-                SlotExpansionScope::All | SlotExpansionScope::GuardsOnly => {
-                    Some(routed_contributions.slot_has_routed_presence(key))
+                SlotExpansionScope::All(replay) => {
+                    Some(replay.routes.slot_has_routed_presence(key))
+                }
+                SlotExpansionScope::GuardsOnly(routes) => {
+                    Some(routes.slot_has_routed_presence(key))
                 }
                 SlotExpansionScope::NamedOnly => match key {
                     SlotKey::Named(name) => Some(named_fill.contains_key(name)),
@@ -386,14 +454,14 @@ fn expand_tir_slot_placeholders_from_node(
                     TemplateIrNodeKind::Sequence {
                         children: Vec::new(),
                     },
-                    node.span,
+                    span,
                 )));
             }
+            let (key, body) = (*key, *body);
             let expanded = expand_tir_slot_placeholders_from_node(
                 store,
                 services,
-                *body,
-                routed_contributions,
+                body,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -402,15 +470,15 @@ fn expand_tir_slot_placeholders_from_node(
             if presence == Some(true) {
                 return Ok(expanded);
             }
-            if expanded == *body {
+            if expanded == body {
                 return Ok(node_id);
             }
             Ok(store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::SuppliedGuard {
-                    key: key.clone(),
+                    key,
                     body: expanded,
                 },
-                node.span,
+                span,
             )))
         }
 
@@ -426,13 +494,14 @@ fn expand_tir_slot_placeholders_from_node(
             // positional occurrences untouched for the later wrapper application.
             // Routing owns presence, not content: an explicit empty contribution
             // suppresses the occurrence default even though it contributes no nodes.
+            let placeholder = placeholder.clone();
             let (contribution_nodes, has_routed_presence) = match scope {
-                SlotExpansionScope::ContextOnly | SlotExpansionScope::GuardsOnly => {
+                SlotExpansionScope::ContextOnly | SlotExpansionScope::GuardsOnly(_) => {
                     return Ok(node_id);
                 }
-                SlotExpansionScope::All => (
-                    routed_contributions.nodes_for_slot(&placeholder.key),
-                    routed_contributions.slot_has_routed_presence(&placeholder.key),
+                SlotExpansionScope::All(replay) => (
+                    replay.nodes_for_slot(&placeholder.key),
+                    replay.routes.slot_has_routed_presence(&placeholder.key),
                 ),
                 SlotExpansionScope::NamedOnly => {
                     let SlotKey::Named(name) = &placeholder.key else {
@@ -445,13 +514,13 @@ fn expand_tir_slot_placeholders_from_node(
                         // occurrence without a fallback is removed, matching the
                         // established unresolved-slot removal.
                         if placeholder.default.is_some() {
-                            return close_unrouted_slot(store, &node, placeholder);
+                            return close_unrouted_slot(store, span, placeholder);
                         }
                         return Ok(store.push_node(TemplateIrNode::new(
                             TemplateIrNodeKind::Sequence {
                                 children: Vec::new(),
                             },
-                            node.span,
+                            span,
                         )));
                     };
                     (nodes.as_slice(), true)
@@ -469,9 +538,51 @@ fn expand_tir_slot_placeholders_from_node(
             // publish an equivalent derived set on every replay.
             let mut wrapped_nodes = Vec::with_capacity(contribution_nodes.len());
             for node_id in contribution_nodes {
-                let current_node_id = if tir_node_is_control_flow_root(store, *node_id)? {
-                    let shape = classify_tir_contribution_node(store, *node_id)?;
-                    if let Some(wrapper_set_id) = conditional_wrapper_set_for_control_flow(
+                if let Some(forwarded_node) = store.get_node(*node_id)
+                    && let TemplateIrNodeKind::Slot {
+                        placeholder: forwarded,
+                    } = &forwarded_node.kind
+                    && !forwarded.closed
+                {
+                    let applied = forwarded.applied_child_wrapper_set;
+                    let skips_parent_child_wrappers = forwarded.skip_parent_child_wrappers;
+                    let Some(inherited) = conditional_wrapper_set_for_contribution(
+                        store,
+                        placeholder.child_wrapper_set,
+                        placeholder.applied_child_wrapper_set,
+                        placeholder.skip_parent_child_wrappers,
+                        super::super::contribution_shape::ContributionShape::Child {
+                            skips_parent_child_wrappers,
+                        },
+                    )?
+                    else {
+                        wrapped_nodes.push(*node_id);
+                        continue;
+                    };
+                    let mut forwarded_node = store.node_mut(*node_id)?.clone();
+                    let TemplateIrNodeKind::Slot { placeholder } = &mut forwarded_node.kind else {
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "forwarding wrapper sets changed a slot into another node kind"
+                        );
+                    };
+                    placeholder.applied_child_wrapper_set =
+                        Some(merge_wrapper_sets(store, applied, inherited)?);
+                    placeholder.occurrence_id = store.next_slot_occurrence_id();
+                    wrapped_nodes.push(store.push_node(forwarded_node));
+                    continue;
+                }
+                // Classify the guarded child for `$fresh`, but decorate the
+                // original contribution so captured guards keep their identity.
+                let content = match store.node_mut(*node_id)?.kind {
+                    TemplateIrNodeKind::SuppliedGuard { body, .. } => body,
+                    _ => *node_id,
+                };
+                let shape = classify_tir_contribution_node(store, content)?;
+                let current_node_id = if shape.is_child_template_contribution()
+                    || tir_node_is_control_flow_root(store, content)?
+                {
+                    if let Some(wrapper_set_id) = conditional_wrapper_set_for_contribution(
                         store,
                         placeholder.child_wrapper_set,
                         placeholder.applied_child_wrapper_set,
@@ -490,13 +601,7 @@ fn expand_tir_slot_placeholders_from_node(
                         *node_id
                     }
                 } else {
-                    apply_tir_wrapper_sets_to_contribution(
-                        store,
-                        services,
-                        *node_id,
-                        placeholder,
-                        named_fill,
-                    )?
+                    *node_id
                 };
 
                 wrapped_nodes.push(current_node_id);
@@ -510,7 +615,7 @@ fn expand_tir_slot_placeholders_from_node(
             // routed but received empty content also expands to an empty sequence,
             // suppressing the fallback.
             if wrapped_nodes.is_empty() && !has_routed_presence && placeholder.default.is_some() {
-                return close_unrouted_slot(store, &node, placeholder);
+                return close_unrouted_slot(store, span, placeholder);
             }
 
             // Repeated slot placeholders replay the same contribution nodes.
@@ -521,7 +626,7 @@ fn expand_tir_slot_placeholders_from_node(
                 TemplateIrNodeKind::Sequence {
                     children: wrapped_nodes,
                 },
-                node.span,
+                span,
             )))
         }
 
@@ -543,13 +648,19 @@ fn expand_tir_slot_placeholders_from_node(
                 return Ok(node_id);
             }
 
+            let (reference, occurrence_id) = (*reference, *occurrence_id);
+            let (head, inherits, role) = (
+                node.is_head_receiver_application,
+                node.inherits_slot_contract,
+                node.ordered_role,
+            );
             let child_root = child_template.root;
+            let wrappers = child_template.conditional_child_wrapper_set;
 
             let expanded_child_root = expand_tir_slot_placeholders_from_node(
                 store,
                 services,
                 child_root,
-                routed_contributions,
                 named_fill,
                 named_filled_wrapper_sets,
                 visiting_wrapper_sets,
@@ -566,8 +677,8 @@ fn expand_tir_slot_placeholders_from_node(
             // plan resolves those names with its own markers afterwards, so it must
             // leave the overlay exactly as authored.
             let filled_context = match scope {
-                SlotExpansionScope::GuardsOnly => reference.context,
-                SlotExpansionScope::All
+                SlotExpansionScope::GuardsOnly(_) => reference.context,
+                SlotExpansionScope::All(_)
                 | SlotExpansionScope::NamedOnly
                 | SlotExpansionScope::ContextOnly => fill_direct_child_wrapper_names_inner(
                     store,
@@ -578,19 +689,38 @@ fn expand_tir_slot_placeholders_from_node(
                 )?,
             };
 
-            if expanded_child_root == child_root && filled_context == reference.context {
-                return Ok(node_id);
-            }
-
-            let expanded_child_template_id = if expanded_child_root == child_root {
-                child_template_id
-            } else {
-                store.push_structurally_derived_template(
-                    child_template_id,
-                    expanded_child_root,
-                    DerivedTemplateMetadata::preserve_source(),
-                )?
+            // A conditional edge is stored on the template, not its reference
+            // overlay. Both are part of the same receiving layout. Even an
+            // empty fill closes the decorator's unprovided named slots.
+            let filled_wrappers = match (scope, wrappers) {
+                (SlotExpansionScope::GuardsOnly(_), _) | (_, None) => wrappers,
+                (_, Some(set)) => Some(named_filled_wrapper_sets.resolve(
+                    store,
+                    services,
+                    set,
+                    named_fill,
+                    visiting_wrapper_sets,
+                )?),
             };
+            let expanded_child_template_id =
+                if expanded_child_root == child_root && filled_wrappers == wrappers {
+                    if filled_context == reference.context {
+                        return Ok(node_id);
+                    }
+                    child_template_id
+                } else {
+                    let derived = store.push_structurally_derived_template(
+                        child_template_id,
+                        expanded_child_root,
+                        DerivedTemplateMetadata::preserve_source(),
+                    )?;
+                    store.template_mut(derived)?.conditional_child_wrapper_set = filled_wrappers;
+                    store.remap_ordered_slot_fold_sources(
+                        derived,
+                        &named_filled_wrapper_sets.capture_remaps,
+                    );
+                    derived
+                };
 
             // The derived template is a structural version of this same occurrence, so it
             // keeps the occurrence identity. Retained wrapper-context overlays are keyed by
@@ -599,141 +729,137 @@ fn expand_tir_slot_placeholders_from_node(
             let expanded_reference = reference
                 .with_root(expanded_child_template_id)
                 .with_context(filled_context);
-            Ok(store.push_node(TemplateIrNode::new(
+            let mut expanded = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: expanded_reference,
-                    occurrence_id: *occurrence_id,
+                    occurrence_id,
                 },
-                node.span,
-            )))
+                span,
+            );
+            expanded.is_head_receiver_application = head;
+            expanded.inherits_slot_contract = inherits;
+            expanded.ordered_role = role;
+            Ok(store.push_node(expanded))
         }
 
-        TemplateIrNodeKind::Conditional {
-            selector,
-            selector_site_id,
-            body,
-        } => {
-            let expanded_body_id = expand_tir_slot_placeholders_from_node(
-                store,
-                services,
-                *body,
-                routed_contributions,
-                named_fill,
-                named_filled_wrapper_sets,
-                visiting_wrapper_sets,
-                scope,
-            )?;
-
-            if expanded_body_id == *body {
-                return Ok(node_id);
-            }
-
-            Ok(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Conditional {
-                    selector: selector.to_owned(),
-                    selector_site_id: *selector_site_id,
-                    body: expanded_body_id,
-                },
-                node.span,
-            )))
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            // The caller remaps a changed capture onto a distinct outer edge.
+            let node = TemplateIrNode {
+                ordered_slot_capture: None,
+                ..node.clone()
+            };
+            Ok(rewrite_slot_control(store, node_id, node, |store, root| {
+                expand_tir_slot_placeholders_from_node(
+                    store,
+                    services,
+                    root,
+                    named_fill,
+                    named_filled_wrapper_sets,
+                    visiting_wrapper_sets,
+                    scope,
+                )
+            })?
+            .unwrap_or(node_id))
         }
 
+        TemplateIrNodeKind::Text { .. }
+        | TemplateIrNodeKind::DynamicExpression { .. }
+        | TemplateIrNodeKind::InsertContribution { .. }
+        | TemplateIrNodeKind::Provenance(_)
+        | TemplateIrNodeKind::AggregateOutput
+        | TemplateIrNodeKind::RuntimeSlotSite { .. }
+        | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(node_id),
+    }
+}
+
+/// Rewrite both roots in layout order. Keep the original position when
+/// neither contains an affected slot, including scalar intake leaves.
+pub(in crate::compiler_frontend::ast::templates) fn rewrite_slot_control(
+    store: &mut TemplateIrStore,
+    source: TemplateIrNodeId,
+    node: TemplateIrNode,
+    mut rewrite: impl FnMut(
+        &mut TemplateIrStore,
+        TemplateIrNodeId,
+    ) -> SlotSchemaResult<TemplateIrNodeId>,
+) -> SlotSchemaResult<Option<TemplateIrNodeId>> {
+    let Some((body, wrapper)) = node.kind.control_roots() else {
+        return Ok(None);
+    };
+    let updated_body = rewrite(store, body)?;
+    let updated_wrapper = wrapper.map(|root| rewrite(store, root)).transpose()?;
+    if body == updated_body && wrapper == updated_wrapper {
+        return Ok(None);
+    }
+    derive_slot_control(store, source, node, updated_body, updated_wrapper).map(Some)
+}
+
+/// Structural derivation preserves occurrence metadata and authored header
+/// sites. A retained header needs its own installation, not a second operand.
+pub(super) fn derive_slot_control(
+    store: &mut TemplateIrStore,
+    source: TemplateIrNodeId,
+    mut node: TemplateIrNode,
+    updated_body: TemplateIrNodeId,
+    updated_wrapper: Option<TemplateIrNodeId>,
+) -> SlotSchemaResult<TemplateIrNodeId> {
+    match &mut node.kind {
+        TemplateIrNodeKind::Conditional { body, .. } => *body = updated_body,
         TemplateIrNodeKind::Loop {
-            header,
-            header_sites,
             body,
             aggregate_wrapper,
+            ..
         } => {
-            let expanded_body_id = expand_tir_slot_placeholders_from_node(
-                store,
-                services,
-                *body,
-                routed_contributions,
-                named_fill,
-                named_filled_wrapper_sets,
-                visiting_wrapper_sets,
-                scope,
-            )?;
-
-            let mut any_part_changed = expanded_body_id != *body;
-
-            let expanded_aggregate_wrapper = match aggregate_wrapper {
-                Some(aggregate_wrapper_id) => {
-                    let expanded_aggregate_wrapper_id = expand_tir_slot_placeholders_from_node(
-                        store,
-                        services,
-                        *aggregate_wrapper_id,
-                        routed_contributions,
-                        named_fill,
-                        named_filled_wrapper_sets,
-                        visiting_wrapper_sets,
-                        scope,
-                    )?;
-
-                    if expanded_aggregate_wrapper_id != *aggregate_wrapper_id {
-                        any_part_changed = true;
+            *body = updated_body;
+            *aggregate_wrapper = updated_wrapper;
+        }
+        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+            let (body, unit) = role.control_parts_mut().unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "deriving a retained control without a body"
+                )
+            });
+            *body = updated_body;
+            if matches!(unit, Some(RetainedControlFlowRenderUnit::Loop { .. })) {
+                // Routing into an ordered slot removes only the identity wrapper.
+                *unit = Some(match updated_wrapper {
+                    Some(aggregate_wrapper) => {
+                        RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }
                     }
-
-                    Some(expanded_aggregate_wrapper_id)
-                }
-
-                None => None,
-            };
-
-            if !any_part_changed {
-                return Ok(node_id);
+                    None => RetainedControlFlowRenderUnit::Ordered,
+                });
             }
-
-            Ok(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Loop {
-                    header: header.to_owned(),
-                    header_sites: *header_sites,
-                    body: expanded_body_id,
-                    aggregate_wrapper: expanded_aggregate_wrapper,
-                },
-                node.span,
-            )))
+            let id = store.push_node(node);
+            store.replicate_pending_numeric_intakes_for_copied_node(source, id)?;
+            return Ok(id);
         }
-
-        // Text, dynamic expressions, and insert contributions cannot contain
-        // slot placeholders, so they pass through unchanged.
-        TemplateIrNodeKind::Text { .. } => Ok(node_id),
-        TemplateIrNodeKind::DynamicExpression { .. } => Ok(node_id),
-        TemplateIrNodeKind::InsertContribution { .. } => Ok(node_id),
-
-        // Aggregate-output markers and runtime slot sites are leaves that do
-        // not carry slot placeholders.
-        TemplateIrNodeKind::AggregateOutput => Ok(node_id),
-        TemplateIrNodeKind::RuntimeSlotSite { .. }
-        | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(node_id),
-
-        // A retained position is a leaf for slot expansion: its value does not exist yet, so it
-        // carries no slot placeholders and stays at its authored position.
-        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
-            Ok(node_id)
-        }
+        _ => crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "only control positions are derived"
+        ),
     }
+    Ok(store.push_node(node))
 }
 
 /// Returns a defaulted slot node whose occurrence is fixed by the current application.
 ///
-/// WHAT: clones the placeholder, marks it closed and keeps its fallback and wrapper
+/// WHAT: marks the copied placeholder closed and keeps its fallback and wrapper
 ///       context on the new occurrence.
 /// WHY: the original placeholder may belong to a shared template that other
 ///      applications still use; only the composed tree's copy is fixed. Occurrences
 ///      without a fallback are removed instead, so no unfilled-slot fact is created.
 fn close_unrouted_slot(
     store: &mut TemplateIrStore,
-    node: &TemplateIrNode,
-    placeholder: &TirSlotPlaceholder,
+    span: Option<crate::compiler_frontend::source::SourceSpan>,
+    mut placeholder: TirSlotPlaceholder,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
-    let mut closed = placeholder.clone();
-    closed.closed = true;
+    placeholder.closed = true;
     Ok(store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Slot {
-            placeholder: closed,
-        },
-        node.span,
+        TemplateIrNodeKind::Slot { placeholder },
+        span,
     )))
 }
 
@@ -848,11 +974,11 @@ fn fill_named_slots_in_wrapper_set_inner(
         }
 
         changed = true;
-        filled_references.push(TemplateWrapperReference::new(
-            filled_root.unwrap_or(wrapper_reference.root),
-            wrapper_reference.phase,
-            filled_context,
-        ));
+        filled_references.push(TemplateWrapperReference {
+            root: filled_root.unwrap_or(wrapper_reference.root),
+            context: filled_context,
+            ..wrapper_reference
+        });
     }
 
     visiting_wrapper_sets.remove(&wrapper_set_id);
@@ -1015,46 +1141,28 @@ fn fill_slot_wrapper_sets_from_node(
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     visiting_wrapper_sets: &mut FxHashSet<TemplateWrapperSetId>,
 ) -> SlotSchemaResult<Option<TemplateIrNodeId>> {
-    let Some(node) = store.get_node(node_id).cloned() else {
+    let Some(node) = store.get_node(node_id) else {
         return Err(internal_infrastructure_failure(
             "TIR slot expansion: node ID was not present while filling slot wrapper sets.",
         ));
     };
-    let span = node.span;
 
-    match node.kind {
+    let span = node.span;
+    match &node.kind {
         TemplateIrNodeKind::Sequence { children } => {
-            let mut filled_children = Vec::with_capacity(children.len());
-            let mut any_child_changed = false;
-            for child_id in children {
-                match fill_slot_wrapper_sets_from_node(
+            let count = children.len();
+            rewrite_slot_sequence(store, node_id, count, false, |store, child| {
+                fill_slot_wrapper_sets_from_node(
                     store,
                     services,
-                    child_id,
+                    child,
                     named_fill,
                     visiting_wrapper_sets,
-                )? {
-                    Some(filled_child_id) => {
-                        any_child_changed = true;
-                        filled_children.push(filled_child_id);
-                    }
-                    None => filled_children.push(child_id),
-                }
-            }
-
-            if !any_child_changed {
-                return Ok(None);
-            }
-
-            Ok(Some(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Sequence {
-                    children: filled_children,
-                },
-                span,
-            ))))
+                )
+            })
         }
-
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
+            let (key, body) = (*key, *body);
             let Some(filled_body) = fill_slot_wrapper_sets_from_node(
                 store,
                 services,
@@ -1089,6 +1197,7 @@ fn fill_slot_wrapper_sets_from_node(
                 return Ok(None);
             }
 
+            let placeholder = placeholder.clone();
             let filled_child = fill_slot_wrapper_set(
                 store,
                 services,
@@ -1136,6 +1245,7 @@ fn fill_slot_wrapper_sets_from_node(
             reference,
             occurrence_id,
         } => {
+            let (reference, occurrence_id) = (*reference, *occurrence_id);
             let Some(child_template) = store.get_template(reference.root) else {
                 return Err(internal_infrastructure_failure(
                     "TIR slot expansion: child template was not present while filling slot wrapper sets.",
@@ -1175,71 +1285,20 @@ fn fill_slot_wrapper_sets_from_node(
             ))))
         }
 
-        TemplateIrNodeKind::Conditional {
-            selector,
-            selector_site_id,
-            body,
-        } => {
-            let Some(filled_body) = fill_slot_wrapper_sets_from_node(
-                store,
-                services,
-                body,
-                named_fill,
-                visiting_wrapper_sets,
-            )?
-            else {
-                return Ok(None);
-            };
-
-            Ok(Some(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Conditional {
-                    selector,
-                    selector_site_id,
-                    body: filled_body,
-                },
-                span,
-            ))))
-        }
-
-        TemplateIrNodeKind::Loop {
-            header,
-            header_sites,
-            body,
-            aggregate_wrapper,
-        } => {
-            let filled_body = fill_slot_wrapper_sets_from_node(
-                store,
-                services,
-                body,
-                named_fill,
-                visiting_wrapper_sets,
-            )?;
-            let filled_aggregate = match aggregate_wrapper {
-                Some(wrapper_id) => fill_slot_wrapper_sets_from_node(
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            rewrite_slot_control(store, node_id, node.clone(), |store, root| {
+                Ok(fill_slot_wrapper_sets_from_node(
                     store,
                     services,
-                    wrapper_id,
+                    root,
                     named_fill,
                     visiting_wrapper_sets,
-                )?,
-                None => None,
-            };
-
-            if filled_body.is_none() && filled_aggregate.is_none() {
-                return Ok(None);
-            }
-
-            Ok(Some(store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Loop {
-                    header,
-                    header_sites,
-                    body: filled_body.unwrap_or(body),
-                    aggregate_wrapper: filled_aggregate.or(aggregate_wrapper),
-                },
-                span,
-            ))))
+                )?
+                .unwrap_or(root))
+            })
         }
-
         _ => Ok(None),
     }
 }
@@ -1301,9 +1360,9 @@ pub(crate) fn fill_direct_child_wrapper_names_into(
 
 /// Resolves routed named content into a wrapper tree's composition-owned child contexts.
 ///
-/// WHAT: walks a wrapper template root, filling every composition-owned child-edge
-///       wrapper-context overlay with the routed named content while leaving slot
-///       placeholders intact. Returns the derived root only when a context changed.
+/// WHAT: fills child-edge overlays and conditional wrapper sets while leaving
+///       structural slot placeholders intact, including when no name was supplied.
+///       Returns the derived root only when a context changed.
 ///       A child template that already owns a runtime slot plan remains a leaf.
 /// WHY: runtime slot injection copies the wrapper's structural tree but the handoff store
 ///      is read-only, so wrapper templates and overlays cannot be derived later. A wrapper
@@ -1320,11 +1379,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
     named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     string_table: &StringTable,
 ) -> SlotSchemaResult<Option<TemplateIrNodeId>> {
-    if named_fill.is_empty() {
-        return Ok(None);
-    }
-
-    let no_routed_contributions = TirSlotContributions::default();
     let mut named_filled_wrapper_sets = NamedFilledWrapperSetCache::default();
     let mut visiting_wrapper_sets = FxHashSet::default();
     let services = SlotFillServices {
@@ -1336,7 +1390,6 @@ pub(crate) fn fill_wrapper_tree_named_contexts(
         store,
         services,
         root_node_id,
-        &no_routed_contributions,
         named_fill,
         &mut named_filled_wrapper_sets,
         &mut visiting_wrapper_sets,
@@ -1415,56 +1468,6 @@ fn fill_direct_child_wrapper_names_inner(
     }))
 }
 
-/// Applies both inherited and applied child-wrapper sets to a single
-/// non-control-flow contribution node.
-///
-/// WHAT: classifies the contribution, applies `child_wrapper_set` when the
-///       contribution is a child template and does not opt out via `$fresh`,
-///       then applies `applied_child_wrapper_set` when the post-wrap shape is
-///       still a child template and the placeholder does not skip parent
-///       wrappers.
-/// WHY: preserves the two-step wrapper application encoded by the slot
-///      placeholder while operating on TIR node IDs.
-fn apply_tir_wrapper_sets_to_contribution(
-    store: &mut TemplateIrStore,
-    services: SlotFillServices<'_>,
-    node_id: TemplateIrNodeId,
-    placeholder: &TirSlotPlaceholder,
-    named_fill: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-) -> SlotSchemaResult<TemplateIrNodeId> {
-    let mut current_node_id = node_id;
-
-    let shape = classify_tir_contribution_node(store, current_node_id)?;
-    if let Some(wrapper_set_id) = placeholder.child_wrapper_set
-        && shape.is_child_template_contribution()
-        && !shape.skips_parent_child_wrappers()
-    {
-        current_node_id = apply_tir_wrapper_set_to_node(
-            store,
-            services,
-            current_node_id,
-            wrapper_set_id,
-            named_fill,
-        )?;
-    }
-
-    let post_shape = classify_tir_contribution_node(store, current_node_id)?;
-    if let Some(wrapper_set_id) = placeholder.applied_child_wrapper_set
-        && !placeholder.skip_parent_child_wrappers
-        && post_shape.is_child_template_contribution()
-    {
-        current_node_id = apply_tir_wrapper_set_to_node(
-            store,
-            services,
-            current_node_id,
-            wrapper_set_id,
-            named_fill,
-        )?;
-    }
-
-    Ok(current_node_id)
-}
-
 /// Applies a slot occurrence's own child-wrapper sets around a deferred fill.
 ///
 /// WHAT: wraps the fill in `child_wrapper_set`, then in `applied_child_wrapper_set` unless
@@ -1517,6 +1520,40 @@ pub(crate) fn apply_slot_wrapper_sets_to_deferred_fill(
     Ok(current_node_id)
 }
 
+/// Keep the original child identity inside a boundary that applies only if
+/// the child emits. The outer style belongs to the next receiving occurrence.
+pub(in crate::compiler_frontend::ast::templates::tir) fn contribution_boundary(
+    store: &mut TemplateIrStore,
+    content: TemplateIrNodeId,
+    output: super::super::ConstructionOutput,
+    wrappers: Option<TemplateWrapperSetId>,
+    fresh: bool,
+) -> SlotSchemaResult<TemplateIrNodeId> {
+    let span = store.node_mut(content)?.span;
+    let mut summary = summarize_existing_root(store, content)?;
+    if let Some(set) = wrappers {
+        summary.wrapper_count = required_wrapper_set_count(store, set)?;
+    }
+    let mut style = Style::default();
+    style.skip_parent_child_wrappers = fresh;
+    let mut template = TemplateIr::new(content, style, TemplateType::String, summary, span);
+    template.output = output;
+    template.conditional_child_wrapper_set = wrappers;
+    let root = store.push_template(template);
+    let occurrence_id = store.next_child_template_occurrence_id();
+    Ok(store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::ChildTemplate {
+            reference: TemplateTirChildReference::new(
+                root,
+                TemplateTirPhase::Composed,
+                TemplateViewContext::default(),
+            ),
+            occurrence_id,
+        },
+        span,
+    )))
+}
+
 /// Attaches a conditional child-wrapper set to a control-flow node.
 ///
 /// WHAT: for a `ChildTemplate` reference to a control-flow template, copies the
@@ -1532,21 +1569,52 @@ pub(crate) fn attach_conditional_wrapper_set(
     node_id: TemplateIrNodeId,
     wrapper_set_id: TemplateWrapperSetId,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
-    let node = store.get_node(node_id).cloned().ok_or_else(|| {
+    let node = store.get_node(node_id).ok_or_else(|| {
         internal_infrastructure_failure(
             "TIR slot expansion: control-flow node ID was not present in the store.",
         )
     })?;
+    let span = node.span;
 
-    let (reference, span) = match &node.kind {
+    let first_wrapper = store
+        .get_wrapper_set(wrapper_set_id)
+        .and_then(|set| set.wrappers.first())
+        .and_then(|reference| store.get_template(reference.root))
+        .ok_or_else(|| {
+            internal_infrastructure_failure("Conditional wrapper set had no wrapper.")
+        })?;
+    // A captured child must keep its node identity. Decorate the replay at
+    // this occurrence rather than copying the child's executable template.
+    if first_wrapper.output.is_ordered() || node.ordered_slot_capture.is_some() {
+        return contribution_boundary(
+            store,
+            node_id,
+            first_wrapper.output,
+            Some(wrapper_set_id),
+            false,
+        );
+    }
+    let reference = match &node.kind {
+        TemplateIrNodeKind::SuppliedGuard { key, body } => {
+            // An uncaptured guard can survive folded text projection. Keep
+            // selection outside its wrappers so absence never emits an edge.
+            let key = *key;
+            let body = attach_conditional_wrapper_set(store, *body, wrapper_set_id)?;
+            return Ok(store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::SuppliedGuard { key, body },
+                span,
+            )));
+        }
         TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            let reference = *reference;
             let template_id = reference.root;
-            let Some(template) = store.get_template(template_id).cloned() else {
+            let Some(template) = store.get_template(template_id) else {
                 return Err(internal_infrastructure_failure(
                     "TIR slot expansion: control-flow child template was not present in the store.",
                 ));
             };
 
+            let root = template.root;
             let merged_wrapper_set_id = merge_wrapper_sets(
                 store,
                 template.conditional_child_wrapper_set,
@@ -1556,7 +1624,7 @@ pub(crate) fn attach_conditional_wrapper_set(
             let wrapper_count = required_wrapper_set_count(store, merged_wrapper_set_id)?;
             let copied_id = store.push_structurally_derived_template(
                 template_id,
-                template.root,
+                root,
                 DerivedTemplateMetadata {
                     head_node_count: DerivedCount::PreserveSource,
                     wrapper_count: DerivedCount::Replace(wrapper_count),
@@ -1564,13 +1632,16 @@ pub(crate) fn attach_conditional_wrapper_set(
             )?;
             store.set_conditional_child_wrapper_set(copied_id, merged_wrapper_set_id)?;
 
-            let new_reference = reference.with_root(copied_id);
-            (new_reference, node.span.to_owned())
+            reference.with_root(copied_id)
         }
 
-        TemplateIrNodeKind::Conditional { .. }
-        | TemplateIrNodeKind::Loop { .. }
-        | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {
+        kind if kind.control_roots().is_some()
+            || matches!(
+                kind,
+                TemplateIrNodeKind::AggregateOutput
+                    | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
+            ) =>
+        {
             let wrapper_count = required_wrapper_set_count(store, wrapper_set_id)?;
             let mut summary = summarize_existing_root(store, node_id)?;
             summary.wrapper_count = wrapper_count;
@@ -1579,17 +1650,16 @@ pub(crate) fn attach_conditional_wrapper_set(
                 Style::default(),
                 TemplateType::String,
                 summary,
-                node.span,
+                span,
             );
             template.conditional_child_wrapper_set = Some(wrapper_set_id);
             let template_id = store.push_template(template);
 
-            let new_reference = TemplateTirChildReference::new(
+            TemplateTirChildReference::new(
                 template_id,
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
-            );
-            (new_reference, node.span.to_owned())
+            )
         }
 
         _ => return Ok(node_id),

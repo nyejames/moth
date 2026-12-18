@@ -40,7 +40,7 @@ pub(crate) use crate::compiler_frontend::datatypes::const_budget::{
     ConstBudgetCategory, ConstBudgetUnit,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::number::{NumberArithmeticError, NumberValue};
 use crate::compiler_frontend::datatypes::numeric_operators::{
     NumericComparisonDomain, NumericOperator,
@@ -228,6 +228,7 @@ pub(crate) enum ConstStringRequirement {
     CompileTimeMapKey,
     DuplicateKeyValidation,
     ExternalCall,
+    CharacterObservation,
 }
 
 impl ConstStringRequirement {
@@ -238,6 +239,7 @@ impl ConstStringRequirement {
             Self::CompileTimeMapKey => "compile-time map key",
             Self::DuplicateKeyValidation => "duplicate map-key validation",
             Self::ExternalCall => "Core Text operation",
+            Self::CharacterObservation => "character access",
         }
     }
 }
@@ -285,7 +287,13 @@ impl From<TemplateError> for ConstantFoldError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                Self::from(TemplateError::unlowered_statement_diagnostics())
+            }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
@@ -322,14 +330,19 @@ pub(crate) fn require_concrete_text(
     };
     concrete_payload_text(payload, value.span(), requirement, strings)
 }
-pub(super) fn concrete_payload_text(
+pub(crate) fn concrete_payload_text(
     payload: &ConstValuePayload,
     span: Option<SourceSpan>,
     requirement: ConstStringRequirement,
     strings: &mut StringTable,
 ) -> Result<Option<StringId>, DiagnosticDraft> {
-    let ConstValuePayload::String(value) = payload else {
-        return Ok(None);
+    let value = match payload {
+        ConstValuePayload::String(value)
+        | ConstValuePayload::Template {
+            folded: Some(value),
+            ..
+        } => value,
+        _ => return Ok(None),
     };
     match value {
         ConstStringValue::Text(text) => Ok(Some(*text)),
@@ -339,18 +352,26 @@ pub(super) fn concrete_payload_text(
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
                     ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
-                        let operation = strings.intern(requirement.operation_name());
-                        return Err(choices_control_flow::compile_time_evaluation_error(
-                            CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
-                            Some(operation),
-                            span,
-                        ));
+                        return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
             }
             Ok(Some(strings.get_or_intern(text)))
         }
     }
+}
+
+pub(crate) fn unavailable_text_diagnostic(
+    requirement: ConstStringRequirement,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> DiagnosticDraft {
+    let operation = strings.intern(requirement.operation_name());
+    choices_control_flow::compile_time_evaluation_error(
+        CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
+        Some(operation),
+        span,
+    )
 }
 
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
@@ -754,13 +775,25 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     [value.id()],
                 );
             }
-            Operation::Collection(items) if self.boundary.folds_composites() => {
+            Operation::Collection(items)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
                 walk.defer(
                     FoldStep::Complete {
                         expression: expression.id(),
                         base,
                     },
                     items.iter().map(|item| item.id()),
+                );
+            }
+            Operation::Map(entries) if self.boundary.folds_composites() => {
+                walk.defer(
+                    FoldStep::Complete {
+                        expression: expression.id(),
+                        base,
+                    },
+                    entries.keys_and_values().map(|child| child.id()),
                 );
             }
             Operation::Struct { fields } if self.boundary.folds_composites() => {
@@ -997,13 +1030,77 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 return self.insert(expression, payload, ConstValueKind::Composite, None);
             }
-            Operation::Collection(_) if self.boundary.folds_composites() => {
+            Operation::Collection(_)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
+                if expression.value_type_id()? == builtin_type_ids::STRING {
+                    let mut text = String::with_capacity(children.len());
+                    for value in children {
+                        let Some(value) = value else { return Ok(None) };
+                        let Some(ConstValuePayload::Char(scalar)) = self.values.payload(*value)
+                        else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "Text construction retained a non-character element.",
+                            )
+                            .into());
+                        };
+                        text.push(*scalar);
+                    }
+                    let text = self.strings.get_or_intern(text);
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::String(ConstStringValue::Text(text)),
+                        ConstValueKind::Composite,
+                        None,
+                    );
+                }
                 let Some(values) = children.iter().copied().collect::<Option<Vec<_>>>() else {
                     return Ok(None);
                 };
                 return self.insert(
                     expression,
                     ConstValuePayload::Collection(values),
+                    ConstValueKind::Composite,
+                    None,
+                );
+            }
+            Operation::Map(authored) if self.boundary.folds_composites() => {
+                let Some(entries) = children
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[key, value]| {
+                        Some(MapEntry {
+                            key: key?,
+                            value: value?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Ok(None);
+                };
+                // Authored keys were checked by the literal, but a staged call can
+                // complete as resource text after that check.
+                for (entry, authored) in entries.iter().zip(authored.iter()) {
+                    let Some(key) = self.values.payload(entry.key) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "Folded map key has no stored payload.",
+                        )
+                        .into());
+                    };
+                    concrete_payload_text(
+                        key,
+                        authored.key().span(),
+                        ConstStringRequirement::CompileTimeMapKey,
+                        self.strings,
+                    )?;
+                }
+                return self.insert(
+                    expression,
+                    ConstValuePayload::Map(entries),
                     ConstValueKind::Composite,
                     None,
                 );
@@ -1785,6 +1882,7 @@ fn binary_payload(
 pub(crate) enum ExplicitConstantPayload {
     Numeric,
     Text,
+    Any,
 }
 
 impl ExplicitConstantPayload {
@@ -1795,6 +1893,7 @@ impl ExplicitConstantPayload {
                 ConstValuePayload::FixedScalar(_) | ConstValuePayload::Number(_)
             ),
             Self::Text => matches!(payload, ConstValuePayload::String(_)),
+            Self::Any => true,
         }
     }
 }

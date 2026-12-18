@@ -34,7 +34,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, OccurrenceFacts,
+    AstExpressionBuilder, OccurrenceFacts,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
     ResolvedConstantSet, TopLevelDeclarationTable,
@@ -121,7 +121,8 @@ pub(crate) struct ConstantResolutionSessionInput {
 /// session must not retain handles to those tables. Holding one would both go stale and force
 /// the builder's next `Rc::make_mut` to clone the whole table.
 pub(crate) struct ConstantHeaderInput<'a> {
-    pub defer_const_calls: bool,
+    pub schedule_const_calls: bool,
+    pub directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
     /// Current declaration table. The builder commits each resolved constant to it, so the
     /// session takes a fresh handle per constant rather than retaining one.
     pub top_level_declarations: Rc<TopLevelDeclarationTable>,
@@ -197,7 +198,8 @@ impl ConstantResolutionSession {
         string_table: &mut StringTable,
     ) -> Result<ResolvedConstantHeader, ExpressionParseError> {
         let ConstantHeaderInput {
-            defer_const_calls,
+            schedule_const_calls,
+            directive_resume,
             top_level_declarations,
             resolved_constants,
             resolved_type_aliases,
@@ -226,17 +228,70 @@ impl ConstantResolutionSession {
                 source_file_scope,
             },
         );
+        if let Some(wait) = directive_resume {
+            scope_context.resume_directive(*wait)?;
+        }
 
         let mut type_interner =
             AstTypeInterner::new(type_environment, &mut self.compatibility_cache);
-        if defer_const_calls {
-            scope_context.defer_required_const_calls();
+        // Mandatory defaults finish while typing the initializer. Only then may
+        // either declaration path execute the enclosing expression's arguments.
+        if schedule_const_calls {
+            scope_context.schedule_declaration_calls();
+        } else if scope_context.has_const_functions() {
+            scope_context.retain_declaration_calls();
         }
-        let mut declaration = if let Some(mut declaration) = pending {
+        let (mut declaration, complete) = if let Some(declaration) = pending {
+            (declaration, true)
+        } else {
+            let declaration = match Self::parse_initializer(
+                &self.module_view,
+                header,
+                &mut scope_context,
+                &mut type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            ) {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    for warning in scope_context.take_emitted_warnings() {
+                        warnings.push(warning);
+                    }
+                    wait.scope = Some(scope_context.suspend());
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => result?,
+            };
+            let mut complete = false;
+            if let Some(initializer) = declaration.value.initializer() {
+                if schedule_const_calls {
+                    let dependencies =
+                        required_const_callees(initializer, expression_builder, &scope_context)?;
+                    if !dependencies.is_empty() {
+                        for warning in scope_context.take_emitted_warnings() {
+                            warnings.push(warning);
+                        }
+                        return Ok(ResolvedConstantHeader::Pending {
+                            declaration,
+                            dependencies,
+                        });
+                    }
+                } else {
+                    complete = has_deferred_required_call(
+                        initializer,
+                        expression_builder,
+                        &scope_context,
+                    )?;
+                }
+            }
+            (declaration, complete)
+        };
+        if complete {
             let initializer = declaration.value.initializer().ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    "pending constant header lost its typed initializer",
+                    "Pending constant header lost its typed initializer.",
                 )
             })?;
             let root = complete_required_const_calls(
@@ -249,33 +304,7 @@ impl ConstantResolutionSession {
                 path_fork,
             )?;
             declaration.value = DeclarationValue::Initializer(root.id());
-            declaration
-        } else {
-            let declaration = Self::parse_initializer(
-                &self.module_view,
-                header,
-                &mut scope_context,
-                &mut type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            )?;
-            if defer_const_calls && let Some(initializer) = declaration.value.initializer() {
-                let dependencies =
-                    required_const_callees(initializer, expression_builder, &scope_context)?;
-                if !dependencies.is_empty() {
-                    for warning in scope_context.take_emitted_warnings() {
-                        warnings.push(warning);
-                    }
-                    return Ok(ResolvedConstantHeader::Pending {
-                        declaration,
-                        dependencies,
-                    });
-                }
-            }
-            declaration
-        };
+        }
 
         // Top-level constant binding anchor is the header name token, not the initializer value
         // span left empty by synthetic content lowering.
@@ -341,10 +370,6 @@ impl ConstantResolutionSession {
             .into());
         }
         let authored = initializer.id();
-        let authored_is_template = matches!(
-            expression_builder.view(authored)?.operation(),
-            ExpressionOperationView::Template(_)
-        );
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -357,7 +382,7 @@ impl ConstantResolutionSession {
         let bound = bound_constant_initializer(
             &declaration,
             authored,
-            authored_is_template,
+            const_values,
             content,
             expression_builder,
         )?;
@@ -461,7 +486,6 @@ impl ConstantResolutionSession {
                     type_interner,
                     expression_builder,
                     const_values,
-                    vec![],
                     string_table,
                     path_fork,
                     None,
@@ -515,23 +539,43 @@ impl ConstantResolutionSession {
                         drop(fold_context);
                         expression_builder.template(template, ValueMode::ImmutableOwned)?
                     } else {
-                        let value = match fold_result.emission {
-                            TemplateEmission::Output(value) => value,
+                        let empty = fold_context.string_table.intern("");
+                        drop(fold_context);
+                        let folded_expression = match fold_result.emission {
+                            TemplateEmission::Output(value) => {
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(value),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
                             TemplateEmission::NoOutput => {
-                                ConstStringValue::Text(fold_context.string_table.intern(""))
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(ConstStringValue::Text(empty)),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
+                            TemplateEmission::Collection { .. } => {
+                                return Err(InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Synthetic Text initializer produced ordered output.",
+                                )
+                                .into());
                             }
                         };
-                        let value = const_values.insert_resolved(
-                            builtin_type_ids::STRING,
-                            ConstValuePayload::String(value),
-                            template_span,
-                        )?;
-                        let folded_expression = expression_builder.constant(
-                            value,
-                            builtin_type_ids::STRING,
-                            template_span,
-                            ValueMode::ImmutableOwned,
-                        )?;
                         let mut input = expression_builder
                             .view_owned(folded_expression)?
                             .to_completed_input(expression_builder)?;

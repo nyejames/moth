@@ -24,6 +24,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDefaultTokens;
 use crate::compiler_frontend::headers::dependency_paths::validate_export_route;
 use crate::compiler_frontend::headers::file_dependency_clauses::parse_and_record_dependency;
 use crate::compiler_frontend::headers::file_state::HeaderFileParseState;
@@ -37,11 +38,11 @@ use crate::compiler_frontend::headers::public_export_route_conflicts::{
 use crate::compiler_frontend::headers::qualified_references::{
     collect_export_operand_paths, collect_qualified_references, push_header_expression_ranges,
 };
-use crate::compiler_frontend::headers::start_capture::capture_runtime_template_range_from_cursor;
+use crate::compiler_frontend::headers::start_capture::capture_entry_bracket_range;
 use crate::compiler_frontend::headers::symbol_collection::is_receiver_method_candidate;
 use crate::compiler_frontend::headers::top_level_classifier::{
     HeaderFileItem, SymbolStatementStart, classify_current_item_ref,
-    classify_symbol_statement_start_at_source, statement_boundary_at_source,
+    classify_symbol_statement_start_at_source,
 };
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, Header,
@@ -407,8 +408,8 @@ fn parse_headers_in_file_inner(
         ));
     }
 
-    // Declaration handlers consume their own balanced regions. Track only runtime tokens left
-    // to this walk, where a physical newline inside an expression is not a file boundary.
+    // A declaration consumes its retained boundary as a unit, including a callable's `}`.
+    // Track only executable tokens left to the entry walk, never a callable signature colon.
     let mut runtime_nesting = NestingDepth::default();
     // `:` opens one executable control or value-producing block in the entry body; its matching
     // `;` closes it. Header parsing sees direct templates before the AST statement owner, so it
@@ -433,7 +434,8 @@ fn parse_headers_in_file_inner(
                 // A rejected foreign-root body has no AST consumer, so validate nested template
                 // balance here.
                 cursor.advance();
-                let range = capture_runtime_template_range_from_cursor(current, cursor, file_id)?;
+                let range =
+                    capture_entry_bracket_range(current, cursor, file_id, context.string_table)?;
                 state
                     .record_start_body_source_range_from_source_tokens(range, canonical)
                     .map_err(HeaderParseFailure::Infrastructure)?;
@@ -454,7 +456,6 @@ fn parse_headers_in_file_inner(
         })?;
         let follower = TokenIndex::try_from_index(follower_index)
             .and_then(|index| canonical.token(index).ok());
-        let at_boundary = statement_boundary_at_source(canonical, current_index.index());
         let current_span = current.source_span();
         if runtime_nesting.is_top_level() {
             match current_tag {
@@ -467,7 +468,7 @@ fn parse_headers_in_file_inner(
                 _ => {}
             }
         }
-        let classified_item = classify_current_item_ref(current, follower, at_boundary);
+        let classified_item = classify_current_item_ref(canonical, current, follower);
         let item = if current_tag == TokenTag::STYLE_DIRECTIVE
             && pending_source_directive.is_some()
             && let Some(name_id) = current.string_id()
@@ -478,8 +479,8 @@ fn parse_headers_in_file_inner(
         } else if executable_block_depth > 0
             && matches!(
                 classified_item,
-                HeaderFileItem::DirectTemplate
-                    | HeaderFileItem::RuntimeTemplate
+                HeaderFileItem::DirectBracketFragment
+                    | HeaderFileItem::RuntimeBracketFragment
                     | HeaderFileItem::Symbol(_)
                     | HeaderFileItem::StyleDirective(_)
                     | HeaderFileItem::Dependency
@@ -569,14 +570,14 @@ fn parse_headers_in_file_inner(
                 // Declaration kinds that cannot accept a directive are still real targets, so
                 // attachment reports a wrong target rather than a missing one.
                 HeaderFileItem::BuiltinTypeConformanceTarget(_) => {}
-                HeaderFileItem::DirectTemplate => {
+                HeaderFileItem::DirectBracketFragment => {
                     return Err(diagnostic_failure(wrong_target_source_directive(
                         pending
                             .first()
                             .expect("a pending source directive run is never empty"),
                     )));
                 }
-                HeaderFileItem::RuntimeTemplate
+                HeaderFileItem::RuntimeBracketFragment
                 | HeaderFileItem::StartBodyToken
                 | HeaderFileItem::ReservedTraitSyntax => {
                     if let Some(annotation) = pending
@@ -666,8 +667,8 @@ fn parse_headers_in_file_inner(
                 )?;
             }
 
-            HeaderFileItem::DirectTemplate => {
-                handle_direct_template_item(
+            HeaderFileItem::DirectBracketFragment => {
+                handle_direct_bracket_fragment(
                     cursor,
                     file_id,
                     source_file,
@@ -682,8 +683,7 @@ fn parse_headers_in_file_inner(
                 handle_trait_keyword_header_item(current_tag, current_span)?;
             }
 
-            HeaderFileItem::RuntimeTemplate => {
-                let opening_index = cursor.position();
+            HeaderFileItem::RuntimeBracketFragment => {
                 let opening = cursor.current().ok_or_else(|| {
                     HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
                         CompilerStage::HeaderParsing,
@@ -702,12 +702,12 @@ fn parse_headers_in_file_inner(
                     ));
                 }
                 cursor.advance();
-                handle_runtime_template_item(
+                handle_runtime_bracket_fragment(
                     cursor,
                     file_id,
                     state,
                     context,
-                    opening_index,
+                    opening,
                     current_index,
                 )?;
                 require_root_fragment_line_end(cursor, context.file_role)?;
@@ -785,6 +785,17 @@ fn parse_headers_in_file_inner(
             HeaderFileItem::Eof => {
                 record_start_body_token_from_source(state, canonical, file_id, current_index)?;
                 break;
+            }
+
+            HeaderFileItem::StartBodyToken
+                if current_tag == TokenTag::TEMPLATE_HEAD
+                    && canonical.bracket_closer(current.index()).is_some() =>
+            {
+                let range =
+                    capture_entry_bracket_range(current, cursor, file_id, context.string_table)?;
+                state
+                    .record_start_body_source_range_from_source_tokens(range, canonical)
+                    .map_err(HeaderParseFailure::Infrastructure)?;
             }
 
             HeaderFileItem::StartBodyToken => {
@@ -877,8 +888,10 @@ fn handle_symbol_item(
         return Ok(());
     }
 
+    let mut pending_defaults = Vec::new();
     let mut build_context = HeaderBuildContext {
         warnings: &mut state.warnings,
+        pending_defaults: &mut pending_defaults,
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
         dependency_selections: &state.dependency_selections,
@@ -964,6 +977,11 @@ fn handle_symbol_item(
             let name_span = header
                 .name_span
                 .expect("authored declaration headers carry a source span");
+            if !pending_defaults.is_empty() {
+                state
+                    .pending_defaults
+                    .push((state.headers.len(), pending_defaults));
+            }
             state.register_header(header);
             state.encountered_symbols.insert(name_id, name_span);
         }
@@ -1021,14 +1039,10 @@ fn require_root_fragment_line_end(
     ))
 }
 
-/// Parses one bare direct top-level template as compile-time output.
+/// Retain a bare bracket fragment for AST to check as compile-time entry output.
 ///
-/// WHAT: reuses the retained const-template construction path and records its runtime insertion
-///       index. The opening token is already consumed by the header walk.
-/// WHY: an executable entry's bare `[...]` is page or builder-slot metadata, never a runtime body
-///      fragment. Reusing the existing path keeps slot registration, folding and builder ordering
-///      unchanged while the spelling loses its `#` prefix.
-fn handle_direct_template_item(
+/// The insertion index preserves source order among runtime fragments.
+fn handle_direct_bracket_fragment(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
     source_file: PathId,
@@ -1099,6 +1113,7 @@ fn handle_direct_template_item(
 
     let mut build_context = HeaderBuildContext {
         warnings: &mut state.warnings,
+        pending_defaults: &mut Vec::new(),
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
         dependency_selections: &state.dependency_selections,
@@ -1145,12 +1160,12 @@ fn handle_direct_template_item(
     Ok(())
 }
 
-fn handle_runtime_template_item(
+fn handle_runtime_bracket_fragment(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
     state: &mut HeaderFileParseState,
     context: &mut HeaderParseContext<'_>,
-    opening_index: TokenIndex,
+    opening: TokenRef<'_>,
     marker_index: TokenIndex,
 ) -> FileParserResult<()> {
     // Runtime top-level templates stay in the start-function body and are evaluated in source
@@ -1165,13 +1180,7 @@ fn handle_runtime_template_item(
             ),
         ));
     }
-    let opening = canonical.token(opening_index).map_err(|error| {
-        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::HeaderParsing,
-            format!("runtime template opening exceeded its source token owner: {error:?}",),
-        ))
-    })?;
-    let range = capture_runtime_template_range_from_cursor(opening, cursor, file_id)?;
+    let range = capture_entry_bracket_range(opening, cursor, file_id, context.string_table)?;
     // The body dispatcher needs the authored `~` marker to distinguish the runtime fragment from
     // compile-time page metadata, so the retained start range begins at the marker.
     let range = TokenRange::new(file_id, marker_index, range.end()).ok_or_else(|| {
@@ -1197,12 +1206,12 @@ fn handle_runtime_template_item(
 }
 
 pub(super) fn finish_file_output(
-    owner: SourceTokenOwner,
+    mut owner: SourceTokenOwner,
     source_file: crate::compiler_frontend::symbols::path_interner::PathId,
     path_syntax: Arc<PathSyntaxTable>,
     end_index: TokenIndex,
     context: &mut HeaderParseContext<'_>,
-    state: HeaderFileParseState,
+    mut state: HeaderFileParseState,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
     if let Some(diagnostic) = dependency_generic_parameter_collision(
         &state.headers,
@@ -1258,6 +1267,43 @@ pub(super) fn finish_file_output(
         return Err(FileFrontendPrepareFailure::Diagnosed(state.into_error(
             names_declarations::invalid_top_level_runtime_statement(Some(span)),
         )));
+    }
+
+    // The parsing cursor's shared borrow has ended; register before publishing this source.
+    for (header_index, defaults) in state.pending_defaults.drain(..) {
+        let mut pending = defaults.into_iter().peekable();
+        state.headers[header_index]
+            .kind
+            .visit_member_lists_mut(|members| {
+                for member in members {
+                    member.visit_defaults_mut(&mut |default| -> Result<
+                        (),
+                        FileFrontendPrepareFailure,
+                    > {
+                        if let SignatureDefaultTokens::Range(range) = default
+                            && pending
+                                .peek()
+                                .is_some_and(|entry| entry.start == range.start())
+                            && let Some(entry) = pending.next()
+                        {
+                            let sequence = owner
+                                .register_token_sequence(&entry.runs)
+                                .map_err(FileFrontendPrepareFailure::Infrastructure)?;
+                            *default = SignatureDefaultTokens::Sequence(sequence);
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok::<_, FileFrontendPrepareFailure>(())
+            })?;
+        if pending.next().is_some() {
+            return Err(FileFrontendPrepareFailure::Infrastructure(
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "segmented default has no matching retained member",
+                ),
+            ));
+        }
     }
 
     let mut output = if context.file_role.synthesizes_entry_start() {

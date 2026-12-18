@@ -20,8 +20,13 @@ use super::head_parser::parse_directive_operand_expression;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, OwnedExpr,
+};
+use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
@@ -129,6 +134,8 @@ pub(crate) fn parse_optional_directive_operand(
         &ValueMode::ImmutableOwned,
         string_table,
         path_fork,
+        StoredTemplateUse::ORDINARY,
+        crate::compiler_frontend::type_coercion::parse_context::ExpectedType::Infer,
     )?;
 
     // A directive owns at most one operand. The operand parser stops before a second operand so
@@ -148,6 +155,68 @@ pub(crate) fn parse_optional_directive_operand(
     }
 
     Ok(Some(expression.id()))
+}
+
+/// Complete a declaration-owned operand before the caller installs its value.
+/// Only a matching `Operand` has already parsed and checked its delimiter.
+/// Enclosing parsers resume their unfinished expressions around that value.
+pub(super) fn declaration_operand(
+    name: StringId,
+    resources: ExpressionParseResources<'_, '_, '_>,
+    parse: impl FnOnce(ExpressionParseResources<'_, '_, '_>) -> Result<OwnedExpr, ExpressionParseError>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let declaration_scope = resources.scope_context.directive_operand_scope();
+    let context = declaration_scope
+        .as_ref()
+        .unwrap_or(resources.scope_context);
+    let operand = if let Some(DirectiveFrame::Operand(operand, end)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Operand(..)))
+    {
+        resources.token_stream.set_position(end)?;
+        operand
+    } else {
+        let operand = parse(ExpressionParseResources {
+            scope_context: context,
+            token_stream: resources.token_stream,
+            type_interner: resources.type_interner,
+            expression_builder: resources.expression_builder,
+            const_values: resources.const_values,
+            string_table: resources.string_table,
+            path_fork: resources.path_fork,
+            ..resources
+        })?;
+        reject_extra_directive_operand(name, resources.token_stream)?;
+        if context.schedules_required_calls() {
+            let callees = crate::compiler_frontend::ast::const_values::required_calls::required_const_callees(
+                operand.id(), resources.expression_builder, context,
+            )?;
+            if callees.is_empty() {
+                return Ok(operand);
+            }
+            return Err(ExpressionParseError::DirectiveOperand(Box::new(
+                DirectiveWait {
+                    scope: None,
+                    callees,
+                    frames: vec![DirectiveFrame::Operand(
+                        operand,
+                        resources.token_stream.position(),
+                    )],
+                },
+            )));
+        }
+        operand
+    };
+    Ok(
+        crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
+            context,
+            operand,
+            resources.type_interner.environment(),
+            resources.expression_builder,
+            resources.const_values,
+            resources.string_table,
+            resources.path_fork,
+        )?,
+    )
 }
 
 /// Rejects a second operand written after a structural directive's own value.
