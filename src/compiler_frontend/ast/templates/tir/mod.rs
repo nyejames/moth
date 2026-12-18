@@ -111,9 +111,11 @@ mod tests;
 //  Re-exports
 // -------------------------
 
+#[cfg(test)]
+pub(crate) use ids::SlotOccurrenceId;
 pub(crate) use ids::{
-    ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
-    TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
+    ExpressionSiteId, NumericTemplateIntakeSiteId, TemplateIrId, TemplateIrNodeId,
+    TemplateSlotPlanId, TemplateWrapperSetId,
 };
 
 pub(crate) use numeric_intake::{
@@ -169,8 +171,9 @@ pub(crate) use contribution_shape::{
 
 pub(crate) use node::TirSlotPlaceholder;
 pub(crate) use slot_layout::{
-    RoutedSlotArgument, TirSlotPlaceholderRef, TirSlotSchema, WrapperSlotRouting,
-    collect_tir_slot_placeholders, collect_tir_slot_schema_with_context,
+    RoutedSlotArgument, SiteLabel, TemplateSite, TemplateSiteOwners, TirSlotPlaceholderRef,
+    TirSlotSchema, WrapperSlotRouting, collect_tir_slot_placeholders,
+    collect_tir_slot_schema_with_context,
 };
 #[cfg(test)]
 pub(crate) use slot_layout::{

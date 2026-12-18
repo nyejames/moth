@@ -1,6 +1,7 @@
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     PlaceProjection, PlaceRecord, SuccessShape,
 };
@@ -11,8 +12,8 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -1260,20 +1261,24 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     assert!(normalized.occurrence_facts().is_none());
 }
 
-fn stored_title_insert(constants: &mut ConstValueStore) -> ConstValueId {
+fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTable) -> ConstValueId {
+    let title = strings.intern("title");
     constants
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
-                        "title".into(),
-                    )),
-                    pieces: Vec::new(),
-                    conditional_child_wrappers: Vec::new(),
-                    folded_provenance: SyntheticInterfaceProvenance::empty(),
-                }
-                .into(),
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::SlotInsert(SlotKey::Named(title)),
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        pieces: Vec::new(),
+                        conditional_child_wrappers: Vec::new(),
+                        folded_provenance: SyntheticInterfaceProvenance::empty(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
                 folded: None,
             },
             None,
@@ -1311,7 +1316,7 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
     let insert_path = paths
         .try_intern_portable_path("insert", &mut strings)
         .unwrap();
-    let artifact = stored_title_insert(&mut constants);
+    let artifact = stored_title_insert(&mut constants, &mut strings);
     constants
         .bind_body_local(insert_path, artifact, artifact.index())
         .unwrap();
@@ -1454,7 +1459,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
     let paths = PathInternerFork::empty();
     let mut strings = StringTable::new();
     let mode = ValueMode::ImmutableOwned;
-    let artifact = stored_title_insert(&mut constants);
+    let artifact = stored_title_insert(&mut constants, &mut strings);
     let mut spans = ExtendedSpanBuilder::new();
     let mut test_span = |start| {
         Some(SourceSpan::new(

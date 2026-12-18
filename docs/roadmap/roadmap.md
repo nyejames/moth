@@ -138,6 +138,13 @@ one tracked CSS origin and head deduplication compares each complete rendered
 contribution. Multiple resources per stylesheet insert and finer head
 deduplication remain open.
 
+An imported insert declared with a collection type fills a matching ordered
+slot. An imported text insert still fills only character-text slots. Routing
+its operands into an ordered receiver needs receiver-dependent facts the public
+pattern does not carry, such as numeric intake and element versus splice roles.
+Design that publication before accepting imported text inserts in ordered
+constructions.
+
 `$required` is a later candidate whose value and exact behaviour need
 reconsideration. `$unique` is deferred. Neither is accepted or implemented.
 Loop-level uniqueness is excluded. Const-function implementation stays separate

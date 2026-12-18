@@ -23,7 +23,9 @@
 //! removed. Those fixed occurrences are skipped, while contribution-authored slots
 //! inside the same tree stay open for the enclosing application.
 
+use std::cell::RefCell;
 use std::hash::Hash;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -53,7 +55,7 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplate
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// Unique slot targets addressable from one wrapper tree.
@@ -131,12 +133,132 @@ impl GuardedConsumers {
         }
         true
     }
+
+    /// Rebuilds one path's guard keys from outermost to innermost.
+    fn path_keys(&self, path: usize) -> Vec<SlotKey> {
+        let mut keys = Vec::new();
+        let mut next = Some(path);
+        while let Some(index) = next {
+            let node = &self.paths[index];
+            keys.push(node.key);
+            next = node.parent;
+        }
+        keys.reverse();
+        keys
+    }
+
+    /// Appends one full guard chain and returns its innermost path index.
+    fn push_chain(&mut self, chain: &[SlotKey]) -> Option<usize> {
+        let mut parent = None;
+        for &key in chain {
+            let index = self.paths.len();
+            self.paths.push(GuardedPath { key, parent });
+            parent = Some(index);
+        }
+        parent
+    }
+
+    fn replace_condition(&mut self, key: SlotKey, chains: &[Vec<SlotKey>]) {
+        let indices = chains
+            .iter()
+            .filter_map(|chain| self.push_chain(chain))
+            .collect();
+        self.by_key.insert(key, indices);
+    }
+}
+
+/// The source domain of an imported template site, as an index into [`TemplateSiteOwners`].
+///
+/// WHY: receiving types are `Copy` TIR facts, so they name their donor by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TemplateSiteOwner(u32);
+
+/// The donor domains of imported template sites in one module's TIR.
+///
+/// WHAT: one handle per distinct donor package, shared by every context on the module's store.
+/// WHY: an imported wrapper's diagnostic label must resolve in its donor's source identity.
+#[derive(Debug, Default)]
+pub(crate) struct TemplateSiteOwners(RefCell<Vec<FrozenIdentityHandle>>);
+
+impl TemplateSiteOwners {
+    pub(crate) fn register(&self, handle: &FrozenIdentityHandle) -> TemplateSiteOwner {
+        let mut owners = self.0.borrow_mut();
+        let index = match owners
+            .iter()
+            .position(|owner| owner.domain() == handle.domain())
+        {
+            Some(index) => index,
+            None => {
+                owners.push(handle.clone());
+                owners.len() - 1
+            }
+        };
+        TemplateSiteOwner(index as u32)
+    }
+
+    pub(crate) fn handle(
+        &self,
+        TemplateSiteOwner(index): TemplateSiteOwner,
+    ) -> FrozenIdentityHandle {
+        self.0.borrow()[index as usize].clone()
+    }
+
+    /// Resolves a site's donor so a label can outlive this table's borrow.
+    pub(crate) fn resolve(&self, site: TemplateSite) -> SiteLabel {
+        SiteLabel {
+            span: site.span,
+            donor: site.owner.map(|owner| self.handle(owner)),
+        }
+    }
+}
+
+/// A declaration site in this module, or in the donor `owner` names.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TemplateSite {
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) owner: Option<TemplateSiteOwner>,
+}
+
+/// A resolved [`TemplateSite`], ready to label a diagnostic.
+pub(crate) struct SiteLabel {
+    span: Option<SourceSpan>,
+    donor: Option<FrozenIdentityHandle>,
+}
+
+impl SiteLabel {
+    pub(crate) fn local(span: Option<SourceSpan>) -> Self {
+        Self { span, donor: None }
+    }
+
+    /// Marks a draft whose primary span is already this site as donor-owned when it has an owner.
+    pub(crate) fn apply_primary(self, draft: DiagnosticDraft) -> DiagnosticDraft {
+        match (self.donor, self.span) {
+            (Some(donor), Some(_)) => draft.with_primary_frozen_identity_handle(donor),
+            _ => draft,
+        }
+    }
+
+    pub(crate) fn apply(
+        self,
+        draft: DiagnosticDraft,
+        message: LabelDraftMessage,
+    ) -> DiagnosticDraft {
+        let (Some(donor), Some(span)) = (self.donor, self.span) else {
+            return draft.with_local_label_cover(self.span.into(), message);
+        };
+        let label = draft.label_count();
+        draft
+            .with_label(Some(span), Some(message))
+            .with_label_frozen_identity_handle(label, donor)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TirSlotReceivingType<T = ConstructionOutput> {
     pub(crate) output: T,
     pub(crate) span: Option<SourceSpan>,
+    /// `None` when `span` belongs to this module.
+    owner: Option<TemplateSiteOwner>,
     consumes_value: bool,
 }
 
@@ -147,8 +269,9 @@ impl TirSlotReceivingType<ConstructionOutput> {
         contributed: TypeId,
         text_spread_repair: bool,
         span: Option<SourceSpan>,
+        owners: &TemplateSiteOwners,
     ) -> DiagnosticDraft {
-        templates::invalid_template_slot_with_types(
+        let draft = templates::invalid_template_slot_with_types(
             if text_spread_repair {
                 InvalidTemplateSlotReason::TextCollectionArgumentMismatch
             } else {
@@ -162,8 +285,13 @@ impl TirSlotReceivingType<ConstructionOutput> {
             Some(self.output.result_type()),
             Some(contributed),
             span,
-        )
-        .with_local_label_cover(self.span.into(), LabelDraftMessage::PreviousDeclaration)
+        );
+        owners
+            .resolve(TemplateSite {
+                span: self.span,
+                owner: self.owner,
+            })
+            .apply(draft, LabelDraftMessage::PreviousDeclaration)
     }
 }
 
@@ -209,13 +337,14 @@ impl RoutedSlotArgument {
     pub(in crate::compiler_frontend::ast::templates) fn translate_literal_mismatch(
         routed: Option<Self>,
         error: ExpressionParseError,
+        scope: &ScopeContext,
     ) -> ExpressionParseError {
         if let Some(argument) = routed.filter(|argument| matches!(argument.key, SlotKey::Named(_)))
             && let ExpressionParseError::Diagnostic(draft) = &error
             && let Some(found) = types_borrows_targets::draft_routed_slot_literal_mismatch(draft)
         {
             return argument
-                .argument_mismatch(found, false, draft.primary_span())
+                .argument_mismatch(found, false, draft.primary_span(), scope)
                 .into();
         }
         error
@@ -226,9 +355,15 @@ impl RoutedSlotArgument {
         contributed: TypeId,
         text_spread_repair: bool,
         span: Option<SourceSpan>,
+        scope: &ScopeContext,
     ) -> DiagnosticDraft {
-        self.receiving
-            .argument_mismatch(&self.key, contributed, text_spread_repair, span)
+        self.receiving.argument_mismatch(
+            &self.key,
+            contributed,
+            text_spread_repair,
+            span,
+            &scope.template_site_owners,
+        )
     }
 
     pub(crate) fn contribution_role(
@@ -247,7 +382,10 @@ impl RoutedSlotArgument {
                     environment,
                     scope,
                     span,
-                    |_| self.argument_mismatch(contributed, false, span).into(),
+                    |_| {
+                        self.argument_mismatch(contributed, false, span, scope)
+                            .into()
+                    },
                 )
                 .map(Some);
         }
@@ -255,9 +393,23 @@ impl RoutedSlotArgument {
             let text_spread_repair = environment
                 .collection_shape(contributed)
                 .is_some_and(|shape| shape.element_type == environment.builtins().string);
-            self.argument_mismatch(contributed, text_spread_repair, span)
+            self.argument_mismatch(contributed, text_spread_repair, span, scope)
         })?;
         Ok(None)
+    }
+}
+
+impl<T> TirSlotReceivingType<T> {
+    /// A guard-only key decides presence and renders no payload.
+    pub(crate) fn consumes_value(&self) -> bool {
+        self.consumes_value
+    }
+
+    pub(crate) fn site(&self) -> TemplateSite {
+        TemplateSite {
+            span: self.span,
+            owner: self.owner,
+        }
     }
 }
 
@@ -276,6 +428,22 @@ impl<T> TirSlotSchema<T> {
     pub(in crate::compiler_frontend::ast::templates) fn has_guarded_consumers(&self) -> bool {
         self.guarded_consumers.is_some()
     }
+    /// The authored guard-key chains under which a value consumer replays, outermost first.
+    /// Returns `None` when an unconditional occurrence consumes the value and no chain when
+    /// the key has no guarded ancestry.
+    pub(crate) fn receiver_replay_condition(&self, key: &SlotKey) -> Option<Vec<Vec<SlotKey>>> {
+        let guarded = self.guarded_consumers.as_deref()?;
+        let paths = guarded.by_key.get(key)?;
+        let mut chains = Vec::new();
+        for &path in paths {
+            let chain = guarded.path_keys(path);
+            if !chains.contains(&chain) {
+                chains.push(chain);
+            }
+        }
+        Some(chains)
+    }
+
     /// A hidden value still consumes its argument, but cannot forward that argument's slots.
     pub(in crate::compiler_frontend::ast::templates) fn replays_slot(
         &self,
@@ -367,47 +535,118 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
         span: Option<SourceSpan>,
         consumes_value: bool,
     ) {
-        use std::collections::hash_map::Entry;
-        let occurrence: TirSlotReceivingType<T> = TirSlotReceivingType {
+        self.record_key_at(
+            key,
             output,
-            span,
+            TemplateSite { span, owner: None },
+            consumes_value,
+        );
+    }
+
+    /// Records one occurrence with its diagnostic site.
+    pub(crate) fn record_key_at(
+        &mut self,
+        key: &SlotKey,
+        output: T,
+        site: TemplateSite,
+        consumes_value: bool,
+    ) {
+        let occurrence = TirSlotReceivingType {
+            output,
+            span: site.span,
+            owner: site.owner,
             consumes_value,
         };
-        match self.keys.entry(*key) {
-            Entry::Occupied(mut entry) => {
-                let first = entry.get_mut();
-                if first.consumes_value == consumes_value && first.output != output {
-                    let conflict = SlotTypeConflict {
-                        earlier: *first,
-                        later: occurrence,
-                    };
-                    if consumes_value {
-                        self.value_conflict.get_or_insert(conflict);
-                    } else {
-                        self.guard_conflicts.entry(*key).or_insert(conflict);
-                    }
-                } else if consumes_value && !first.consumes_value {
-                    *first = occurrence;
-                    self.guard_conflicts.remove(key);
+        if let Some(first) = self.keys.get_mut(key) {
+            if first.consumes_value == consumes_value && first.output != output {
+                let conflict = SlotTypeConflict {
+                    earlier: *first,
+                    later: occurrence,
+                };
+                if consumes_value {
+                    self.value_conflict.get_or_insert(conflict);
+                } else {
+                    self.guard_conflicts.entry(*key).or_insert(conflict);
                 }
-                return;
+            } else if consumes_value && !first.consumes_value {
+                *first = occurrence;
+                self.guard_conflicts.remove(key);
             }
-            Entry::Vacant(entry) => {
-                entry.insert(occurrence);
+            return;
+        }
+        self.insert_key(*key, occurrence);
+    }
+
+    /// Restores an authored receiver contract into a schema rebuilt from selected pieces.
+    ///
+    /// WHAT: inserts a missing key exactly as [`Self::record_key`] does; otherwise overwrites the
+    ///       existing key's output, value-consumer flag and site; then replaces the key's guard
+    ///       ancestry with the authored replay condition, which `None` makes unconditional.
+    /// WHY: selected-away occurrences can leave the rebuilt key guard-only or with another output,
+    ///      and the published declaration decides its contract, diagnostics and replay ancestry.
+    pub(crate) fn restore_receiver(
+        &mut self,
+        key: &SlotKey,
+        output: T,
+        consumes_value: bool,
+        replay_condition: Option<&[Vec<SlotKey>]>,
+        site: TemplateSite,
+    ) {
+        let receiver = TirSlotReceivingType {
+            output,
+            span: site.span,
+            owner: site.owner,
+            consumes_value,
+        };
+        if let Some(existing) = self.keys.get_mut(key) {
+            *existing = receiver;
+            self.guard_conflicts.remove(key);
+        } else {
+            self.insert_key(*key, receiver);
+        }
+        self.restore_replay_condition(*key, replay_condition);
+    }
+
+    fn restore_replay_condition(
+        &mut self,
+        key: SlotKey,
+        replay_condition: Option<&[Vec<SlotKey>]>,
+    ) {
+        match replay_condition {
+            None => {
+                let remove = if let Some(guarded) = self.guarded_consumers.as_deref_mut() {
+                    guarded.by_key.remove(&key);
+                    guarded.by_key.is_empty()
+                } else {
+                    false
+                };
+                if remove {
+                    self.guarded_consumers = None;
+                }
+            }
+            Some(chains) => {
+                let guarded = self
+                    .guarded_consumers
+                    .get_or_insert_with(|| Box::new(GuardedConsumers::default()));
+                guarded.replace_condition(key, chains);
             }
         }
+    }
+
+    fn insert_key(&mut self, key: SlotKey, receiver: TirSlotReceivingType<T>) {
+        self.keys.insert(key, receiver);
         match key {
             SlotKey::Default => {
                 self.has_default_slot = true;
             }
 
             SlotKey::Named(name) => {
-                self.named_slots.insert(*name);
+                self.named_slots.insert(name);
             }
 
             SlotKey::Positional(index) => {
-                if let Err(insertion) = self.positional_slots.binary_search(index) {
-                    self.positional_slots.insert(insertion, *index);
+                if let Err(insertion) = self.positional_slots.binary_search(&index) {
+                    self.positional_slots.insert(insertion, index);
                 }
             }
         }
@@ -420,6 +659,17 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
 
     pub(crate) fn receiving_type(&self, key: &SlotKey) -> Option<TirSlotReceivingType<T>> {
         self.keys.get(key).copied()
+    }
+
+    /// Every authored key with its receiving contract, in [`Self::ordered_slot_keys`] order.
+    pub(crate) fn ordered_receivers(
+        &self,
+        string_table: &StringTable,
+    ) -> Vec<(SlotKey, TirSlotReceivingType<T>)> {
+        self.ordered_slot_keys(string_table)
+            .into_iter()
+            .map(|key| (key, self.keys[&key]))
+            .collect()
     }
 
     /// Returns whether some non-guard occurrence consumes this key's value.
@@ -461,6 +711,7 @@ impl TirSlotSchema<Option<ConstructionOutput>> {
             receiving: TirSlotReceivingType {
                 output,
                 span: receiving.span,
+                owner: receiving.owner,
                 consumes_value: receiving.consumes_value,
             },
         })
@@ -732,6 +983,7 @@ where
         active_guarded: FxHashSet::default(),
         guard: None,
         consumers: GuardedConsumers::default(),
+        site_frames: Vec::new(),
     };
 
     if collect_schema {
@@ -800,6 +1052,21 @@ struct LayoutWalk<T> {
     active_guarded: FxHashSet<(TemplateWrapperReference, T)>,
     guard: Option<usize>,
     consumers: GuardedConsumers,
+    /// Completed wrapper contracts currently being harvested, innermost last.
+    ///
+    /// WHAT: keeps each active wrapper's authoritative receiver sites and declaration
+    ///       fallback available to its reconstructed tree.
+    /// WHY: a nested wrapper rebuilt without published sites still belongs to its
+    ///      enclosing wrapper's receiver contract, so its named occurrences must label
+    ///      the enclosing donor receiver rather than the rebuilt consumer reference.
+    site_frames: Vec<SiteFrame>,
+}
+
+/// One wrapper's published contract while its reconstructed tree is harvested.
+#[derive(Clone)]
+struct SiteFrame {
+    completed: Option<Rc<TirSlotSchema>>,
+    declaration_site: Option<TemplateSite>,
 }
 
 impl<T> LayoutWalk<T> {
@@ -814,6 +1081,21 @@ impl<T> LayoutWalk<T> {
             .ok_or_else(|| layout_error("Slot intake closed an absent guard."))?;
         self.guard = self.consumers.paths[path].parent;
         Ok(())
+    }
+
+    fn current_guard_chain(&self) -> Option<Vec<SlotKey>> {
+        let mut path = self.guard?;
+        let mut chain = Vec::new();
+        loop {
+            let node = &self.consumers.paths[path];
+            chain.push(node.key);
+            match node.parent {
+                Some(parent) => path = parent,
+                None => break,
+            }
+        }
+        chain.reverse();
+        Some(chain)
     }
 
     fn record_consumer(&mut self, schema: &TirSlotSchema<T>, key: SlotKey) {
@@ -832,6 +1114,83 @@ impl<T> LayoutWalk<T> {
             paths.remove(&key);
         }
     }
+
+    /// The authoritative receiver of a named key from the nearest active wrapper contract.
+    ///
+    /// WHAT: returns the innermost active completed receiver for `key`.
+    /// WHY: structural occurrences inside a rebuilt wrapper can carry a different output
+    ///      than the wrapper's published receiver, so recording the reconstructed output
+    ///      would conflict with the wrapper's own contract.
+    fn authoritative_receiver(&self, key: &SlotKey) -> Option<TirSlotReceivingType> {
+        self.site_frames.iter().rev().find_map(|frame| {
+            frame
+                .completed
+                .as_deref()
+                .and_then(|schema| schema.receiving_type(key))
+        })
+    }
+
+    /// Resolves the diagnostic site of a named occurrence from the active wrapper contracts.
+    ///
+    /// WHAT: prefers the nearest receiver site with source information, then that wrapper's
+    ///       declaration site, and finally the occurrence's own fallback site.
+    /// WHY: a nested wrapper rebuilt without published sites still labels the enclosing wrapper's
+    ///      donor receiver, never the rebuilt consumer reference span.
+    fn named_site(&self, key: &SlotKey, fallback: TemplateSite) -> TemplateSite {
+        for frame in self.site_frames.iter().rev() {
+            if let Some(completed) = frame.completed.as_deref()
+                && let Some(receiving) = completed.receiving_type(key)
+            {
+                let site = receiving.site();
+                if site.span.is_some() || site.owner.is_some() {
+                    return site;
+                }
+            }
+            if let Some(site) = frame.declaration_site
+                && (site.span.is_some() || site.owner.is_some())
+            {
+                return site;
+            }
+        }
+        fallback
+    }
+}
+
+/// Records one harvested named occurrence, using the active wrapper contract when it owns the key.
+///
+/// WHAT: records the occurrence with its structural consumer flag, taking the output from the
+///       active wrapper contract that owns the key, else from the structure, and the resolved
+///       donor site.
+/// WHY: structural occurrences reconstructed from a rebuilt wrapper can carry another output;
+///      recording that output would conflict with the wrapper's own authoritative contract.
+///      The flag stays structural: a guard is never a value occurrence, and treating it as one
+///      would hide the guard ancestry of later guarded consumers. Value consumers selected away
+///      by rebuild are merged from the completed contract afterwards.
+fn record_harvested_named_key<T>(
+    schema: &mut TirSlotSchema<T>,
+    walk: &LayoutWalk<T>,
+    key: &SlotKey,
+    structural_output: T,
+    node_span: Option<SourceSpan>,
+    consumes_value: bool,
+) where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
+    let fallback_site = TemplateSite {
+        span: node_span,
+        owner: None,
+    };
+    let output = walk
+        .authoritative_receiver(key)
+        .map_or(structural_output, |authoritative| {
+            authoritative.output.into()
+        });
+    schema.record_key_at(
+        key,
+        output,
+        walk.named_site(key, fallback_site),
+        consumes_value,
+    );
 }
 
 /// A typed loop head receives the body into its aggregate. Its wrapper
@@ -1170,6 +1529,47 @@ where
     if walk.guard.is_some() && !walk.active_guarded.insert((reference, output)) {
         return Ok(());
     }
+
+    let own_completed = store
+        .completed_slot_schema(reference.root, reference.context)
+        .cloned();
+    walk.site_frames.push(SiteFrame {
+        completed: own_completed.clone(),
+        declaration_site: wrapper.declaration_site,
+    });
+    let result = collect_harvested_wrapper(
+        store,
+        reference,
+        wrapper,
+        output,
+        schema,
+        walk,
+        own_completed.as_deref(),
+    );
+    walk.site_frames.pop();
+    if walk.guard.is_some() {
+        walk.active_guarded.remove(&(reference, output));
+    }
+    result
+}
+
+/// Harvests one wrapper's reference context, conditional wrappers and structural named slots.
+///
+/// WHAT: runs the structural collection and then merges the wrapper's complete named contract.
+/// WHY: the caller owns the active site frame so every nested harvest sees the wrapper's
+///      authoritative receiver sites even when the wrapper's tree was rebuilt without its own.
+fn collect_harvested_wrapper<T>(
+    store: &TemplateIrStore,
+    reference: TemplateWrapperReference,
+    wrapper: &TemplateIr,
+    output: T,
+    schema: &mut TirSlotSchema<T>,
+    walk: &mut LayoutWalk<T>,
+    completed: Option<&TirSlotSchema>,
+) -> Result<(), InfrastructureFailure>
+where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
     collect_reference_context_named_slots(store, reference.context, schema, walk)?;
     collect_wrapper_named_slots(store, wrapper.conditional_child_wrapper_set, schema, walk)?;
     let mut visiting_nodes = FxHashSet::default();
@@ -1181,10 +1581,107 @@ where
         &mut visiting_nodes,
         walk,
     )?;
-    if walk.guard.is_some() {
-        walk.active_guarded.remove(&(reference, output));
+    if let Some(completed) = completed {
+        merge_completed_named_receivers(schema, completed, walk);
     }
     Ok(())
+}
+
+/// Merges a harvested wrapper's completed named receiver contracts into the enclosing schema.
+///
+/// WHAT: records each named receiver's output, value-consumer flag and resolved donor site as an
+///       occurrence in the enclosing harvest, then folds its authored replay condition into the
+///       enclosing guard ancestry under the active guard chain. Conflicts stay checked against
+///       existing occurrences.
+/// WHY: selected-away value occurrences and guard-only rebuilt nodes can hide a receiver's
+///      published contract, replay ancestry or donor site; an enclosing application must still
+///      consume, replay and label that named slot as the local twin does. Sites missing from a
+///      nested wrapper's own rebuilt contract fall back to the enclosing wrapper's published
+///      receiver site.
+fn merge_completed_named_receivers<T>(
+    schema: &mut TirSlotSchema<T>,
+    completed: &TirSlotSchema,
+    walk: &mut LayoutWalk<T>,
+) where
+    T: Copy + Eq + Hash + From<ConstructionOutput>,
+{
+    let mut receivers = completed
+        .keys
+        .iter()
+        .filter(|(key, _)| matches!(key, SlotKey::Named(_)))
+        .map(|(key, receiving)| (key, *receiving))
+        .collect::<Vec<_>>();
+    receivers.sort_unstable_by_key(|(key, _)| match key {
+        SlotKey::Named(name) => name.index(),
+        _ => 0,
+    });
+    let enclosing_guard = walk.current_guard_chain();
+    for (key, receiving) in receivers {
+        if receiving.consumes_value {
+            let receiver_condition = completed.receiver_replay_condition(key);
+            merge_receiver_replay_condition(
+                schema,
+                &mut walk.consumers,
+                *key,
+                enclosing_guard.as_deref(),
+                receiver_condition.as_deref(),
+            );
+        }
+        schema.record_key_at(
+            key,
+            receiving.output.into(),
+            walk.named_site(key, receiving.site()),
+            receiving.consumes_value,
+        );
+    }
+}
+
+/// Folds one wrapper receiver's replay condition into the enclosing walk's guard ancestry.
+///
+/// WHAT: prefixes the active enclosing guard chain onto every authored receiver chain, or records
+///       the enclosing guard chain alone for an unconditional receiver. An unconditional
+///       occurrence in the enclosing schema wins over guarded ones, matching structural walk
+///       order. An already guarded value consumer keeps its chains and gains the new ones.
+/// WHY: the merged receiver stands for occurrences the rebuilt wrapper no longer contains, so
+///      the enclosing schema must replay under the same combined guard presences as a local twin.
+fn merge_receiver_replay_condition<T>(
+    schema: &TirSlotSchema<T>,
+    consumers: &mut GuardedConsumers,
+    key: SlotKey,
+    enclosing_guard: Option<&[SlotKey]>,
+    receiver_condition: Option<&[Vec<SlotKey>]>,
+) {
+    let condition = match (enclosing_guard, receiver_condition) {
+        (None, None) => None,
+        (Some(guard), None) => Some(vec![guard.to_vec()]),
+        (None, Some(chains)) => Some(chains.to_vec()),
+        (Some(guard), Some(chains)) => Some(
+            chains
+                .iter()
+                .map(|chain| guard.iter().chain(chain).copied().collect())
+                .collect(),
+        ),
+    };
+    match condition {
+        None => {
+            consumers.by_key.remove(&key);
+        }
+        Some(chains) => {
+            let unconditional = schema
+                .keys
+                .get(&key)
+                .is_some_and(|entry| entry.consumes_value)
+                && !consumers.by_key.contains_key(&key);
+            if unconditional {
+                return;
+            }
+            let indices = chains
+                .iter()
+                .filter_map(|chain| consumers.push_chain(chain))
+                .collect::<Vec<_>>();
+            consumers.by_key.entry(key).or_default().extend(indices);
+        }
+    }
 }
 
 /// Records named slots of wrapper sets inherited at a reference's fixed-child occurrences.
@@ -1282,7 +1779,7 @@ where
             // Named-only expansion leaves loose guards to the decorated child.
             let named = matches!(key, SlotKey::Named(_));
             if named {
-                schema.record_key(key, output, node.span, false);
+                record_harvested_named_key(schema, walk, key, output, node.span, false);
                 walk.enter_guard(*key);
             }
             collect_named_slots_from_node(store, *body, output, schema, visiting_nodes, walk)?;
@@ -1296,7 +1793,14 @@ where
             if !placeholder.closed {
                 if matches!(placeholder.key, SlotKey::Named(_)) {
                     walk.record_consumer(schema, placeholder.key);
-                    schema.record_key(&placeholder.key, output, node.span, true);
+                    record_harvested_named_key(
+                        schema,
+                        walk,
+                        &placeholder.key,
+                        output,
+                        node.span,
+                        true,
+                    );
                 }
                 collect_wrapper_named_slots(store, placeholder.child_wrapper_set, schema, walk)?;
                 collect_wrapper_named_slots(

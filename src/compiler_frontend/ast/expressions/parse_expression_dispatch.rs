@@ -957,6 +957,7 @@ fn dispatch_non_group_expression_token(
                 path_syntax,
                 token_stream,
                 context,
+                type_interner.environment_mut_for_derived_types(),
                 expression_builder,
                 const_values,
                 state.value_mode,

@@ -547,20 +547,9 @@ impl ModuleMaterialisationCapture {
                 let field_declaration =
                     nominal_path.and_then(|path| self.field_declaration(path, name, path_fork));
                 let folded_default = field_declaration
-                    .and_then(|declaration| {
-                        declaration
-                            .value
-                            .default()
-                            .map(|value_id| (declaration.id, value_id))
-                    })
-                    .map(|(path, value_id)| {
-                        self.stable_folded_value_at_default_path(
-                            const_values,
-                            &path,
-                            value_id,
-                            resources,
-                            path_fork,
-                        )
+                    .and_then(|declaration| declaration.value.default())
+                    .map(|value_id| {
+                        self.stable_folded_value(const_values, value_id, resources, path_fork)
                     })
                     .transpose()?;
                 let authored_span = field_declaration

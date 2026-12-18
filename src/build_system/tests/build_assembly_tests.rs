@@ -396,6 +396,7 @@ fn const_declaration(
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Resource(resource_origin),
             ])),
+            template_sites: Vec::new(),
         }),
     }
 }

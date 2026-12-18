@@ -1,0 +1,22 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''<q>a<q>b/<q>a<q>b|<q>a<q>b/<q>a<q>b|<q>a<q>b/<q>a<q>b
+(<q>)/(<q>)|(<z>)/(<z>)
+25/25|7/7
+17/17|24/24
+1/1|2/2|32/32
+432
+<img src="cdn/logo.svg" alt="Alt">|<img src="cdn/logo.svg" alt="Alt">
+<img src="" alt="Alt">|<img src="" alt="Alt">|x:<img src="logo.svg" alt="Alt">|x:<img src="logo.svg" alt="Alt">
+019/019|<q>ab/<q>ab
+<img src="fallback.png" alt="Alt">|<img src="fallback.png" alt="Alt">|<img src="" alt="Alt">|<img src="" alt="Alt">
+22/0/0|YY/1/1|YaYa/1/1
+356/356|1/1
+24/24|7/7
+xa/xa
+a/a
+2/2|2/2
+1/1/1/1|1/1'''

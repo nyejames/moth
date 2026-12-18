@@ -16,6 +16,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
+use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{PublicCallParameterAccess, PublicCallSummary};
@@ -338,6 +339,9 @@ pub(crate) struct PublicAliasSemantics {
 pub(crate) struct PublicConstantSemantics {
     pub(crate) type_identity: CanonicalTypeIdentity,
     pub(crate) folded_value: PublicFoldedValue,
+    /// Diagnostic sites of each template in `folded_value`, in import order. They never change
+    /// what a consumer receives, so a fingerprint of the contract excludes them.
+    pub(crate) template_sites: Vec<PublicTemplateSites>,
 }
 
 /// The semantic facts for one exported trait: its ordered requirements with receiver access,

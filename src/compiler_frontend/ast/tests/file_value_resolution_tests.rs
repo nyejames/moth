@@ -835,6 +835,7 @@ fn resolve_file_value_fixture(
         path_syntax_id,
         &cursor,
         &context,
+        &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment::new(),
         &mut expression_builder,
         &mut const_values,
         &ValueMode::ImmutableOwned,

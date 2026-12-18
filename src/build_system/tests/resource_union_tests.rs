@@ -9,10 +9,13 @@ use crate::build_system::resource_unions::{
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::{SlotDefault, SlotReceiver, TemplateOutput};
 use crate::compiler_frontend::folded_value::{
     FoldedAllocationDefinition, OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate,
     PublicConstTemplateKind, PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedValue,
@@ -201,10 +204,12 @@ fn an_imported_insert_child_keeps_its_resource_live() {
     append_public_folded_value(
         &mut union,
         &PublicFoldedValue::ConstTemplate {
-            template: PublicConstTemplate {
+            template: Box::new(PublicConstTemplate {
                 kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
                     "icon".into(),
                 )),
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::InsertChild {
                     skip_parent_child_wrappers: true,
                     body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
@@ -213,7 +218,7 @@ fn an_imported_insert_child_keeps_its_resource_live() {
                 }],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
-            },
+            }),
             folded: None,
         },
     );
@@ -225,12 +230,25 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
     let default_resource = origin("assets/default.svg");
     let template = PublicConstTemplate {
         kind: PublicConstTemplateKind::Wrapper,
+        output: TemplateOutput::Text,
+        receivers: vec![SlotReceiver {
+            key: PublicTemplateSlotKey::Default,
+            output: TemplateOutput::Text,
+            consumes_value: true,
+            replay_condition: None,
+        }],
         pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
             key: PublicTemplateSlotKey::Default,
-            default: Some(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(default_resource.clone()),
-            ])),
-            default_provenance: SyntheticInterfaceProvenance::empty(),
+            default: Some(SlotDefault {
+                type_id: CanonicalTypeIdentity::Collection {
+                    element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)),
+                    fixed_capacity: None,
+                },
+                value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
+                    OwnedFoldedStringPiece::Resource(default_resource.clone()),
+                ])),
+                provenance: SyntheticInterfaceProvenance::empty(),
+            }),
             applied_child_wrappers: Vec::new(),
             child_wrappers: Vec::new(),
             skip_parent_child_wrappers: false,
@@ -242,7 +260,7 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
     append_public_folded_value(
         &mut union,
         &PublicFoldedValue::ConstTemplate {
-            template,
+            template: Box::new(template),
             folded: None,
         },
     );
@@ -284,6 +302,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(exported_resource.clone()),
                     ])),
+                    template_sites: Vec::new(),
                 }),
             },
             PublicDeclarationRecord {
@@ -294,6 +313,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(private_resource.clone()),
                     ])),
+                    template_sites: Vec::new(),
                 }),
             },
         ],

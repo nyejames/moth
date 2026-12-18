@@ -525,10 +525,12 @@ fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFold
 }
 
 #[test]
-fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
-    use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
-    use crate::compiler_frontend::folded_value::{
-        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+fn staged_annotation_charges_template_pieces_but_not_interned_text() {
+    use crate::compiler_frontend::ast::const_values::store::{
+        ConstStringValue, StoredConstTemplate,
+    };
+    use crate::compiler_frontend::folded_template::{
+        ConstTemplatePattern, TemplateOutput, TemplatePatternKind, TemplatePiece,
     };
     use crate::compiler_frontend::synthetic_interface_provenance::{
         SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
@@ -554,15 +556,19 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::Wrapper,
-                    pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
-                        text,
-                    ))],
-                    conditional_child_wrappers: Vec::new(),
-                    folded_provenance: Default::default(),
-                }
-                .into(),
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::Wrapper,
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        // Each piece repeats the interned text. Only the piece list is copied.
+                        pieces: vec![TemplatePiece::Text(ConstStringValue::Text(interned)); 1024],
+                        conditional_child_wrappers: Vec::new(),
+                        folded_provenance: Default::default(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
                 folded: None,
             },
             None,
@@ -602,6 +608,68 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
         before
     );
     assert_eq!(meter.borrow().retained_memory_bytes, before.1);
+}
+
+#[test]
+fn template_occurrence_allocation_charges_boxed_sites_and_receiver_slice() {
+    use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
+    use crate::compiler_frontend::folded_template::{
+        ConstTemplatePattern, LocalTemplateSites, TemplateOutput, TemplatePatternKind,
+        TemplateReceiverSite,
+    };
+    use crate::compiler_frontend::source::FrozenIdentityHandle;
+
+    let pattern = Box::new(ConstTemplatePattern {
+        kind: TemplatePatternKind::Wrapper,
+        output: TemplateOutput::Text,
+        receivers: Vec::new(),
+        pieces: Vec::new(),
+        conditional_child_wrappers: Vec::new(),
+        folded_provenance: Default::default(),
+    });
+    let receivers = vec![
+        TemplateReceiverSite {
+            span: None,
+            owner: None,
+        },
+        TemplateReceiverSite {
+            span: None,
+            owner: None,
+        },
+    ]
+    .into_boxed_slice();
+    let sites = Box::new(LocalTemplateSites {
+        declaration: None,
+        receivers,
+        owner: None,
+    });
+    let sites_bytes = std::mem::size_of::<LocalTemplateSites>()
+        + 2 * std::mem::size_of::<TemplateReceiverSite<Option<FrozenIdentityHandle>>>();
+    let with_sites = ConstValuePayload::Template {
+        template: StoredConstTemplate::Portable {
+            pattern: pattern.clone(),
+            authored_insert: None,
+            sites: Some(sites),
+        },
+        folded: None,
+    };
+    let without_sites = ConstValuePayload::Template {
+        template: StoredConstTemplate::Portable {
+            pattern: pattern.clone(),
+            authored_insert: None,
+            sites: None,
+        },
+        folded: None,
+    };
+    let pattern_bytes = std::mem::size_of_val(pattern.as_ref()) + pattern.cloned_allocation_bytes();
+    assert_eq!(
+        occurrence_payload_allocation(&with_sites),
+        (pattern_bytes + sites_bytes, 0)
+    );
+    assert_eq!(
+        occurrence_payload_allocation(&without_sites),
+        (pattern_bytes, 0)
+    );
 }
 
 #[test]

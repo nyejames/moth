@@ -40,6 +40,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, InvalidConfigReason,
 };
+use crate::compiler_frontend::folded_template::{SlotReceiver, TemplateOutput};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
     PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedField, PublicFoldedValue,
@@ -53,7 +54,6 @@ use crate::compiler_frontend::single_source_compilation::{
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use crate::projects::routing::{PageUrlStyle, parse_html_site_config};
 use crate::projects::settings::Config;
@@ -440,12 +440,14 @@ fn converts_concrete_templates_to_declared_string_fields() {
         ]),
     ] {
         let template = PublicFoldedValue::ConstTemplate {
-            template: PublicConstTemplate {
+            template: Box::new(PublicConstTemplate {
                 kind: PublicConstTemplateKind::Wrapper,
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::Text(piece)],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
-            },
+            }),
             folded: None,
         };
 
@@ -469,19 +471,25 @@ fn rejects_unresolved_templates_in_open_schema_nodes() {
     let schema = site_record_schema(UnknownFieldPolicy::Preserve);
     let mut string_table = StringTable::new();
     let template = PublicFoldedValue::ConstTemplate {
-        template: PublicConstTemplate {
+        template: Box::new(PublicConstTemplate {
             kind: PublicConstTemplateKind::Wrapper,
+            output: TemplateOutput::Text,
+            receivers: vec![SlotReceiver {
+                key: PublicTemplateSlotKey::Named("title".to_owned()),
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: None,
+            }],
             pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
                 key: PublicTemplateSlotKey::Named("title".to_owned()),
                 default: None,
-                default_provenance: SyntheticInterfaceProvenance::empty(),
                 applied_child_wrappers: Vec::new(),
                 child_wrappers: Vec::new(),
                 skip_parent_child_wrappers: false,
             })],
             conditional_child_wrappers: Vec::new(),
             folded_provenance: Default::default(),
-        },
+        }),
         folded: None,
     };
 
@@ -801,7 +809,7 @@ fn accepts_int_collection_and_nested_optional_elements() {
 fn apply_result(result: Result<(), ConfigApplyError>) -> Result<(), Vec<DiagnosticDraft>> {
     match result {
         Ok(()) => Ok(()),
-        Err(ConfigApplyError::Diagnostics { errors, .. }) => Err(errors),
+        Err(ConfigApplyError::Diagnostics(errors)) => Err(errors),
         Err(ConfigApplyError::FixedOnlyInput(error)) => Err(vec![error]),
         Err(ConfigApplyError::Compiler(error)) => panic!("{}", error.message),
     }
@@ -838,8 +846,8 @@ fn folded_source(
                             .map(|field| FoldedConfigField {
                                 name: field.name,
                                 span: None,
-                                value: Some((field.value, field.type_identity)),
-                                uses_config_input: false,
+                                value: field.value,
+                                type_identity: field.type_identity,
                             })
                             .collect(),
                     ),
@@ -849,7 +857,6 @@ fn folded_source(
                 name_span: None,
             })
             .collect(),
-        has_nonportable_settings: false,
         external_package_declarations: Vec::new(),
         resolution_records: Vec::new(),
         project_field_dependencies: Vec::new(),
@@ -1241,7 +1248,6 @@ fn named_setting_shape_diagnostics_keep_an_authored_location() {
                 binding_packages: &surface.binding_packages,
                 build_config_inputs: &inputs,
                 builder_config_globals: &globals,
-                project_sections: surface.config_schemas.project_sections(),
             },
             &mut string_table,
         )
@@ -1285,7 +1291,7 @@ fn named_setting_shape_diagnostics_keep_an_authored_location() {
 }
 
 #[test]
-fn nonportable_config_settings_are_reported_instead_of_treated_as_absent() {
+fn typed_template_config_settings_report_ordinary_value_diagnostics() {
     let surface = html_builder_surface();
     let style_directives = StyleDirectiveRegistry::built_ins();
     for (settings, reason) in [
@@ -1313,7 +1319,6 @@ fn nonportable_config_settings_are_reported_instead_of_treated_as_absent() {
                 binding_packages: &surface.binding_packages,
                 build_config_inputs: &Default::default(),
                 builder_config_globals: &Default::default(),
-                project_sections: surface.config_schemas.project_sections(),
             },
             &mut strings,
         );
@@ -1321,7 +1326,7 @@ fn nonportable_config_settings_are_reported_instead_of_treated_as_absent() {
         let file_id = compiled.file_id;
         let compiled = compiled
             .result
-            .expect("the schema owner diagnoses nonportable settings");
+            .expect("typed template settings project like any other value");
         let errors = test_diagnostics(
             apply_result(validate_and_apply_config_declarations(
                 &mut Config::new(PathBuf::from("project")),
@@ -1656,7 +1661,6 @@ fn rejects_unknown_project_fields_in_authored_order_without_applying_the_record(
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_sections: surface.config_schemas.project_sections(),
         },
         &mut string_table,
     )
@@ -1731,7 +1735,6 @@ fn applies_direct_project_config_global_through_validation() {
             binding_packages: &surface.binding_packages,
             build_config_inputs: &inputs,
             builder_config_globals: &globals,
-            project_sections: surface.config_schemas.project_sections(),
         },
         &mut string_table,
     )
@@ -1764,7 +1767,6 @@ fn applies_optional_direct_project_config_absence_and_retains_resolution_provena
             binding_packages: &surface.binding_packages,
             build_config_inputs: &inputs,
             builder_config_globals: &globals,
-            project_sections: surface.config_schemas.project_sections(),
         },
         &mut string_table,
     )
@@ -2163,7 +2165,7 @@ fn diagnostic_limits_invalid_values() {
         InvalidConfigCode::InvalidConfigValueShape
     );
 
-    // The ordinary field validation rejects input provenance even for a valid value.
+    // The fixed-field input precheck rejects input provenance even for a valid value.
     let (_, errors) = compile_and_apply_authored_config(
         "$config\nmodule_limit #I32? = 7\nproject #= (\n    name = \"docs\",\n    max_errors_per_module = module_limit,\n)\n",
         &surface,
@@ -2293,7 +2295,6 @@ fn compile_authored_config_source(
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_sections: surface.config_schemas.project_sections(),
         },
         string_table,
     )
@@ -2782,7 +2783,6 @@ fn several_builder_sections_with_one_output_root_owner_are_accepted() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_sections: surface.config_schemas.project_sections(),
         },
         &mut string_table,
     )

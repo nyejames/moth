@@ -1807,7 +1807,11 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 parse.numeric_retention = NumericFragmentRetention::LiteralRecipe;
             }
             create_expression_with_trailing_newline_policy(parse).map_err(|error| {
-                super::tir::RoutedSlotArgument::translate_literal_mismatch(routed, error)
+                super::tir::RoutedSlotArgument::translate_literal_mismatch(
+                    routed,
+                    error,
+                    input.context,
+                )
             })
         };
         let expression = match expression {

@@ -16,9 +16,8 @@ use super::core_directives::{
 };
 use super::handler_directives::apply_handler_style_directive;
 use super::head_expressions::{
-    TemplateHeadExpressionContext, public_template_needs_application,
-    push_parsed_template_head_expression, push_template_head_path_expression,
-    try_handle_template_value_in_template_head,
+    TemplateHeadExpressionContext, push_parsed_template_head_expression,
+    push_template_head_path_expression, try_handle_template_value_in_template_head,
 };
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
@@ -824,7 +823,7 @@ impl TemplateHeadLookup<'_> {
                             Some(FileContentSource::Frozen(PublicFoldedValue::ConstTemplate {
                                 template,
                                 ..
-                            })) if public_template_needs_application(template) => {
+                            })) if template.needs_application() => {
                                 PrescannedHeadRole::FrozenFileReceiver
                             }
                             _ => Ordinary,
@@ -1023,7 +1022,7 @@ impl TemplateHeadLookup<'_> {
         insert_only: bool,
     ) -> PrescannedHeadRole {
         use crate::compiler_frontend::ast::templates::template::StoredTemplateKind;
-        use crate::compiler_frontend::folded_value::PublicConstTemplateKind;
+        use crate::compiler_frontend::folded_template::TemplatePatternKind;
         if insert_only {
             return if matches!(
                 self.const_values.structural_template_kind(value),
@@ -1036,13 +1035,9 @@ impl TemplateHeadLookup<'_> {
         }
         match self.const_values.payload(value) {
             Some(ConstValuePayload::Template { template, .. })
-                if template
-                    .portable()
-                    .is_none_or(public_template_needs_application) =>
+                if template.pattern().needs_application() =>
             {
-                if template.portable().is_some_and(|template| {
-                    matches!(template.kind, PublicConstTemplateKind::SlotInsert(_))
-                }) {
+                if matches!(template.pattern().kind, TemplatePatternKind::SlotInsert(_)) {
                     PrescannedHeadRole::Structural
                 } else {
                     PrescannedHeadRole::Receiver {
@@ -1418,10 +1413,6 @@ fn parse_head_items(
                         &mut context.template_ir_store.borrow_mut(),
                         expression_builder,
                         const_values,
-                        context
-                            .file_value_resolution
-                            .as_ref()
-                            .map(|services| &*services.module_resources),
                         string_table,
                         span.anchor,
                     )?,
@@ -1620,10 +1611,6 @@ fn parse_head_items(
                             &mut context.template_ir_store.borrow_mut(),
                             expression_builder,
                             const_values,
-                            context
-                                .file_value_resolution
-                                .as_ref()
-                                .map(|services| &*services.module_resources),
                             string_table,
                             value_span,
                         )?;
@@ -1910,7 +1897,9 @@ fn parse_head_items(
                     Some(construction_context),
                 )
                 .map_err(|error| {
-                    super::super::tir::RoutedSlotArgument::translate_literal_mismatch(routed, error)
+                    super::super::tir::RoutedSlotArgument::translate_literal_mismatch(
+                        routed, error, context,
+                    )
                 });
                 // The ordinary parser consumes all grouping syntax. The retained value
                 // is only structural evidence for a complete operand, never for a prefix.

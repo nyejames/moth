@@ -4,17 +4,21 @@
 //! `has_slots` come from one cycle-guarded walk. Missing authority and cycles
 //! are `InfrastructureFailure`.
 
+use std::rc::Rc;
+
 use super::super::construction_output::ConstructionOutput;
 use super::super::ids::{TemplateIrId, TemplateIrNodeId};
 use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
 use super::super::overlays::{
     TemplateViewContext, TirWrapperApplicationMode, TirWrapperContext, TirWrapperContextOverlay,
 };
-use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
+use super::super::refs::{
+    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
+};
 use super::super::slot_layout::{
-    IntakeRoot, IntakeRootEntry, collect_intake_schema, collect_tir_slot_layout,
-    collect_tir_slot_layout_from_root, collect_tir_slot_layout_with_context,
-    collect_tir_slot_schema_with_context,
+    IntakeRoot, IntakeRootEntry, TemplateSite, TirSlotSchema, collect_intake_schema,
+    collect_tir_slot_layout, collect_tir_slot_layout_from_root,
+    collect_tir_slot_layout_with_context, collect_tir_slot_schema_with_context,
 };
 use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
 use super::super::store::{MalformedTirStore, TemplateIrStore};
@@ -23,6 +27,8 @@ use super::super::view::TemplateTirPhase;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 fn finish_string_template(
@@ -504,8 +510,8 @@ fn layout_types_keys_at_their_enclosing_construction() {
     };
     let first_span = authored_span(10);
     let later_span = authored_span(40);
-    let one = b.push_slot_node(positional.clone(), first_span);
-    let two = b.push_slot_node(positional.clone(), None);
+    let one = b.push_slot_node(positional, first_span);
+    let two = b.push_slot_node(positional, None);
     let empty = b.push_sequence_node(Vec::new(), None);
     let guard_body = b.push_supplied_guard_node(guard, empty, None);
     let text_slot = b.push_slot_node(text_key, None);
@@ -556,8 +562,8 @@ fn layout_types_keys_at_their_enclosing_construction() {
         .unwrap()
         .schema;
     for (key, output) in [
-        (positional.clone(), ordered),
-        (guard.clone(), ordered),
+        (positional, ordered),
+        (guard, ordered),
         (fixed_key, fixed),
         (text_key, ConstructionOutput::Text),
     ] {
@@ -870,4 +876,608 @@ fn pending_intake_guard_markers_track_ancestry_without_synthesizing_slots() {
     assert!(schema.replays_slot(after_key, |key| key == outer));
     assert!(!schema.replays_slot(after_key, |_| false));
     assert!(!schema.replays_slot(after_key, |key| key == inner));
+}
+
+fn layout_test_span(source: usize, start: u32, length: u32) -> SourceSpan {
+    SourceSpan::new(
+        SourceId::from_index(source),
+        LocalSpan::exact_inline(start, length).unwrap(),
+    )
+}
+
+#[test]
+fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
+    let mut string_table = StringTable::new();
+    let tone = SlotKey::Named(string_table.intern("tone"));
+    let outer = SlotKey::Named(string_table.intern("outer"));
+    let fresh = SlotKey::Named(string_table.intern("fresh"));
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&FrozenIdentityHandle::new());
+    let restored = ConstructionOutput::FixedText(builtin_type_ids::STRING);
+    let new_span = layout_test_span(1, 30, 4);
+    let site = TemplateSite {
+        span: Some(new_span),
+        owner: Some(owner),
+    };
+    let template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let slot = builder.push_slot_node(tone, None);
+        let guard = builder.push_supplied_guard_node(outer, slot, None);
+        let root = builder.push_sequence_node(vec![guard], None);
+        finish_string_template(&mut builder, root)
+    };
+    let mut schema = collect_tir_slot_layout(&store, template).unwrap().schema;
+    assert!(schema.has_guarded_consumers());
+    assert!(schema.replays_slot(tone, |key| key == outer));
+    assert!(
+        !schema.replays_slot(tone, |_| false),
+        "a guarded receiver must not replay when its guard is absent"
+    );
+
+    let authored_condition = schema.receiver_replay_condition(&tone);
+    schema.restore_receiver(&tone, restored, true, authored_condition.as_deref(), site);
+    let receiving = schema.receiving_type(&tone).unwrap();
+    assert_eq!(receiving.output, restored);
+    assert_eq!(receiving.site().span, Some(new_span));
+    assert_eq!(receiving.site().owner, Some(owner));
+    assert!(schema.has_value_consumer(&tone));
+    assert!(
+        schema.replays_slot(tone, |key| key == outer),
+        "restoring a receiver keeps its published guard ancestry"
+    );
+    assert!(
+        !schema.replays_slot(tone, |_| false),
+        "restoring a receiver keeps its guard from replaying when absent"
+    );
+    assert!(schema.has_guarded_consumers());
+
+    schema.restore_receiver(
+        &fresh,
+        ConstructionOutput::Text,
+        true,
+        None,
+        TemplateSite {
+            span: None,
+            owner: None,
+        },
+    );
+    assert!(schema.has_any_slots());
+    assert!(schema.has_value_consumer(&fresh));
+    assert!(schema.receiving_type(&fresh).is_some());
+
+    let mut conflicted = TirSlotSchema::<ConstructionOutput>::default();
+    conflicted.record_key_at(
+        &tone,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: Some(layout_test_span(1, 0, 4)),
+            owner: None,
+        },
+        false,
+    );
+    conflicted.record_key_at(
+        &tone,
+        restored,
+        TemplateSite {
+            span: Some(layout_test_span(1, 10, 4)),
+            owner: None,
+        },
+        false,
+    );
+    assert!(conflicted.conflict().is_some());
+    conflicted.restore_receiver(&tone, restored, true, None, site);
+    assert!(
+        conflicted.conflict().is_none(),
+        "restoring a value consumer drops the guard conflict recorded for its key"
+    );
+    assert!(conflicted.has_value_consumer(&tone));
+    let receiving = conflicted.receiving_type(&tone).unwrap();
+    assert_eq!(receiving.output, restored);
+    assert_eq!(receiving.site().span, Some(new_span));
+    assert_eq!(receiving.site().owner, Some(owner));
+}
+
+#[test]
+fn harvested_named_slots_keep_the_wrapper_receiver_site() {
+    let mut string_table = StringTable::new();
+    let tone = SlotKey::Named(string_table.intern("tone"));
+    let donor_declaration = Some(layout_test_span(2, 0, 4));
+    let donor_receiver = Some(layout_test_span(2, 10, 4));
+    let consumer_reference = Some(layout_test_span(1, 30, 4));
+    let owner_handle = FrozenIdentityHandle::new();
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&owner_handle);
+    let wrapper_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let slot = builder.push_slot_node(tone, consumer_reference);
+        finish_string_template(&mut builder, slot)
+    };
+    store
+        .template_mut(wrapper_template)
+        .expect("wrapper template exists")
+        .declaration_site = Some(TemplateSite {
+        span: donor_declaration,
+        owner: Some(owner),
+    });
+    let mut completed = TirSlotSchema::default();
+    completed.record_key_at(
+        &tone,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: donor_receiver,
+            owner: Some(owner),
+        },
+        true,
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: wrapper_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(completed),
+    );
+    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        wrapper_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+        SlotKey::Default,
+        store.next_slot_occurrence_id(),
+        None,
+        None,
+        Some(wrapper_set),
+        false,
+    );
+    let consumer_root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Slot { placeholder },
+        None,
+    ));
+    let consumer = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        finish_string_template(&mut builder, consumer_root)
+    };
+    let schema = collect_tir_slot_layout(&store, consumer).unwrap().schema;
+    let harvested = schema
+        .receiving_type(&tone)
+        .expect("the wrapper's named slot is harvested");
+    assert_eq!(
+        harvested.site().span,
+        donor_receiver,
+        "an imported named slot must label its donor receiver, never the consumer reference"
+    );
+    let harvested_owner = harvested
+        .site()
+        .owner
+        .expect("the harvested named slot keeps its donor owner");
+    assert_eq!(store.site_owners().handle(harvested_owner), owner_handle);
+}
+
+#[test]
+fn harvested_wrapper_merges_completed_named_receiver_contracts() {
+    let mut string_table = StringTable::new();
+    let flag = SlotKey::Named(string_table.intern("flag"));
+    let hidden = SlotKey::Named(string_table.intern("hidden"));
+    let tone = SlotKey::Named(string_table.intern("tone"));
+    let donor_flag = Some(layout_test_span(2, 0, 4));
+    let donor_hidden = Some(layout_test_span(2, 10, 4));
+    let donor_tone = Some(layout_test_span(2, 20, 4));
+    let local_tone = Some(layout_test_span(1, 5, 4));
+    let owner_handle = FrozenIdentityHandle::new();
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&owner_handle);
+    let wrapper_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let empty = builder.push_sequence_node(Vec::new(), None);
+        let guard = builder.push_supplied_guard_node(flag, empty, None);
+        let root = builder.push_sequence_node(vec![guard], None);
+        finish_string_template(&mut builder, root)
+    };
+    let mut completed = TirSlotSchema::default();
+    completed.record_key_at(
+        &flag,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: donor_flag,
+            owner: Some(owner),
+        },
+        true,
+    );
+    completed.record_key_at(
+        &hidden,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: donor_hidden,
+            owner: Some(owner),
+        },
+        true,
+    );
+    completed.record_key_at(
+        &tone,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING),
+        TemplateSite {
+            span: donor_tone,
+            owner: Some(owner),
+        },
+        true,
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: wrapper_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(completed),
+    );
+    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        wrapper_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let local_tone_slot = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        builder.push_slot_node(tone, local_tone)
+    };
+    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+        SlotKey::Default,
+        store.next_slot_occurrence_id(),
+        None,
+        None,
+        Some(wrapper_set),
+        false,
+    );
+    let consumer_root = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let placeholder_slot = builder.push_tir_slot_placeholder_node(placeholder, None);
+        builder.push_sequence_node(vec![local_tone_slot, placeholder_slot], None)
+    };
+    let consumer = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        finish_string_template(&mut builder, consumer_root)
+    };
+    let schema = collect_tir_slot_layout(&store, consumer).unwrap().schema;
+
+    let harvested_flag = schema
+        .receiving_type(&flag)
+        .expect("the guard-only node is harvested");
+    assert!(
+        harvested_flag.consumes_value(),
+        "a published receiver stays a value consumer even when the rebuilt tree kept only its guard"
+    );
+    assert_eq!(harvested_flag.output, ConstructionOutput::Text);
+    assert_eq!(harvested_flag.site().span, donor_flag);
+    assert_eq!(harvested_flag.site().owner, Some(owner));
+    assert!(schema.replays_slot(flag, |_| false));
+
+    let harvested_hidden = schema
+        .receiving_type(&hidden)
+        .expect("a receiver selected away entirely is still harvested");
+    assert!(harvested_hidden.consumes_value());
+    assert_eq!(harvested_hidden.output, ConstructionOutput::Text);
+    assert_eq!(harvested_hidden.site().span, donor_hidden);
+    assert_eq!(harvested_hidden.site().owner, Some(owner));
+
+    let conflict = schema
+        .conflict()
+        .expect("a completed receiver contract still conflicts with an enclosing occurrence");
+    assert_eq!(conflict.earlier.output, ConstructionOutput::Text);
+    assert_eq!(conflict.earlier.span, local_tone);
+    assert_eq!(
+        conflict.later.output,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING)
+    );
+    assert_eq!(conflict.later.span, donor_tone);
+    assert_eq!(conflict.later.site().owner, Some(owner));
+}
+
+#[test]
+fn harvested_named_slots_inside_an_inherited_guard_child_keep_the_wrapper_receiver_site() {
+    let mut string_table = StringTable::new();
+    let show = SlotKey::Named(string_table.intern("show"));
+    let data = SlotKey::Named(string_table.intern("data"));
+    let donor_declaration = Some(layout_test_span(2, 0, 4));
+    let donor_receiver = Some(layout_test_span(2, 10, 4));
+    let consumer_reference = Some(layout_test_span(1, 30, 4));
+    let owner_handle = FrozenIdentityHandle::new();
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&owner_handle);
+    let wrapper_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let data_slot = builder.push_slot_node(data, consumer_reference);
+        let guard_child_template = finish_string_template(&mut builder, data_slot);
+        let mut edge = TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    guard_child_template,
+                    TemplateTirPhase::Finalized,
+                    TemplateViewContext::default(),
+                ),
+                occurrence_id: builder.store.next_child_template_occurrence_id(),
+            },
+            consumer_reference,
+        );
+        edge.inherits_slot_contract = true;
+        let guard_edge = builder.store.push_node(edge);
+        let guard = builder.push_supplied_guard_node(show, guard_edge, None);
+        let root = builder.push_sequence_node(vec![guard], None);
+        finish_string_template(&mut builder, root)
+    };
+    store
+        .template_mut(wrapper_template)
+        .expect("wrapper template exists")
+        .declaration_site = Some(TemplateSite {
+        span: donor_declaration,
+        owner: Some(owner),
+    });
+    let mut completed = TirSlotSchema::default();
+    completed.record_key_at(
+        &show,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: donor_declaration,
+            owner: Some(owner),
+        },
+        false,
+    );
+    completed.restore_receiver(
+        &data,
+        ConstructionOutput::Text,
+        true,
+        Some(&[vec![show]]),
+        TemplateSite {
+            span: donor_receiver,
+            owner: Some(owner),
+        },
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: wrapper_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(completed),
+    );
+    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        wrapper_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+        SlotKey::Default,
+        store.next_slot_occurrence_id(),
+        None,
+        None,
+        Some(wrapper_set),
+        false,
+    );
+    let consumer_root = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        builder.push_tir_slot_placeholder_node(placeholder, None)
+    };
+    let consumer = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        finish_string_template(&mut builder, consumer_root)
+    };
+    let schema = collect_tir_slot_layout(&store, consumer).unwrap().schema;
+
+    let harvested_data = schema
+        .receiving_type(&data)
+        .expect("the guard child's named slot is harvested");
+    assert!(harvested_data.consumes_value());
+    assert_eq!(
+        harvested_data.site().span,
+        donor_receiver,
+        "an inherited-contract guard child keeps its wrapper's donor receiver site"
+    );
+    assert_eq!(harvested_data.site().owner, Some(owner));
+    assert!(
+        !schema.replays_slot(data, |_| false),
+        "the guard child's slot keeps the guard ancestry recorded from nodes"
+    );
+    assert!(schema.replays_slot(data, |key| key == show));
+}
+
+#[test]
+fn harvested_wrapper_does_not_conflict_with_its_own_reconstructed_occurrence() {
+    let mut string_table = StringTable::new();
+    let tone = SlotKey::Named(string_table.intern("tone"));
+    let donor_receiver = Some(layout_test_span(2, 10, 4));
+    let consumer_reference = Some(layout_test_span(1, 30, 4));
+    let owner_handle = FrozenIdentityHandle::new();
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&owner_handle);
+    let wrapper_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let slot = builder.push_slot_node(tone, consumer_reference);
+        finish_string_template(&mut builder, slot)
+    };
+    let mut completed = TirSlotSchema::default();
+    completed.record_key_at(
+        &tone,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING),
+        TemplateSite {
+            span: donor_receiver,
+            owner: Some(owner),
+        },
+        true,
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: wrapper_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(completed),
+    );
+    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        wrapper_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+        SlotKey::Default,
+        store.next_slot_occurrence_id(),
+        None,
+        None,
+        Some(wrapper_set),
+        false,
+    );
+    let consumer_root = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        builder.push_tir_slot_placeholder_node(placeholder, None)
+    };
+    let consumer = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        finish_string_template(&mut builder, consumer_root)
+    };
+    let schema = collect_tir_slot_layout(&store, consumer).unwrap().schema;
+
+    assert!(
+        schema.conflict().is_none(),
+        "a rebuilt wrapper's structural occurrence must not conflict with its own contract"
+    );
+    let harvested = schema
+        .receiving_type(&tone)
+        .expect("the wrapper's named slot is harvested");
+    assert_eq!(
+        harvested.output,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING),
+        "the completed receiver contract owns the wrapper's output"
+    );
+    assert_eq!(harvested.site().span, donor_receiver);
+    assert_eq!(harvested.site().owner, Some(owner));
+}
+
+#[test]
+fn nested_rebuilt_wrapper_inherits_the_enclosing_receiver_site() {
+    let mut string_table = StringTable::new();
+    let tone = SlotKey::Named(string_table.intern("tone"));
+    let task = SlotKey::Named(string_table.intern("task"));
+    let donor_tone = Some(layout_test_span(2, 10, 4));
+    let donor_task = Some(layout_test_span(2, 20, 4));
+    let consumer_reference = Some(layout_test_span(1, 30, 4));
+    let owner_handle = FrozenIdentityHandle::new();
+
+    let mut store = TemplateIrStore::new();
+    let owner = store.site_owners().register(&owner_handle);
+    let inner_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let slot = builder.push_slot_node(tone, consumer_reference);
+        finish_string_template(&mut builder, slot)
+    };
+    let mut inner_completed = TirSlotSchema::default();
+    inner_completed.record_key_at(
+        &tone,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING),
+        TemplateSite {
+            span: None,
+            owner: None,
+        },
+        true,
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: inner_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(inner_completed),
+    );
+    let inner_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        inner_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let outer_template = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let task_slot = builder.push_slot_node(task, consumer_reference);
+        let nested_placeholder = TirSlotPlaceholder::with_wrapper_sets(
+            SlotKey::Default,
+            builder.store.next_slot_occurrence_id(),
+            None,
+            None,
+            Some(inner_set),
+            false,
+        );
+        let nested = builder.push_tir_slot_placeholder_node(nested_placeholder, consumer_reference);
+        let root = builder.push_sequence_node(vec![task_slot, nested], None);
+        finish_string_template(&mut builder, root)
+    };
+    let mut outer_completed = TirSlotSchema::default();
+    outer_completed.record_key_at(
+        &task,
+        ConstructionOutput::Text,
+        TemplateSite {
+            span: donor_task,
+            owner: Some(owner),
+        },
+        true,
+    );
+    outer_completed.record_key_at(
+        &tone,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING),
+        TemplateSite {
+            span: donor_tone,
+            owner: Some(owner),
+        },
+        true,
+    );
+    store.remember_completed_slot_schema(
+        TemplateTirReference {
+            root: outer_template,
+            phase: TemplateTirPhase::Composed,
+            context: TemplateViewContext::default(),
+        },
+        Rc::new(outer_completed),
+    );
+    let outer_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
+        outer_template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )]);
+    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
+        SlotKey::Default,
+        store.next_slot_occurrence_id(),
+        None,
+        None,
+        Some(outer_set),
+        false,
+    );
+    let consumer_root = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        builder.push_tir_slot_placeholder_node(placeholder, None)
+    };
+    let consumer = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        finish_string_template(&mut builder, consumer_root)
+    };
+    let schema = collect_tir_slot_layout(&store, consumer).unwrap().schema;
+
+    assert!(
+        schema.conflict().is_none(),
+        "the nested rebuilt wrapper agrees with the enclosing contract"
+    );
+    let harvested_tone = schema
+        .receiving_type(&tone)
+        .expect("the nested wrapper's named slot is harvested");
+    assert_eq!(
+        harvested_tone.output,
+        ConstructionOutput::FixedText(builtin_type_ids::STRING)
+    );
+    assert_eq!(
+        harvested_tone.site().span,
+        donor_tone,
+        "a nested wrapper rebuilt without its own site labels the enclosing donor receiver"
+    );
+    assert_eq!(harvested_tone.site().owner, Some(owner));
+    let harvested_task = schema
+        .receiving_type(&task)
+        .expect("the enclosing wrapper's named slot is harvested");
+    assert_eq!(harvested_task.site().span, donor_task);
 }

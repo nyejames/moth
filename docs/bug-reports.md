@@ -62,8 +62,16 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 ### Generic capture treats a body-local record label as a module reference
 
-- Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
-- The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in syntax Phase 8 can mask this rejection without correcting which bindings the closure selects.
+- Originally confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
+- Syntax Phase 8 made typed wrappers publishable, so that repro now succeeds. The over-capture remains. `stable_body_symbol_names` (`src/compiler_frontend/ast/generic_functions/materialisation/semantic_closure.rs:310-325`) collects every symbol not preceded by `.`, so the label still selects and freezes the module constant into the sidecar. Select only names that resolve as references.
+
+### Captured open wrappers keep no declaration sites
+
+Syntax Phase 8 publishes each exported template's declaration and slot sites, so an imported wrapper's mismatch labels its donor slot. A wrapper frozen into a generic sidecar or a captured content file is materialised with `materialize_owned_const_template(.., None, ..)` (`src/compiler_frontend/ast/file_value_resolution.rs`), and a generic sidecar constant goes through `convert_const_value_to_folded_value`, which drops sites. A mismatch raised against such a rebuilt wrapper would carry a label with no site. Generic definition checks catch the obvious cases first, so whether a specialised application can reach this is unverified. The fix is to carry the sites beside the sidecar constant.
+
+### Private captured wrapper edits may not change a generic interface
+
+Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by an exported generic function is frozen into its sidecar. The public interface fingerprint did not change when the probe edited that private wrapper, so the evidence came from code reading instead. Check whether the sidecar's implementation fingerprint invalidates consumers that instantiate the generic.
 
 ### Inline literal loop sources can fail constant classification
 

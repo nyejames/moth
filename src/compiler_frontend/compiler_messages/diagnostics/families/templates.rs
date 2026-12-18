@@ -64,7 +64,6 @@ unit_code! {
         UnnamedSuppliedInChildDecorator = 11,
         ArgumentTypeMismatch = 12,
         ConflictingReceivingTypes = 13,
-        NonPortableTypedWrapper = 14,
         ReceiverOutputMismatch = 15,
         TextCollectionArgumentMismatch = 16,
         ImportedInsertNonTextOperand = 17,
@@ -1029,15 +1028,6 @@ pub(crate) fn invalid_template_slot(
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     invalid_template_slot_with_types(reason, slot_name, insert_name, None, None, span)
-}
-
-pub(crate) fn nonportable_typed_wrapper(span: Option<SourceSpan>) -> DiagnosticDraft {
-    invalid_template_slot(
-        InvalidTemplateSlotReason::NonPortableTypedWrapper,
-        None,
-        None,
-        span,
-    )
 }
 
 pub(crate) fn invalid_template_slot_with_types(

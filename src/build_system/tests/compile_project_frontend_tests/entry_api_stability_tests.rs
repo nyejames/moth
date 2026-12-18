@@ -33,13 +33,18 @@ fn only_project_artifact(frontend: &ProjectFrontendCompilation) -> &CompiledModu
 }
 
 /// The accepted public-interface fingerprint content excludes source locations, so diagnostic
-/// provenance is not part of the invalidation decision. Everything else is the complete
-/// canonical interface.
+/// provenance and template declaration sites are not part of the invalidation decision.
+/// Everything else is the complete canonical interface.
 pub(super) fn interface_fingerprint_content(
     interface: &PublicSemanticInterface,
 ) -> PublicSemanticInterface {
     let mut canonical = interface.clone();
     canonical.export_diagnostic_provenance.clear();
+    for declaration in &mut canonical.declarations {
+        if let PublicDeclarationSemantics::Constant(constant) = &mut declaration.semantics {
+            constant.template_sites.clear();
+        }
+    }
     canonical
 }
 
@@ -301,6 +306,42 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
     assert_ne!(
         base_interface, exported_interface,
         "an exported shared-helper signature change must change the provider public interface"
+    );
+}
+
+/// WHAT: changing only a published typed wrapper's slot type or slot default changes the provider
+///       interface and the consumer's folded output follows the new default.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Both the
+///       private typed child wrapper and the slot default are part of the published pattern.
+#[test]
+fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
+    let compile = |capacity: u8, tone: &str| {
+        let child = format!(
+            "frame #[{capacity} Char] = [:<[$slot]>]\n$export\nwrap #String = [:[frame:[$slot tone = \"{tone}\"]]]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            ("src/@entry.moth", "@child wrap\n[:[wrap:]]\n"),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile(8, "q");
+    let retyped = compile(9, "q");
+    let redefaulted = compile(8, "r");
+
+    assert_entry_folded_output(&base, "<q>");
+    assert_entry_folded_output(&retyped, "<q>");
+    assert_entry_folded_output(&redefaulted, "<r>");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&retyped, "child")),
+        "a typed child wrapper's slot type is part of the published template"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&redefaulted, "child")),
+        "a published slot default is part of the published template"
     );
 }
 
@@ -846,6 +887,7 @@ flag #Bool = read(labels)
 
 #[test]
 fn formatted_string_operand_preserves_canonical_public_insert_value() {
+    use crate::compiler_frontend::folded_template::TemplateOutput;
     use crate::compiler_frontend::folded_value::{
         OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
         PublicTemplateSlotKey,
@@ -879,10 +921,12 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
     assert_eq!(
         value,
         &PublicFoldedValue::ConstTemplate {
-            template: PublicConstTemplate {
+            template: Box::new(PublicConstTemplate {
                 kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
                     "key".into()
                 )),
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
                 pieces: vec![
                     text("<p>"),
                     PublicConstTemplatePiece::InsertChild {
@@ -893,7 +937,7 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
                 ],
                 conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
-            },
+            }),
             folded: None,
         }
     );

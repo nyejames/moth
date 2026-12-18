@@ -1763,7 +1763,6 @@ pub(super) fn fold_tir_node_into_buffer(
 
         TemplateIrNodeKind::Slot { placeholder } => {
             let occurrence_closed = placeholder.closed;
-
             if !occurrence_closed {
                 if let FoldInsertion::OrderedSlot { key, items } = insertion
                     && key == &placeholder.key
@@ -1839,6 +1838,7 @@ pub(super) fn fold_tir_node_into_buffer(
                     // An open default's provenance belongs to the projected slot occurrence.
                     output_state.merge_provenance(&provenance)?;
                 }
+                let rendered_collection;
                 let value = match value {
                     ConstValuePayload::String(value) => value,
                     ConstValuePayload::Collection(items) if output_state.is_ordered() => {
@@ -1851,15 +1851,16 @@ pub(super) fn fold_tir_node_into_buffer(
                         }
                         return Ok(());
                     }
+                    // A character collection default renders as text. It keeps the same
+                    // occurrence marker as a `String` default.
                     ConstValuePayload::Collection(_) => {
                         let text = crate::compiler_frontend::type_coercion::string::fold_constant_to_string(
                             value_id,
                             &*fold_context.const_values,
                             fold_context.string_table,
                         )?.ok_or_else(ordered_lane_mismatch)?;
-                        output_state.append_text(&text)?;
-                        output_state.emitted_output = true;
-                        return Ok(());
+                        rendered_collection = ConstStringValue::Text(fold_context.string_table.intern(&text));
+                        &rendered_collection
                     }
                     _ => return Err(ordered_lane_mismatch().into()),
                 };

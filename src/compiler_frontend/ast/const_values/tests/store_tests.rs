@@ -3,6 +3,7 @@ use super::*;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOp,
 };
+use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateTirPhase, TemplateTirReference, TemplateViewContext,
 };
@@ -15,8 +16,8 @@ use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, CapacityResource, DiagnosticBag,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplateKind, PublicConstTemplatePiece, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, SlotReceiver, TemplateOutput, TemplatePatternKind, TemplatePiece,
 };
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::{
@@ -142,16 +143,26 @@ fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
     };
     let inner = insert(
         ConstValuePayload::Template {
-            template: PublicConstTemplate {
-                kind: PublicConstTemplateKind::Wrapper,
-                pieces: vec![PublicConstTemplatePiece::SuppliedGuard {
-                    key: PublicTemplateSlotKey::Default,
-                    body: vec![PublicConstTemplatePiece::Provenance(guard.clone())],
-                }],
-                conditional_child_wrappers: Vec::new(),
-                folded_provenance: selected.clone(),
-            }
-            .into(),
+            template: StoredConstTemplate::Portable {
+                pattern: Box::new(ConstTemplatePattern {
+                    kind: TemplatePatternKind::Wrapper,
+                    output: TemplateOutput::Text,
+                    receivers: vec![SlotReceiver {
+                        key: SlotKey::Default,
+                        output: TemplateOutput::Text,
+                        consumes_value: false,
+                        replay_condition: None,
+                    }],
+                    pieces: vec![TemplatePiece::SuppliedGuard {
+                        key: SlotKey::Default,
+                        body: vec![TemplatePiece::Provenance(guard.clone())],
+                    }],
+                    conditional_child_wrappers: Vec::new(),
+                    folded_provenance: selected.clone(),
+                }),
+                authored_insert: None,
+                sites: None,
+            },
             folded: Some(ConstStringValue::Text(text)),
         },
         guard.union(&selected),

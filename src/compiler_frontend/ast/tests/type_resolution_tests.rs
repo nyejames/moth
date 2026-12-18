@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstantValueFold, FoldRequirement, FoldServices, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
+    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{ContextKind, ScopeContext};
+use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::type_resolution::{
     StructFieldResolutionError, TypeResolutionContext, resolve_parsed_type_annotation,
     resolve_struct_field_types, validate_map_key_type,
@@ -44,9 +45,9 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-    PublicConstTemplateSlot, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, SlotReceiver, TemplateOutput, TemplatePatternKind, TemplatePiece,
+    TemplateSlot,
 };
 use crate::compiler_frontend::headers::binding_environment::{
     NamespaceRecord, NamespaceRecordSource, NamespaceTypeMember, NamespaceValueMember,
@@ -1062,21 +1063,31 @@ Buffer = |
 
 /// Builds a slot-bearing const template as owned content for field-default validation.
 ///
-/// WHAT: the unresolved public template carries one default slot.
+/// WHAT: the unresolved stored pattern carries one default slot.
 /// WHY: the fixture needs a template-shaped folded default without retaining TIR authority.
-fn slot_field_default_template() -> PublicConstTemplate {
-    PublicConstTemplate {
-        kind: PublicConstTemplateKind::Wrapper,
-        pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
-            key: PublicTemplateSlotKey::Default,
-            default: None,
-            default_provenance: SyntheticInterfaceProvenance::empty(),
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
-        })],
-        conditional_child_wrappers: Vec::new(),
-        folded_provenance: Default::default(),
+fn slot_field_default_template() -> StoredConstTemplate {
+    StoredConstTemplate::Portable {
+        pattern: Box::new(ConstTemplatePattern {
+            kind: TemplatePatternKind::Wrapper,
+            output: TemplateOutput::Text,
+            receivers: vec![SlotReceiver {
+                key: SlotKey::Default,
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: None,
+            }],
+            pieces: vec![TemplatePiece::Slot(TemplateSlot {
+                key: SlotKey::Default,
+                default: None,
+                applied_child_wrappers: Vec::new(),
+                child_wrappers: Vec::new(),
+                skip_parent_child_wrappers: false,
+            })],
+            conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
+        }),
+        authored_insert: None,
+        sites: None,
     }
 }
 
@@ -1102,7 +1113,7 @@ fn struct_field_default_inlines_slot_template_through_module_store() {
                 value_kind: ConstValueKind::TemplateWrapper,
             },
             ConstValuePayload::Template {
-                template: wrapper_template.into(),
+                template: wrapper_template,
                 folded: None,
             },
         )

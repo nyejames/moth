@@ -23,7 +23,9 @@ use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnCon
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionId, ExternalPackageRegistry,
 };
-use crate::compiler_frontend::folded_value::{PublicConstTemplate, PublicConstTemplateKind};
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
+};
 use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunctionOrigin, HirFunctionOriginLookup};
@@ -110,13 +112,20 @@ fn fold_test_module_constant(
             ConstTemplateValue,
             crate::compiler_frontend::ast::const_values::store::ConstValueStoreError,
         > {
-            Ok(ConstTemplateValue::Public {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::Wrapper,
+            Ok(ConstTemplateValue::Portable {
+                template: Box::new(ConstTemplatePattern {
+                    kind: TemplatePatternKind::Wrapper,
+                    output: TemplateOutput::Text,
+                    receivers: Vec::new(),
                     pieces: Vec::new(),
                     conditional_child_wrappers: Vec::new(),
                     folded_provenance: Default::default(),
-                },
+                }),
+                sites: Box::new(crate::compiler_frontend::folded_template::TemplateSites {
+                    declaration: None,
+                    receivers: Box::new([]),
+                    owner: None,
+                }),
                 kind: ConstValueKind::TemplateWrapper,
                 folded: None,
                 provenance:

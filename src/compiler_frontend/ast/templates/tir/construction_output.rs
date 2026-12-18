@@ -21,6 +21,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::folded_template::TemplateOutput;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
     CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateOutputRequirement,
@@ -55,6 +56,35 @@ pub(crate) enum ContributionPosition {
 }
 
 impl ConstructionOutput {
+    /// The stored-pattern form of this output.
+    pub(crate) fn pattern_output(self) -> TemplateOutput<TypeId> {
+        match self {
+            Self::Text => TemplateOutput::Text,
+            Self::FixedText(collection) => TemplateOutput::FixedText(collection),
+            Self::Ordered {
+                collection_type,
+                element_type,
+            } => TemplateOutput::Ordered {
+                collection: collection_type,
+                element: element_type,
+            },
+        }
+    }
+
+    pub(crate) fn from_pattern_output(output: &TemplateOutput<TypeId>) -> Self {
+        match *output {
+            TemplateOutput::Text => Self::Text,
+            TemplateOutput::FixedText(collection) => Self::FixedText(collection),
+            TemplateOutput::Ordered {
+                collection,
+                element,
+            } => Self::Ordered {
+                collection_type: collection,
+                element_type: element,
+            },
+        }
+    }
+
     /// The same exact element establishes a slot's local shape before replay
     /// and the final receiver after all contributing operands have been checked.
     pub(in crate::compiler_frontend::ast::templates) fn from_inferred_element(

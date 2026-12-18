@@ -1,0 +1,38 @@
+deco #[8 Char] = [:<[$slot tone = "q"]>]
+frame #[8 Char] = [:<[$slot]>]
+internal #String = [$before deco:[$slot]]
+
+$export
+decorated #String = [$before deco:[$slot]]
+$export
+nested #String = [:[if true:[ $before deco:[$slot]]]]
+$export
+relay #String = [:[internal:[$slot]]]
+$export
+contribution #String = [$in named:[frame:[$slot tone = "q"]]]
+$export
+numbers #[I32] = [:[0][$slot 1 = [7]]]
+$export
+fill #[I32] = [$in key:[7]]
+$export
+twice #[I32] = [:[$slot 1][$slot 1]]
+$export
+guarded #[I32] = [:[0][$supplied flag:[1]]]
+$export
+rows #[I32] = [:[$slot]]
+$export
+img #= [:<img src="[$slot 1]" alt="[$slot]">]
+$export
+sentinel #[I32] = [:[$slot 1][$slot 2 = [9]]]
+$export
+img_fallback #= [:<img src="[$slot 1 = "fallback.png"]" alt="[$slot alt]">]
+$export
+hidden #[I32] = [:[0][$supplied show:[$slot 1]]]
+$export
+w #String = [:[$supplied flag:Y][if false:[$slot flag]]]
+$export
+outer #String = [$before deco:[$slot task]]
+$export
+ancestry #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]
+$export
+ancestry_rev #[I32] = [:[$supplied show:[if false:[$slot flag]]][$supplied flag:[9]]]

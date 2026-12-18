@@ -936,7 +936,6 @@ define_stable_reason_keys! {
     &InvalidTemplateSlotReason::ArgumentTypeMismatch => "invalid_template_slot.argument_type_mismatch",
     &InvalidTemplateSlotReason::TextCollectionArgumentMismatch => "invalid_template_slot.text_collection_argument_mismatch",
     &InvalidTemplateSlotReason::ConflictingReceivingTypes => "invalid_template_slot.conflicting_receiving_types",
-    &InvalidTemplateSlotReason::NonPortableTypedWrapper => "invalid_template_slot.non_portable_typed_wrapper",
     &InvalidTemplateSlotReason::ImportedInsertNonTextOperand => "invalid_template_slot.imported_insert_non_text_operand",
     &InvalidTemplateSlotReason::ReceiverOutputMismatch => "invalid_template_slot.receiver_output_mismatch",
     &InvalidTemplateSlotReason::DefaultSlotInChildDecorator => "invalid_template_slot.default_slot_in_child_decorator",

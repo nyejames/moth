@@ -1,0 +1,160 @@
+@lib decorated
+@lib outer
+@lib nested
+@lib relay
+@lib contribution
+@lib numbers
+@lib fill
+@lib twice
+@lib guarded
+@lib rows
+@lib img
+@lib as lib
+@lib sentinel
+@lib img_fallback
+@lib hidden
+@lib w
+@lib ancestry
+@lib ancestry_rev
+@facade numbers as relayed
+@facade kept_typed as typed_alias
+
+-- Each line renders the imported result, then the same declaration applied locally.
+deco #[8 Char] = [:<[$slot tone = "q"]>]
+frame #[8 Char] = [:<[$slot]>]
+internal #String = [$before deco:[$slot]]
+decorated_local #String = [$before deco:[$slot]]
+outer_local #String = [$before deco:[$slot task]]
+ancestry_local #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]
+ancestry_rev_local #[I32] = [:[$supplied show:[if false:[$slot flag]]][$supplied flag:[9]]]
+nested_local #String = [:[if true:[ $before deco:[$slot]]]]
+relay_local #String = [:[internal:[$slot]]]
+contribution_local #String = [$in named:[frame:[$slot tone = "q"]]]
+numbers_local #[I32] = [:[0][$slot 1 = [7]]]
+fill_local #[I32] = [$in key:[7]]
+twice_local #[I32] = [:[$slot 1][$slot 1]]
+guarded_local #[I32] = [:[0][$supplied flag:[1]]]
+rows_local #[I32] = [:[$slot]]
+img_local #= [:<img src="[$slot 1]" alt="[$slot]">]
+-- Local twins for the new imported wrappers.
+sentinel_local #[I32] = [:[$slot 1][$slot 2 = [9]]]
+img_fallback_local #= [:<img src="[$slot 1 = "fallback.png"]" alt="[$slot alt]">]
+hidden_local #[I32] = [:[0][$supplied show:[$slot 1]]]
+w_local #String = [:[$supplied flag:Y][if false:[$slot flag]]]
+-- A decorator wrapper harvests the imported named slot contract into its application.
+w_deco #String = [$before w:[$slot]]
+w_deco_local #String = [$before w_local:[$slot]]
+
+host #String = [:([$slot named])]
+applied #String = [host, contribution:]
+applied_local #String = [host, contribution_local:]
+receive #[I32] = [:[$slot key]]
+filled #[I32] = [numbers, 5:]
+filled_local #[I32] = [numbers_local, 5:]
+defaulted #[I32] = [numbers:]
+defaulted_local #[I32] = [numbers_local:]
+routed #[I32] = [receive, fill:]
+routed_local #[I32] = [receive, fill_local:]
+repeated #[I32] = [twice, 4:]
+repeated_local #[I32] = [twice_local, 4:]
+unguarded #[I32] = [guarded:]
+unguarded_local #[I32] = [guarded_local:]
+supplied #[I32] = [guarded:[$in flag:]]
+supplied_local #[I32] = [guarded_local:[$in flag:]]
+looped #[I32] = [rows:[loop 0 to 3 |i|:[i]]]
+looped_local #[I32] = [rows_local:[loop 0 to 3 |i|:[i]]]
+-- A loop head argument occupies one positional slot beside the sentinel default.
+sentinel_looped #[I32] = [sentinel, loop 0 to 2 |i|:[i]]
+sentinel_looped_local #[I32] = [sentinel_local, loop 0 to 2 |i|:[i]]
+-- A grouped child stays one child inside an imported decorator wrapper.
+grouped_imported #String = [decorated:[:[:a][:b]]]
+grouped_local #String = [decorated_local:[:[:a][:b]]]
+-- A guarded typed positional slot keeps its positional argument when the guard fires.
+hidden_shown #= [hidden, [5, 6]:[$in show:]]
+hidden_shown_local #= [hidden_local, [5, 6]:[$in show:]]
+hidden_absent #= [hidden, [5, 6]:]
+hidden_absent_local #= [hidden_local, [5, 6]:]
+-- Missing path keeps the positional fallback.
+img_fallback_absent #= [img_fallback:[$in alt:Alt]]
+img_fallback_absent_local #= [img_fallback_local:[$in alt:Alt]]
+kept #= numbers
+by_namespace #[I32] = [lib.numbers, 4:]
+by_facade #[I32] = [relayed, 3:]
+by_stored #[I32] = [kept, 2:]
+-- A typed alias re-exported through the facade keeps the provider wrapper.
+typed_alias_filled #= [typed_alias, 4:]
+typed_alias_filled_local #= [numbers_local, 4:]
+typed_alias_default #= [typed_alias:]
+typed_alias_default_local #= [numbers_local:]
+base #= "cdn/"
+file #= "logo.svg"
+empty #= ""
+-- The explicit empty path suppresses the positional fallback.
+img_fallback_empty #= [img_fallback, empty:[$in alt:Alt]]
+img_fallback_empty_local #= [img_fallback_local, empty:[$in alt:Alt]]
+prefix #= "x:"
+
+-- Guard-only inserts skip payload evaluation. A selected-away slot still evaluates once.
+tick {count ~I32 -> I32:
+    ~count += 1
+    return count
+}
+guard_probe {-> String:
+    imported_count ~= 0
+    local_count ~= 0
+    imported = [guarded:[$in flag:[tick(~imported_count)]]]
+    local = [guarded_local:[$in flag:[tick(~local_count)]]]
+    return [:[imported.length()][local.length()]/[imported_count]/[local_count]]
+}
+selected_probe {-> String:
+    imported_count ~= 0
+    local_count ~= 0
+    imported = [w:[$in flag:[tick(~imported_count)]]]
+    local = [w_local:[$in flag:[tick(~local_count)]]]
+    return [:[imported][local]/[imported_count]/[local_count]]
+}
+decorator_probe {-> String:
+    imported_count ~= 0
+    local_count ~= 0
+    imported = [w_deco:[:a][$in flag:[tick(~imported_count)]]]
+    local = [w_deco_local:[:a][$in flag:[tick(~local_count)]]]
+    return [:[imported][local]/[imported_count]/[local_count]]
+}
+-- A leading guard is not a value occurrence, so the later guarded slot keeps its ancestry.
+ancestry_probe {-> String:
+    value ~= 1
+    imported = [[[$before ancestry:[value][$slot]]:[1][$in flag:[$slot ghost]]]:[[[4]]]]
+    local = [[[$before ancestry_local:[value][$slot]]:[1][$in flag:[$slot ghost]]]:[[[4]]]]
+    reversed = [[[$before ancestry_rev:[value][$slot]]:[1][$in flag:[$slot ghost]]]:[[[4]]]]
+    reversed_local = [[[$before ancestry_rev_local:[value][$slot]]:[1][$in flag:[$slot ghost]]]:[[[4]]]]
+    return [:[imported.length()]/[local.length()]|[reversed.length()]/[reversed_local.length()]]
+}
+ancestry_supplied_probe {-> String:
+    imported_count ~= 0
+    local_count ~= 0
+    imported = [ancestry:[$in flag:[tick(~imported_count)]][$in show:]]
+    local = [ancestry_local:[$in flag:[tick(~local_count)]][$in show:]]
+    reversed = [ancestry_rev:[$in flag:[5]][$in show:]]
+    reversed_local = [ancestry_rev_local:[$in flag:[5]][$in show:]]
+    return [:[imported.length()]/[local.length()]/[imported_count]/[local_count]|[reversed.length()]/[reversed_local.length()]]
+}
+
+~[:[decorated:[:a][:b]]/[decorated_local:[:a][:b]]|[nested:[:a][:b]]/[nested_local:[:a][:b]]|[relay:[:a][:b]]/[relay_local:[:a][:b]]]
+~[:[applied:]/[applied_local:]|[applied:[$in tone:z]]/[applied_local:[$in tone:z]]]
+~[:[filled.length()][filled.get(1)!]/[filled_local.length()][filled_local.get(1)!]|[defaulted.get(1)!]/[defaulted_local.get(1)!]]
+~[:[routed.length()][routed.get(0)!]/[routed_local.length()][routed_local.get(0)!]|[repeated.length()][repeated.get(1)!]/[repeated_local.length()][repeated_local.get(1)!]]
+~[:[unguarded.length()]/[unguarded_local.length()]|[supplied.length()]/[supplied_local.length()]|[looped.length()][looped.get(2)!]/[looped_local.length()][looped_local.get(2)!]]
+~[:[by_namespace.get(1)!][by_facade.get(1)!][by_stored.get(1)!]]
+~[:[img, [..base, ..file]:Alt]|[img_local, [..base, ..file]:Alt]]
+~[:[img, empty:Alt]|[img_local, empty:Alt]|[..prefix, img, file:Alt]|[..prefix, img_local, file:Alt]]
+-- New imported wrappers compared with local twins.
+~[:[loop sentinel_looped |v|:[v]]/[loop sentinel_looped_local |v|:[v]]|[grouped_imported]/[grouped_local]]
+~[:[img_fallback_absent]|[img_fallback_absent_local]|[img_fallback_empty]|[img_fallback_empty_local]]
+~[:[guard_probe()]|[selected_probe()]|[decorator_probe()]]
+~[:[hidden_shown.length()][hidden_shown.get(1)!][hidden_shown.get(2)!]/[hidden_shown_local.length()][hidden_shown_local.get(1)!][hidden_shown_local.get(2)!]|[hidden_absent.length()]/[hidden_absent_local.length()]]
+~[:[typed_alias_filled.length()][typed_alias_filled.get(1)!]/[typed_alias_filled_local.length()][typed_alias_filled_local.get(1)!]|[typed_alias_default.get(1)!]/[typed_alias_default_local.get(1)!]]
+-- Nested imported decorators keep their reconstructed occurrences out of conflict with the contract.
+~[:[[$before outer:x[$slot]]:[:a]]/[[$before outer_local:x[$slot]]:[:a]]]
+~[:[[$before outer:[$supplied tone:Y][$slot]]:[:a]]/[[$before outer_local:[$supplied tone:Y][$slot]]:[:a]]]
+~[:[ancestry_probe()]]
+~[:[ancestry_supplied_probe()]]
