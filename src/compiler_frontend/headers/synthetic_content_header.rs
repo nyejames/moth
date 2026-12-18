@@ -10,6 +10,7 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
@@ -59,6 +60,14 @@ pub(crate) fn content_constant_path(
         })
 }
 
+pub(crate) fn existing_content_constant_path(
+    content_source: PathId,
+    paths: &PathInternerFork,
+    strings: &mut StringTable,
+) -> Option<PathId> {
+    paths.existing_child(content_source, strings.intern(SYNTHETIC_CONTENT_NAME))
+}
+
 /// Build a private `content #String` constant header from a compact adapter payload.
 ///
 /// The declaration shell intentionally retains no initializer tokens. Tokenized adapters retain
@@ -79,7 +88,11 @@ pub(crate) fn synthetic_content_header(
     let initializer_range = None;
     let declaration = DeclarationSyntax {
         binding_mode: BindingMode::CompileTimeConstant,
-        type_annotation: ParsedTypeRef::BuiltinString { span: None },
+        type_annotation: ParsedTypeRef::Named {
+            name: string_table.intern(STRING_TYPE_SPELLING),
+            span: None,
+            local_binding: None,
+        },
         config_contract: None,
         initializer_range,
         initializer_references: input.initializer_references,

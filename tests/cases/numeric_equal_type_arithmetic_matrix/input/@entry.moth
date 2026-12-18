@@ -1,6 +1,6 @@
 -- Concrete operands and exact receivers prove both folded and runtime domains.
 
-check_i8_i8 |left I8, right I8| -> String:
+check_i8_i8 {left I8, right I8  -> String:
     add I8 = left + right
     subtract I8 = left - right
     multiply I8 = left * right
@@ -9,7 +9,7 @@ check_i8_i8 |left I8, right I8| -> String:
     remainder I8 = left % right
     power I8 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 i8_i8_left #I8 = 2
 i8_i8_right #I8 = 2
@@ -24,7 +24,7 @@ i8_i8_folded #= [:[i8_i8_add]/[i8_i8_subtract]/[i8_i8_multiply]/[i8_i8_divide]/[
 i8_i8_runtime = check_i8_i8(2, 2)
 i8_i8_matches = i8_i8_runtime is i8_i8_folded
 
-check_i16_i16 |left I16, right I16| -> String:
+check_i16_i16 {left I16, right I16  -> String:
     add I16 = left + right
     subtract I16 = left - right
     multiply I16 = left * right
@@ -33,7 +33,7 @@ check_i16_i16 |left I16, right I16| -> String:
     remainder I16 = left % right
     power I16 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 i16_i16_left #I16 = 2
 i16_i16_right #I16 = 2
@@ -48,7 +48,7 @@ i16_i16_folded #= [:[i16_i16_add]/[i16_i16_subtract]/[i16_i16_multiply]/[i16_i16
 i16_i16_runtime = check_i16_i16(2, 2)
 i16_i16_matches = i16_i16_runtime is i16_i16_folded
 
-check_i32_i32 |left I32, right I32| -> String:
+check_i32_i32 {left I32, right I32  -> String:
     add I32 = left + right
     subtract I32 = left - right
     multiply I32 = left * right
@@ -57,7 +57,7 @@ check_i32_i32 |left I32, right I32| -> String:
     remainder I32 = left % right
     power I32 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 i32_i32_left #I32 = 2
 i32_i32_right #I32 = 2
@@ -72,7 +72,7 @@ i32_i32_folded #= [:[i32_i32_add]/[i32_i32_subtract]/[i32_i32_multiply]/[i32_i32
 i32_i32_runtime = check_i32_i32(2, 2)
 i32_i32_matches = i32_i32_runtime is i32_i32_folded
 
-check_i64_i64 |left I64, right I64| -> String:
+check_i64_i64 {left I64, right I64  -> String:
     add I64 = left + right
     subtract I64 = left - right
     multiply I64 = left * right
@@ -81,7 +81,7 @@ check_i64_i64 |left I64, right I64| -> String:
     remainder I64 = left % right
     power I64 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 i64_i64_left #I64 = 2
 i64_i64_right #I64 = 2
@@ -96,7 +96,7 @@ i64_i64_folded #= [:[i64_i64_add]/[i64_i64_subtract]/[i64_i64_multiply]/[i64_i64
 i64_i64_runtime = check_i64_i64(2, 2)
 i64_i64_matches = i64_i64_runtime is i64_i64_folded
 
-check_u8_u8 |left U8, right U8| -> String:
+check_u8_u8 {left U8, right U8  -> String:
     add U8 = left + right
     subtract U8 = left - right
     multiply U8 = left * right
@@ -105,7 +105,7 @@ check_u8_u8 |left U8, right U8| -> String:
     remainder U8 = left % right
     power U8 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 u8_u8_left #U8 = 2
 u8_u8_right #U8 = 2
@@ -120,7 +120,7 @@ u8_u8_folded #= [:[u8_u8_add]/[u8_u8_subtract]/[u8_u8_multiply]/[u8_u8_divide]/[
 u8_u8_runtime = check_u8_u8(2, 2)
 u8_u8_matches = u8_u8_runtime is u8_u8_folded
 
-check_u16_u16 |left U16, right U16| -> String:
+check_u16_u16 {left U16, right U16  -> String:
     add U16 = left + right
     subtract U16 = left - right
     multiply U16 = left * right
@@ -129,7 +129,7 @@ check_u16_u16 |left U16, right U16| -> String:
     remainder U16 = left % right
     power U16 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 u16_u16_left #U16 = 2
 u16_u16_right #U16 = 2
@@ -144,7 +144,7 @@ u16_u16_folded #= [:[u16_u16_add]/[u16_u16_subtract]/[u16_u16_multiply]/[u16_u16
 u16_u16_runtime = check_u16_u16(2, 2)
 u16_u16_matches = u16_u16_runtime is u16_u16_folded
 
-check_u32_u32 |left U32, right U32| -> String:
+check_u32_u32 {left U32, right U32  -> String:
     add U32 = left + right
     subtract U32 = left - right
     multiply U32 = left * right
@@ -153,7 +153,7 @@ check_u32_u32 |left U32, right U32| -> String:
     remainder U32 = left % right
     power U32 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 u32_u32_left #U32 = 2
 u32_u32_right #U32 = 2
@@ -168,7 +168,7 @@ u32_u32_folded #= [:[u32_u32_add]/[u32_u32_subtract]/[u32_u32_multiply]/[u32_u32
 u32_u32_runtime = check_u32_u32(2, 2)
 u32_u32_matches = u32_u32_runtime is u32_u32_folded
 
-check_u64_u64 |left U64, right U64| -> String:
+check_u64_u64 {left U64, right U64  -> String:
     add U64 = left + right
     subtract U64 = left - right
     multiply U64 = left * right
@@ -177,7 +177,7 @@ check_u64_u64 |left U64, right U64| -> String:
     remainder U64 = left % right
     power U64 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[integer_divide]/[remainder]/[power]]
-;
+}
 
 u64_u64_left #U64 = 2
 u64_u64_right #U64 = 2
@@ -192,7 +192,7 @@ u64_u64_folded #= [:[u64_u64_add]/[u64_u64_subtract]/[u64_u64_multiply]/[u64_u64
 u64_u64_runtime = check_u64_u64(2, 2)
 u64_u64_matches = u64_u64_runtime is u64_u64_folded
 
-check_f16_f16 |left F16, right F16| -> String:
+check_f16_f16 {left F16, right F16  -> String:
     add F16 = left + right
     subtract F16 = left - right
     multiply F16 = left * right
@@ -200,7 +200,7 @@ check_f16_f16 |left F16, right F16| -> String:
     remainder F16 = left % right
     power F16 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[remainder]/[power]]
-;
+}
 
 f16_f16_left #F16 = 2
 f16_f16_right #F16 = 2
@@ -214,7 +214,7 @@ f16_f16_folded #= [:[f16_f16_add]/[f16_f16_subtract]/[f16_f16_multiply]/[f16_f16
 f16_f16_runtime = check_f16_f16(2, 2)
 f16_f16_matches = f16_f16_runtime is f16_f16_folded
 
-check_f32_f32 |left F32, right F32| -> String:
+check_f32_f32 {left F32, right F32  -> String:
     add F32 = left + right
     subtract F32 = left - right
     multiply F32 = left * right
@@ -222,7 +222,7 @@ check_f32_f32 |left F32, right F32| -> String:
     remainder F32 = left % right
     power F32 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[remainder]/[power]]
-;
+}
 
 f32_f32_left #F32 = 2
 f32_f32_right #F32 = 2
@@ -236,7 +236,7 @@ f32_f32_folded #= [:[f32_f32_add]/[f32_f32_subtract]/[f32_f32_multiply]/[f32_f32
 f32_f32_runtime = check_f32_f32(2, 2)
 f32_f32_matches = f32_f32_runtime is f32_f32_folded
 
-check_f64_f64 |left F64, right F64| -> String:
+check_f64_f64 {left F64, right F64  -> String:
     add F64 = left + right
     subtract F64 = left - right
     multiply F64 = left * right
@@ -244,7 +244,7 @@ check_f64_f64 |left F64, right F64| -> String:
     remainder F64 = left % right
     power F64 = left ^ right
     return [:[add]/[subtract]/[multiply]/[divide]/[remainder]/[power]]
-;
+}
 
 f64_f64_left #F64 = 2
 f64_f64_right #F64 = 2

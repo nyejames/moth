@@ -1,14 +1,14 @@
-double |value I32| -> I32:
+double {value I32  -> I32:
     return value + 2147483647
-;
+}
 
 -- The handler's own failure leaves this private helper; it never re-enters the same handler.
-retry |entries ~U32, value I32| -> I32:
+retry {entries ~U32, value I32  -> I32:
     return double(value) catch |err|:
         ~entries = entries + err.code
         then double(value)
     ;
-;
+}
 
 entries ~U32 = 0
 outer_code ~U32 = 0

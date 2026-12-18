@@ -1,8 +1,8 @@
 large_integer #I32 = 16_777_217
 
-from_default |value F32 = large_integer| -> F32:
+from_default {value F32 = large_integer  -> F32:
     return value
-;
+}
 
 rendered_default String = cast from_default()
 ~[:int32-float32-default=[rendered_default]]

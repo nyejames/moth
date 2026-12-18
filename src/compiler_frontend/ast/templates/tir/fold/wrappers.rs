@@ -2,10 +2,12 @@
 
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template_folding::FoldStep;
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateEmission, TemplateFoldResult, TirFoldContext,
 };
-use crate::compiler_frontend::ast::templates::tir::ids::TemplateIrNodeId;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateWrapperSetId};
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIr;
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirWrapperApplicationMode, TirWrapperContext,
@@ -28,7 +30,8 @@ use super::estimate::{
 };
 use super::reducer::{
     FoldInsertion, FoldOutputState, FoldTraversalInput, FoldedConstTemplatePiece,
-    fold_tir_node_into_buffer, reject_slot_insert_template,
+    fold_tir_node_into_buffer, fold_tir_template_with_view, project_group,
+    reject_slot_insert_template,
 };
 
 /// Applies the wrapper-context overlay for a child-template occurrence, if any.
@@ -47,7 +50,7 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
     context: Option<&TirWrapperContext>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     if result.refusal.is_some() {
         return Ok(result);
     }
@@ -66,37 +69,11 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
         return Ok(result);
     };
 
-    let store = fold_input.view.store();
-    let TemplateFoldResult {
-        emission,
-        provenance,
-        projection_pieces,
-        ..
-    } = result;
-
-    let wrapper_set = store.get_wrapper_set(wrapper_set_ref).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "TIR fold: inherited wrapper set referenced by overlay is missing.",
-        )
-    })?;
-
-    // An occurrence overlay is not part of any public template shape, so its skipped wrappers
-    // cannot be rebuilt. Refuse before the projection promotes a guard out of them.
-    reject_guard_across_skipped_child_wrappers(
-        &emission,
-        context.application_mode,
-        &wrapper_set.wrappers,
-        projection_pieces.as_deref(),
-        false,
-    )?;
-
     fold_conditional_child_wrappers_around_emission(
-        &wrapper_set.wrappers,
-        emission,
-        provenance,
-        projection_pieces,
+        Some(wrapper_set_ref),
+        result,
         context.application_mode,
+        false,
         fold_context,
         fold_input,
     )
@@ -114,18 +91,28 @@ pub(super) fn apply_wrapper_context_overlay_to_child_emission(
 pub(super) fn reject_guard_across_skipped_wrapper(
     pieces: &[FoldedConstTemplatePiece],
 ) -> Result<(), TemplateError> {
-    let guard_span = pieces.iter().find_map(|piece| match piece {
-        FoldedConstTemplatePiece::SuppliedGuard { span, .. } => Some(*span),
-        _ => None,
-    });
-    let Some(span) = guard_span else {
-        return Ok(());
-    };
-    Err(templates::invalid_template_structure(
-        InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper,
-        span,
-    )
-    .into())
+    for piece in pieces {
+        match piece {
+            FoldedConstTemplatePiece::SuppliedGuard { span, .. } => {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper,
+                    *span,
+                )
+                .into());
+            }
+            // Inline groups inherit structural absence. A materialised member,
+            // even an empty one, already supplies output at this boundary.
+            FoldedConstTemplatePiece::Member {
+                inline: true, body, ..
+            }
+            | FoldedConstTemplatePiece::InsertChild { body, .. }
+            | FoldedConstTemplatePiece::Group { body, .. } => {
+                reject_guard_across_skipped_wrapper(body)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Rejects a child occurrence whose wrappers are skipped for no output while its projection
@@ -137,7 +124,7 @@ pub(super) fn reject_guard_across_skipped_wrapper(
 ///      `conditional_child_wrappers`, so those wrappers keep applying after rebuild. Inherited
 ///      occurrence overlays and nested child wrapper sets exist only inside this fold, so a
 ///      guard they would have wrapped cannot be projected truthfully.
-pub(super) fn reject_guard_across_skipped_child_wrappers(
+fn reject_guard_across_skipped_child_wrappers(
     emission: &TemplateEmission,
     application_mode: TirWrapperApplicationMode,
     wrapper_references: &[TemplateWrapperReference],
@@ -147,7 +134,7 @@ pub(super) fn reject_guard_across_skipped_child_wrappers(
     if wrappers_are_projected
         || !matches!(application_mode, TirWrapperApplicationMode::IfChildEmits)
         || wrapper_references.is_empty()
-        || !matches!(emission, TemplateEmission::NoOutput)
+        || emission.emitted_output()
     {
         return Ok(());
     }
@@ -182,19 +169,38 @@ pub(super) fn append_template_result_to_buffer(
             // declaration it carries. Slots mark emitted output, so this arm preserves the
             // structural pieces that deliberately do not. The producing fold level already
             // charged them, so appending does not charge again.
-            if output_state.projection_pieces.is_some() {
-                output_state.append_pieces(projection_pieces.as_deref())?;
-            }
+            output_state.append_owned_pieces(projection_pieces)?;
             Ok(())
         }
         TemplateEmission::Output(output) => {
-            if output_state.projection_pieces.is_some() {
-                output_state.append_pieces(projection_pieces.as_deref())?;
+            if output_state.is_ordered() {
+                return output_state.append_ordered_string(output, fold_context);
             }
+            output_state.append_owned_pieces(projection_pieces)?;
             output_state.append_emission_value(&output, fold_context.string_table);
             output_state.emitted_output = true;
             Ok(())
         }
+        TemplateEmission::Collection {
+            items,
+            emitted_output,
+            ..
+        } if output_state.is_ordered() => {
+            if let Some(pieces) = projection_pieces {
+                output_state.append_owned_pieces(Some(pieces))?;
+                output_state.emitted_output |= emitted_output;
+            } else if emitted_output {
+                output_state.append_ordered_batch(items)?;
+            }
+            Ok(())
+        }
+        TemplateEmission::Collection { .. } => Err(
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "An ordered child reached a text wrapper reducer.",
+            )
+            .into(),
+        ),
     }
 }
 
@@ -211,14 +217,41 @@ pub(super) fn append_template_result_to_buffer(
 ///      is read from the immutable TIR store. Slot injection therefore needs no
 ///      temporary TIR nodes or second wrapper representation.
 pub(super) fn fold_conditional_child_wrappers_around_emission(
-    wrapper_references: &[TemplateWrapperReference],
-    emission: TemplateEmission,
-    provenance: SyntheticInterfaceProvenance,
-    projection_pieces: Option<Vec<FoldedConstTemplatePiece>>,
+    wrappers: Option<TemplateWrapperSetId>,
+    result: TemplateFoldResult,
     application_mode: TirWrapperApplicationMode,
+    wrappers_are_projected: bool,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
+    let Some(wrappers) = wrappers else {
+        return Ok(result);
+    };
+    let wrapper_references = fold_input
+        .view
+        .store()
+        .get_wrapper_set(wrappers)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("Missing conditional wrapper set {wrappers}."),
+            )
+        })?
+        .wrappers
+        .as_slice();
+    let TemplateFoldResult {
+        emission,
+        provenance,
+        projection_pieces,
+        ..
+    } = result;
+    reject_guard_across_skipped_child_wrappers(
+        &emission,
+        application_mode,
+        wrapper_references,
+        projection_pieces.as_deref(),
+        wrappers_are_projected,
+    )?;
     let output = match emission {
         TemplateEmission::NoOutput => {
             if matches!(application_mode, TirWrapperApplicationMode::IfChildEmits)
@@ -234,6 +267,69 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
             ConstStringValue::Text(fold_context.string_table.intern(""))
         }
         TemplateEmission::Output(output) => output,
+        TemplateEmission::Collection {
+            collection_type,
+            element_type,
+            ..
+        } => {
+            // An unresolved inline receiver can disappear on application. The
+            // completed decorators belong to the group, not its eventual rows.
+            if let Some(body) = projection_pieces {
+                let output = ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                };
+                return Ok(TemplateFoldResult::with_projection(
+                    emission,
+                    provenance,
+                    Some(project_group(
+                        fold_context.template_output_limits.as_ref(),
+                        output,
+                        Some(wrappers),
+                        None,
+                        body,
+                    )?),
+                ));
+            }
+            let mut result = TemplateFoldResult::with_projection(emission, provenance, None);
+            add_ast_counter(
+                AstCounter::TemplateWrapperApplications,
+                wrapper_references.len(),
+            );
+            for reference in wrapper_references {
+                let TemplateEmission::Collection {
+                    ref items,
+                    emitted_output: true,
+                    ..
+                } = result.emission
+                else {
+                    break;
+                };
+                let routing = prepared_wrapper_slot_routing(
+                    fold_context,
+                    fold_input.view.store(),
+                    reference,
+                )?;
+                let key = routing.loose_fill_target_key.as_ref().ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "An ordered child decorator lost its implicit insertion point.",
+                    )
+                })?;
+                let view = fold_input.view.wrapper(*reference)?;
+                let mut wrapped = fold_tir_template_with_view(
+                    fold_context,
+                    &fold_input.with_view(&view),
+                    Some(FoldInsertion::OrderedSlot { key, items }),
+                )?;
+                wrapped.provenance.merge(&result.provenance);
+                result = wrapped;
+                if result.refusal.is_some() {
+                    break;
+                }
+            }
+            return Ok(result);
+        }
     };
 
     if wrapper_references.is_empty() {
@@ -288,6 +384,15 @@ pub(super) fn fold_conditional_child_wrappers_around_emission(
                     projection_pieces,
                 ));
             }
+            TemplateEmission::Collection { .. } => {
+                return Err(
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "ordered collection fold cannot apply text wrappers",
+                    )
+                    .into(),
+                );
+            }
         };
         current_provenance = provenance;
         current_projection = projection_pieces;
@@ -317,7 +422,7 @@ fn fold_tir_wrapper_around_child_output(
     child_projection: Option<&[FoldedConstTemplatePiece]>,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let wrapper_store = fold_input.view.store();
     let wrapper_template = wrapper_store
         .get_template(wrapper_reference.root)
@@ -393,7 +498,7 @@ fn fold_tir_wrapper_with_input(
     child_projection: Option<&[FoldedConstTemplatePiece]>,
     fold_context: &mut TirFoldContext<'_>,
     wrapper_fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<TemplateFoldResult, TemplateError> {
+) -> FoldStep<TemplateFoldResult> {
     let wrapper_store = wrapper_fold_input.view.store();
     reject_slot_insert_template(&wrapper_template.kind)?;
 
@@ -504,8 +609,21 @@ pub(super) fn fold_tir_aggregate_wrapper(
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
-) -> Result<(), TemplateError> {
+) -> FoldStep<()> {
     let store = fold_input.view.store();
+    let insertion = FoldInsertion::Aggregate {
+        output: aggregate_output,
+        projection: aggregate_projection,
+    };
+    if output_state.is_ordered() {
+        return fold_tir_node_into_buffer(
+            wrapper_node_id,
+            output_state,
+            fold_context,
+            fold_input,
+            insertion,
+        );
+    }
     let aggregate_output_len =
         const_string_value_text_len(aggregate_output, fold_context.string_table);
     let estimated_bytes = bounded_output_estimate(
@@ -526,17 +644,14 @@ pub(super) fn fold_tir_aggregate_wrapper(
         &mut wrapper_state,
         fold_context,
         fold_input,
-        FoldInsertion::Aggregate {
-            output: aggregate_output,
-            projection: aggregate_projection,
-        },
+        insertion,
     )?;
     if let Some(reason) = wrapper_state.refusal.take() {
         output_state.refusal = Some(reason);
         return Ok(());
     }
 
-    output_state.provenance.merge(&wrapper_state.provenance);
+    output_state.merge_provenance(&wrapper_state.provenance)?;
 
     if !wrapper_state.emitted_output {
         return Ok(());
@@ -548,9 +663,7 @@ pub(super) fn fold_tir_aggregate_wrapper(
     let wrapper_output = wrapper_state.into_const_string_value(fold_context.string_table);
     record_tir_fold_output_intern(actual_len);
 
-    if output_state.projection_pieces.is_some() {
-        output_state.append_pieces(wrapper_projection.as_deref())?;
-    }
+    output_state.append_owned_pieces(wrapper_projection)?;
     output_state.append_emission_value(&wrapper_output, fold_context.string_table);
     output_state.emitted_output = true;
 

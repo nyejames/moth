@@ -1,0 +1,6 @@
+@widgets img
+
+base #= "cdn/"
+file #= "logo.svg"
+-- A package wrapper's mismatch labels its slot in the package source.
+broken #= [:[img, [base, file]:Alt]]

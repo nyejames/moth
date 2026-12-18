@@ -82,14 +82,14 @@ fn int_with_provenance(
 /// `calm` is declared after its callers so the protected calls stay provisional private-failure
 /// candidates until HIR summary convergence resolves them as infallible; the authored handler is
 /// lowered first and pruned only afterwards.
-const PRUNED_HANDLER_ONLY_SOURCE: &str = "handler_only |left I32, right I32| -> Bool:\n    return calm(left) < calm(right) catch then false\n;\n\
-     calm |value I32| -> I32:\n    return value\n;\n";
+const PRUNED_HANDLER_ONLY_SOURCE: &str = "handler_only {left I32, right I32  -> Bool:\n    return calm(left) < calm(right) catch then false\n}\n\
+     calm {value I32  -> I32:\n    return value\n}\n";
 
 /// Fixture source with live protected provenance, pruned handler provenance and one unrelated
 /// function fact.
-const PRUNED_HANDLER_MIXED_SOURCE: &str = "mixed |left I32, right I32| -> Bool:\n    return calm(left) < calm(right) catch then true\n;\n\
-     plain |value I32| -> I32:\n    return value\n;\n\
-     calm |value I32| -> I32:\n    return value\n;\n";
+const PRUNED_HANDLER_MIXED_SOURCE: &str = "mixed {left I32, right I32  -> Bool:\n    return calm(left) < calm(right) catch then true\n}\n\
+     plain {value I32  -> I32:\n    return value\n}\n\
+     calm {value I32  -> I32:\n    return value\n}\n";
 
 fn function_name_matches(
     path: PathId,
@@ -601,7 +601,7 @@ fn validation_rejects_replaced_out_of_range_provenance_key() {
 #[test]
 fn frozen_infallible_numeric_catch_returns_protected_value_without_fallback_work() {
     let (mut ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        "protected_value || -> I32:\n    return 1 + 2 catch then 99 * 99\n;\n",
+        "protected_value {  -> I32:\n    return 1 + 2 catch then 99 * 99\n}\n",
     );
     let protected_provenance =
         SyntheticInterfaceProvenance::single(provenance_member("source-config", "protected"));

@@ -5,9 +5,9 @@
 -- The converted F64 binding is a copy: reassigning the mutable I32 afterwards
 -- leaves the snapshot unchanged.
 
-pass_through |value I32| -> I32:
+pass_through {value I32  -> I32:
     return value
-;
+}
 
 result F64 = cast pass_through(4)
 

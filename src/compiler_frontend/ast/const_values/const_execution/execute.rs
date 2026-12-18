@@ -11,7 +11,7 @@ use super::{
     ConstFunctionExecutable, ResolvedPlaceProjection,
     budget::{
         CallDepthRefusal, ExecutionBudget, MAX_CALL_DEPTH, MAX_EXPRESSION_DEPTH, MAX_HANDLER_DEPTH,
-        MAX_LOOP_ITERATIONS, ScratchVec, charge_new_value_text,
+        MAX_LOOP_ITERATIONS, ScratchVec, charge_new_value_text, register_precharged_value,
     },
     instructions::{ConstInstruction, ConstInstructionKind, ConstMatchArm, ValueReceiver},
     labels,
@@ -25,8 +25,9 @@ use super::{
     },
     storage::{LiveBinding, LiveValue, Permission},
     values::{
-        attach_live_provenance, expression_with_value, hard_limit_error, scalar_result_ast_bytes,
-        stage_result_provenance, template_error, unsupported_error,
+        attach_live_provenance, expression_with_value, hard_limit_error,
+        publish_live_ordered_string, scalar_result_ast_bytes, stage_result_provenance,
+        unsupported_error,
     },
 };
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, MultiBindTargetKind, RangeLoopSpec};
@@ -35,7 +36,8 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
+    ConstStringValue, ConstTextCursor, ConstValueId, ConstValueMetadata, ConstValuePayload,
+    ConstValueStore, PlainTextCursor,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
@@ -49,24 +51,29 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    ConstRangeCursor, TemplateBindingValue, const_iteration_index,
+    ConstRangeCursor, ConstRangeOperands, TemplateBindingValue, const_iteration_index,
+    const_range_operand_value,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    RequiredCallSiteRewriter, TemplateEmission, TirSiteInputs,
+    OrderedTemplateItems, RequiredCallSiteRewriter, TemplateEmission, TirCallExecution,
+    TirSiteInputs,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TirView,
-    fold_prepared_template, prepare_tir_view_with_source_scope_and_bindings,
+    TemplateFoldOutcome, TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase,
+    TirView, fold_prepared_live_template, prepare_tir_view_with_source_scope_and_bindings,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, project_config,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateStructureReason,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -100,6 +107,7 @@ enum ExecFrame {
 /// One active collection-loop frame.
 struct CollectionFrame {
     iterable: LiveValue,
+    text_cursor: ConstTextCursor,
     next: usize,
     end: usize,
     span: Option<SourceSpan>,
@@ -398,7 +406,18 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         let permission = Permission::from(value_mode);
-        let span = self.builder.view(expression)?.span();
+        let view = self.builder.view(expression)?;
+        let span = view.span();
+        if let ExpressionOperationView::Constant(shape) = view.operation()
+            && let Some(first_local_definition) = self.constants.first_local_definition(path, shape)
+            && self.constants.shared_allocation(shape).is_some()
+        {
+            self.budget.span = span;
+            self.budget.step()?;
+            let value =
+                self.materialize_folded_local(shape, permission, first_local_definition, bindings)?;
+            return self.bind_slot(bindings, path, value, permission);
+        }
         if permission.is_writable()
             && let Some((root, place)) = self.resolve_live_place(expression, bindings)?
         {
@@ -690,19 +709,41 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let range = self.evaluated_range_spec(range, bindings)?;
-        if self.state.outcome.is_some() {
+        // Evaluate the authored slots before checking the bounds or step. A control
+        // transfer from any slot skips the remaining slots and the loop.
+        let Some(start) = self.evaluate_range_bound(range.start, bindings)? else {
             return Ok(());
-        }
-        let cursor = ConstRangeCursor::new_lenient(
-            &range,
-            self.builder,
-            self.constants,
-            MAX_LOOP_ITERATIONS,
-            span,
-            None,
-        )
-        .map_err(template_error)?;
+        };
+        let Some(end) = self.evaluate_range_bound(range.end, bindings)? else {
+            return Ok(());
+        };
+        let step = if let Some(expression) = range.step {
+            let Some(value) = self.evaluate_range_bound(expression, bindings)? else {
+                return Ok(());
+            };
+            Some((expression, value))
+        } else {
+            None
+        };
+        let step_span = range
+            .step
+            .map(|step| self.builder.view(step))
+            .transpose()?
+            .and_then(|step| step.span())
+            .or(span);
+        let operand = |expression, value| -> Result<_, ConstantFoldError> {
+            let span = self.builder.view(expression)?.span();
+            Ok(const_range_operand_value(value, self.constants, span)?)
+        };
+        let operands = ConstRangeOperands {
+            start: operand(range.start, start)?,
+            end: operand(range.end, end)?,
+            step: step
+                .map(|(expression, value)| operand(expression, value))
+                .transpose()?,
+        };
+        let cursor =
+            ConstRangeCursor::for_execution(range, operands, MAX_LOOP_ITERATIONS, span, step_span)?;
         frames.push(
             ExecFrame::Range {
                 cursor,
@@ -727,16 +768,17 @@ impl ConstInterpreter<'_> {
         let Some(iterable) = self.evaluate_expression(iterable, bindings)? else {
             return Ok(());
         };
-        let Some(ConstValuePayload::Collection(_)) = self.constants.payload(iterable.shape) else {
+        if !matches!(
+            self.constants.payload(iterable.shape),
+            Some(ConstValuePayload::Collection(_) | ConstValuePayload::String(_))
+        ) {
             return Err(unsupported_error(
                 labels::COLLECTION_LOOP,
                 span,
                 self.string_table,
             ));
-        };
-        let end = iterable.allocation.map_or(0, |allocation| {
-            self.state.storage.children(allocation).len()
-        });
+        }
+        let end = self.live_collection_length(iterable, span)?;
         if end != 0 {
             // An item cursor retains shared access between visits. A count-only
             // loop uses just the already captured length.
@@ -748,6 +790,7 @@ impl ConstInterpreter<'_> {
             frames.push(
                 ExecFrame::Collection(CollectionFrame {
                     iterable,
+                    text_cursor: Default::default(),
                     next: 0,
                     end,
                     span,
@@ -901,7 +944,7 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let Some(counter) = cursor.next_counter().map_err(template_error)? else {
+        let Some(counter) = cursor.next_counter()? else {
             return Ok(());
         };
         let zero_based_index = cursor.iteration_count() - 1;
@@ -937,11 +980,13 @@ impl ConstInterpreter<'_> {
         let count = self.constants.value_count();
         if let Some(item) = &frame.loop_bindings.item {
             self.budget.span = frame.span;
-            self.validate_live_value(frame.iterable, frame.span)?;
-            let place = self
-                .state
-                .storage
-                .project(frame.iterable, frame.next)?
+            let value = self
+                .live_collection_next_item(
+                    frame.iterable,
+                    frame.next,
+                    &mut frame.text_cursor,
+                    frame.span,
+                )?
                 .ok_or_else(|| {
                     unsupported_error(
                         labels::COLLECTION_BOUNDS_ERROR,
@@ -949,7 +994,6 @@ impl ConstInterpreter<'_> {
                         self.string_table,
                     )
                 })?;
-            let value = self.read_place(place, frame.span)?;
             self.bind_slot(bindings, item.id, value, Permission::ReadOnly)?;
         }
         self.bind_iteration_index(&frame.loop_bindings, frame.next, bindings)?;
@@ -967,50 +1011,25 @@ impl ConstInterpreter<'_> {
         Ok(())
     }
 
-    /// Evaluate one range bound and replace it with its constant expression.
-    fn evaluated_range_spec(
-        &mut self,
-        range: &RangeLoopSpec,
-        bindings: &mut FrameBindings,
-    ) -> Result<RangeLoopSpec, ConstantFoldError> {
-        Ok(RangeLoopSpec {
-            start: self.evaluate_range_bound(range.start, bindings)?,
-            end: self.evaluate_range_bound(range.end, bindings)?,
-            end_kind: range.end_kind,
-            step: range
-                .step
-                .map(|step| self.evaluate_range_bound(step, bindings))
-                .transpose()?,
-            domain: range.domain,
-            fast_math: range.fast_math,
-        })
-    }
-
     fn evaluate_range_bound(
         &mut self,
         expression: ExprId,
         bindings: &mut FrameBindings,
-    ) -> Result<ExprId, ConstantFoldError> {
-        if self.state.outcome.is_some() {
-            return Ok(expression);
+    ) -> Result<Option<ConstValueId>, ConstantFoldError> {
+        let view = self.builder.view(expression)?;
+        if let ExpressionOperationView::Constant(value) = view.operation() {
+            return Ok(Some(value));
         }
-        let (type_id, span, value_mode) = {
-            let view = self.builder.view(expression)?;
-            if matches!(view.operation(), ExpressionOperationView::Constant(_)) {
-                return Ok(expression);
-            }
-            let type_id = view.success_shape().single().ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "range bound used before its single numeric slot was available",
-                )
-            })?;
-            (type_id, view.span(), view.value_mode())
-        };
-        let Some(value) = self.evaluate_expression(expression, bindings)? else {
-            return Ok(expression);
-        };
-        expression_with_value(self.builder, value.shape, type_id, span, value_mode)
+        if view.success_shape().single().is_none() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "range bound used before its single numeric slot was available",
+            )
+            .into());
+        }
+        Ok(self
+            .evaluate_expression(expression, bindings)?
+            .map(|value| value.shape))
     }
 
     fn bind_range_iteration(
@@ -1045,8 +1064,7 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         if let Some(index) = &loop_bindings.index {
-            let value =
-                const_iteration_index(index, position, self.constants).map_err(template_error)?;
+            let value = const_iteration_index(index, position, self.constants)?;
             self.bind_slot(
                 bindings,
                 index.id,
@@ -1324,11 +1342,28 @@ impl ConstInterpreter<'_> {
         super::places::fallible_handler_instructions(self.builder, self.state, expression)
     }
 
-    /// Enter one interpreted call, converting a depth refusal into its budget diagnostic.
+    /// Enter an acyclic call, checking the hard depth bound on the existing frame stack.
     ///
     /// WHY: the budget owns the frame stack and its hard bound, while this interpreter owns the
     ///      executables table that resolves each call site's declaring-domain owner.
-    pub(super) fn enter_call(&mut self, span: Option<SourceSpan>) -> Result<(), ConstantFoldError> {
+    pub(super) fn enter_call(
+        &mut self,
+        callee: PathId,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        // An initializer can execute while declarations are still being prepared. A repeated
+        // active body is already an exact cycle, even before the module-wide graph is complete.
+        if self.state.current_body == Some(callee)
+            || self
+                .budget
+                .call_stack
+                .iter()
+                .any(|frame| frame.owner_body == Some(callee))
+        {
+            return Err(ConstantFoldError::Diagnostic(
+                project_config::circular_dependency(callee, span),
+            ));
+        }
         self.budget
             .enter_call(span, self.state.current_body)
             .map_err(|refusal| ConstantFoldError::Budget(self.call_depth_exhaustion(refusal)))
@@ -1479,27 +1514,115 @@ impl ConstInterpreter<'_> {
                     .new_tir_fold_context(string_table, builder, constants);
             fold_context.template_output_limits = Some(template_output_limits);
             fold_context.template_work = Some(template_work);
-            fold_context.required_call_rewriter = Some(&mut site_rewriter);
-            fold_prepared_template(&preparation, tir_view, &mut fold_context)?
+            fold_context.required_call_rewriter = Some(TirCallExecution::Body(&mut site_rewriter));
+            fold_prepared_live_template(&preparation, tir_view, &mut fold_context)?
         };
-        let mut result = result;
+        drop(template_store);
+        let TemplateFoldOutcome::Completed(mut result) = result else {
+            if self.state.outcome.is_none() {
+                crate::compiler_bug!(
+                    CompilerStage::ConstantEvaluation,
+                    "A live template transferred without a const execution outcome"
+                );
+            }
+            return Ok(None);
+        };
         if let Some(diagnostic) = result.take_required_diagnostic() {
             return Err(ConstantFoldError::Diagnostic(diagnostic));
         }
-        let string_value = match result.emission {
-            TemplateEmission::Output(value) => value,
-            TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
-        };
-        let mut metadata = {
-            let view = builder.view(expression)?;
-            ConstValueStore::metadata_from_view(view, ConstValueKind::RenderableTemplate)?
-        };
-        metadata.synthetic_interface_provenance = metadata
-            .synthetic_interface_provenance
-            .union(&result.provenance);
-        let value = constants.insert_value(metadata, ConstValuePayload::String(string_value))?;
-        charge_new_value_text(constants, string_table, value_count, budget)?;
-        Ok(Some(LiveValue::leaf(value, Permission::Writable)))
+        match result.emission {
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Live(items),
+                collection_type,
+                ..
+            } => {
+                let mut metadata = {
+                    let view = builder.view(expression)?;
+                    ConstValueStore::metadata_from_view(view, ConstValueKind::Composite)?
+                };
+                metadata.type_id = collection_type;
+                metadata.synthetic_interface_provenance = metadata
+                    .synthetic_interface_provenance
+                    .union(&result.provenance);
+                charge_new_value_text(constants, string_table, value_count, budget)?;
+                Ok(Some(self.seal_ordered_items(metadata, items)?))
+            }
+            TemplateEmission::Collection {
+                items: OrderedTemplateItems::Folded(_),
+                ..
+            } => Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Required ordered template lost its live members.",
+            )
+            .into()),
+            emission => {
+                let string_value = match emission {
+                    TemplateEmission::Output(value) => value,
+                    TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
+                    TemplateEmission::Collection { .. } => unreachable!(),
+                };
+                let mut metadata = {
+                    let view = builder.view(expression)?;
+                    ConstValueStore::metadata_from_view(view, ConstValueKind::RenderableTemplate)?
+                };
+                metadata.synthetic_interface_provenance = metadata
+                    .synthetic_interface_provenance
+                    .union(&result.provenance);
+                let value =
+                    constants.insert_value(metadata, ConstValuePayload::String(string_value))?;
+                charge_new_value_text(constants, string_table, value_count, budget)?;
+                Ok(Some(self.materialize_value(value, Permission::Writable)?))
+            }
+        }
+    }
+
+    fn seal_ordered_items(
+        &mut self,
+        metadata: ConstValueMetadata,
+        items: Vec<TirOrderedValue>,
+    ) -> Result<LiveValue, ConstantFoldError> {
+        for item in &items {
+            self.validate_live_value(item.0, metadata.span)?;
+        }
+        if metadata.type_id == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+            self.budget
+                .check_text_bytes(items.len().saturating_mul(4), metadata.span)?;
+            let mut text = String::with_capacity(items.len());
+            for item in items {
+                let Some(ConstValuePayload::Char(scalar)) = self.constants.payload(item.0.shape)
+                else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "Ordered text retained a non-character element.",
+                    )
+                    .into());
+                };
+                text.push(*scalar);
+            }
+            let value = ConstStringValue::Text(self.string_table.get_or_intern(text));
+            let shape = super::values::publish_live_ordered_string(
+                self.constants,
+                self.string_table,
+                self.budget,
+                metadata,
+                value,
+            )?;
+            return self.materialize_value(shape, Permission::Writable);
+        }
+        self.precharge_live_constructor(
+            items.len(),
+            std::mem::size_of::<ConstValueId>(),
+            metadata.span,
+        )?;
+        let index = self.constants.value_count();
+        let shape = self.constants.insert_value(
+            metadata,
+            ConstValuePayload::Collection(items.iter().map(|item| item.0.shape).collect()),
+        )?;
+        register_precharged_value(self.constants, self.string_table, index, self.budget)?;
+        self.state
+            .storage
+            .allocate(shape, items.into_iter().map(|item| item.0), self.budget)
     }
 }
 
@@ -1507,6 +1630,10 @@ impl ConstInterpreter<'_> {
 pub(crate) struct TirCollectionCapture {
     value: LiveValue,
     expression: ExprId,
+    text_cursor: Option<(
+        crate::compiler_frontend::symbols::string_interning::StringId,
+        PlainTextCursor,
+    )>,
     pub(crate) len: usize,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
@@ -1515,6 +1642,16 @@ pub(crate) struct TirCollectionCapture {
 pub(crate) struct TirLiveItem {
     binding: LiveBinding,
     pub(crate) provenance: SyntheticInterfaceProvenance,
+}
+
+/// Attempt-local witness for one evaluated ordered contribution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TirOrderedValue(LiveValue);
+
+impl TirOrderedValue {
+    pub(crate) fn folded_scalar(id: ConstValueId) -> Self {
+        Self(LiveValue::leaf(id, Permission::Writable))
+    }
 }
 
 /// Executes required const calls at the selected TIR expression site with its active bindings.
@@ -1644,24 +1781,149 @@ impl ExecutorSiteRewriter<'_> {
 }
 
 impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
+    fn evaluate_ordered_site(
+        &mut self,
+        expression: ExprId,
+        splice: bool,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<Option<(TirOrderedValue, usize, SyntheticInterfaceProvenance)>, ConstantFoldError>
+    {
+        self.with_bindings(inputs, |interpreter, bindings| {
+            let span = interpreter.builder.view(expression)?.span();
+            let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Ok(None);
+            };
+            interpreter.validate_live_value(value, span)?;
+            let count = if splice {
+                interpreter.live_collection_length(value, span)?
+            } else {
+                1
+            };
+            let provenance = interpreter
+                .constants
+                .metadata(value.shape)
+                .map(|metadata| metadata.synthetic_interface_provenance.clone())
+                .unwrap_or_default();
+            Ok(Some((TirOrderedValue(value), count, provenance)))
+        })
+    }
+
+    fn append_ordered_members(
+        &mut self,
+        source: TirOrderedValue,
+        count: usize,
+        span: Option<SourceSpan>,
+        destination: &mut Vec<TirOrderedValue>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<(), ConstantFoldError> {
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                interpreter.validate_live_value(source.0, span)?;
+                if interpreter.is_live_text(source.0) {
+                    let text = interpreter.observed_text(source.0, span)?;
+                    let mut offset = 0;
+                    for _ in 0..count {
+                        interpreter.budget.step()?;
+                        let scalar = interpreter.string_table.resolve(text)[offset..]
+                            .chars()
+                            .next()
+                            .expect("the validated text member count bounds traversal");
+                        offset += scalar.len_utf8();
+                        let id = interpreter.insert_char(scalar, span)?;
+                        destination
+                            .push(TirOrderedValue(LiveValue::leaf(id, Permission::Writable)));
+                    }
+                    return Ok(());
+                }
+                let allocation = source
+                    .0
+                    .allocation
+                    .expect("validated ordered splice source");
+                let members = interpreter.state.storage.children(allocation);
+                debug_assert_eq!(members.len(), count);
+                destination.extend(members.map(TirOrderedValue));
+                Ok(())
+            },
+        )
+    }
+
+    fn seal_ordered_collection(
+        &mut self,
+        type_id: TypeId,
+        items: Vec<TirOrderedValue>,
+        provenance: SyntheticInterfaceProvenance,
+        span: Option<SourceSpan>,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError> {
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                let mut metadata =
+                    ConstValueMetadata::resolved(type_id, span, ValueMode::ImmutableOwned);
+                metadata.value_kind = ConstValueKind::Composite;
+                metadata.synthetic_interface_provenance = provenance;
+                Ok(TirOrderedValue(
+                    interpreter.seal_ordered_items(metadata, items)?,
+                ))
+            },
+        )
+    }
+
+    fn seal_ordered_string(
+        &mut self,
+        value: ConstStringValue,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirOrderedValue, ConstantFoldError> {
+        let metadata = ConstValueMetadata::resolved(
+            crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+            self.budget.span,
+            ValueMode::ImmutableOwned,
+        );
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                let value = publish_live_ordered_string(
+                    interpreter.constants,
+                    interpreter.string_table,
+                    interpreter.budget,
+                    metadata,
+                    value,
+                )?;
+                Ok(TirOrderedValue(
+                    interpreter.materialize_value(value, Permission::Writable)?,
+                ))
+            },
+        )
+    }
+
     fn rewrite_site(
         &mut self,
         expression: ExprId,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<ExprId, ConstantFoldError> {
+    ) -> Result<Option<ExprId>, ConstantFoldError> {
         if inputs.source_scope.is_none() {
-            return Ok(expression);
+            return Ok(Some(expression));
         }
         // TIR owns nested template traversal and constant expressions already have values.
         if matches!(
             inputs.expression_builder.view(expression)?.operation(),
             ExpressionOperationView::Template(_) | ExpressionOperationView::Constant(_)
         ) {
-            return Ok(expression);
+            return Ok(Some(expression));
         }
         self.with_bindings(inputs, |interpreter, bindings| {
             let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
-                return Ok(expression);
+                return Ok(None);
             };
             let view = interpreter.builder.view(expression)?;
             let (type_id, span, value_mode) =
@@ -1688,13 +1950,15 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .unwrap_or_default();
             let replacement =
                 expression_with_value(interpreter.builder, frozen, type_id, span, value_mode)?;
-            Ok(interpreter
-                .builder
-                .with_synthetic_interface_provenance(
-                    interpreter.builder.own(replacement),
-                    provenance,
-                )?
-                .id())
+            Ok(Some(
+                interpreter
+                    .builder
+                    .with_synthetic_interface_provenance(
+                        interpreter.builder.own(replacement),
+                        provenance,
+                    )?
+                    .id(),
+            ))
         })
     }
 
@@ -1703,25 +1967,23 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         expression: ExprId,
         needs_items: bool,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<TirCollectionCapture, ConstantFoldError> {
+    ) -> Result<Option<TirCollectionCapture>, ConstantFoldError> {
         self.with_bindings(inputs, |interpreter, bindings| {
-            let value = interpreter.evaluate_expression(expression, bindings)?;
-            let Some(mut value) = value.filter(|value| {
-                matches!(
-                    interpreter.constants.payload(value.shape),
-                    Some(ConstValuePayload::Collection(_))
-                )
-            }) else {
+            let Some(mut value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Ok(None);
+            };
+            if !matches!(
+                interpreter.constants.payload(value.shape),
+                Some(ConstValuePayload::Collection(_) | ConstValuePayload::String(_))
+            ) {
                 let span = interpreter.builder.view(expression)?.span();
                 return Err(ConstantFoldError::Diagnostic(invalid_template_structure(
                     InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
                     span,
                 )));
             };
-            let len = value.allocation.map_or(0, |allocation| {
-                interpreter.state.storage.children(allocation).len()
-            });
             let span = interpreter.builder.view(expression)?.span();
+            let len = interpreter.live_collection_length(value, span)?;
             let provenance = interpreter
                 .constants
                 .metadata(value.shape)
@@ -1730,18 +1992,27 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
             if needs_items && len != 0 {
                 value = interpreter.acquire_shared_value(value, span)?;
             }
-            Ok(TirCollectionCapture {
+            let text_cursor = if needs_items && interpreter.is_live_text(value) {
+                Some((
+                    interpreter.observed_text(value, span)?,
+                    PlainTextCursor::default(),
+                ))
+            } else {
+                None
+            };
+            Ok(Some(TirCollectionCapture {
                 value,
                 expression,
+                text_cursor,
                 len,
                 provenance,
-            })
+            }))
         })
     }
 
     fn collection_item(
         &mut self,
-        capture: &TirCollectionCapture,
+        capture: &mut TirCollectionCapture,
         index: usize,
         span: Option<SourceSpan>,
         provenance: &SyntheticInterfaceProvenance,
@@ -1749,18 +2020,23 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
     ) -> Result<TirLiveItem, ConstantFoldError> {
         self.with_bindings(inputs, |interpreter, _| {
             let span = span.or(interpreter.builder.view(capture.expression)?.span());
-            interpreter.validate_live_value(capture.value, span)?;
-            let place = interpreter
-                .state
-                .storage
-                .project(capture.value, index)?
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::ConstantEvaluation,
-                        "TIR collection index left the captured source",
-                    )
-                })?;
-            let value = interpreter.read_place(place, span)?;
+            let value = if let Some((text, cursor)) = &mut capture.text_cursor {
+                interpreter.live_collection_seek_text_item(
+                    capture.value,
+                    index,
+                    *text,
+                    cursor,
+                    span,
+                )
+            } else {
+                interpreter.live_collection_item(capture.value, index, span)
+            }?
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "TIR collection index left the captured source",
+                )
+            })?;
             Self::live_item(interpreter, value, span, provenance)
         })
     }
@@ -1770,15 +2046,12 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
         expression: ExprId,
         source_provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<(Option<TirLiveItem>, SyntheticInterfaceProvenance), ConstantFoldError> {
+    ) -> Result<Option<(Option<TirLiveItem>, SyntheticInterfaceProvenance)>, ConstantFoldError>
+    {
         self.with_bindings(inputs, |interpreter, bindings| {
             let span = interpreter.builder.view(expression)?.span();
-            let value = interpreter.evaluate_expression(expression, bindings)?;
-            let Some(value) = value else {
-                return Err(ConstantFoldError::Diagnostic(invalid_template_structure(
-                    InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
-                    span,
-                )));
+            let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
+                return Ok(None);
             };
             interpreter.validate_live_value(value, span)?;
             let mut provenance = interpreter
@@ -1787,7 +2060,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
             match interpreter.constants.payload(value.shape) {
-                Some(ConstValuePayload::OptionNone) => Ok((None, provenance)),
+                Some(ConstValuePayload::OptionNone) => Ok(Some((None, provenance))),
                 Some(ConstValuePayload::OptionSome(_) | ConstValuePayload::Coerced(_)) => {
                     let place = interpreter
                         .state
@@ -1805,7 +2078,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                     }
                     provenance.merge(source_provenance);
                     let item = Self::live_item(interpreter, value, span, &provenance)?;
-                    Ok((Some(item), provenance))
+                    Ok(Some((Some(item), provenance)))
                 }
                 _ => Err(ConstantFoldError::Diagnostic(invalid_template_structure(
                     InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
@@ -1890,400 +2163,5 @@ fn attach_call_site_labels(
 }
 
 #[cfg(test)]
-mod result_accounting_tests {
-    use super::*;
-    use crate::compiler_frontend::ast::const_values::const_execution::tests::{
-        empty_module_scope, inline_span, returning,
-    };
-    use crate::compiler_frontend::ast::expressions::expression_store::{
-        AstExpressionBuilder, ExpressionRow, OccurrenceFacts,
-    };
-    use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
-    use crate::compiler_frontend::datatypes::CallableEvaluation;
-    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
-    use crate::compiler_frontend::synthetic_interface_provenance::{
-        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
-    };
-
-    #[test]
-    fn refused_frame_growth_does_not_allocate_a_writable_binding() {
-        use super::super::storage::LiveStorage;
-
-        let mut constants = ConstValueStore::default();
-        let shape = constants
-            .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
-            .expect("scalar");
-        let value = LiveValue::leaf(shape, Permission::Writable);
-        let mut cell_budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
-        LiveStorage::default()
-            .bind_slot(
-                value,
-                Permission::Writable,
-                Default::default(),
-                &mut cell_budget,
-            )
-            .expect("size a writable slot without a frame");
-        let meter = constants.execution_meter();
-        meter.borrow_mut().limits.max_attempt_memory_bytes = cell_budget.retained_memory_bytes();
-        let mut budget = ExecutionBudget::new(meter.clone());
-        let mut builder = AstExpressionBuilder::new().expect("builder");
-        let mut state = ExecutionState::default();
-        let mut bindings = FrameBindings::default();
-        let mut services = ConstExecutionServices {
-            builder: &mut builder,
-            constants: &mut constants,
-            executables: &FxHashMap::default(),
-            scope: &empty_module_scope(),
-            string_table: &mut StringTable::new(),
-            types: &TypeEnvironment::default(),
-            path_fork: &PathInternerFork::empty(),
-        };
-        let refusal = services
-            .interpreter(&mut budget, &mut state)
-            .install_binding(&mut bindings, PathId::ROOT, value, Permission::Writable);
-        assert!(matches!(
-            refusal,
-            Err(ConstantFoldError::Budget(exhaustion))
-                if exhaustion.category == ConstBudgetCategory::Memory
-        ));
-        assert!(bindings.get(&PathId::ROOT).is_none());
-        assert_eq!(budget.retained_values, 0);
-        assert_eq!(budget.retained_memory_bytes(), 0);
-        assert_eq!(meter.borrow().retained_values, 0);
-        assert_eq!(meter.borrow().retained_memory_bytes, 0);
-    }
-
-    #[test]
-    fn selected_template_scalar_publication_retains_only_ast_rows() {
-        let mut builder = AstExpressionBuilder::new().expect("builder");
-        let mut constants = ConstValueStore::default();
-        let meter = constants.execution_meter();
-        let mut strings = StringTable::new();
-        let scope = empty_module_scope();
-        let types = TypeEnvironment::default();
-        let paths = PathInternerFork::empty();
-        let mut state = ExecutionState::default();
-        let mut bindings = FrameBindings::default();
-        let mut budget = ExecutionBudget::new(meter.clone());
-        let member = SyntheticInterfaceMemberIdentity::new(
-            SyntheticInterfaceClass::ProjectContext,
-            "source-config",
-            "enabled",
-        );
-        let provenance = SyntheticInterfaceProvenance::single(member);
-        let output = [builtin_type_ids::BOOL];
-        let plain = constants
-            .insert_resolved(output[0], ConstValuePayload::Bool(true), None)
-            .expect("scalar");
-        let configured = constants
-            .with_synthetic_interface_provenance(plain, &provenance)
-            .expect("configured scalar");
-        for (shape, has_provenance) in [(plain, false), (configured, true)] {
-            let literal = builder
-                .constant(shape, output[0], None, ValueMode::ImmutableOwned)
-                .expect("returned constant")
-                .id();
-            let path = PathId::try_from_index(1).expect("function path");
-            let executables = FxHashMap::from_iter([(
-                path,
-                returning(
-                    Rc::from([ConstInstruction {
-                        kind: ConstInstructionKind::Return(vec![literal]),
-                        span: None,
-                    }]),
-                    &output,
-                ),
-            )]);
-            let call = builder
-                .function_call_with_evaluation_and_typed_arguments(
-                    path,
-                    CallableEvaluation::Const,
-                    vec![],
-                    output.to_vec(),
-                    None,
-                )
-                .expect("selected template call")
-                .id();
-            let retained_bytes = if has_provenance {
-                2 * std::mem::size_of::<ExpressionRow>()
-                    + std::mem::size_of::<OccurrenceFacts>()
-                    + provenance.clone().owned_allocation_bytes()
-            } else {
-                std::mem::size_of::<ExpressionRow>()
-            };
-            for _ in 0..3 {
-                let before_bytes = budget.retained_memory_bytes();
-                let before_rows = builder.len();
-                let before_values = constants.value_count();
-                let replacement = ExecutorSiteRewriter {
-                    executables: &executables,
-                    types: &types,
-                    path_fork: &paths,
-                    budget: &mut budget,
-                    state: &mut state,
-                    live_bindings: &mut bindings,
-                }
-                .rewrite_site(
-                    call,
-                    TirSiteInputs {
-                        expression_builder: &mut builder,
-                        const_values: &mut constants,
-                        string_table: &mut strings,
-                        source_scope: Some(&scope),
-                        bindings: &[],
-                    },
-                )
-                .expect("publish selected template scalar");
-                assert!(matches!(
-                    builder.view(replacement).expect("replacement").operation(),
-                    ExpressionOperationView::Constant(value) if value == shape
-                ));
-                assert_eq!(builder.len() - before_rows, 1 + usize::from(has_provenance));
-                assert_eq!(constants.value_count(), before_values);
-                assert_eq!(
-                    budget.retained_memory_bytes() - before_bytes,
-                    retained_bytes
-                );
-                assert_eq!(
-                    meter.borrow().retained_memory_bytes,
-                    budget.retained_memory_bytes()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn folded_result_decoder_memory_refusal_uses_producer_span_instead_of_stale_span() {
-        let producer_span = Some(inline_span(24, 3));
-        let mut builder = AstExpressionBuilder::new().expect("builder");
-        let mut constants = ConstValueStore::default();
-        let slots = [true, false].map(|value| {
-            constants
-                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
-                .expect("scalar result")
-        });
-        let call = builder
-            .function_call_with_typed_arguments(
-                PathId::ROOT,
-                Vec::new(),
-                vec![builtin_type_ids::BOOL; slots.len()],
-                producer_span,
-            )
-            .expect("typed producer")
-            .id();
-        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
-            .expect("marked result carrier")
-            .id();
-        let meter = constants.execution_meter();
-        let ceiling = slots.len() * std::mem::size_of::<ConstValueId>() - 1;
-        meter.borrow_mut().limits.max_attempt_memory_bytes = ceiling;
-        let mut budget = ExecutionBudget::new(meter);
-        budget.span = Some(inline_span(80, 4));
-        let mut state = ExecutionState::default();
-        let mut services = ConstExecutionServices {
-            builder: &mut builder,
-            constants: &mut constants,
-            executables: &FxHashMap::default(),
-            scope: &empty_module_scope(),
-            string_table: &mut StringTable::new(),
-            types: &TypeEnvironment::default(),
-            path_fork: &PathInternerFork::empty(),
-        };
-        // Enter the decoder directly: no frame allocation or earlier charge can refuse first.
-        let error = services
-            .interpreter(&mut budget, &mut state)
-            .evaluate_result_block(carrier, &mut FrameBindings::default())
-            .expect_err("the decoder ID vector exceeds the attempt ceiling by one byte");
-        let ConstantFoldError::Budget(exhaustion) = error else {
-            panic!("expected a decoder memory refusal, got {error:?}");
-        };
-        assert_eq!(exhaustion.category, ConstBudgetCategory::Memory);
-        assert_eq!(exhaustion.span, producer_span);
-        assert_eq!(budget.retained_memory_bytes(), 0);
-    }
-
-    #[test]
-    fn folded_result_decoder_meters_the_live_wrapper_union() {
-        use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
-        use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
-
-        let [outer, inner, common] = ["outer", "inner", "common"].map(|member| {
-            SyntheticInterfaceMemberIdentity::new(
-                SyntheticInterfaceClass::ProjectContext,
-                "source-config",
-                member,
-            )
-        });
-        let outer = SyntheticInterfaceProvenance::from_members(vec![outer, common.clone()]);
-        let inner = SyntheticInterfaceProvenance::from_members(vec![inner, common]);
-        let union = outer.union(&inner);
-        assert!(
-            union
-                .source_config_member_names()
-                .eq(["common", "inner", "outer"])
-        );
-        let mut builder = AstExpressionBuilder::new().expect("builder");
-        let mut constants = ConstValueStore::default();
-        let slots = [true, false].map(|value| {
-            let row = constants
-                .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
-                .expect("scalar result");
-            constants
-                .with_synthetic_interface_provenance(row, &union)
-                .expect("result already carries all facts")
-        });
-        let result_types = vec![builtin_type_ids::BOOL; slots.len()];
-        let call = builder
-            .function_call_with_typed_arguments(
-                PathId::ROOT,
-                Vec::new(),
-                result_types.clone(),
-                None,
-            )
-            .expect("typed producer")
-            .id();
-        let carrier = commit_constant_result_block(&mut builder, call, &slots, PathId::ROOT, None)
-            .expect("marked carrier");
-        let carrier = builder
-            .with_synthetic_interface_provenance(carrier, inner)
-            .expect("carrier facts")
-            .id();
-        let success = builder
-            .view(carrier)
-            .expect("carrier contract")
-            .success_shape();
-        let wrapper = builder
-            .value_block(
-                ValueBlock::Catch(ValueCatchBlock {
-                    handled_value: carrier,
-                    handler: FallibleHandling::Handler {
-                        error: None,
-                        body: Vec::new(),
-                    },
-                    result_type_ids: result_types,
-                }),
-                None,
-                success,
-                ValueMode::ImmutableOwned,
-            )
-            .expect("successful wrapper");
-        let wrapped = builder
-            .with_synthetic_interface_provenance(wrapper, outer)
-            .expect("wrapper facts")
-            .id();
-        let before = constants.value_count();
-        let meter = constants.execution_meter();
-        let mut budget = ExecutionBudget::new(meter.clone());
-        let mut state = ExecutionState::default();
-        let mut services = ConstExecutionServices {
-            builder: &mut builder,
-            constants: &mut constants,
-            executables: &FxHashMap::default(),
-            scope: &empty_module_scope(),
-            string_table: &mut StringTable::new(),
-            types: &TypeEnvironment::default(),
-            path_fork: &PathInternerFork::empty(),
-        };
-        let peak = slots.len()
-            * (std::mem::size_of::<ConstValueId>() + std::mem::size_of::<LiveValue>())
-            + union.owned_allocation_bytes();
-        for limit in [peak - 1, peak] {
-            meter.borrow_mut().limits.max_attempt_memory_bytes = limit;
-            let result = services
-                .interpreter(&mut budget, &mut state)
-                .evaluate_result_block(wrapped, &mut FrameBindings::default());
-            if limit < peak {
-                assert!(matches!(
-                    result,
-                    Err(ConstantFoldError::Budget(exhaustion))
-                        if exhaustion.category == ConstBudgetCategory::Memory
-                ));
-            } else {
-                let decoded = result
-                    .expect("wrapper union fits exactly")
-                    .expect("success");
-                assert!(decoded.iter().map(|slot| slot.shape).eq(slots));
-            }
-            assert_eq!(services.constants.value_count(), before);
-            assert_eq!(budget.retained_memory_bytes(), 0);
-            assert_eq!(meter.borrow().retained_memory_bytes, 0);
-        }
-    }
-
-    #[test]
-    fn catch_recovery_requires_and_releases_its_frame_backing() {
-        use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
-        use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
-        use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
-
-        let mut builder = AstExpressionBuilder::new().expect("builder");
-        let mut constants = ConstValueStore::default();
-        let handled_value = builder
-            .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
-            .expect("protected expression")
-            .id();
-        let catch = builder
-            .value_block(
-                ValueBlock::Catch(ValueCatchBlock {
-                    handled_value,
-                    handler: FallibleHandling::Handler {
-                        error: None,
-                        body: Vec::new(),
-                    },
-                    result_type_ids: Vec::new(),
-                }),
-                None,
-                SuccessShape::Zero,
-                ValueMode::ImmutableOwned,
-            )
-            .expect("catch receiver")
-            .id();
-        let handler: Rc<[ConstInstruction]> = Rc::from([ConstInstruction {
-            kind: ConstInstructionKind::Recover(Vec::new()),
-            span: None,
-        }]);
-        let mut state = ExecutionState {
-            handler_bodies: Some(Rc::new(FxHashMap::from_iter([(catch, handler)]))),
-            ..ExecutionState::default()
-        };
-        let meter = constants.execution_meter();
-        let mut budget = ExecutionBudget::new(meter.clone());
-        let mut services = ConstExecutionServices {
-            builder: &mut builder,
-            constants: &mut constants,
-            executables: &FxHashMap::default(),
-            scope: &empty_module_scope(),
-            string_table: &mut StringTable::new(),
-            types: &TypeEnvironment::default(),
-            path_fork: &PathInternerFork::empty(),
-        };
-        let mut interpreter = services.interpreter(&mut budget, &mut state);
-        let mut bindings = FrameBindings::default();
-        let frame_bytes = std::mem::size_of::<ExecFrame>();
-        for ceiling in [frame_bytes - 1, frame_bytes] {
-            meter.borrow_mut().limits.max_attempt_memory_bytes = ceiling;
-            let result = interpreter.with_expression_handler(catch, |interpreter| {
-                interpreter.execute_builtin_handler(
-                    BuiltinErrorCode::CollectionIndexOutOfBounds,
-                    None,
-                    None,
-                    &mut bindings,
-                )
-            });
-            if ceiling < frame_bytes {
-                assert!(matches!(result, Err(ConstantFoldError::Budget(_))));
-                assert!(interpreter.state.outcome.is_none());
-            } else {
-                result.expect("one recovery frame fits exactly");
-                let slots = interpreter
-                    .take_recovery(catch)
-                    .expect("read the authored catch outcome")
-                    .expect("the recovery reaches its catch receiver");
-                assert!(slots.is_empty());
-            }
-            assert_eq!(interpreter.budget.retained_memory_bytes(), 0);
-            assert_eq!(meter.borrow().retained_memory_bytes, 0);
-        }
-    }
-}
+#[path = "tests/result_accounting.rs"]
+mod result_accounting_tests;

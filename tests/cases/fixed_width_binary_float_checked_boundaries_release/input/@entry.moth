@@ -1,135 +1,135 @@
-format_f16 |value F16| -> String:
+format_f16 {value F16  -> String:
     return cast value
-;
-format_f32 |value F32| -> String:
+}
+format_f32 {value F32  -> String:
     return cast value
-;
-format_f64 |value F64| -> String:
+}
+format_f64 {value F64  -> String:
     return cast value
-;
-format_float |value F64| -> String:
+}
+format_float {value F64  -> String:
     return cast value
-;
+}
 
-parse_f16 |text String| -> F16, Error!:
+parse_f16 {text String  -> F16, Error!:
     return cast text
-;
-parse_f32 |text String| -> F32, Error!:
+}
+parse_f32 {text String  -> F32, Error!:
     return cast text
-;
-parse_f64 |text String| -> F64, Error!:
+}
+parse_f64 {text String  -> F64, Error!:
     return cast text
-;
-parse_float |text String| -> F64, Error!:
+}
+parse_float {text String  -> F64, Error!:
     return cast text
-;
-round_f64_to_f16 |value F64| -> F16, Error!:
+}
+round_f64_to_f16 {value F64  -> F16, Error!:
     return cast value
-;
-round_f64_to_f32 |value F64| -> F32, Error!:
+}
+round_f64_to_f32 {value F64  -> F32, Error!:
     return cast value
-;
-round_i64_to_f32 |value I64| -> F32:
+}
+round_i64_to_f32 {value I64  -> F32:
     return cast value
-;
-round_u64_to_f32 |value U64| -> F32:
+}
+round_u64_to_f32 {value U64  -> F32:
     return cast value
-;
-round_i64_to_f16 |value I64| -> F16, Error!:
+}
+round_i64_to_f16 {value I64  -> F16, Error!:
     return cast value
-;
-round_u64_to_f16 |value U64| -> F16, Error!:
+}
+round_u64_to_f16 {value U64  -> F16, Error!:
     return cast value
-;
-i64_via_f64_to_f32 |value I64| -> F32, Error!:
+}
+i64_via_f64_to_f32 {value I64  -> F32, Error!:
     intermediate F64 = cast value
     return cast intermediate
-;
-u64_via_f64_to_f32 |value U64| -> F32, Error!:
+}
+u64_via_f64_to_f32 {value U64  -> F32, Error!:
     intermediate F64 = cast value
     return cast intermediate
-;
+}
 
-multiply_f32 |left F32, right F32| -> F32, Error!:
+multiply_f32 {left F32, right F32  -> F32, Error!:
     return left * right
-;
-divide_f32 |left F32, right F32| -> F32, Error!:
+}
+divide_f32 {left F32, right F32  -> F32, Error!:
     return left / right
-;
-divide_f64 |left F64, right F64| -> F64, Error!:
+}
+divide_f64 {left F64, right F64  -> F64, Error!:
     return left / right
-;
-divide_f16 |left F16, right F16| -> F16, Error!:
+}
+divide_f16 {left F16, right F16  -> F16, Error!:
     return left / right
-;
-divide_float |left F64, right F64| -> F64, Error!:
+}
+divide_float {left F64, right F64  -> F64, Error!:
     return left / right
-;
-multiply_f64 |left F64, right F64| -> F64, Error!:
+}
+multiply_f64 {left F64, right F64  -> F64, Error!:
     return left * right
-;
-multiply_f16 |left F16, right F16| -> F16, Error!:
+}
+multiply_f16 {left F16, right F16  -> F16, Error!:
     return left * right
-;
-multiply_profile_float |left F64, right F64| -> F64, Error!:
+}
+multiply_profile_float {left F64, right F64  -> F64, Error!:
     return left * right
-;
-capture_f64_to_f16 |value F64| -> U32:
+}
+capture_f64_to_f16 {value F64  -> U32:
     code ~U32 = 0
     ignored = round_f64_to_f16(value) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_f64_to_f32 |value F64| -> U32:
+}
+capture_f64_to_f32 {value F64  -> U32:
     code ~U32 = 0
     ignored = round_f64_to_f32(value) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_f32_multiply |left F32, right F32| -> U32:
+}
+capture_f32_multiply {left F32, right F32  -> U32:
     code ~U32 = 0
     ignored = multiply_f32(left, right) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_divide_f16 |left F16, right F16| -> U32:
+}
+capture_divide_f16 {left F16, right F16  -> U32:
     code ~U32 = 0
     ignored = divide_f16(left, right) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_divide_f32 |left F32, right F32| -> U32:
+}
+capture_divide_f32 {left F32, right F32  -> U32:
     code ~U32 = 0
     ignored = divide_f32(left, right) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_divide_f64 |left F64, right F64| -> U32:
+}
+capture_divide_f64 {left F64, right F64  -> U32:
     code ~U32 = 0
     ignored = divide_f64(left, right) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
-capture_divide_float |left F64, right F64| -> U32:
+}
+capture_divide_float {left F64, right F64  -> U32:
     code ~U32 = 0
     ignored = divide_float(left, right) catch |err|:
         ~code = copy err.code
         then 0.0
     ;
     return code
-;
+}
 
 f16_near_tie_above = parse_f16("1.00048828125000000001") catch:
     then 0.0

@@ -15,8 +15,12 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [@builder/web/site Builder package](packages/builder/web/site/@package.moth): static structural site-root URL helpers (`root`, `url`). Its [README](packages/builder/web/site/README.md) holds the package boundary.
     - [@builder/web/canvas](packages/builder/web/canvas/), [@builder/web/graphics](packages/builder/web/graphics/) and [@builder/web/page](packages/builder/web/page/) Builder binding assets: `canvas.js` backs the Canvas 2D free functions, `graphics.js` is the WebGL2 package with no public symbols yet, and `page.js` gives live browser document and viewport snapshots plus the opt-in `sync_navigation` helper. Each directory's `README.md` holds the package's living design and plan; the HTML builder emits the shipped file when calls reach it.
     - [Core binding packages](src/builder_surface/core_packages/): compiler-owned operations and prelude visibility policy.
+- [VERSION](VERSION) and [release tooling](xtask/src/release.rs): one pinned Moth ObVer identity, prerelease policy and Git tag validation/publication.
 - [validate/bench/docs workflow](justfile)
 - [contributor workflow and validation commands](CONTRIBUTING.md)
+- [Custom Types language route](docs/docs/custom-types/@entry.moth) and [focused reference index](docs/docs/custom-types/overview.mtf): named and anonymous nominal types, common fields, variants, construction, patterns, equality and receiver methods. This replaces the separate Structs and Choices routes.
+- [Constant Custom Type values](docs/docs/constants/constant-custom-values.mtf): evaluation, graph-preserving materialisation and exported anonymous constants.
+- [Accepted language routing index](docs/developer-docs/language/overview.mtf) and [roadmap](docs/roadmap/roadmap.md): permanent semantic owners and sequenced implementation work.
 
 ## Lappet runtime and package infrastructure
 
@@ -64,6 +68,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [builder boundary above frontend](src/build_system/): kw — config, modules, artifacts, cleanup.
     - [build.rs](src/build_system/build.rs): build_project, BuildResult, success-only `ProjectCompilation` over retained graph boundaries, entry/linked-module assembly, compiler/backend orchestration and the shared output-publication sequence. Compiler module artefact lanes live in [module_compilation](src/compiler_frontend/module_compilation/).
     - [project_config.rs](src/build_system/project_config.rs) + [project_config/](src/build_system/project_config/): locates and reads `@config.moth`, calls the compiler's [config compilation service](src/compiler_frontend/single_source_compilation/config.rs), then validates and applies folded values to `Config` before finalizing its retained source spans.
+    - [package_libraries.rs](src/build_system/package_libraries.rs) and [package_selection.rs](src/build_system/package_selection.rs): validate project library roots and exclusion facts, then resolve the declared exact ObVer source-build closure before Stage 0 indexing.
     - [path_validation.rs](src/build_system/path_validation.rs): project path policy checks.
     - [utils.rs](src/build_system/utils.rs): shared builder helpers.
     - [create_project_modules](src/build_system/create_project_modules/): Stage 0 module/source discovery.
@@ -101,6 +106,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [module_compilation](src/compiler_frontend/module_compilation/): compiler-owned module compilation boundary — [service.rs](src/compiler_frontend/module_compilation/service.rs) `compile_module`, the canonical local semantic sequence, [context.rs](src/compiler_frontend/module_compilation/context.rs) the provider interfaces and options one job reads, [options.rs](src/compiler_frontend/module_compilation/options.rs) frontend options, [prepared.rs](src/compiler_frontend/module_compilation/prepared.rs) provider-independent prepared input, [artefact.rs](src/compiler_frontend/module_compilation/artefact.rs) `Module` executable/link-fact/compiler-metadata lanes and `CompiledModuleArtifact`, [generated/](src/compiler_frontend/module_compilation/generated/) request canonicalisation, materialisation, convergence, sidecars and the per-transaction generated delta, [outcome.rs](src/compiler_frontend/module_compilation/outcome.rs) success/diagnosed classification, [external_imports.rs](src/compiler_frontend/module_compilation/external_imports.rs) provider and builder runtime import candidates, [stages.rs](src/compiler_frontend/module_compilation/stages.rs) warning-preserving HIR and borrow wrappers. kw: FrontendOptions, PreparedModuleInput, ModuleSemanticResult.
     - [generated/requests.rs](src/compiler_frontend/module_compilation/generated/requests.rs): canonical generated-request type and evidence identities, including on-demand builtin cast proofs from the frozen requester.
     - [generated/never_proofs.rs](src/compiler_frontend/module_compilation/generated/never_proofs.rs): requester-side Never proof union that rejects proof cycles closing through generated instances.
+    - [generated/failure_validation.rs](src/compiler_frontend/module_compilation/generated/failure_validation.rs): exact failure-summary queries for authored obligations in discarded static branches. Detached generated bodies contribute validation facts before private failure lanes are installed.
 - [single_source_compilation](src/compiler_frontend/single_source_compilation/): the two named short compiler paths that stop at folded AST — [config.rs](src/compiler_frontend/single_source_compilation/config.rs) the `@config.moth` stage sequence, dialect surface and live source-span outcome, [moth_template.rs](src/compiler_frontend/single_source_compilation/moth_template.rs) the direct `.mtf` fold and source-span finalization boundary. kw: compile_config_source, ConfigCompilationOutcome, compile_moth_template_source, InvalidConfigReason.
 - [source](src/compiler_frontend/source/): build-lifetime source registration, database-owned logical path identities, loaded snapshots, exact compact spans and lazy line indexes. kw: SourceDatabase, SourceId, SourceSlot, SourceRecord, LocalSpan, SourceSpan.
 - [tokenizer](src/compiler_frontend/tokenizer/): lex source and templates into immutable source-owned `SourceTokens`, with compact `TokenShape` records and exact `LocalSpan` ranges. kw: TokenizeMode, SourceTokens, TokenShape, LocalSpan, TokenRange.
@@ -129,6 +135,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [canonical_type_identity.rs](src/compiler_frontend/canonical_type_identity.rs): owned cross-module identities and fallible `TypeId` projection for builtin, source nominal, binding-backed opaque, constructed and exported generic-parameter type shapes.
 - [public_interface/](src/compiler_frontend/public_interface/): declaration-centric direct-interface model, export/type/receiver/trait/evidence projection and post-borrow local finalization. kw: `DirectExportSeed`, `CallableSeed`, `PublicInterfaceDraft`, `LocalPublicInterface`.
 - [folded_value.rs](src/compiler_frontend/folded_value.rs): one owned backend-neutral folded-value vocabulary and converter shared by exported constants and retained defaults.
+- [folded_template.rs](src/compiler_frontend/folded_template.rs): one constant template pattern generic over its leaf domain. Donors store local leaves and the public interface carries owned leaves. kw: `ConstTemplatePattern`, `LocalLeaves`, `PublicLeaves`, `TemplateOutput`, `SlotReceiver`.
 - [builder_root_slots.rs](src/compiler_frontend/builder_root_slots.rs): builder-registered root slot schema and folded contribution handoff.
 - [module_metadata.rs](src/compiler_frontend/module_metadata.rs): named HIR-lowering result, resolved documentation metadata, structural resource handoff and non-HIR metadata validation.
 - [external_packages](src/compiler_frontend/external_packages/): virtual package registry, external IDs. kw: @core, @builder, opaque.
@@ -159,10 +166,12 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [generic_functions/numeric_origins.rs](src/compiler_frontend/ast/generic_functions/numeric_origins.rs): signature-only numeric argument/result links, delayed bounds and concrete request preparation.
 - [module_ast orchestration](src/compiler_frontend/ast/module_ast/)
     - [environment](src/compiler_frontend/ast/module_ast/environment/): declarations, aliases, nominal types, signatures, constants.
+        - [const_declaration_schedule.rs](src/compiler_frontend/ast/module_ast/environment/const_declaration_schedule.rs) orders constant publication and const body preparation using resolved callable dependencies.
         - [import projection](src/compiler_frontend/ast/module_ast/environment/builder/import_projection/): reachability-driven provider nominals, folded values, callables, and durable canonical interning.
     - [emission](src/compiler_frontend/ast/module_ast/emission/): function/start/body emission, with ordinary concrete-body diagnostic recovery bounded by the module error allowance and the compiler-owned AST work-token guard.
     - [finalization](src/compiler_frontend/ast/module_ast/finalization/): normalize constants/templates and validate types.
         - [expression census](src/compiler_frontend/ast/module_ast/finalization/expression_census.rs): counter-feature-only published AST occurrence, payload and predecessor-layout observations.
+        - [authored failure validation](src/compiler_frontend/ast/authored_failure_validation.rs): projects typed branches and their failure dependencies before static selection discards executable work.
     - [scope_context](src/compiler_frontend/ast/module_ast/scope_context/): visibility, local declarations and diagnostic sinks, including checked parameter-frame publication and shared loop/capture binding validation.
         - [lookup.rs](src/compiler_frontend/ast/module_ast/scope_context/lookup.rs): visible declaration lookup, shared new-binding collision checks for bound external symbols and namespaces and reserved-receiver resolution for expressions, statements and place roots.
 - [type_resolution](src/compiler_frontend/ast/type_resolution/): parsed type syntax → TypeId.
@@ -188,12 +197,15 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [expression_rewrite.rs](src/compiler_frontend/ast/expressions/expression_rewrite.rs): immutable rewrites that reuse unchanged rows and promote scratch only for changed roots.
     - [expression_freeze.rs](src/compiler_frontend/ast/expressions/expression_freeze.rs): consuming last-reader remapping from surviving completed roots into exact typed owners.
 - [field_access](src/compiler_frontend/ast/field_access/): fields, receiver calls, collection/map builtins.
+    - [parse_chain.rs](src/compiler_frontend/ast/field_access/parse_chain.rs): resolved reference uses and storage rejection for open wrappers and named inserts.
 - [statements](src/compiler_frontend/ast/statements/): bodies, declarations, returns, loops, matches, catch, value production, Never calls.
     - [body_symbol.rs](src/compiler_frontend/ast/statements/body_symbol.rs): declaration/update routing, explicit whole-place write prefixes and existing-place assignment diagnostics.
     - [fallible_handling/catch_handler.rs](src/compiler_frontend/ast/statements/fallible_handling/catch_handler.rs): shared `catch:` and `catch |err|:` handler parsing with `then` value-production bodies.
     - [control_flow_exits.rs](src/compiler_frontend/ast/statements/control_flow_exits.rs): AST-owned exit analysis for fall-through, value production, caller return, divergence and loop-local exits.
     - [terminality.rs](src/compiler_frontend/ast/statements/terminality.rs): function terminality policy, declared-Never and unannotated-divergence body validation, and the shared Never proof-cycle check used by module and generated-instance proofs.
     - [never_call.rs](src/compiler_frontend/ast/statements/never_call.rs): standalone-only Never call placement.
+- [Value brackets](src/compiler_frontend/utilities/token_scan.rs): classifies a bracket head at its own depth. [Expression dispatch](src/compiler_frontend/ast/expressions/parse_expression_dispatch.rs) routes ordinary lists and maps to [collections.rs](src/compiler_frontend/ast/statements/collections.rs) and structural forms to the template parser. The [template body parser](src/compiler_frontend/ast/templates/template_body_parser.rs) uses the same bracket classification to route one-expression children and structural children.
+- [directive_wait.rs](src/compiler_frontend/ast/directive_wait.rs): parser frames retained while the declaration scheduler completes callees for typed slot defaults and child decorator operands.
 - [templates](src/compiler_frontend/ast/templates/): template parse/compose/fold/format/render plans/slots/control flow.
     - [template_head_parser](src/compiler_frontend/ast/templates/template_head_parser/): directives, expression heads, suffix control flow.
     - [template_control_flow](src/compiler_frontend/ast/templates/template_control_flow/): const eval/folding/validation/remap.
@@ -202,26 +214,31 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
         - [code.rs](src/compiler_frontend/ast/templates/styles/code.rs): the `$code` scanner shell, role vocabulary and span emission, with [moth_scanner.rs](src/compiler_frontend/ast/templates/styles/moth_scanner.rs) owning the Moth contextual state machines and [language_profiles.rs](src/compiler_frontend/ast/templates/styles/language_profiles.rs) the profile registry and non-Moth word tables.
     - [template_types.rs](src/compiler_frontend/ast/templates/template.rs), [template_folding.rs](src/compiler_frontend/ast/templates/template_folding.rs).
     - [template_render_units.rs](src/compiler_frontend/ast/templates/template_render_units.rs), [template_renderability.rs](src/compiler_frontend/ast/templates/template_renderability.rs).
-    - [create_template_node.rs](src/compiler_frontend/ast/templates/create_template_node.rs), [top_level_templates.rs](src/compiler_frontend/ast/templates/top_level_templates.rs), [error.rs](src/compiler_frontend/ast/templates/error.rs).
+    - [create_template_node.rs](src/compiler_frontend/ast/templates/create_template_node.rs): coordinates template intake, completion and publication. [top_level_templates.rs](src/compiler_frontend/ast/templates/top_level_templates.rs) collects entry fragments. [error.rs](src/compiler_frontend/ast/templates/error.rs) defines stage-local failures.
+    - [Ordered construction tests](src/compiler_frontend/ast/templates/tests/ordered_construction/): AST value, inference, declaration, call selection, replay, decoration, capacity, spread and diagnostic contracts.
     - [runtime_handoff.rs](src/compiler_frontend/ast/templates/runtime_handoff.rs): neutral owned AST-to-HIR template handoff vocabulary, with one selector/body conditional and canonical structural walkers.
     - [tir](src/compiler_frontend/ast/templates/tir/): Template IR — AST-local authoritative template representation. kw: TemplateIrStore.
         - [store.rs](src/compiler_frontend/ast/templates/tir/store.rs), [store/control_flow.rs](src/compiler_frontend/ast/templates/tir/store/control_flow.rs), [store/slot_plans.rs](src/compiler_frontend/ast/templates/tir/store/slot_plans.rs), [store/overlays.rs](src/compiler_frontend/ast/templates/tir/store/overlays.rs), [ids.rs](src/compiler_frontend/ast/templates/tir/ids.rs), [node.rs](src/compiler_frontend/ast/templates/tir/node.rs), [summary.rs](src/compiler_frontend/ast/templates/tir/summary.rs): central owned storage, direct conditional and loop nodes, checked mutation and shape metadata.
-        - [construction_context.rs](src/compiler_frontend/ast/templates/tir/construction_context.rs): parser-facing TIR emission into the shared store.
+        - [construction_context.rs](src/compiler_frontend/ast/templates/tir/construction_context.rs): authored positions and contribution evidence. [construction_output.rs](src/compiler_frontend/ast/templates/tir/construction_output.rs) locates early receiving evidence and defines completed output contracts.
+        - [numeric_intake.rs](src/compiler_frontend/ast/templates/tir/numeric_intake.rs), [numeric_body_completion.rs](src/compiler_frontend/ast/statements/numeric_body_completion.rs): retained template recipes and body-root completion.
         - [refs.rs](src/compiler_frontend/ast/templates/tir/refs.rs), [view.rs](src/compiler_frontend/ast/templates/tir/view.rs): durable module-local references plus exact view identity, effective reads and structural transitions.
         - [expression_sites.rs](src/compiler_frontend/ast/templates/tir/expression_sites.rs): exact-view and nested expression-payload traversal.
         - [expression_overlays.rs](src/compiler_frontend/ast/templates/tir/expression_overlays.rs): structural/effective expression-overlay collection and precedence.
         - [expression_constness.rs](src/compiler_frontend/ast/templates/tir/expression_constness.rs): shared expression constness and narrow structural queries.
         - [public_const_rebuild.rs](src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs): rebuilds imported const-template projections into the importing module's TIR at reference time, so composition and slot routing still see a template.
-        - [preparation.rs](src/compiler_frontend/ast/templates/tir/preparation.rs): exact-view semantic preparation for foldable values, runtime values and slot-insert helpers.
+        - [preparation.rs](src/compiler_frontend/ast/templates/tir/preparation.rs): exact-view semantic preparation for completed values, runtime rendering and structural helpers.
+        - [capacity_proof.rs](src/compiler_frontend/ast/templates/tir/capacity_proof.rs): fixed result bounds from composed contribution occurrences.
         - [fold/](src/compiler_frontend/ast/templates/tir/fold/), [formatter_view.rs](src/compiler_frontend/ast/templates/tir/formatter_view.rs), [render_unit.rs](src/compiler_frontend/ast/templates/tir/render_unit.rs): TIR-native fold reducer, control-flow/wrapper owners, output estimates, format and render-unit preparation.
-        - [slot_layout.rs](src/compiler_frontend/ast/templates/tir/slot_layout.rs), [slot_plan.rs](src/compiler_frontend/ast/templates/tir/slot_plan.rs), [slot_composition/](src/compiler_frontend/ast/templates/tir/slot_composition/), [wrapper_sets.rs](src/compiler_frontend/ast/templates/tir/wrapper_sets.rs): slot layout, routing and wrapper reuse.
+        - [slot_layout.rs](src/compiler_frontend/ast/templates/tir/slot_layout.rs), [slot_plan.rs](src/compiler_frontend/ast/templates/tir/slot_plan.rs), [slot_composition/](src/compiler_frontend/ast/templates/tir/slot_composition/) and [wrapper_sets.rs](src/compiler_frontend/ast/templates/tir/wrapper_sets.rs): slot schemas, ordered routing and wrapper reuse. [head_receiver.rs](src/compiler_frontend/ast/templates/tir/slot_composition/head_receiver.rs) applies the selected receiver.
         - [handoff_materialization.rs](src/compiler_frontend/ast/templates/tir/handoff_materialization.rs): owned runtime-template trees for HIR lowering.
 - [generic_functions](src/compiler_frontend/ast/generic_functions/): generic templates, calls, inference, instances, diagnostics.
     - [receiver_method_instantiation.rs](src/compiler_frontend/ast/generic_functions/receiver_method_instantiation.rs): shared generic receiver-call and cast-evidence instance inference, bound validation and materialisation requests.
     - [materialisation.rs](src/compiler_frontend/ast/generic_functions/materialisation.rs): declaring-module capture parent, owning only the lane map. Lanes: [stable_types.rs](src/compiler_frontend/ast/generic_functions/materialisation/stable_types.rs) donor-independent capture contracts, [visibility.rs](src/compiler_frontend/ast/generic_functions/materialisation/visibility.rs) stable visibility/namespace capture, [preparation_freeze.rs](src/compiler_frontend/ast/generic_functions/materialisation/preparation_freeze.rs) preparation capture and publication freeze, including exact-origin concrete evidence-method summaries, [artefact_emit.rs](src/compiler_frontend/ast/generic_functions/materialisation/artefact_emit.rs) frozen artefact reconstruction and summary installation before consumer projection, [sidecar_build.rs](src/compiler_frontend/ast/generic_functions/materialisation/sidecar_build.rs) generated sidecar environment build and bounded evidence closure.
+- [fixed_capacity.rs](src/compiler_frontend/ast/fixed_capacity.rs): fixed construction diagnostics and immediate character-buffer construction.
 - [const_values](src/compiler_frontend/ast/const_values/): module-local folded-value store, its borrowed row/value views, and constant resolution.
-    - [binding.rs](src/compiler_frontend/ast/const_values/binding.rs): binds authored constant initializers, including template-valued ones, to their content in the constant store.
-    - [const_execution](src/compiler_frontend/ast/const_values/const_execution/): Stage 4 const body preparation, frame execution and required-call replacement. [storage.rs](src/compiler_frontend/ast/const_values/const_execution/storage.rs) separates attempt-local binding cells, aggregate allocations, projection locations and mutation permissions.
+    - [required_calls.rs](src/compiler_frontend/ast/const_values/required_calls.rs) discovers resolved source const calls in typed expressions, including template payloads, for initializer and default preparation.
+    - [binding.rs](src/compiler_frontend/ast/const_values/binding.rs): binds constant initialisers and publishes completed values separately from open template contracts.
+    - [const_execution](src/compiler_frontend/ast/const_values/const_execution/): Stage 4 const body preparation, frame execution and required-call replacement. [storage.rs](src/compiler_frontend/ast/const_values/const_execution/storage.rs) separates attempt-local binding cells, aggregate allocations, projection locations and mutation permissions. [tests/](src/compiler_frontend/ast/const_values/const_execution/tests/) covers storage, publication and result accounting.
 - [generic_bounds.rs](src/compiler_frontend/ast/generic_bounds.rs): static bound evidence checks.
 
 ## HIR + analysis
@@ -247,6 +264,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [borrow_checker](src/compiler_frontend/analysis/borrow_checker/): HIR side-table access and advisory optional-transfer facts. kw — exclusivity, optional transfer, aliases.
     - [engine.rs](src/compiler_frontend/analysis/borrow_checker/engine.rs): fixed-point flow.
     - [transfer.rs](src/compiler_frontend/analysis/borrow_checker/transfer.rs), [transfer/](src/compiler_frontend/analysis/borrow_checker/transfer/): access policy.
+        - [transfer/observations.rs](src/compiler_frontend/analysis/borrow_checker/transfer/observations.rs): mutation checkpoints and backward demand for retained map keys and lookup results.
         - [transfer/tests/invoke_edge_tests.rs](src/compiler_frontend/analysis/borrow_checker/transfer/tests/invoke_edge_tests.rs): selected-edge initialisation and retirement of previous `Invoke` outcomes.
     - [state.rs](src/compiler_frontend/analysis/borrow_checker/state.rs): lattice.
     - [diagnostics.rs](src/compiler_frontend/analysis/borrow_checker/diagnostics.rs).
@@ -261,6 +279,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [shared backend error surface](src/backends/backend_feature_validation.rs)
 - [JS backend](src/backends/js/): HIR → JS. kw — readable JS, GC baseline, reachable emission.
     - [emitter.rs](src/backends/js/emitter.rs), [js_expr.rs](src/backends/js/js_expr.rs), [js_statement.rs](src/backends/js/js_statement.rs), [js_function.rs](src/backends/js/js_function.rs), [js_calls.rs](src/backends/js/js_calls.rs), [output.rs](src/backends/js/output.rs), [reachability.rs](src/backends/js/reachability.rs)
+    - [value_use.rs](src/backends/js/value_use.rs): pre-emission text storage planning and value transport across Moth and host boundaries.
     - [runtime/numeric.rs](src/backends/js/runtime/numeric.rs): demand-emitted numeric helpers, including explicit-precision external binary-float validation with carrier rejection before rounding.
     - [runtime](src/backends/js/runtime/): helpers for strings/maps/casts.
         - [float_power.js](src/backends/js/runtime/float_power.js): demand-emitted fdlibm binary64 power shared by checked Float32/Float64 operations.
@@ -273,6 +292,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
         - [checked_float.rs](src/backends/wasm/emit/checked_float.rs): precision-specific float arithmetic, zero-divisor checks and finite-result traps.
         - [float_power.rs](src/backends/wasm/emit/float_power.rs): portable binary64 power helper using fdlibm high/low arithmetic.
         - [float_remainder.rs](src/backends/wasm/emit/float_remainder.rs): exact dividend-sign binary64 remainder using integer significands.
+        - [text_helpers.rs](src/backends/wasm/emit/text_helpers.rs): UTF-8 scalar counting, encoding and cursor iteration.
     - [runtime](src/backends/wasm/runtime/): imports/memory/strings.
 - [HTML-Wasm artifact plan](src/projects/html_project/wasm/): bootstrap/export roots.
 
@@ -310,8 +330,12 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [compiler design overview](docs/compiler-design-overview.md)
 - [build system design overview](docs/build-system-design.md)
 - [language semantics reference index](docs/developer-docs/language/overview.mtf)
-- [Wiring](docs/docs/wiring/@entry.moth), Basic lessons and the sole canonical reference [wiring.mtf](docs/docs/wiring/wiring.mtf): accepted parameter contracts and the bounded Wire/Route foundation; current support status lives in the progress matrix.
+- [Channels](docs/docs/async/@entry.moth) and [canonical V1 source contract](docs/docs/async/channels.mtf): invocation-owned tasks, channels, readiness selection, cancellation, suspension and host integration (implementation deferred).
+- [Constrained closures](docs/docs/closures/@entry.moth) introduces callbacks. [closures.mtf](docs/docs/closures/closures.mtf) owns their signatures, captures, invocation and retention.
+- [Templates](docs/docs/templates/@entry.moth) covers bracket construction. [Template directives](docs/docs/template-directives/@entry.moth) covers directive heads, slots, child wrappers and formatters.
 - [general directives](docs/docs/directives/directives.mtf); [directive contributor routing](docs/docs/directives/overview.mtf)
+- [Constraint contracts and structured comments](docs/constraint-and-structured-comments-design.md): accepted post-syntax design and implementation boundaries.
+- [Verified constraints with Moth predicates](docs/verified-constraints-proposal.md): pending late-beta design for user-authored, importable mathematical specifications.
 - [entry metadata and builder slots](docs/docs/project-structure/entry-config.mtf)
 - [memory management design](docs/developer-docs/memory-management/overview.mtf)
 - [codebase style guide](docs/developer-docs/style-guide/style-guide.mtf)

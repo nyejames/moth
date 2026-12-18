@@ -7,4 +7,7 @@ warning_codes = [
     "MOTH-RULE-0021",
     "MOTH-RULE-0021",
     "MOTH-RULE-0021",
+    "MOTH-RULE-0021",
+    "MOTH-RULE-0021",
 ]
+rendered_output_exact = "former parameter names 3/five"

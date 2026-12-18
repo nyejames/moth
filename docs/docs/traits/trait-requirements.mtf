@@ -3,26 +3,28 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 ### Receiver syntax
 
 [codeblock, $code "moth":
-    RESETTABLE must:
-        reset |~This|
-    ;
+    RESETTABLE = {
+        reset {~This},
+    }
 
-    COMPARABLE_WITH_SELF must:
-        same |This, other This| -> Bool
-        clone_value |This| -> This
-    ;
+    COMPARABLE_WITH_SELF = {
+        same {This, other This -> Bool},
+        clone_value {This -> This},
+    }
 ]
 
 ### Exact trait requirement contract
 
 - Requirement receivers use `This` or `~This`.
+- Head-only braces enclose each requirement's parameters and return contract.
+- A callback parameter uses its own nested head-only signature.
 - Lowercase `this` is source-method syntax and invalid in a requirement.
 - Bare `This` and `~This` are valid only as the first receiver parameter.
 - `This` is a shared receiver.
 - `~This` is a mutable receiver.
 - Direct non-receiver `This` parameters must be named, such as `other This`.
 - Direct return `This` is supported.
-- Composed `This` forms such as `This?`, `{This}` and `Box of This` are rejected in the Alpha surface.
+- Composed `This` forms such as `This?`, `["[This]"]` and `Box of This` are rejected.
 - `This` is trait-local and invalid outside trait declarations.
 - Requirements have no body.
 - Parameter names are not part of the later conformance shape.
@@ -33,21 +35,24 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 
 ### Multiple requirements
 
-Multiple method requirements may appear in one trait. The current separator between requirements is a newline. Each requirement has no body and no standalone semicolon. The trait itself closes with a final semicolon, inline on the line containing its `must:` or alone on its own line. See @../language-overview/#blocks-and-statements (Blocks and statements).
+A trait can contain several method requirements. Separate them with commas,
+canonically one per line. A trailing comma is allowed. Newlines alone do not
+separate requirements. See @../language-overview/#blocks-and-statements
+(Blocks and statements).
 
 [codeblock, $code "moth":
-    NAMED must:
-        name |This| -> String
-        id |This| -> I32
-    ;
+    NAMED = {
+        name {This -> String},
+        id {This -> I32},
+    }
 ]
 
 ### Non-receiver `This`
 
 [codeblock, $code "moth":
-    SAME must:
-        equals |This, other This| -> Bool
-    ;
+    SAME = {
+        equals {This, other This -> Bool},
+    }
 ]
 
 `This` as a non-receiver parameter must carry a name.

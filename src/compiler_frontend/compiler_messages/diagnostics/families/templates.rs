@@ -25,8 +25,9 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     CssTemplateWarning, DiagnosticSeverity, HtmlTemplateWarning, InvalidExportRouteReason,
     InvalidTemplateDirectiveReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
-    MalformedTemplateReason, StoredTemplateHeadConflict, TemplateHeadConflictOwner,
-    TemplateHeadConflictReason, TemplateHeadItemKind,
+    MalformedTemplateReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
+    StoredTemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
+    TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -61,6 +62,11 @@ unit_code! {
         DefaultSlotInChildDecorator = 9,
         PositionalSlotInChildDecorator = 10,
         UnnamedSuppliedInChildDecorator = 11,
+        ArgumentTypeMismatch = 12,
+        ConflictingReceivingTypes = 13,
+        ReceiverOutputMismatch = 15,
+        TextCollectionArgumentMismatch = 16,
+        ImportedInsertNonTextOperand = 17,
     }
 }
 
@@ -89,6 +95,12 @@ unit_code! {
         InvalidExportRouteCurrentDirectorySegment = 22,
         InvalidExportRouteParentDirectorySegment = 23,
         InvalidExportRouteExtensionSegment = 24,
+        MissingDirectiveBody = 25,
+        MissingFormatterBody = 26,
+        MissingDecoratorBodyContent = 27,
+        MissingEntryFormatterBody = 28,
+        InvalidTypedSlotDefault = 29,
+        InvalidOrderedChildDecoratorValue = 30,
     }
 }
 
@@ -127,6 +139,9 @@ impl InvalidTemplateDirectiveCode {
             },
             InvalidTemplateDirectiveReason::InvalidSlotTarget => (Self::InvalidSlotTarget, None),
             InvalidTemplateDirectiveReason::InvalidSlotDefault => (Self::InvalidSlotDefault, None),
+            InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+                (Self::InvalidTypedSlotDefault, None)
+            }
             InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
                 (Self::InvalidSuppliedTarget, None)
             }
@@ -136,11 +151,26 @@ impl InvalidTemplateDirectiveCode {
             InvalidTemplateDirectiveReason::MissingSuppliedBody => {
                 (Self::MissingSuppliedBody, None)
             }
+            InvalidTemplateDirectiveReason::MissingDirectiveBody => {
+                (Self::MissingDirectiveBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
+                (Self::MissingDecoratorBodyContent, None)
+            }
+            InvalidTemplateDirectiveReason::MissingFormatterBody => {
+                (Self::MissingFormatterBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+                (Self::MissingEntryFormatterBody, None)
+            }
             InvalidTemplateDirectiveReason::InvalidInsertTarget => {
                 (Self::InvalidInsertTarget, None)
             }
             InvalidTemplateDirectiveReason::InvalidChildDecoratorValue => {
                 (Self::InvalidChildDecoratorValue, None)
+            }
+            InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
+                (Self::InvalidOrderedChildDecoratorValue, None)
             }
             InvalidTemplateDirectiveReason::WrongContext => (Self::WrongContext, None),
             InvalidTemplateDirectiveReason::DuplicateModifier => (Self::DuplicateModifier, None),
@@ -187,12 +217,26 @@ impl InvalidTemplateDirectiveCode {
             }
             Self::InvalidSlotTarget => InvalidTemplateDirectiveReason::InvalidSlotTarget,
             Self::InvalidSlotDefault => InvalidTemplateDirectiveReason::InvalidSlotDefault,
+            Self::InvalidTypedSlotDefault => {
+                InvalidTemplateDirectiveReason::InvalidTypedSlotDefault
+            }
             Self::InvalidSuppliedTarget => InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
             Self::InvalidSuppliedDefault => InvalidTemplateDirectiveReason::InvalidSuppliedDefault,
             Self::MissingSuppliedBody => InvalidTemplateDirectiveReason::MissingSuppliedBody,
+            Self::MissingDirectiveBody => InvalidTemplateDirectiveReason::MissingDirectiveBody,
+            Self::MissingDecoratorBodyContent => {
+                InvalidTemplateDirectiveReason::MissingDecoratorBodyContent
+            }
+            Self::MissingFormatterBody => InvalidTemplateDirectiveReason::MissingFormatterBody,
+            Self::MissingEntryFormatterBody => {
+                InvalidTemplateDirectiveReason::MissingEntryFormatterBody
+            }
             Self::InvalidInsertTarget => InvalidTemplateDirectiveReason::InvalidInsertTarget,
             Self::InvalidChildDecoratorValue => {
                 InvalidTemplateDirectiveReason::InvalidChildDecoratorValue
+            }
+            Self::InvalidOrderedChildDecoratorValue => {
+                InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue
             }
             Self::WrongContext => InvalidTemplateDirectiveReason::WrongContext,
             Self::DuplicateModifier => InvalidTemplateDirectiveReason::DuplicateModifier,
@@ -445,6 +489,18 @@ unit_code! {
         InvalidMarkdownSectionMarker = 36,
         DuplicateMarkdownSectionMarker = 37,
         SuppliedGuardAcrossSkippedWrapper = 38,
+        EmptyBody = 39,
+        OrdinaryEntryFragment = 41,
+        RedundantEmptyBody = 42,
+        BodyChildMustBeExpression = 43,
+        BodyChildMapMustBeOutsideText = 45,
+        OrderedConstruction = 46,
+        SpreadInSlotArgument = 47,
+        SpreadRequiresCollection = 48,
+        SpreadRequiresString = 49,
+        SpreadRequiresCompletedValue = 50,
+        SecondHeadReceiver = 51,
+        OpenHeadWrapperRequiresBody = 52,
     }
 }
 
@@ -588,6 +644,52 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
                 (Self::SuppliedGuardAcrossSkippedWrapper, None, None)
             }
+            InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
+                (Self::EmptyBody, None, Some(usize::from(entry_fragment)))
+            }
+            InvalidTemplateStructureReason::RedundantEmptyBody { repair } => {
+                let repair = match repair {
+                    RedundantTemplateBodyRepair::InterpolateText => 0,
+                    RedundantTemplateBodyRepair::ComposeText => 1,
+                    RedundantTemplateBodyRepair::SupplyContent => 2,
+                    RedundantTemplateBodyRepair::EntryTextBody => 3,
+                    RedundantTemplateBodyRepair::PreserveCollection => 4,
+                    RedundantTemplateBodyRepair::RemoveCollectionColon => 5,
+                };
+                (Self::RedundantEmptyBody, None, Some(repair))
+            }
+            InvalidTemplateStructureReason::BodyChildMustBeExpression => {
+                (Self::BodyChildMustBeExpression, None, None)
+            }
+            InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
+                (Self::BodyChildMapMustBeOutsideText, None, None)
+            }
+            InvalidTemplateStructureReason::OrdinaryEntryFragment => {
+                (Self::OrdinaryEntryFragment, None, None)
+            }
+            InvalidTemplateStructureReason::SpreadInSlotArgument => {
+                (Self::SpreadInSlotArgument, None, None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCollection { type_id } => {
+                (Self::SpreadRequiresCollection, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresString { type_id } => {
+                (Self::SpreadRequiresString, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
+                (Self::SpreadRequiresCompletedValue, None, None)
+            }
+            InvalidTemplateStructureReason::SecondHeadReceiver => {
+                (Self::SecondHeadReceiver, None, None)
+            }
+            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
+                (Self::OpenHeadWrapperRequiresBody, None, None)
+            }
+            InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
+                Self::OrderedConstruction,
+                None,
+                Some(ordered_construction_restriction_code(restriction)),
+            ),
         }
     }
 
@@ -696,9 +798,83 @@ impl InvalidTemplateStructureCode {
             Self::SuppliedGuardAcrossSkippedWrapper => {
                 InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper
             }
+            Self::EmptyBody => InvalidTemplateStructureReason::EmptyBody {
+                entry_fragment: limit? == 1,
+            },
+            Self::RedundantEmptyBody => InvalidTemplateStructureReason::RedundantEmptyBody {
+                repair: match limit? {
+                    0 => RedundantTemplateBodyRepair::InterpolateText,
+                    1 => RedundantTemplateBodyRepair::ComposeText,
+                    2 => RedundantTemplateBodyRepair::SupplyContent,
+                    3 => RedundantTemplateBodyRepair::EntryTextBody,
+                    4 => RedundantTemplateBodyRepair::PreserveCollection,
+                    5 => RedundantTemplateBodyRepair::RemoveCollectionColon,
+                    _ => return None,
+                },
+            },
+            Self::BodyChildMustBeExpression => {
+                InvalidTemplateStructureReason::BodyChildMustBeExpression
+            }
+            Self::BodyChildMapMustBeOutsideText => {
+                InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
+            }
+            Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
+            Self::SpreadInSlotArgument => InvalidTemplateStructureReason::SpreadInSlotArgument,
+            Self::SpreadRequiresCollection => {
+                InvalidTemplateStructureReason::SpreadRequiresCollection { type_id: type_id? }
+            }
+            Self::SpreadRequiresString => {
+                InvalidTemplateStructureReason::SpreadRequiresString { type_id: type_id? }
+            }
+            Self::SpreadRequiresCompletedValue => {
+                InvalidTemplateStructureReason::SpreadRequiresCompletedValue
+            }
+            Self::SecondHeadReceiver => InvalidTemplateStructureReason::SecondHeadReceiver,
+            Self::OpenHeadWrapperRequiresBody => {
+                InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody
+            }
+            Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: ordered_construction_restriction_from_code(limit?)?,
+            },
         })
     }
 }
+
+fn ordered_construction_restriction_code(restriction: OrderedConstructionRestriction) -> usize {
+    match restriction {
+        OrderedConstructionRestriction::Before => 3,
+        OrderedConstructionRestriction::After => 4,
+        OrderedConstructionRestriction::Fresh => 5,
+        OrderedConstructionRestriction::Formatter => 6,
+        OrderedConstructionRestriction::Wrapper => 7,
+        OrderedConstructionRestriction::RawText => 8,
+        OrderedConstructionRestriction::RawFormatter => 10,
+        OrderedConstructionRestriction::ConflictingEvidence => 12,
+        OrderedConstructionRestriction::EmptyBody => 13,
+        OrderedConstructionRestriction::EmptyScalarChild => 14,
+        OrderedConstructionRestriction::MissingEvidence => 15,
+    }
+}
+
+fn ordered_construction_restriction_from_code(
+    code: usize,
+) -> Option<OrderedConstructionRestriction> {
+    Some(match code {
+        3 => OrderedConstructionRestriction::Before,
+        4 => OrderedConstructionRestriction::After,
+        5 => OrderedConstructionRestriction::Fresh,
+        6 => OrderedConstructionRestriction::Formatter,
+        7 => OrderedConstructionRestriction::Wrapper,
+        8 => OrderedConstructionRestriction::RawText,
+        10 => OrderedConstructionRestriction::RawFormatter,
+        12 => OrderedConstructionRestriction::ConflictingEvidence,
+        13 => OrderedConstructionRestriction::EmptyBody,
+        14 => OrderedConstructionRestriction::EmptyScalarChild,
+        15 => OrderedConstructionRestriction::MissingEvidence,
+        _ => return None,
+    })
+}
+
 diagnostic_family! {
     MALFORMED_CSS_TEMPLATE {
         internal: 1004,
@@ -795,6 +971,7 @@ diagnostic_family! {
         labels: [
             LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
             LabelMessageCode::TEMPLATE_STARTS_HERE,
+            LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,
         ],
@@ -832,14 +1009,44 @@ diagnostic_family! {
         facts: [
             reason: UnitFact<InvalidTemplateSlotReason>,
             slot_name: OptStringFact,
-            insert_name: OptStringFact,
+            expected_type: OptTypeFact,
+            actual_type: OptTypeFact,
         ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_template_slot,
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION, LabelMessageCode::TEMPLATE_INSERT_APPLICATION],
+        extra: StringIds,
+        ctor: manual,
         reason_key: reason,
         view: InvalidTemplateSlotView,
         render: render_invalid_template_slot,
+    }
+}
+
+pub(crate) fn invalid_template_slot(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    invalid_template_slot_with_types(reason, slot_name, insert_name, None, None, span)
+}
+
+pub(crate) fn invalid_template_slot_with_types(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    expected_type: Option<TypeId>,
+    actual_type: Option<TypeId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let draft = DiagnosticDraft::with_facts(&INVALID_TEMPLATE_SLOT, span, |cursor| {
+        cursor.push::<UnitFact<InvalidTemplateSlotReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&slot_name)?;
+        cursor.push::<OptTypeFact>(&expected_type)?;
+        cursor.push::<OptTypeFact>(&actual_type)
+    });
+    match insert_name {
+        Some(name) => draft.with_string_ids(vec![name]),
+        None => draft,
     }
 }
 

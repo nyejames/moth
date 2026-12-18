@@ -1,5 +1,5 @@
-render_fixed_runtime || -> String:
-    items ~{2 I32} = {}
+render_fixed_runtime {  -> String:
+    items ~[2 I32] = []
     initial_length = items.length()
 
     ~items.push(1) catch:
@@ -29,7 +29,8 @@ render_fixed_runtime || -> String:
         then 0
     ;
 
-    return [:fixed_collection_js_runtime lengths=[initial_length],[after_first_length],[after_overflow_length],[after_remove_length],[final_length] removed=[removed] values=[first],[second]]
-;
+    visited = [loop items |item|:[:[item],]]
+    return [:fixed_collection_js_runtime lengths=[initial_length],[after_first_length],[after_overflow_length],[after_remove_length],[final_length] removed=[removed] values=[first],[second] iterated=[visited]]
+}
 
 ~[:[render_fixed_runtime()]]

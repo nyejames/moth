@@ -36,18 +36,31 @@ impl<'a> HirBuilder<'a> {
             &Option<SourceSpan>,
         ) -> Result<(), HirConstructionFailure>,
     ) -> Result<(), HirConstructionFailure> {
+        self.with_runtime_template_output_state(append.emitted_output, true, span_ref, |builder| {
+            append_aggregate(builder, append, span_ref)
+        })
+    }
+
+    pub(super) fn with_runtime_template_output_state(
+        &mut self,
+        flag: LocalId,
+        emitted: bool,
+        span_ref: &Option<SourceSpan>,
+        append: impl FnOnce(&mut Self) -> Result<(), HirConstructionFailure>,
+    ) -> Result<(), HirConstructionFailure> {
         let condition_block = self.current_block_id_or_error()?;
         let parent_region = self.current_region_or_error()?;
-        let then_region = self.create_child_region(parent_region);
-        let else_region = self.create_child_region(parent_region);
-        let then_block = self.create_block(then_region, span_ref, "template-aggregate-emitted");
-        let else_block = self.create_block(else_region, span_ref, "template-aggregate-skipped");
-        let condition = self.make_local_load_expression(
-            append.emitted_output,
-            builtin_type_ids::BOOL,
-            span_ref,
-            parent_region,
-        )?;
+        let selected_region = self.create_child_region(parent_region);
+        let skipped_region = self.create_child_region(parent_region);
+        let selected_block = self.create_block(selected_region, span_ref, "template-gate-selected");
+        let skipped_block = self.create_block(skipped_region, span_ref, "template-gate-skipped");
+        let condition =
+            self.make_local_load_expression(flag, builtin_type_ids::BOOL, span_ref, parent_region)?;
+        let (then_block, else_block) = if emitted {
+            (selected_block, skipped_block)
+        } else {
+            (skipped_block, selected_block)
+        };
 
         self.emit_terminator(
             condition_block,
@@ -58,34 +71,28 @@ impl<'a> HirBuilder<'a> {
             },
             span_ref,
         )?;
-        self.set_current_block(then_block)?;
-        append_aggregate(self, append, span_ref)?;
+        self.set_current_block(selected_block)?;
+        append(self)?;
 
-        let then_tail_block = self.current_block_id_or_error()?;
-        let then_terminated = self.block_has_explicit_terminator(then_tail_block)?;
-
-        self.set_current_block(else_block)?;
-        let else_tail_block = self.current_block_id_or_error()?;
-
-        if then_terminated {
-            self.set_current_block(else_tail_block)?;
+        let selected_tail = self.current_block_id_or_error()?;
+        if self.block_has_explicit_terminator(selected_tail)? {
+            self.set_current_block(skipped_block)?;
             return Ok(());
         }
 
-        let merge_block = self.create_block(parent_region, span_ref, "template-aggregate-merge");
+        let merge_block = self.create_block(parent_region, span_ref, "template-gate-merge");
         self.emit_jump_to(
-            then_tail_block,
+            selected_tail,
             merge_block,
             span_ref,
-            "template-aggregate.emitted.merge",
+            "template-gate.selected.merge",
         )?;
         self.emit_jump_to(
-            else_tail_block,
+            skipped_block,
             merge_block,
             span_ref,
-            "template-aggregate.skipped.merge",
+            "template-gate.skipped.merge",
         )?;
-
         self.set_current_block(merge_block)?;
         Ok(())
     }

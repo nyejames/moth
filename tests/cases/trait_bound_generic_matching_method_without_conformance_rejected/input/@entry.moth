@@ -6,9 +6,9 @@ Plain = |
     text String,
 |
 
-display |this Plain| -> String:
+display {this Plain  -> String:
     return this.text
-;
+}
 
 Box type T is DISPLAY_TEXT = |
     value T,

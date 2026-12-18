@@ -126,11 +126,16 @@ where
 
     fn ordered_struct_field_count(&self, ty: &TypeId) -> OrderedLookup<usize> {
         match self.types.get(*ty) {
-            Some(TypeDefinition::Struct(structure)) if structure.generic_parameters.is_none() => {
+            Some(TypeDefinition::Custom(structure))
+                if structure.is_field_only() && structure.generic_parameters.is_none() =>
+            {
                 OrderedLookup::Found(structure.fields.len())
             }
             Some(TypeDefinition::GenericInstance(instance))
-                if self.types.struct_definition(instance.base).is_some()
+                if self
+                    .types
+                    .custom_type_definition(instance.base)
+                    .is_some_and(|definition| definition.is_field_only())
                     && !instance
                         .arguments
                         .iter()

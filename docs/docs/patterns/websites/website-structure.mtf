@@ -13,7 +13,7 @@ runs an imported module's entry.
 - `@mod.moth` publishes a normal module surface to its parent.
 - Ordinary `.moth` files hold shared implementation inside their module. They
   stay private by default.
-- `.mtf` files produce compile-time String content. They never read the entry's
+- `.mtf` files produce compile-time string content. They never read the entry's
   private bindings.
 
 A directory can have any subset of the three root files. Each root keeps its
@@ -46,7 +46,7 @@ behind a facade when several pages need the same public surface. Keep private
 markup helpers close to the package's implementation. Move a declaration into a
 child module when that module has its own meaningful public API.
 
-Do not use an old `+*.moth` root or invent page names such as `@functions.moth`.
+Names such as `+page.moth` and `@functions.moth` are invalid.
 Only `@mod.moth`, `@package.moth` and `@entry.moth` establish root roles.
 
 ### Why the entry stays simple
@@ -55,9 +55,10 @@ Direct top-level `["[...]"]` fragments must fold at compilation. The compiler
 keeps their source order and the builder assembles them into the final document,
 so startup never builds static content.
 
-A direct `["~[...]"]` fragment opts into runtime output. The page's entry runs
-once when selected. The builder publishes runtime fragments only after a
-successful start, so a failed start cannot publish half of that invocation.
+Put `$runtime` on the preceding line to make one direct entry template a
+runtime body fragment. The page's entry runs once when selected. The builder
+publishes runtime fragments only after a successful start, so a failed start
+cannot publish half of that invocation.
 Earlier static fragments remain.
 
 Use `#=` when a folded template needs a name, a field or an importable value.
@@ -70,7 +71,7 @@ and URL rendering. Only a direct entry-root `["[$in title:...]"]` or another
 registered builder contribution reaches it. An ordinary nested `$in` targets
 its immediate template receiver.
 
-Resources stay structural Strings until the consuming output has a URL context.
+Resources stay structural strings until the consuming output has a URL context.
 A shared component can carry a stylesheet reference without guessing the URL for
 each page. Reusing one resource origin across several pages does not duplicate
 the file.

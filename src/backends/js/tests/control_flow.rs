@@ -505,7 +505,7 @@ const rows = [[false, {{tag: "err", value: "boom"}}, false],
     const rhs = __moth_binding(0);
     const join = __moth_binding(0);
     const outcome = {function_name}(lhs, ok ? result.value : 0, rhs, join, ok, "boom");
-    return [outcome.tag, outcome.value, __moth_read(rhs), __moth_read(join)];
+    return [outcome.tag, __moth_unwrap_text(outcome.value), __moth_read(rhs), __moth_read(join)];
 }});
 console.log(JSON.stringify(rows));"#,
             output.source
@@ -1912,10 +1912,10 @@ fn jump_args_lower_block_to_block_value_transfer() {
         "single-edge jump argument transfer should emit one capture temp"
     );
     assert!(
-        output
-            .source
-            .contains(&format!("const __jump_arg_0 = __moth_read({source_name});")),
-        "jump arguments should capture source values with __moth_read before assignment"
+        output.source.contains(&format!(
+            "const __jump_arg_0 = __moth_read_storage({source_name});"
+        )),
+        "jump arguments should capture storage before replacing the destination binding"
     );
     assert!(
         output

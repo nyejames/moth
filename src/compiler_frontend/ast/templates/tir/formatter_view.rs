@@ -771,15 +771,9 @@ fn is_body_eligible_kind(kind: &TemplateIrNodeKind) -> bool {
     }
 }
 
-/// Returns true when a `ChildTemplate` TIR node references a head-expression
-/// insert child.
-///
-/// WHAT: a head-expression insert child has a TIR root that consists only of
-/// head-origin `Text` nodes. Such children are opaque expression anchors to the
-/// parent formatter, not sealed child-template boundaries, so they must be
-/// classified as `FormatterOpaqueKind::DynamicExpression`.
-/// WHY: markdown inline-code pairing must work across inserted scalar strings
-/// without opening body-bearing child templates to the parent formatter.
+/// A head-only text splice is an opaque expression anchor, even before its
+/// arguments complete. Parent Markdown code spans can cross those anchors
+/// but never a child template body.
 fn child_template_is_head_expression_insert_in_tir(
     formatter_store: &FormatterStore<'_>,
     reference: &TemplateTirChildReference,
@@ -798,16 +792,26 @@ fn child_template_is_head_expression_insert_in_tir(
         return Ok(false);
     }
 
+    let mut saw_head_text = false;
     for node_id in candidate_ids {
         let node = child_view.effective_node(*node_id)?;
 
         match &node.kind {
-            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {}
+            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::DynamicExpression { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_)
+                if node.is_head_text_operand =>
+            {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::Provenance(_) => {}
             _ => return Ok(false),
         }
     }
 
-    Ok(true)
+    Ok(saw_head_text)
 }
 
 /// Classifies a body-eligible node kind into the opaque anchor kind used by the

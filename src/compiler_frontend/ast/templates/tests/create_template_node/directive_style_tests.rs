@@ -180,7 +180,7 @@ fn parse_slot_declaration_and_constants_for_test(
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
-    let declaration = parse_slot_declaration(
+    let (declaration, _) = parse_slot_declaration(
         directive_name,
         tokens,
         &context,
@@ -189,6 +189,10 @@ fn parse_slot_declaration_and_constants_for_test(
         &mut const_values,
         string_table,
         path_fork,
+        (
+            Some(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text),
+            None,
+        ),
     )
     .map_err(directive_diagnostic)?;
     Ok((declaration, const_values))
@@ -215,7 +219,12 @@ fn parse_slot_declaration_with_shared_state_for_test(
         const_values,
         string_table,
         path_fork,
+        (
+            Some(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text),
+            None,
+        ),
     )
+    .map(|(declaration, _)| declaration)
     .map_err(directive_diagnostic)
 }
 
@@ -682,7 +691,7 @@ fn slot_declaration_folded_default_keeps_occurrence_provenance() {
     let mut expression_builder = AstExpressionBuilder::new().expect("test expression builder");
     let mut const_values = ConstValueStore::default();
     let file_tokens = directive_tokens(
-        "[$slot title = [configured_label]]",
+        "[$slot title = [..configured_label:[\"\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -850,7 +859,7 @@ fn in_target_named_ok() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in style]",
+        "[$in style:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -875,7 +884,7 @@ fn in_target_positional_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in 1]",
+        "[$in 1:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1175,7 +1184,7 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[\"prefix\", $in style: body]",
+        "[..\"prefix\", $in style: body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1197,7 +1206,6 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1257,7 +1265,7 @@ fn non_formatter_and_formatter_directives_can_coexist() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[1, $md:\n# Hello\n]",
+        "['!', $md:\n# Hello\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1279,7 +1287,6 @@ fn non_formatter_and_formatter_directives_can_coexist() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1321,7 +1328,6 @@ fn css_without_argument_uses_css_formatter() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1365,7 +1371,6 @@ fn css_inline_argument_parses_correctly() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1476,7 +1481,7 @@ fn inline_css_warns_when_blocks_are_used() {
 fn runtime_css_templates_emit_warnings_for_static_body_segments() {
     let style_directives = frontend_test_style_directives();
     let warnings = template_warnings_with_style_directives(
-        "[value, $css:\n.button { color red; }\n]",
+        "[..value, $css:\n.button { color red; }\n]",
         true,
         &style_directives,
     );
@@ -1569,7 +1574,7 @@ fn runtime_templates_with_code_format_only_static_body_strings() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[value, $code \"moth\":\nloop x\n]",
+        "[..value, $code \"moth\":\nloop x\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1597,7 +1602,6 @@ fn runtime_templates_with_code_format_only_static_body_strings() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

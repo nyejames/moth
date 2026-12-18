@@ -4,6 +4,7 @@
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
+use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -17,16 +18,14 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::expression_constness::{
-    classify_expression_const_evaluable_with_nested_template,
+    ConstExpressionLane, classify_expression_const_evaluable_with_nested_template,
     const_conditional_loop_condition_value, effective_branch_selector_for_view,
     effective_loop_header_for_view,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
 };
-use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIrNodeKind, TirSlotPlaceholder,
-};
+use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNodeKind, TirSlotPlaceholder};
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TemplateViewContext, TirSlotResolutionKind,
 };
@@ -41,6 +40,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -48,7 +48,6 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 type PreparationNodeKey = (TemplateIrNodeId, TirViewIdentity);
-type PreparationSlotPlanKey = (TemplateSlotPlanId, TirViewIdentity);
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeTemplateReason {
     InheritedWrapperApplication,
@@ -71,7 +70,13 @@ pub(crate) enum TemplatePreparationMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TemplatePreparationFacts {
     pub(crate) is_const_evaluable_shape: bool,
+    /// Early folding would erase a const consumer's obligation: checking
+    /// discarded argument eligibility or rejecting a const-only loop violation.
+    /// Executable-aware value preparation can settle the former before selection.
+    pub(crate) needs_const_validation: bool,
+    pub(crate) has_retained_numeric_intakes: bool,
     pub(crate) has_unfilled_slot_occurrences: bool,
+    pub(crate) has_open_slots: bool,
     /// True when nested `$in` contributions remain unconsumed in this exact view.
     ///
     /// A standalone root helper is represented by `final_value_kind` and `outcome` instead. This
@@ -92,6 +97,21 @@ pub(crate) struct TemplatePreparation {
     pub(crate) identity: TirViewIdentity,
     pub(crate) facts: TemplatePreparationFacts,
     pub(crate) outcome: TemplatePreparationOutcome,
+}
+
+impl TemplatePreparation {
+    pub(crate) fn stored_template_kind(
+        &self,
+    ) -> Option<crate::compiler_frontend::ast::templates::template::StoredTemplateKind> {
+        use crate::compiler_frontend::ast::templates::template::StoredTemplateKind;
+        if self.outcome == TemplatePreparationOutcome::SlotInsertHelper {
+            Some(StoredTemplateKind::Insert)
+        } else if self.facts.has_open_slots {
+            Some(StoredTemplateKind::OpenWrapper)
+        } else {
+            None
+        }
+    }
 }
 
 /// Refreshes a parser-owned generic template kind from complete preparation facts.
@@ -126,8 +146,10 @@ struct PreparationWalk<'scope> {
     // every node. Fx hashing keeps that per-node probe cheap; iteration order never reaches output.
     visiting_templates: FxHashSet<TirViewIdentity>,
     visiting_nodes: FxHashSet<PreparationNodeKey>,
-    visiting_slot_plans: FxHashSet<PreparationSlotPlanKey>,
+    prepared_sources: FxHashMap<TemplateIrNodeId, PreparationFacts>,
     runtime_reason: Option<RuntimeTemplateReason>,
+    has_retained_numeric_intakes: bool,
+    needs_const_validation: bool,
     mode: TemplatePreparationMode,
     const_diagnostic: Option<DiagnosticDraft>,
     source_scope: Option<&'scope ScopeContext>,
@@ -137,6 +159,7 @@ struct PreparationWalk<'scope> {
     prepared_const_executables: Option<&'scope FxHashMap<PathId, ConstFunctionExecutable>>,
 }
 
+#[derive(Clone, Copy)]
 struct PreparationFacts {
     const_evaluable: bool,
     has_unresolved_slots: bool,
@@ -153,7 +176,6 @@ struct PreparationFacts {
     ///      keeps ordinary inherited wrappers foldable while protecting authored named
     ///      content from being dropped.
     has_unresolved_named_slots: bool,
-    has_resolved_slot_sources: bool,
     has_slot_insertions: bool,
     wrapper_foldable: bool,
 }
@@ -180,7 +202,6 @@ impl Default for PreparationFacts {
             has_unfilled_slots: false,
             has_unfilled_named_slots: false,
             has_unresolved_named_slots: false,
-            has_resolved_slot_sources: false,
             has_slot_insertions: false,
             wrapper_foldable: true,
         }
@@ -189,8 +210,10 @@ impl Default for PreparationFacts {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct PreparationTraversalRole {
+    presence_only: bool,
     virtual_wrapper: bool,
     in_aggregate_wrapper: bool,
+    ordered_named_routing: bool,
     active_slot_plan: Option<TemplateSlotPlanId>,
 }
 
@@ -202,9 +225,13 @@ impl PreparationTraversalRole {
     ///      contribution markers, so clearing the plan here would report those markers as
     ///      appearing outside their owning plan. Ownership validation still applies: a
     ///      wrapper set reached with no active plan must not contain markers.
-    fn virtual_wrapper(role: PreparationTraversalRole) -> Self {
+    fn virtual_wrapper(role: PreparationTraversalRole, ordered: bool) -> Self {
         Self {
             virtual_wrapper: true,
+            // The decorator owns its implicit slot. It is not part of the
+            // surrounding loop's aggregate insertion, even on a shared head.
+            in_aggregate_wrapper: false,
+            ordered_named_routing: role.ordered_named_routing || ordered,
             ..role
         }
     }
@@ -224,7 +251,6 @@ impl PreparationFacts {
         self.has_unfilled_slots |= other.has_unfilled_slots;
         self.has_unfilled_named_slots |= other.has_unfilled_named_slots;
         self.has_unresolved_named_slots |= other.has_unresolved_named_slots;
-        self.has_resolved_slot_sources |= other.has_resolved_slot_sources;
         self.has_slot_insertions |= other.has_slot_insertions;
         self.wrapper_foldable &= other.wrapper_foldable;
     }
@@ -242,8 +268,10 @@ impl<'scope> PreparationWalk<'scope> {
         Self {
             visiting_templates: FxHashSet::default(),
             visiting_nodes: FxHashSet::default(),
-            visiting_slot_plans: FxHashSet::default(),
+            prepared_sources: FxHashMap::default(),
             runtime_reason: None,
+            has_retained_numeric_intakes: false,
+            needs_const_validation: false,
             mode,
             const_diagnostic: None,
             source_scope,
@@ -251,6 +279,27 @@ impl<'scope> PreparationWalk<'scope> {
             expressions,
             const_values,
             prepared_const_executables,
+        }
+    }
+
+    /// A parsed template checks the declaring file's visibility. A prepared body already
+    /// resolved its references there and can execute under a different caller's scope.
+    fn source_constant_operand(&self) -> impl Fn(PathId) -> bool + use<'scope> {
+        let scope = self.source_scope;
+        let constants = self.const_values;
+        let prepared_body = self.prepared_const_executables.is_some();
+        move |path| {
+            scope.is_some_and(|scope| {
+                if prepared_body {
+                    scope
+                        .prepared_module_constant_value(&path, constants)
+                        .is_some()
+                } else {
+                    scope
+                        .resolved_module_constant_value(&path, constants)
+                        .is_some()
+                }
+            })
         }
     }
 
@@ -350,14 +399,10 @@ pub(crate) fn prepare_tir_view_with_source_scope(
     )
 }
 
-/// Prepares a view whose named expression references are supplied by an active fold binding.
-///
-/// WHAT: treats each listed path as a constant reference during preparation, exactly as a const
-///       template loop treats its loop bindings, and classifies a source const call as evaluable
-///       only when the caller's prepared executables contain its callee.
-/// WHY: a const function body is parsed before its parameters have values, so parameter
-///      references classify as runtime until the executor supplies the call-site bindings. Only
-///      the executor owns prepared executables, so only it can authorise folding a nested call.
+/// The executor supplies live binding paths and prepared callees. Ordinary
+/// argument classification can borrow the same registry without live bindings.
+/// Required declarations and discarded payloads can validate a typed call
+/// before its executable exists. Only selected execution invokes the callee.
 pub(crate) fn prepare_tir_view_with_source_scope_and_bindings(
     view: &TirView<'_>,
     expressions: &AstExpressionBuilder,
@@ -412,7 +457,15 @@ fn prepare_tir_view_in_scope(
         view.root_ref(),
         view,
         const_bound_paths,
-        PreparationTraversalRole::default(),
+        // A template argument can be prepared independently before the
+        // enclosing application walks its discarded payload.
+        PreparationTraversalRole {
+            presence_only: mode == TemplatePreparationMode::ConstRequired
+                && walk
+                    .source_scope
+                    .is_some_and(ScopeContext::in_discarded_payload),
+            ..PreparationTraversalRole::default()
+        },
     )?;
     if let Some(diagnostic) = walk.const_diagnostic {
         return Err(TemplateError::Diagnostic(diagnostic));
@@ -422,19 +475,10 @@ fn prepare_tir_view_in_scope(
         .get_template(view.root_ref())
         .ok_or_else(|| missing_template_error(view.root_ref()))?;
 
-    // A `$in` root with no nested insertions is itself the escaped helper. Its body may be
-    // runtime-dependent, but the helper identity must survive `Value` preparation so finalization
-    // can reject it before HIR. A const-evaluable standalone helper is a `SlotInsertHelper` in
-    // both modes. A runtime-dependent one stays `NonConst`, so const gates keep their existing
-    // non-constant diagnostic, and only `Value` preparation carries the helper identity through
-    // the outcome. Nested insertions remain contributions an owning template must resolve, so
-    // they keep their existing runtime classification.
-    let standalone_slot_insert =
-        matches!(template.kind, TemplateType::SlotInsert(_)) && !facts.has_slot_insertions;
-    let const_evaluable_helper = standalone_slot_insert && facts.const_evaluable;
-    let value_mode_helper =
-        standalone_slot_insert && matches!(mode, TemplatePreparationMode::Value);
-
+    // A helper keeps its key even when its payload needs runtime evaluation.
+    let slot_insert = matches!(template.kind, TemplateType::SlotInsert(_));
+    let const_evaluable_helper = slot_insert && facts.const_evaluable;
+    let value_mode_helper = slot_insert && matches!(mode, TemplatePreparationMode::Value);
     // A structural directive is never a compile-time value. A const-evaluable standalone helper
     // was already classified above; every other structural shape is non-const.
     let not_a_const_value = !facts.const_evaluable
@@ -447,7 +491,7 @@ fn prepare_tir_view_in_scope(
         TemplateConstValueKind::SlotInsertHelper
     } else if not_a_const_value {
         TemplateConstValueKind::NonConst
-    } else if facts.has_unresolved_slots || facts.has_resolved_slot_sources {
+    } else if facts.has_unresolved_slots {
         TemplateConstValueKind::WrapperTemplate
     } else if facts.has_slot_insertions {
         TemplateConstValueKind::NonConst
@@ -484,7 +528,10 @@ fn prepare_tir_view_in_scope(
         identity: view.identity(),
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: facts.const_evaluable,
+            needs_const_validation: walk.needs_const_validation,
+            has_retained_numeric_intakes: walk.has_retained_numeric_intakes,
             has_unfilled_slot_occurrences: facts.has_unfilled_slots,
+            has_open_slots: facts.has_unresolved_slots,
             // Standalone root helpers are represented by the final kind and outcome above.
             // This fact reports only unconsumed nested contributions.
             has_escaped_insert_helpers: facts.has_slot_insertions,
@@ -495,6 +542,11 @@ fn prepare_tir_view_in_scope(
 }
 
 impl PreparationWalk<'_> {
+    fn checks_const_payloads(&self) -> bool {
+        self.mode == TemplatePreparationMode::ConstRequired
+            || self.prepared_const_executables.is_some()
+    }
+
     fn walk_template(
         &mut self,
         template_id: TemplateIrId,
@@ -562,18 +614,43 @@ impl PreparationWalk<'_> {
             } else {
                 PreparationFacts::const_value()
             };
-            let mut facts = self.walk_node(root, view, loop_binding_paths, &node_role)?;
-            facts.merge(runtime_slot_plan_facts);
-            // A presence-only payload never renders, but a const-required template still
-            // validates it as if it had been spliced: walk it under this application's view
-            // and loop bindings and keep only whether it is const-evaluable. Output facts stay
-            // with the rendered tree.
-            if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
-                for &payload in store.presence_only_payloads(template_id) {
+            // An absent guard can erase the last rendered occurrence of a
+            // consumed argument. Prepare its source before replay so value
+            // preparation cannot fold past a pending call in that argument.
+            let sources = store.retained_slot_sources(template_id);
+            let mut facts = runtime_slot_plan_facts;
+            for &source in sources {
+                let source_facts = self.walk_node(source, view, loop_binding_paths, &node_role)?;
+                // Consumption requires a valid value even when a surrounding
+                // guard removes every replay. Only a surviving occurrence
+                // contributes open slots and guards to the resulting pattern.
+                facts.const_evaluable &= source_facts.const_evaluable;
+                self.prepared_sources.insert(source, source_facts);
+            }
+            facts.merge(self.walk_node(root, view, loop_binding_paths, &node_role)?);
+            for source in sources {
+                self.prepared_sources.remove(source);
+            }
+            // A presence-only argument never renders, but a fixed receiver
+            // inside it can still depend on a retained numeric operand. Keep
+            // that obligation without making the result runtime-dependent.
+            let payloads = store.presence_only_payloads(template_id);
+            if !payloads.is_empty() {
+                let check_const = self.checks_const_payloads();
+                self.needs_const_validation |= !check_const;
+                let runtime_reason = self.runtime_reason;
+                let validation = PreparationTraversalRole {
+                    presence_only: true,
+                    ..node_role
+                };
+                for &payload in payloads {
                     let payload_facts =
-                        self.walk_node(payload, view, loop_binding_paths, &node_role)?;
-                    facts.const_evaluable &= payload_facts.const_evaluable;
+                        self.walk_node(payload, view, loop_binding_paths, &validation)?;
+                    if check_const {
+                        facts.const_evaluable &= payload_facts.const_evaluable;
+                    }
                 }
+                self.runtime_reason = runtime_reason;
             }
             if conditional_wrapper_unresolved {
                 facts.has_unresolved_slots = true;
@@ -661,6 +738,11 @@ impl PreparationWalk<'_> {
             let node = view
                 .effective_node(node_id)
                 .map_err(|_| missing_node_error(node_id))?;
+            if node.ordered_slot_capture.is_some()
+                && let Some(facts) = self.prepared_sources.get(&node_id)
+            {
+                return Ok(*facts);
+            }
 
             match &node.kind {
                 TemplateIrNodeKind::Sequence { children } => {
@@ -706,13 +788,15 @@ impl PreparationWalk<'_> {
                     }
                     let child_template_id = reference.root;
                     let child_view = view.structural_child(*reference)?;
-                    let child_facts = self.walk_template(
+                    // Expansion closes the applied receiver's defaults. A new
+                    // occurrence inside a stored text row still accepts fills,
+                    // even when it also declares a fallback.
+                    facts.merge(self.walk_template(
                         child_template_id,
                         &child_view,
                         loop_binding_paths,
                         *role,
-                    )?;
-                    facts.merge(child_facts);
+                    )?);
                     if view
                         .store()
                         .get_template(child_template_id)
@@ -738,15 +822,19 @@ impl PreparationWalk<'_> {
 
                 TemplateIrNodeKind::Slot { placeholder } => {
                     let mut facts = PreparationFacts::const_value();
-                    facts.has_unresolved_slots = true;
                     let slot_resolution =
                         view.effective_slot_resolution(placeholder.occurrence_id)?;
+                    // Closed occurrences and explicit resolutions no longer accept contributions.
+                    facts.has_unresolved_slots = !placeholder.closed && slot_resolution.is_none();
                     if slot_resolution.is_none() && placeholder.default.is_none() {
                         facts.has_unfilled_slots = true;
                         facts.has_unfilled_named_slots =
                             matches!(placeholder.key, SlotKey::Named(_));
                     }
-                    if slot_resolution.is_none() && matches!(placeholder.key, SlotKey::Named(_)) {
+                    if !placeholder.closed
+                        && slot_resolution.is_none()
+                        && matches!(placeholder.key, SlotKey::Named(_))
+                    {
                         facts.has_unresolved_named_slots = true;
                     }
                     for wrapper_set_id in [
@@ -772,7 +860,6 @@ impl PreparationWalk<'_> {
                     if let Some(resolution) = &slot_resolution
                         && let TirSlotResolutionKind::Resolved { sources } = &resolution.kind
                     {
-                        facts.has_resolved_slot_sources = true;
                         for source in sources {
                             let source_view = view.resolved_slot_source(*source)?;
                             facts.merge(self.walk_template(
@@ -784,9 +871,13 @@ impl PreparationWalk<'_> {
                         }
                     }
                     let slot_resolution_overlay_absent = view.context().slot_resolution.is_none();
+                    // Ordered named holes are routing sites, including when a nested
+                    // decorator supplies edges for their eventual contribution.
                     if role.virtual_wrapper
                         && (role.in_aggregate_wrapper
-                            || slot_placeholder_has_wrapper_context(placeholder))
+                            || slot_placeholder_has_wrapper_context(placeholder)
+                                && !(role.ordered_named_routing
+                                    && matches!(placeholder.key, SlotKey::Named(_))))
                     {
                         self.record_role_runtime(
                             &mut facts,
@@ -916,8 +1007,8 @@ impl PreparationWalk<'_> {
                 }
                 TemplateIrNodeKind::RuntimeSlotSite { plan, site } => {
                     self.validate_runtime_slot_site(*plan, *site, view, role)?;
-                    let mut facts = self.walk_slot_plan(*plan, view, role)?;
-                    facts.const_evaluable = false;
+                    // A marker may be in a descendant view. Only its owner walks the plan roots.
+                    let mut facts = PreparationFacts::default();
                     self.record_role_runtime(
                         &mut facts,
                         role,
@@ -966,7 +1057,9 @@ impl PreparationWalk<'_> {
                 // reading a payload that does not exist. A pending numeric value is a runtime
                 // body-local, so a const-required template rejects it with the reason its
                 // position's ready form would report.
+                TemplateIrNodeKind::Provenance(_) => Ok(PreparationFacts::const_value()),
                 TemplateIrNodeKind::RetainedNumericIntake(intake_role) => {
+                    self.has_retained_numeric_intakes = true;
                     let mut facts = PreparationFacts::default();
                     self.record_role_runtime(
                         &mut facts,
@@ -974,30 +1067,9 @@ impl PreparationWalk<'_> {
                         RuntimeTemplateReason::RuntimeExpression,
                     );
                     if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
-                        let reason = match intake_role {
-                            RetainedNumericIntakeRole::HeadExpression { .. } => {
-                                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead
-                            }
-                            RetainedNumericIntakeRole::ConditionalLoopCondition { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopConditionNotConst
-                            }
-                            RetainedNumericIntakeRole::LoopRange { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
-                            }
-                            RetainedNumericIntakeRole::LoopCollection { .. } => {
-                                InvalidTemplateStructureReason::TemplateLoopSourceNotConst
-                            }
-                            RetainedNumericIntakeRole::ConditionalSelector {
-                                kind: TemplateBranchSelectorKind::Bool,
-                                ..
-                            } => InvalidTemplateStructureReason::TemplateIfConditionNotConst,
-                            RetainedNumericIntakeRole::ConditionalSelector {
-                                kind: TemplateBranchSelectorKind::OptionPresent,
-                                ..
-                            } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
-                        };
                         self.record_const_diagnostic(templates::invalid_template_structure(
-                            reason, node.span,
+                            intake_role.required_const_rejection(),
+                            node.span,
                         ));
                     }
                     Ok(facts)
@@ -1009,6 +1081,7 @@ impl PreparationWalk<'_> {
         result
     }
 
+    /// Validate every dense ID before preparing roots under the caller's active plan.
     fn walk_slot_plan(
         &mut self,
         slot_plan_id: TemplateSlotPlanId,
@@ -1016,51 +1089,37 @@ impl PreparationWalk<'_> {
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
         let store = view.store();
-        let traversal_key = (slot_plan_id, view.identity());
-        if !self.visiting_slot_plans.insert(traversal_key) {
-            return Ok(PreparationFacts::const_value());
+        let slot_plan = store
+            .get_slot_plan(slot_plan_id)
+            .ok_or_else(|| missing_slot_plan_error(slot_plan_id))?;
+
+        for (index, source) in slot_plan.contribution_sources.iter().enumerate() {
+            if source.source.0 != index {
+                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                    "TIR preparation: contribution source {} in plan {} does not match its index {}.",
+                    source.source.0, slot_plan_id, index
+                ))
+                .into());
+            }
         }
-        let result = (|| {
-            let slot_plan = store
-                .get_slot_plan(slot_plan_id)
-                .ok_or_else(|| missing_slot_plan_error(slot_plan_id))?;
+        for (index, site) in slot_plan.slot_sites.iter().enumerate() {
+            if site.site.0 != index {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "TIR preparation: slot site {} in plan {} does not match its index {}.",
+                        site.site.0, slot_plan_id, index
+                    ),
+                )
+                .into());
+            }
+        }
 
-            for (index, source) in slot_plan.contribution_sources.iter().enumerate() {
-                if source.source.0 != index {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "TIR preparation: contribution source {} in plan {} does not match its index {}.",
-                        source.source.0, slot_plan_id, index
-                    ))
-                    .into());
-                }
-            }
-            for (index, site) in slot_plan.slot_sites.iter().enumerate() {
-                if site.site.0 != index {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "TIR preparation: slot site {} in plan {} does not match its index {}.",
-                            site.site.0, slot_plan_id, index
-                        ),
-                    )
-                    .into());
-                }
-            }
-
-            let mut plan_role = *role;
-            plan_role.active_slot_plan = Some(slot_plan_id);
-            let mut facts = PreparationFacts::const_value();
-            for source in &slot_plan.contribution_sources {
-                facts.merge(self.walk_node(source.render_root, view, &[], &plan_role)?);
-            }
-            for site in &slot_plan.slot_sites {
-                facts.merge(self.walk_node(site.render_root, view, &[], &plan_role)?);
-            }
-            Ok(facts)
-        })();
-
-        self.visiting_slot_plans.remove(&traversal_key);
-        result
+        let mut facts = PreparationFacts::const_value();
+        for render_root in slot_plan.render_roots() {
+            facts.merge(self.walk_node(render_root, view, &[], role)?);
+        }
+        Ok(facts)
     }
 
     fn validate_contribution_source_marker(
@@ -1177,11 +1236,12 @@ impl PreparationWalk<'_> {
         };
         for wrapper in &wrapper_set.wrappers {
             let wrapper_view = view.wrapper(*wrapper)?;
+            let ordered = wrapper_view.root_template()?.output.is_ordered();
             let wrapper_facts = self.walk_template(
                 wrapper.root,
                 &wrapper_view,
                 &[],
-                PreparationTraversalRole::virtual_wrapper(role),
+                PreparationTraversalRole::virtual_wrapper(role, ordered),
             )?;
             facts.contains_slot_insert |= wrapper_facts.has_slot_insertions
                 || view
@@ -1225,9 +1285,32 @@ impl PreparationWalk<'_> {
         nested_template_binding_paths: &[PathId],
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
+        // Ordinary discarded arguments need the structural walk for retained
+        // numeric positions, not const classification of completed operands.
+        // Required arguments and prepared bodies still validate every cast.
+        if role.presence_only && !self.checks_const_payloads() {
+            return Ok(PreparationFacts::default());
+        }
         let expression = self.expressions.view(expression)?;
         let external_package_registry = self.external_package_registry;
-        let prepared_const_executables = self.prepared_const_executables;
+        // A scheduled declaration will execute selected calls later. A discarded
+        // payload also retains typed calls, but has no execution site at all.
+        let deferred = self.mode == TemplatePreparationMode::ConstRequired
+            && self
+                .source_scope
+                .is_some_and(|scope| role.presence_only || scope.retains_required_calls());
+        let prepared = self.prepared_const_executables;
+        let source_call_evaluable =
+            |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
+        let source_constant_operand = self.source_constant_operand();
+        let ordered = view.root_template()?.output.is_ordered();
+        let lane = ConstExpressionLane {
+            named_operands: ordered || prepared.is_some(),
+            required_casts: deferred,
+            typed_operations: role.presence_only
+                || prepared.is_some()
+                || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body),
+        };
         let mut nested_facts = PreparationFacts::const_value();
         let mut visit_nested_template =
             |reference: TemplateTirReference, _nested_binding_paths: &[PathId]| {
@@ -1247,7 +1330,9 @@ impl PreparationWalk<'_> {
             expression,
             const_binding_paths,
             external_package_registry,
-            prepared_const_executables,
+            &source_call_evaluable,
+            &source_constant_operand,
+            lane,
             &mut visit_nested_template,
         )?;
         nested_facts.const_evaluable &= expression_const;
@@ -1308,8 +1393,12 @@ impl PreparationWalk<'_> {
                     _ => {
                         let scrutinee_facts =
                             self.walk_expression(view, *scrutinee, loop_binding_paths, role)?;
+                        // A retained typed call supplies a concrete Option to the selected
+                        // capture. The site rewriter owns the presence test and payload.
+                        let is_const = scrutinee_facts.const_evaluable
+                            && self.has_required_call_site(view, *scrutinee, role)?;
                         selector_facts.merge(scrutinee_facts);
-                        false
+                        is_const
                     }
                 };
                 if is_const {
@@ -1339,6 +1428,28 @@ impl PreparationWalk<'_> {
         Ok((branch_binding_paths, selector_const, selector_facts))
     }
 
+    fn has_required_call_site(
+        &self,
+        view: &TirView<'_>,
+        expression: ExprId,
+        role: &PreparationTraversalRole,
+    ) -> Result<bool, TemplateError> {
+        let Some(scope) = self.source_scope else {
+            return Ok(false);
+        };
+        if self.prepared_const_executables.is_none()
+            && !scope.retains_required_calls()
+            && !role.presence_only
+        {
+            return Ok(false);
+        }
+        Ok(has_required_call(
+            expression,
+            self.expressions,
+            view.store(),
+        )?)
+    }
+
     fn walk_loop_header(
         &mut self,
         view: &TirView<'_>,
@@ -1347,6 +1458,11 @@ impl PreparationWalk<'_> {
         loop_binding_paths: &[PathId],
         role: &PreparationTraversalRole,
     ) -> Result<PreparationFacts, TemplateError> {
+        // Do not gather expression-local constant paths for a discarded
+        // runtime header. The caller still walks its body and aggregate head.
+        if role.presence_only && !self.checks_const_payloads() {
+            return Ok(PreparationFacts::default());
+        }
         let mut facts = PreparationFacts::const_value();
         let diagnostic = match header {
             TemplateLoopHeader::Conditional { condition } => {
@@ -1365,8 +1481,18 @@ impl PreparationWalk<'_> {
                     self.expressions.view(*condition)?,
                     self.const_values,
                 );
+                // A pending call has a typed Bool before it has a value. The selected
+                // fold reports a true conditional loop after the callee executes.
+                let pending_condition = condition_value.is_none()
+                    && facts.const_evaluable
+                    && self.has_required_call_site(view, *condition, role)?;
                 let diagnostic = match condition_value {
+                    None if pending_condition => None,
                     Some(false) => None,
+                    Some(true) if self.mode == TemplatePreparationMode::Value => {
+                        self.needs_const_validation = true;
+                        None
+                    }
                     Some(true) => Some(templates::invalid_template_structure(
                         InvalidTemplateStructureReason::TemplateConditionalLoopConstTrue,
                         condition_span_or_loop_span(diagnostic_condition, loop_span),
@@ -1377,7 +1503,7 @@ impl PreparationWalk<'_> {
                     )),
                 };
 
-                if condition_value.is_none() {
+                if condition_value.is_none() && !pending_condition {
                     facts.const_evaluable = false;
                     self.record_role_runtime(
                         &mut facts,
@@ -1445,17 +1571,24 @@ impl PreparationWalk<'_> {
                 })
             }
             TemplateLoopHeader::Collection { iterable, step, .. } => {
-                let iterable_facts =
-                    self.walk_expression(view, *iterable, loop_binding_paths, role)?;
+                let source = self.expressions.view(*iterable)?;
+                let iterable_span = source.span().or(loop_span);
+                // Named text reaches the scalar cursor through its canonical folded value,
+                // including imported text. General named collection sources keep their boundary.
+                let iterable_facts = if source.success_types() == [builtin_type_ids::STRING]
+                    && let ExpressionOperationView::Reference(path) = source.operation()
+                    && self.const_values.value_for_path(&path).is_some()
+                {
+                    PreparationFacts::const_value()
+                } else {
+                    self.walk_expression(view, *iterable, loop_binding_paths, role)?
+                };
                 let iterable_const = iterable_facts.const_evaluable;
                 facts.merge(iterable_facts);
-                let iterable_span = self.expressions.view(*iterable)?.span().or(loop_span);
                 let mut header_const = iterable_const;
                 let mut step_span = None;
                 if let Some(step) = step {
-                    // A collection step may name a module constant exactly like a range step, so
-                    // it classifies with the same expression-local constant bindings. The source
-                    // keeps its own classification: a named collection source stays rejected.
+                    // A collection step may name a module constant exactly like a range step.
                     let const_binding_paths = self.const_binding_paths_for_operands(
                         &[self.expressions.view(*step)?],
                         loop_binding_paths,
@@ -1507,52 +1640,36 @@ impl PreparationWalk<'_> {
         operands: &[ExpressionView<'_>],
         loop_binding_paths: &[PathId],
     ) -> Vec<PathId> {
-        let mut const_binding_paths = Vec::new();
-        if let Some(source_scope) = self.source_scope {
-            for operand in operands {
-                collect_source_constant_paths(
-                    *operand,
-                    source_scope,
-                    self.const_values,
-                    &mut const_binding_paths,
-                );
+        let mut paths = Vec::new();
+        let is_constant = self.source_constant_operand();
+        let mut pending = Vec::new();
+        // Membership only: these paths do not select or execute an operand.
+        let mut roots = operands.iter().copied();
+        while let Some(expression) = pending.pop().or_else(|| roots.next()) {
+            match expression.operation() {
+                ExpressionOperationView::Coerce { .. }
+                | ExpressionOperationView::NumericUnary { .. }
+                | ExpressionOperationView::NumericBinary { .. }
+                | ExpressionOperationView::LogicalNot { .. }
+                | ExpressionOperationView::LogicalBinary { .. }
+                | ExpressionOperationView::Compare { .. }
+                | ExpressionOperationView::Range { .. } => {
+                    expression.visit_children(|child| pending.push(child));
+                }
+                ExpressionOperationView::Reference(path)
+                    if is_constant(path) && !paths.contains(&path) =>
+                {
+                    paths.push(path)
+                }
+                _ => {}
             }
         }
         for inherited in loop_binding_paths {
-            if !const_binding_paths.contains(inherited) {
-                const_binding_paths.push(*inherited);
+            if !paths.contains(inherited) {
+                paths.push(*inherited);
             }
         }
-        const_binding_paths
-    }
-}
-fn collect_source_constant_paths(
-    expression: ExpressionView<'_>,
-    source_scope: &ScopeContext,
-    const_values: &ConstValueStore,
-    paths: &mut Vec<PathId>,
-) {
-    match expression.operation() {
-        ExpressionOperationView::Coerce { .. }
-        | ExpressionOperationView::NumericUnary { .. }
-        | ExpressionOperationView::NumericBinary { .. }
-        | ExpressionOperationView::LogicalNot { .. }
-        | ExpressionOperationView::LogicalBinary { .. }
-        | ExpressionOperationView::Compare { .. }
-        | ExpressionOperationView::Range { .. } => {
-            expression.visit_children(|child| {
-                collect_source_constant_paths(child, source_scope, const_values, paths)
-            });
-        }
-        ExpressionOperationView::Reference(path)
-            if source_scope
-                .resolved_module_constant_value(&path, const_values)
-                .is_some()
-                && !paths.contains(&path) =>
-        {
-            paths.push(path);
-        }
-        _ => {}
+        paths
     }
 }
 

@@ -1,250 +1,250 @@
-format_i8 |value I8| -> String:
+format_i8 {value I8  -> String:
     return cast value
-;
-format_i16 |value I16| -> String:
+}
+format_i16 {value I16  -> String:
     return cast value
-;
-format_i32 |value I32| -> String:
+}
+format_i32 {value I32  -> String:
     return cast value
-;
-format_i64 |value I64| -> String:
+}
+format_i64 {value I64  -> String:
     return cast value
-;
-format_u8 |value U8| -> String:
+}
+format_u8 {value U8  -> String:
     return cast value
-;
-format_u16 |value U16| -> String:
+}
+format_u16 {value U16  -> String:
     return cast value
-;
-format_u32 |value U32| -> String:
+}
+format_u32 {value U32  -> String:
     return cast value
-;
-format_u64 |value U64| -> String:
+}
+format_u64 {value U64  -> String:
     return cast value
-;
+}
 
-add_i32 |value I32| -> I32, Error!:
+add_i32 {value I32  -> I32, Error!:
     return value + 1
-;
-sub_i32 |value I32| -> I32, Error!:
+}
+sub_i32 {value I32  -> I32, Error!:
     return value - 1
-;
-add_i64 |value I64| -> I64, Error!:
+}
+add_i64 {value I64  -> I64, Error!:
     return value + 1
-;
-sub_i64 |value I64| -> I64, Error!:
+}
+sub_i64 {value I64  -> I64, Error!:
     return value - 1
-;
-add_u32 |value U32| -> U32, Error!:
+}
+add_u32 {value U32  -> U32, Error!:
     return value + 1
-;
-sub_u32 |value U32| -> U32, Error!:
+}
+sub_u32 {value U32  -> U32, Error!:
     return value - 1
-;
-add_u64 |value U64| -> U64, Error!:
+}
+add_u64 {value U64  -> U64, Error!:
     return value + 1
-;
-sub_u64 |value U64| -> U64, Error!:
+}
+sub_u64 {value U64  -> U64, Error!:
     return value - 1
-;
+}
 
-capture_i32_add |value I32| -> U32:
+capture_i32_add {value I32  -> U32:
     code ~U32 = 0
     ignored = add_i32(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_i32_sub |value I32| -> U32:
+}
+capture_i32_sub {value I32  -> U32:
     code ~U32 = 0
     ignored = sub_i32(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_i64_add |value I64| -> U32:
+}
+capture_i64_add {value I64  -> U32:
     code ~U32 = 0
     ignored = add_i64(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_i64_sub |value I64| -> U32:
+}
+capture_i64_sub {value I64  -> U32:
     code ~U32 = 0
     ignored = sub_i64(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_u32_add |value U32| -> U32:
+}
+capture_u32_add {value U32  -> U32:
     code ~U32 = 0
     ignored = add_u32(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_u32_sub |value U32| -> U32:
+}
+capture_u32_sub {value U32  -> U32:
     code ~U32 = 0
     ignored = sub_u32(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_u64_add |value U64| -> U32:
+}
+capture_u64_add {value U64  -> U32:
     code ~U32 = 0
     ignored = add_u64(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_u64_sub |value U64| -> U32:
+}
+capture_u64_sub {value U64  -> U32:
     code ~U32 = 0
     ignored = sub_u64(value) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
+}
 
-minus_one_i8 |value I8| -> I32:
+minus_one_i8 {value I8  -> I32:
     return value - 1
-;
-plus_one_i8 |value I8| -> I32:
+}
+plus_one_i8 {value I8  -> I32:
     return value + 1
-;
-minus_one_i16 |value I16| -> I32:
+}
+minus_one_i16 {value I16  -> I32:
     return value - 1
-;
-plus_one_i16 |value I16| -> I32:
+}
+plus_one_i16 {value I16  -> I32:
     return value + 1
-;
-plus_one_u8 |value U8| -> U32:
+}
+plus_one_u8 {value U8  -> U32:
     return value + 1
-;
-plus_one_u16 |value U16| -> U32:
+}
+plus_one_u16 {value U16  -> U32:
     return value + 1
-;
+}
 
-multiply_u32 |left U32, right U32| -> U32, Error!:
+multiply_u32 {left U32, right U32  -> U32, Error!:
     return left * right
-;
-multiply_u64 |left U64, right U64| -> U64, Error!:
+}
+multiply_u64 {left U64, right U64  -> U64, Error!:
     return left * right
-;
-multiply_i64 |left I64, right I64| -> I64, Error!:
+}
+multiply_i64 {left I64, right I64  -> I64, Error!:
     return left * right
-;
-multiply_i32 |left I32, right I32| -> I32, Error!:
+}
+multiply_i32 {left I32, right I32  -> I32, Error!:
     return left * right
-;
+}
 
-capture_u32_product |left U32, right U32| -> U32:
+capture_u32_product {left U32, right U32  -> U32:
     code ~U32 = 0
     ignored = multiply_u32(left, right) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_u64_product |left U64, right U64| -> U32:
+}
+capture_u64_product {left U64, right U64  -> U32:
     code ~U32 = 0
     ignored = multiply_u64(left, right) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_i64_product |left I64, right I64| -> U32:
+}
+capture_i64_product {left I64, right I64  -> U32:
     code ~U32 = 0
     ignored = multiply_i64(left, right) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_i32_product |left I32, right I32| -> U32:
+}
+capture_i32_product {left I32, right I32  -> U32:
     code ~U32 = 0
     ignored = multiply_i32(left, right) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
+}
 
-quotient_i32 |dividend I32, divisor I32| -> I32, Error!:
+quotient_i32 {dividend I32, divisor I32  -> I32, Error!:
     return dividend // divisor
-;
-remainder_i32 |dividend I32, divisor I32| -> I32, Error!:
+}
+remainder_i32 {dividend I32, divisor I32  -> I32, Error!:
     return dividend % divisor
-;
-quotient_i64 |dividend I64, divisor I64| -> I64, Error!:
+}
+quotient_i64 {dividend I64, divisor I64  -> I64, Error!:
     return dividend // divisor
-;
-remainder_i64 |dividend I64, divisor I64| -> I64, Error!:
+}
+remainder_i64 {dividend I64, divisor I64  -> I64, Error!:
     return dividend % divisor
-;
-capture_quotient_i32 |dividend I32, divisor I32| -> U32:
+}
+capture_quotient_i32 {dividend I32, divisor I32  -> U32:
     code ~U32 = 0
     ignored = quotient_i32(dividend, divisor) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_remainder_i32 |dividend I32, divisor I32| -> U32:
+}
+capture_remainder_i32 {dividend I32, divisor I32  -> U32:
     code ~U32 = 0
     ignored = remainder_i32(dividend, divisor) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_quotient_i64 |dividend I64, divisor I64| -> U32:
+}
+capture_quotient_i64 {dividend I64, divisor I64  -> U32:
     code ~U32 = 0
     ignored = quotient_i64(dividend, divisor) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-capture_remainder_i64 |dividend I64, divisor I64| -> U32:
+}
+capture_remainder_i64 {dividend I64, divisor I64  -> U32:
     code ~U32 = 0
     ignored = remainder_i64(dividend, divisor) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
-remainder_result_i32 |dividend I32, divisor I32| -> I32:
+}
+remainder_result_i32 {dividend I32, divisor I32  -> I32:
     result = remainder_i32(dividend, divisor) catch:
         then 0
     ;
     return result
-;
-remainder_result_i64 |dividend I64, divisor I64| -> I64:
+}
+remainder_result_i64 {dividend I64, divisor I64  -> I64:
     result = remainder_i64(dividend, divisor) catch:
         then 0
     ;
     return result
-;
-power_i32 |base I32, exponent I32| -> I32, Error!:
+}
+power_i32 {base I32, exponent I32  -> I32, Error!:
     return base ^ exponent
-;
-capture_power_i32 |base I32, exponent I32| -> U32:
+}
+capture_power_i32 {base I32, exponent I32  -> U32:
     code ~U32 = 0
     ignored = power_i32(base, exponent) catch |err|:
         ~code = copy err.code
         then 0
     ;
     return code
-;
+}
 
 limits_i8 = format_i8(-128)
 limits_i8_max = format_i8(127)
@@ -315,28 +315,28 @@ i32_product_out = capture_i32_product(46341, 46341)
 
 -- Byte formatting goes through U8, while every signed real quotient has an
 -- explicit F64 return slot rather than inheriting integer quotient overflow.
-format_byte |value Byte| -> String:
+format_byte {value Byte  -> String:
     octet U8 = cast value
     return cast octet
-;
-real_i8 |dividend I8, divisor I8| -> F64:
+}
+real_i8 {dividend I8, divisor I8  -> F64:
     return dividend / divisor
-;
-real_i16 |dividend I16, divisor I16| -> F64:
+}
+real_i16 {dividend I16, divisor I16  -> F64:
     return dividend / divisor
-;
-real_i32 |dividend I32, divisor I32| -> F64:
+}
+real_i32 {dividend I32, divisor I32  -> F64:
     return dividend / divisor
-;
-real_i64 |dividend I64, divisor I64| -> F64:
+}
+real_i64 {dividend I64, divisor I64  -> F64:
     return dividend / divisor
-;
-quotient_i16 |dividend I16, divisor I16| -> I16:
+}
+quotient_i16 {dividend I16, divisor I16  -> I16:
     return dividend // divisor
-;
-remainder_i16 |dividend I16, divisor I16| -> I16:
+}
+remainder_i16 {dividend I16, divisor I16  -> I16:
     return dividend % divisor
-;
+}
 byte_max_text = format_byte(255)
 real_min_i8 = real_i8(-128, -1)
 real_min_i16 = real_i16(-32768, -1)

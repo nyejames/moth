@@ -1,6 +1,4 @@
-This reference records the accepted boundary between recoverable Moth failures
-and termination that prevents a handler from running. The Progress matrix owns
-current compiler and backend support: @../progress (Progress).
+A recoverable failure can reach a Moth handler. Termination stops the execution that would have run it.
 
 Update the semantic catalogue when an operation, resource limit or failure
 contract changes.
@@ -119,10 +117,7 @@ integrity contract.
 be zero`. A dynamic zero step fails before the loop checks its bounds or
 emptiness, so an empty or wrong-direction loop still reports it.
 
-The catalogue is closed. Extend it only with a documented code plus backend
-parity tests that keep JS and Wasm message and code behaviour consistent. There
-is no public `Failure` type, no mandatory stack trace, no new `Error` fields
-and no diagnostic ID used as an error code.
+The error code identifies a runtime failure. It is independent of compiler diagnostic IDs and carries no mandatory stack trace.
 
 ### Termination outside assert
 
@@ -169,159 +164,34 @@ missing map keys also retain their documented typed error paths. Expected IO
 errors follow the called API's declared contract. Resource failure does not
 silently replace these ordinary errors.
 
-Fatal resource handling still requires runtime checks that protect memory and
-storage invariants. Excluding recoverable allocation errors does not authorise
-unchecked address arithmetic or treating a refused allocation as valid storage.
 No assertion, fatal runtime fault or external termination guarantees rollback
 or completion of cleanup.
 
-A Wasm trap ends the current invocation. It need not end the embedding process.
-In a JavaScript host it can surface as a `WebAssembly.RuntimeError`. Conversely,
-out-of-memory behaviour may include host termination rather than a catchable
-exception. Tooling that reports an unexpected startup fault is observing that
-fault, not adding a Moth recovery channel or proving a compiler bug.
-See the error-condition mappings and resource limits in the
-@https://webassembly.github.io/spec/js-api/ (Wasm JavaScript embedding specification).
+### Checked operations
 
-### Checked operations and bare backend behaviour
+Arithmetic checks the result type chosen by the operator. For example, adding
+two `U8` values produces a `U8`, so adding 1 to 255 overflows. A later conversion
+back to a different target is a separate check. Integer `/` produces `F64`
+after checking common-integer eligibility. `//` stays integer division.
 
-The table compares **Moth's required result** with selected bare backend
-operations **without Moth's semantic checks**. It is not an unchecked Moth mode,
-the `$fast_math` contract or a catalogue of exact generated instructions.
-Helpers and representations may differ. A backend must preserve Moth semantics
-wherever it supports the feature.
+- Division and remainder require a nonzero divisor, including for decimals.
+  For signed integers, the minimum value divided by `-1` with `//` overflows.
+  The remainder with the same operands is zero.
+- Binary floating-point results must be finite at the operation's precision.
+  Rounding to a finite subnormal or zero is valid.
+- A cast to an integer truncates a binary float before checking the range.
+  Reducing a decimal scale requires exactness. Converting numeric text
+  requires a valid representation of the whole value.
+- A compound assignment writes back only after the operation and the
+  conversion to the target type both succeed.
+- Loop steps must be valid. A range can finish at its last endpoint without
+  computing an overflowing sentinel.
 
-Arithmetic checks the selected semantic result domain, not an operand's storage
-width. `U8 + U8` stays `U8`, so `255 + 1` overflows rather than producing a
-`U32`. A later conversion back to a different target is a separate checked
-boundary. Fixed-integer `/` produces `F64` after common-integer eligibility;
-`//` stays integer division.
+These rules apply across targets. See @../numbers (Numbers and operators),
+@../casts (Casts) and @../loops (Loops).
 
-JavaScript's `Number` below means its binary64 primitive, not Moth's
-arbitrary-precision `Dec` family. A bare JavaScript `Number` operation does
-not enforce an `I32` or `U32` range. Bare `BigInt` operations have no fixed-width
-overflow limit, but still depend on host resources.
-
-[table:
-    [th:
-        [: Operation or invalid condition]
-        [: Moth outcome]
-        [: Bare Wasm behaviour]
-        [: Bare JavaScript behaviour]
-    ]
-    [td:
-        [: Integer addition, subtraction, multiplication or negation exceeds the result domain]
-        [: Built-in overflow failure]
-        [: Integer add, subtract and multiply wrap modulo the carrier width. Negation via subtraction wraps too.]
-        [: Number may exceed the Moth range or round. BigInt keeps the mathematical integer rather than fixed-width wrapping.]
-    ]
-    [td:
-        [: Integer // has a zero divisor or the signed result-domain minimum divided by -1]
-        [: Built-in division or overflow failure]
-        [: Integer division traps on zero. Signed division also traps on that overflow pair.]
-        [: BigInt division throws RangeError on zero but has no signed-width overflow. Number division can produce infinity or NaN.]
-    ]
-    [td:
-        [: Integer % has a zero divisor]
-        [: Built-in division failure. Signed minimum % -1 is valid and equals zero.]
-        [: Integer remainder traps on zero. Signed minimum remainder -1 returns zero.]
-        [: Number remainder produces NaN on zero. BigInt remainder throws RangeError.]
-    ]
-    [td:
-        [: Binary floating-point / has a zero divisor]
-        [: Built-in division failure]
-        [: Floating-point division produces infinity or NaN rather than trapping.]
-        [: Number division produces infinity or NaN.]
-    ]
-    [td:
-        [: Binary floating-point arithmetic produces a non-finite result]
-        [: Built-in invalid-result failure]
-        [: Floating-point operations admit infinity and NaN.]
-        [: Number operations admit infinity and NaN.]
-    ]
-    [td:
-        [: Integer exponent is invalid or exponentiation exceeds a bounded result domain]
-        [: Built-in exponent or overflow failure]
-        [: No scalar exponentiation instruction. A helper's unchecked integer multiplies can wrap.]
-        [: Number exponentiation can produce fractional or non-finite results. BigInt rejects negative exponents with RangeError.]
-    ]
-    [td:
-        [: Integer narrowing cannot represent the value, including compound-assignment write-back]
-        [: Plain `cast` follows ordinary failure delivery. Compound write-back produces implicit failure. The target changes only on success.]
-        [: Integer wrapping conversions and narrow stores discard high bits rather than range-checking the value.]
-        [: Ordinary assignment does not narrow. Integer coercions and integer typed-array stores can wrap to their selected widths.]
-    ]
-    [td:
-        [: Binary-float-to-integer conversion has an out-of-range truncated result]
-        [: Plain `cast` follows ordinary failure delivery. Compound write-back produces implicit failure.]
-        [: Trapping truncation traps on an invalid conversion. Saturating conversion clamps instead.]
-        [: Math.trunc does not enforce the destination range. Subsequent fixed-width coercion can wrap.]
-    ]
-    [td:
-        [: Binary-float narrowing rounds to a non-finite value]
-        [: Plain `cast` follows ordinary failure delivery. F16 operations check at F16 precision.]
-        [: f32.demote_f64 can produce infinity. F16 needs its separate representation contract.]
-        [: Math.fround can produce infinity when rounding to binary32.]
-    ]
-    [td:
-        [: Runtime numeric text parsing is invalid, or an exact Dec conversion loses required information]
-        [: Plain `cast` follows ordinary failure delivery]
-        [: No general text or decimal-scale conversion instruction. Language helpers define the checks.]
-        [: Number accepts some spellings Moth rejects. parseInt and parseFloat can accept a prefix. Decimal-scale exactness needs helpers.]
-    ]
-    [td:
-        [: Dec-family division or remainder has a zero divisor]
-        [: Built-in division failure. Arbitrary precision removes fixed-width overflow, not invalid operands.]
-        [: No scalar arbitrary-precision decimal operation. Runtime helpers supply it.]
-        [: No native Moth decimal-scale operation. A helper using BigInt division must handle its zero-divisor RangeError.]
-    ]
-    [td:
-        [: A runtime loop step is invalid]
-        [: Built-in failure under the loop contract. Finishing at the last endpoint does not require an overflowing sentinel.]
-        [: Branches and arithmetic have no Moth loop contract.]
-        [: Loops and arithmetic have no Moth loop contract.]
-    ]
-    [td:
-        [: Invalid collection index, missing map key or full fixed collection]
-        [: The operation's declared Error! result]
-        [: Linear-memory bounds are not logical collection bounds. Collection helpers enforce the API contract.]
-        [: Arrays and maps do not implement Moth's typed error contract. Collection helpers enforce it.]
-    ]
-]
-
-Finite floating-point rounding is permitted. Underflow to a finite subnormal or
-zero is not an overflow failure. Binary-float-to-integer conversion truncates
-before checking the integer range. `Dec` scale narrowing instead requires
-exactness. The @../numbers/ (numeric reference) and @../casts/ (cast reference)
-own the complete operator, arithmetic and conversion rules.
-
-The raw comparisons use the
-@https://webassembly.github.io/spec/core/exec/numerics.html (Wasm numeric semantics),
-@https://webassembly.github.io/spec/core/exec/instructions.html (Wasm instruction semantics),
-@https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html (ECMAScript Number and BigInt semantics),
-@https://tc39.es/ecma262/multipage/abstract-operations.html (ECMAScript numeric conversions),
-@https://tc39.es/ecma262/multipage/numbers-and-dates.html (ECMAScript Math operations)
-and @https://tc39.es/ecma262/multipage/global-object.html (ECMAScript numeric parsing).
-These specifications describe the backend primitives, not an alternative Moth
-language contract.
-
-### What checks and optimisations promise
-
-A backend may remove a check when it proves that the failing case cannot occur.
-More expensive release analysis may remove more checks, but source acceptance,
-exported contracts and observable failure order stay the same. Programmer
-confidence is not an unchecked assumption available to the optimiser.
-
-Handling a checked failure with `assert(false, ...)` makes termination explicit.
-It does not automatically remove the original check. Wasm integer addition
-wraps rather than traps, so panic-on-overflow still needs detection. Native-trap
-substitution for assertion handlers remains unsettled. Any accepted optimisation
-would need to preserve the full observable assertion contract, including
-required message work.
-
-Grouped `if:` handlers, rewind or rollback, richer effects, explicit wrapping,
-other wrap-or-trap controls and native-trap assertion optimisation remain
-unsettled. This reference reserves
-no syntax or guarantee that they will be added. `$checked` is the separate
-borrow-proof budget, not a numeric mode. Recoverable resource exhaustion is
-outside Moth's design scope, not another pending failure effect.
+Moth may omit a check it can prove cannot fail. Debug and release builds
+preserve the same source validity and observable failure order. Calling
+`assert(false, ...)` in a handler makes termination explicit. It does not
+make the original operation infallible or skip evaluation of the assertion
+message.

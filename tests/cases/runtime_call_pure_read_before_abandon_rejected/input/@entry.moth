@@ -1,12 +1,12 @@
 Pair = |left I32, right I32|
 
-stop || -> I32, Error!:
+stop {  -> I32, Error!:
     return! Error("later argument")
-;
+}
 
-inspect |old Bool, later I32| -> Bool:
+inspect {old Bool, later I32  -> Bool:
     return old
-;
+}
 
 pair ~= Pair(2, 9)
 writer ~= pair.left

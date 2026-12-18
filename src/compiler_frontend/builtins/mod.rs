@@ -21,6 +21,7 @@ pub enum CollectionBuiltinOp {
     Set,
     PushGrowable,
     PushFixed,
+    AppendProven,
     Remove,
     Length,
 }
@@ -35,6 +36,7 @@ impl CollectionBuiltinOp {
             CollectionBuiltinOp::Set
                 | CollectionBuiltinOp::PushGrowable
                 | CollectionBuiltinOp::PushFixed
+                | CollectionBuiltinOp::AppendProven
                 | CollectionBuiltinOp::Remove
         )
     }
@@ -46,6 +48,7 @@ impl CollectionBuiltinOp {
             Self::Set => ExternalFunctionId::CollectionSet,
             Self::PushGrowable => ExternalFunctionId::CollectionPushGrowable,
             Self::PushFixed => ExternalFunctionId::CollectionPushFixed,
+            Self::AppendProven => ExternalFunctionId::CollectionAppendProven,
             Self::Remove => ExternalFunctionId::CollectionRemove,
             Self::Length => ExternalFunctionId::CollectionLength,
         }
@@ -57,6 +60,7 @@ impl CollectionBuiltinOp {
             ExternalFunctionId::CollectionSet => Some(Self::Set),
             ExternalFunctionId::CollectionPushGrowable => Some(Self::PushGrowable),
             ExternalFunctionId::CollectionPushFixed => Some(Self::PushFixed),
+            ExternalFunctionId::CollectionAppendProven => Some(Self::AppendProven),
             ExternalFunctionId::CollectionRemove => Some(Self::Remove),
             ExternalFunctionId::CollectionLength => Some(Self::Length),
             _ => None,
@@ -67,6 +71,5 @@ impl CollectionBuiltinOp {
 pub(crate) mod casts;
 pub(crate) mod error_codes;
 pub(crate) mod error_type;
-pub(crate) mod expression_parsing;
 pub mod maps;
 pub(crate) mod member_rules;

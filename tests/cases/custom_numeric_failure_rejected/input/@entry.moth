@@ -1,6 +1,6 @@
-custom_channel_overflow |value I32| -> I32, String!:
+custom_channel_overflow {value I32  -> I32, String!:
     return value + 1
-;
+}
 
 io.line("before custom-channel numeric failure")
 ignored = custom_channel_overflow(2147483647) catch:

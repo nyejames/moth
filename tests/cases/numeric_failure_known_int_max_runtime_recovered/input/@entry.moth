@@ -1,8 +1,8 @@
 @limits max_value
 
-increment |value I32| -> I32, Error!:
+increment {value I32  -> I32, Error!:
     return value + 1
-;
+}
 
 valid_top #I32 = max_value + 0
 copied = copy valid_top

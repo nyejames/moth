@@ -8,7 +8,7 @@ mod external_calls;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueCandidate, ConstValueField, ConstValueId,
-    ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    ConstValueMetadata, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -40,7 +40,7 @@ pub(crate) use crate::compiler_frontend::datatypes::const_budget::{
     ConstBudgetCategory, ConstBudgetUnit,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::number::{NumberArithmeticError, NumberValue};
 use crate::compiler_frontend::datatypes::numeric_operators::{
     NumericComparisonDomain, NumericOperator,
@@ -228,6 +228,7 @@ pub(crate) enum ConstStringRequirement {
     CompileTimeMapKey,
     DuplicateKeyValidation,
     ExternalCall,
+    CharacterObservation,
 }
 
 impl ConstStringRequirement {
@@ -238,6 +239,7 @@ impl ConstStringRequirement {
             Self::CompileTimeMapKey => "compile-time map key",
             Self::DuplicateKeyValidation => "duplicate map-key validation",
             Self::ExternalCall => "Core Text operation",
+            Self::CharacterObservation => "character access",
         }
     }
 }
@@ -285,7 +287,13 @@ impl From<TemplateError> for ConstantFoldError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                Self::from(TemplateError::unlowered_statement_diagnostics())
+            }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
@@ -322,14 +330,19 @@ pub(crate) fn require_concrete_text(
     };
     concrete_payload_text(payload, value.span(), requirement, strings)
 }
-pub(super) fn concrete_payload_text(
+pub(crate) fn concrete_payload_text(
     payload: &ConstValuePayload,
     span: Option<SourceSpan>,
     requirement: ConstStringRequirement,
     strings: &mut StringTable,
 ) -> Result<Option<StringId>, DiagnosticDraft> {
-    let ConstValuePayload::String(value) = payload else {
-        return Ok(None);
+    let value = match payload {
+        ConstValuePayload::String(value)
+        | ConstValuePayload::Template {
+            folded: Some(value),
+            ..
+        } => value,
+        _ => return Ok(None),
     };
     match value {
         ConstStringValue::Text(text) => Ok(Some(*text)),
@@ -339,18 +352,26 @@ pub(super) fn concrete_payload_text(
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
                     ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
-                        let operation = strings.intern(requirement.operation_name());
-                        return Err(choices_control_flow::compile_time_evaluation_error(
-                            CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
-                            Some(operation),
-                            span,
-                        ));
+                        return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
             }
             Ok(Some(strings.get_or_intern(text)))
         }
     }
+}
+
+pub(crate) fn unavailable_text_diagnostic(
+    requirement: ConstStringRequirement,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> DiagnosticDraft {
+    let operation = strings.intern(requirement.operation_name());
+    choices_control_flow::compile_time_evaluation_error(
+        CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
+        Some(operation),
+        span,
+    )
 }
 
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
@@ -754,13 +775,25 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     [value.id()],
                 );
             }
-            Operation::Collection(items) if self.boundary.folds_composites() => {
+            Operation::Collection(items)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
                 walk.defer(
                     FoldStep::Complete {
                         expression: expression.id(),
                         base,
                     },
                     items.iter().map(|item| item.id()),
+                );
+            }
+            Operation::Map(entries) if self.boundary.folds_composites() => {
+                walk.defer(
+                    FoldStep::Complete {
+                        expression: expression.id(),
+                        base,
+                    },
+                    entries.keys_and_values().map(|child| child.id()),
                 );
             }
             Operation::Struct { fields } if self.boundary.folds_composites() => {
@@ -997,13 +1030,77 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 return self.insert(expression, payload, ConstValueKind::Composite, None);
             }
-            Operation::Collection(_) if self.boundary.folds_composites() => {
+            Operation::Collection(_)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
+                if expression.value_type_id()? == builtin_type_ids::STRING {
+                    let mut text = String::with_capacity(children.len());
+                    for value in children {
+                        let Some(value) = value else { return Ok(None) };
+                        let Some(ConstValuePayload::Char(scalar)) = self.values.payload(*value)
+                        else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "Text construction retained a non-character element.",
+                            )
+                            .into());
+                        };
+                        text.push(*scalar);
+                    }
+                    let text = self.strings.get_or_intern(text);
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::String(ConstStringValue::Text(text)),
+                        ConstValueKind::Composite,
+                        None,
+                    );
+                }
                 let Some(values) = children.iter().copied().collect::<Option<Vec<_>>>() else {
                     return Ok(None);
                 };
                 return self.insert(
                     expression,
                     ConstValuePayload::Collection(values),
+                    ConstValueKind::Composite,
+                    None,
+                );
+            }
+            Operation::Map(authored) if self.boundary.folds_composites() => {
+                let Some(entries) = children
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[key, value]| {
+                        Some(MapEntry {
+                            key: key?,
+                            value: value?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Ok(None);
+                };
+                // Authored keys were checked by the literal, but a staged call can
+                // complete as resource text after that check.
+                for (entry, authored) in entries.iter().zip(authored.iter()) {
+                    let Some(key) = self.values.payload(entry.key) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "Folded map key has no stored payload.",
+                        )
+                        .into());
+                    };
+                    concrete_payload_text(
+                        key,
+                        authored.key().span(),
+                        ConstStringRequirement::CompileTimeMapKey,
+                        self.strings,
+                    )?;
+                }
+                return self.insert(
+                    expression,
+                    ConstValuePayload::Map(entries),
                     ConstValueKind::Composite,
                     None,
                 );
@@ -1785,6 +1882,7 @@ fn binary_payload(
 pub(crate) enum ExplicitConstantPayload {
     Numeric,
     Text,
+    Any,
 }
 
 impl ExplicitConstantPayload {
@@ -1795,6 +1893,7 @@ impl ExplicitConstantPayload {
                 ConstValuePayload::FixedScalar(_) | ConstValuePayload::Number(_)
             ),
             Self::Text => matches!(payload, ConstValuePayload::String(_)),
+            Self::Any => true,
         }
     }
 }
@@ -1802,9 +1901,9 @@ impl ExplicitConstantPayload {
 /// Replace an operand that names an explicit `#` constant with that constant's value.
 ///
 /// WHAT: a reference, a zero-projection copy, or a field of an explicit record constant becomes a
-/// constant occurrence that keeps the operand's span and value mode. Returns `None` for an operand
-/// without one result, and when no explicit constant of the operand's type and an accepted payload
-/// backs the operand.
+/// constant occurrence that keeps the authored metadata and the selected value's provenance.
+/// Returns `None` unless the operand has one result backed by an explicit constant of the same
+/// type and an accepted payload.
 /// WHY: an explicit constant has one value wherever it is named, so operators, template
 /// interpolation, and trusted host calls must read the same value.
 pub(crate) fn explicit_constant_operand(
@@ -1822,65 +1921,67 @@ pub(crate) fn explicit_constant_operand(
     let Some(type_id) = view.success_shape().single() else {
         return Ok(None);
     };
-    let span = view.span();
-    let mode = view.value_mode();
-    let replacement = match view.operation_id() {
-        ExpressionOp::Reference(path) => context
-            .explicit_constant_value(&path, path_fork, const_values)
-            .filter(|&value| admits_constant(value, type_id, payloads, const_values))
-            .map(|value| expressions.constant(value, type_id, span, mode))
-            .transpose()?,
-        ExpressionOp::Copy(place) if expressions.place(place)?.projections().len() == 0 => {
-            let path = expressions.place(place)?.metadata().root;
-            context
-                .explicit_constant_value(&path, path_fork, const_values)
-                .filter(|&value| admits_constant(value, type_id, payloads, const_values))
-                .map(|value| expressions.constant(value, type_id, span, mode))
-                .transpose()?
+    let path = match view.operation() {
+        ExpressionOperationView::Reference(path) => path,
+        ExpressionOperationView::Copy(place) if place.projections().len() == 0 => {
+            place.metadata().root
         }
-        ExpressionOp::FieldAccess { .. } | ExpressionOp::Copy(_) => {
-            project_explicit_const_record_field(
+        ExpressionOperationView::FieldAccess { .. } | ExpressionOperationView::Copy(_) => {
+            let Some(replacement) = project_explicit_const_record_field(
                 operand,
                 context,
                 path_fork,
                 expressions,
                 const_values,
             )?
+            else {
+                return Ok(None);
+            };
+            let replacement_view = expressions.view_owned(replacement)?;
+            let ExpressionOp::Constant(value) = replacement_view.operation_id() else {
+                return Ok(None);
+            };
+            if replacement_view.success_shape().single() != Some(type_id)
+                || admitted_constant_metadata(value, type_id, payloads, const_values).is_none()
+            {
+                return Ok(None);
+            }
+            return Ok(Some(
+                expressions.preserve_authored_metadata(replacement, operand)?,
+            ));
         }
-        _ => None,
+        _ => return Ok(None),
     };
-    let Some(replacement) = replacement else {
+    let Some(value) = context.explicit_constant_value(&path, path_fork, const_values) else {
         return Ok(None);
     };
-    let replacement_view = expressions.view_owned(replacement)?;
-    let admitted = match replacement_view.operation_id() {
-        ExpressionOp::Constant(value) => {
-            replacement_view.success_shape().single() == Some(type_id)
-                && admits_constant(value, type_id, payloads, const_values)
-        }
-        _ => false,
-    };
-    if !admitted {
+    let Some(metadata) = admitted_constant_metadata(value, type_id, payloads, const_values) else {
         return Ok(None);
+    };
+    let mut input = view.to_completed_input(expressions)?;
+    input.operation = ExpressionOp::Constant(value);
+    input.error_type = None;
+    let value_provenance = &metadata.synthetic_interface_provenance;
+    // The fold engine combines occurrence dependencies when evaluating a selected expression.
+    if !value_provenance.is_empty() {
+        let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
+            provenance: SyntheticInterfaceProvenance::empty(),
+            diagnostic_spelling: None,
+        });
+        occurrence.provenance.merge(value_provenance);
     }
-    Ok(Some(
-        expressions.preserve_authored_metadata(replacement, operand)?,
-    ))
+    Ok(Some(expressions.commit_replacement(input)?))
 }
 
-fn admits_constant(
+fn admitted_constant_metadata(
     value: ConstValueId,
     type_id: TypeId,
     payloads: ExplicitConstantPayload,
     const_values: &ConstValueStore,
-) -> bool {
-    let Some(metadata) = const_values.metadata(value) else {
-        return false;
-    };
-    let Some(payload) = const_values.payload(value) else {
-        return false;
-    };
-    metadata.type_id == type_id && payloads.accepts(payload)
+) -> Option<&ConstValueMetadata> {
+    let metadata = const_values.metadata(value)?;
+    let payload = const_values.payload(value)?;
+    (metadata.type_id == type_id && payloads.accepts(payload)).then_some(metadata)
 }
 
 pub(crate) fn constant_fold(

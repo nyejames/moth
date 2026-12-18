@@ -19,7 +19,9 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionReturnContractSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionReturnContractSyntax, SignatureMemberKind,
+};
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderKind, HeaderParseOptions, parse_file_headers_with_table,
@@ -583,14 +585,14 @@ fn register_error_nominal_type(
         path_fork,
         string_table,
     );
-    let struct_def = crate::compiler_frontend::datatypes::definitions::StructTypeDefinition {
+    let struct_def = crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition {
         id: crate::compiler_frontend::datatypes::ids::NominalTypeId(0),
         path: error_path,
         fields: Vec::new().into(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     };
-    let (_, error_type_id) = type_environment.register_nominal_struct(struct_def);
+    let (_, error_type_id) = type_environment.register_nominal_custom(struct_def);
     error_type_id
 }
 
@@ -746,8 +748,8 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
     let original_parameter_type_spans: Vec<_> = signature
         .parameters
         .iter()
-        .map(|parameter| match &parameter.type_annotation {
-            ParsedTypeRef::This { span, .. } => *span,
+        .map(|parameter| match &parameter.kind {
+            SignatureMemberKind::DeclaredType(ParsedTypeRef::This { span, .. }) => *span,
             other => panic!("expected authored This parameter, got {other:?}"),
         })
         .collect();
@@ -811,8 +813,10 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
         .iter()
         .zip(&original_parameter_type_spans)
     {
-        let (span, range) = match &parameter.type_annotation {
-            ParsedTypeRef::Named { name, span, .. } if *name == concrete_name => {
+        let (span, range) = match &parameter.kind {
+            SignatureMemberKind::DeclaredType(ParsedTypeRef::Named { name, span, .. })
+                if *name == concrete_name =>
+            {
                 let span = *span;
                 let range = span
                     .expect("substituted parameter type should retain its span")

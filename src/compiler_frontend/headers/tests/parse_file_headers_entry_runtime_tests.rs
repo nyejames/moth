@@ -43,7 +43,7 @@ fn entry_runtime_fragment_count_accumulates_across_multiple_runtime_templates() 
 #[test]
 fn entry_runtime_fragment_count_ignores_assigned_templates() {
     let headers = parse_single_file_headers(
-        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = {\n[:nested collection]\n}\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
+        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
     );
 
     assert_eq!(
@@ -58,7 +58,7 @@ fn entry_runtime_fragment_count_is_zero_when_parsed_as_non_entry_file() {
     // WHY: only the start-bearing root contributes runtime fragments.
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "f || -> I32:\n    1\n;\n",
+            "f {  -> I32:\n    1\n}\n",
             "src/lib.moth",
             "src/@entry.moth",
         ),
@@ -72,23 +72,25 @@ fn entry_runtime_fragment_count_is_zero_when_parsed_as_non_entry_file() {
 
 #[test]
 fn start_function_retains_segmented_source_runs_in_order_with_eof() {
-    let source_text = "before = {\n\
+    let source_text = "before = [\n\
                            (\n\
                                Status::Ready(1)\n\
                            ),\n\
-                       }\n\
+                       ]\n\
                        answer #= 2\n\
-                       after = {\n\
+                       after = [\n\
                            \"ready\" = Status::Ready(\n\
                                3\n\
                            ),\n\
-                       }\n\
+                       ]\n\
+                       measure {-> I32:\n\
+                           return 42}\n\
                        icon = (\n\
                            @assets/icon.svg\n\
                        )\n\
                        Status :: Ready | value I32 |,;\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source_text);
-    assert_eq!(headers.headers.len(), 3);
+    assert_eq!(headers.headers.len(), 4);
     assert!(
         headers
             .headers
@@ -122,8 +124,8 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
     let ranges = view.ranges().collect::<Vec<_>>();
     assert_eq!(
         ranges.len(),
-        3,
-        "the constant and choice headers should split the start-body runs"
+        4,
+        "the constant, callable and choice headers should split the start-body runs"
     );
     assert!(
         ranges
@@ -144,8 +146,8 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
             tag,
             TokenTag::OPEN_PARENTHESIS
                 | TokenTag::CLOSE_PARENTHESIS
-                | TokenTag::OPEN_CURLY
-                | TokenTag::CLOSE_CURLY
+                | TokenTag::TEMPLATE_HEAD
+                | TokenTag::TEMPLATE_CLOSE
         ) {
             delimiter_tags.push(tag);
         }
@@ -170,16 +172,16 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
     assert_eq!(
         delimiter_tags,
         [
-            TokenTag::OPEN_CURLY,
+            TokenTag::TEMPLATE_HEAD,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
-            TokenTag::CLOSE_CURLY,
-            TokenTag::OPEN_CURLY,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::TEMPLATE_HEAD,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
-            TokenTag::CLOSE_CURLY,
+            TokenTag::TEMPLATE_CLOSE,
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
         ],
@@ -278,10 +280,10 @@ fn code_after_a_root_fragment_on_its_line_is_rejected() {
 #[test]
 fn root_fragment_line_end_accepts_every_line_ending() {
     for (source, const_fragments, runtime_fragments) in [
-        ("[1] -- static\n~[2]   \n~[3] -- runtime\n", 1, 2),
-        ("[1]\r\n~[2]\r\n", 1, 1),
+        ("[:[1]] -- static\n~[:[2]]   \n~[:[3]] -- runtime\n", 1, 2),
+        ("[:[1]]\r\n~[:[2]]\r\n", 1, 1),
         ("[1]\r~[2]\r", 1, 1),
-        ("[:one\n]\n~[2]", 1, 1),
+        ("[:one\n]\n~[:[2]]", 1, 1),
         ("~[1]", 0, 1),
     ] {
         let headers = parse_single_file_headers(source);

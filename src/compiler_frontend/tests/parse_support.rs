@@ -4,7 +4,7 @@
 //! WHY: parser and AST diagnostics tests need a stable frontend setup without depending on HIR
 //!      lowering or borrow-checker helpers.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::ast::{
     Ast, AstBuildContext, AstBuildInput, AstBuildResult, FileValueResolutionServices,
@@ -425,7 +425,7 @@ fn build_single_file_ast(
     let headers = bind_module_headers(
         prepared_syntax,
         external_package_registry.as_ref(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &providers,
         Some(&project_path_resolver),
         &source_files,

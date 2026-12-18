@@ -1,0 +1,11 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0007"]
+message_contains = ["Cannot mutably access `text` because `alias` may alias the same value."]
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0007"]
+message_contains = ["Cannot mutably access `text` because `alias` may alias the same value."]

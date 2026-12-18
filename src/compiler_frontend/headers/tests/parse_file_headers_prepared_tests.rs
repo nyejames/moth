@@ -132,7 +132,7 @@ fn diagnosed_aggregation_preserves_the_source_span_builder() {
     // The function keeps the large retained literal; the invalid `$config` default makes
     // aggregation diagnose the source after the file itself prepared successfully.
     let source = format!(
-        "helper ||:\n    value = \"{quoted}\"\n    setting #I32 = 1\n;\n$config\nbad #Bool = other\n"
+        "helper {{ :\n    value = \"{quoted}\"\n    setting #I32 = 1\n}}\n$config\nbad #Bool = other\n"
     );
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();

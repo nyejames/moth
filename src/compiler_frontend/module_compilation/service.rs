@@ -9,7 +9,7 @@
 //!      than being assembled by the build system. Stage 0 decides when a module is ready and what
 //!      happens to the result; it never invokes these stages individually.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
@@ -42,10 +42,14 @@ use crate::compiler_frontend::module_compilation::context::ModuleCompilationCont
 use crate::compiler_frontend::module_compilation::external_imports::collect_external_import_candidates;
 use crate::compiler_frontend::module_compilation::generated::artefacts::GeneratedFunctionDelta;
 use crate::compiler_frontend::module_compilation::generated::convergence::{
-    install_exact_concrete_call_summaries, run_generated_summary_convergence,
+    DeferredAuthoredFailureValidation, install_exact_concrete_call_summaries,
+    run_generated_summary_convergence,
 };
+use crate::compiler_frontend::module_compilation::generated::failure_validation::ModuleFailureValidation;
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
-use crate::compiler_frontend::module_compilation::generated::materialisation::materialise_generated_request_roots;
+use crate::compiler_frontend::module_compilation::generated::materialisation::{
+    SelectedGeneratedFailureFacts, materialise_generated_request_roots,
+};
 use crate::compiler_frontend::module_compilation::generated::never_proofs::GeneratedNeverProofs;
 use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
 use crate::compiler_frontend::module_compilation::generated::transaction::{
@@ -409,40 +413,34 @@ fn run_semantic_stages(
         resolved_file_references,
     } = inputs;
 
-    // Resolve the ordered candidate source IDs before header syntax is consumed. These are the
-    // module's complete owned candidates, including sources not reached by the header walk, so
-    // external-import resolution stays scoped to this module's source table.
-    let source_logical_paths = if context.project_path_resolver.is_some() {
-        let path_table = compiler.source_files.paths();
-        let mut path_scratch = Vec::new();
+    // Availability includes every owned candidate, even sources the header walk did not reach.
+    // Use the admitted physical paths so this join survives Stage 0's source-ID finalisation.
+    let canonical_source_paths = if context.project_path_resolver.is_some() {
         candidate_source_ids
             .iter()
-            .map(|source_id| {
-                compiler
+            .filter_map(|source_id| {
+                context
                     .source_files
                     .get(*source_id)
-                    .map(|identity| {
-                        path_table.render_portable(
-                            identity.logical_path,
-                            &compiler.string_table,
-                            &mut path_scratch,
-                        )
-                    })
-                    .ok_or_else(|| {
+                    .unwrap_or_else(|| {
                         crate::compiler_bug!(
                             CompilerStage::ProjectBuildAssembly,
                             "semantic module compilation: candidate source ID {} is not in the boundary source file table",
                             source_id.index()
                         )
                     })
+                    .canonical_os_path
+                    .as_deref()
             })
-            .collect::<Result<Vec<_>, PreparedFailure>>()?
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
 
     let mut generated_transaction = GeneratedFunctionTransaction::new(known_generated);
     let external_dependency_resolution_table = context.external_dependency_resolution_table;
+    let external_imports =
+        external_dependency_resolution_table.for_owner(context.external_import_source_owner);
 
     // 1. Bind retained header syntax against provider interfaces.
     let module_headers = timed_stage_attributed!(
@@ -452,7 +450,7 @@ fn run_semantic_stages(
             bind_retained_headers(
                 compiler,
                 prepared_header_syntax,
-                external_dependency_resolution_table,
+                external_imports,
                 context.source_provider_dependencies,
             )
         }
@@ -571,6 +569,7 @@ fn run_semantic_stages(
     // feed the draft and extraction owners, while only the executable `Ast` reaches HIR.
     let AstBuildResult {
         ast: mut module_ast,
+        authored_failure_validation,
         public_interface_projection_input,
         mut support_public_interface_projection_input,
         module_resources,
@@ -719,6 +718,24 @@ fn run_semantic_stages(
         .map(|(path, origin)| PrivateFunctionOriginSeed { path, origin })
         .collect::<Vec<_>>();
 
+    // Resolve validation-only descriptors against the original AST type and identity owner.
+    // They never enter the executable contract table or the generated transaction.
+    let authored_failure_validation = if request == SemanticStageRequest::Complete {
+        authored_failure_validation
+            .map(|authored| {
+                ModuleFailureValidation::new(
+                    module_origin.clone(),
+                    authored,
+                    materialisation_context_builder.context(),
+                    &public_origins_by_path,
+                    &private_function_origin_seeds,
+                )
+            })
+            .transpose()?
+    } else {
+        None
+    };
+
     // Inert assertion witnesses need exact concrete summaries, not executable demand. Install
     // their stable targets beside active contracts so HIR can own those validation edges after
     // AST release. Active occurrences win shared-instance diagnostic sites; convergence drops
@@ -735,6 +752,7 @@ fn run_semantic_stages(
         &compiler.path_fork,
         &mut module_ast,
     )?;
+    let mut selected_generated_failure_facts = SelectedGeneratedFailureFacts::new();
     let generated_request_ids =
         generated_transaction.register_requests(generated_requests.iter().map(|request| {
             GeneratedRequestFacts {
@@ -938,6 +956,7 @@ fn run_semantic_stages(
             context,
             &generated_request_ids,
             &mut generated_transaction,
+            &mut selected_generated_failure_facts,
             materialisation_context_builder.context(),
             &mut generated_never_proofs,
             compiler,
@@ -984,6 +1003,13 @@ fn run_semantic_stages(
                     &mut type_environment,
                     &mut warning_bag,
                     projection,
+                    authored_failure_validation.map(|validation| {
+                        DeferredAuthoredFailureValidation {
+                            validation,
+                            selected: selected_generated_failure_facts,
+                            requester: materialisation_context_builder.context(),
+                        }
+                    }),
                     #[cfg(feature = "timers")]
                     timing_context,
                 )
@@ -1012,14 +1038,10 @@ fn run_semantic_stages(
     let (generated_delta, sidecar_warnings) = generated_transaction.finish();
     record_borrow_counters(&borrow_analysis);
 
-    // Concrete call-summary finalization runs exactly once after HIR and borrow
-    // validation produce the stable local-function relationship and complete call
-    // summaries. The post-AST `CallableSeed` table owns the receiver and callable
-    // identity that this finalization joins; only concrete-local callables receive a
-    // summary record here. Generic templates remain declaration contracts whose
-    // generated summaries belong to the sidecar delta this transaction completes later,
-    // distinct from these direct concrete summaries. Private functions and the entry retain local
-    // summaries but never enter declaration records.
+    // Finalization joins draft declarations to validated borrow summaries through HIR's
+    // function_ids_by_origin. This step publishes summaries for concrete local runtime
+    // callables. Generic templates retain declaration contracts, and generated instances carry
+    // their summaries in sidecars. Private functions and the entry retain local summaries.
     let mut public_interfaces = Vec::with_capacity(surface_drafts.len());
     let all_public_function_origins = public_origins_by_path
         .values()
@@ -1106,7 +1128,7 @@ fn run_semantic_stages(
     // Final call facts include external bindings reached through source facades. Candidates
     // remain conservative availability; entry assembly still selects exact executable demand.
     let external_import_candidates = collect_external_import_candidates(
-        &source_logical_paths,
+        external_imports.package_ids_for_paths(&canonical_source_paths),
         &function_link_facts,
         compiler.external_package_registry.as_ref(),
         external_dependency_resolution_table,
@@ -1162,13 +1184,13 @@ fn run_semantic_stages(
 fn bind_retained_headers(
     compiler: &mut CompilerFrontend<'_>,
     prepared_header_syntax: PreparedHeaderSyntax,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
 ) -> Result<BoundModuleHeaders, PreparedFailure> {
     let headers = bind_module_headers(
         prepared_header_syntax,
         compiler.external_package_registry.as_ref(),
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         compiler.project_path_resolver,
         compiler.source_files.as_ref(),

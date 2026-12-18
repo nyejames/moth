@@ -4,16 +4,16 @@ greeting #= "héllo"
 needle #= "ll"
 blank #= ""
 
-show |n I32| -> I32:
+show {n I32  -> I32:
     return n
-;
+}
 
-flag_value |flag Bool| -> I32:
+flag_value {flag Bool  -> I32:
     if flag:
         return 1
     ;
     return 0
-;
+}
 
 len = length(greeting)
 next = length(greeting) + 1

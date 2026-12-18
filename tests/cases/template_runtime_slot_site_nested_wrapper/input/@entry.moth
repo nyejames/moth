@@ -1,4 +1,4 @@
-nested = [:
+nested #= [:
     <section>
         [:
             <article>[$slot body]</article>

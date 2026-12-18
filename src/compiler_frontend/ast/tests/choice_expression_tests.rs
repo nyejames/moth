@@ -23,13 +23,13 @@ use crate::compiler_frontend::tests::parse_support::{
 fn resolves_choice_variant_expressions_with_choice_types() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Status :: Ready, Busy;\n\
-     echo_status |status Status| -> Status:\n\
+     echo_status {status Status  -> Status:\n\
          return status\n\
-     ;\n\
-     make_status || -> Status:\n\
+     }\n\
+     make_status {  -> Status:\n\
          selected = Status::Busy\n\
          return echo_status(selected)\n\
-     ;\n\
+     }\n\
      current Status = Status::Ready\n\
      next = make_status()\n",
     );
@@ -63,7 +63,11 @@ fn resolves_choice_variant_expressions_with_choice_types() {
         panic!("expected Choice operation");
     };
     let current_type_id = current_declaration.type_id;
-    let Some(TypeDefinition::Choice(definition)) = ast.type_environment.get(current_type_id) else {
+    let Some(definition) = ast
+        .type_environment
+        .custom_type_for(current_type_id)
+        .filter(|definition| definition.has_variants())
+    else {
         panic!("expected the current declaration to have a registered choice type");
     };
     assert_eq!(tag, 0, "expected Status::Ready to have tag 0");
@@ -103,7 +107,7 @@ fn resolves_choice_variant_expressions_with_choice_types() {
     let ExpressionOperationView::Choice { tag, .. } = selected.operation() else {
         panic!("expected Choice operation");
     };
-    let Some(TypeDefinition::Choice(definition)) =
+    let Some(TypeDefinition::Custom(definition)) =
         ast.type_environment.get(selected_declaration.type_id)
     else {
         panic!("expected the selected declaration to have a registered choice type");
@@ -222,10 +226,10 @@ fn rejects_choice_separator_gaps_in_expressions() {
 fn rejects_newline_after_choice_separator_in_function_body() {
     assert_choice_separator_gap(
         "Status :: Ready;\n\
-         make || -> Status:\n\
+         make {  -> Status:\n\
              return Status::\n\
                  Ready\n\
-         ;\n",
+         }\n",
         ChoiceVariantSeparatorGap::After,
     );
 }

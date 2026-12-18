@@ -7,12 +7,12 @@ $export
 Box = |value String|
 
 $export
-show type T is DISPLAY_TEXT |value T| -> String:
+show type T is DISPLAY_TEXT {value T  -> String:
     return value.display()
-;
+}
 
-display |this Box| -> String:
+display {this Box  -> String:
     return this.value
-;
+}
 
 Box must DISPLAY_TEXT

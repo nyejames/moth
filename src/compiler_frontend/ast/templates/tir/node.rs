@@ -27,6 +27,7 @@
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, TemplateSegmentOrigin, TemplateType,
 };
@@ -36,6 +37,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
@@ -45,6 +47,7 @@ use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReferen
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 // -------------------------
 //  Top-Level Template IR
@@ -67,10 +70,14 @@ pub(crate) struct TemplateIr {
     /// High-level template classification (string, string-function, slot, etc.).
     pub(crate) kind: TemplateType,
 
+    pub(crate) insert_route_source: InsertRouteSource,
+
     /// Summary metadata for capacity planning and quick shape queries.
     pub(crate) summary: TemplateIrSummary,
 
     pub(crate) span: Option<SourceSpan>,
+    /// Where a rebuilt stored template was declared. `None` means `span`.
+    pub(crate) declaration_site: Option<super::slot_layout::TemplateSite>,
     /// Parent `$before`/`$after` wrappers that must be applied around this
     /// template's output during folding.
     ///
@@ -91,6 +98,44 @@ pub(crate) struct TemplateIr {
     /// WHY: routing remains AST-owned. AST handoff materialization turns this TIR-local plan into
     ///      owned runtime metadata for HIR without exposing TIR IDs.
     pub(crate) runtime_slot_plan: Option<TemplateSlotPlanId>,
+
+    /// Construction result: text or a typed ordered collection.
+    ///
+    /// Default `Text`. Copied by every derived template. Decided once at
+    /// construction before interpolation types are committed.
+    pub(crate) output: ConstructionOutput,
+
+    /// Inline applications retain structural absence, including when a row
+    /// is stored. An ordinary construction instead materialises a value.
+    pub(crate) is_receiver_application: bool,
+
+    /// Bound established for this completed fixed construction.
+    pub(crate) capacity_bound: Option<usize>,
+}
+
+/// A projected text insert carries folded text for character receivers. Only same-module
+/// projections can recover its original operands for a selected ordered slot. A typed insert
+/// keeps its completed contributions, so its rebuilt template routes directly.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum InsertRouteSource {
+    #[default]
+    Authored,
+    LocalProjection {
+        authored: TemplateIrId,
+    },
+    ImportedText,
+}
+
+impl InsertRouteSource {
+    /// Text uses the folded projection. Ordered arguments require local
+    /// operands; imported text has no such retained representation.
+    pub(super) fn for_receiver(self, id: TemplateIrId, ordered: bool) -> Option<TemplateIrId> {
+        match (ordered, self) {
+            (true, Self::ImportedText) => None,
+            (true, Self::LocalProjection { authored }) => Some(authored),
+            _ => Some(id),
+        }
+    }
 }
 
 impl TemplateIr {
@@ -111,9 +156,14 @@ impl TemplateIr {
             style,
             kind,
             summary,
+            insert_route_source: InsertRouteSource::Authored,
             span,
+            declaration_site: None,
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
+            output: ConstructionOutput::Text,
+            is_receiver_application: false,
+            capacity_bound: None,
         }
     }
 }
@@ -134,12 +184,35 @@ pub(crate) struct TemplateIrNode {
 
     /// Exact source span for diagnostics and source-map output.
     pub(crate) span: Option<SourceSpan>,
+    pub(crate) ordered_role: Option<OrderedContributionRole>,
+    /// For direct head spreads the node's authored span is the spread operator.
+    pub(crate) authored_spread: bool,
+    /// An ordinary head stores a completed member. Head arguments after
+    /// a receiver are routed contributions, like body interpolations.
+    pub(crate) ordinary_head_item: bool,
+    /// A head expression that composes text, even if its value is not yet folded.
+    pub(crate) is_head_text_operand: bool,
+    pub(crate) is_head_receiver_application: bool,
+    /// A control or guard body owns its scratch, but its slots receive into the parent's output.
+    pub(crate) inherits_slot_contract: bool,
+    /// One authored ordered payload, independent of the node versions that replay it.
+    pub(crate) ordered_slot_capture: Option<(TemplateIrNodeId, ConstructionOutput)>,
 }
 
 impl TemplateIrNode {
     /// Creates a TIR node with the given structural kind and source span.
     pub(crate) fn new(kind: TemplateIrNodeKind, span: Option<SourceSpan>) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            ordered_role: None,
+            authored_spread: false,
+            ordinary_head_item: false,
+            is_head_text_operand: false,
+            is_head_receiver_application: false,
+            inherits_slot_contract: false,
+            ordered_slot_capture: None,
+        }
     }
 }
 
@@ -164,6 +237,9 @@ impl TemplateIrNode {
 pub(crate) enum TemplateIrNodeKind {
     /// Ordered sequence of child nodes (the common case for template bodies).
     Sequence { children: Vec<TemplateIrNodeId> },
+
+    /// Selected synthetic-interface facts, independent of output or runtime work.
+    Provenance(SyntheticInterfaceProvenance),
 
     /// Literal interned text.
     Text {
@@ -250,10 +326,8 @@ pub(crate) enum TemplateIrNodeKind {
 
     /// Loop with a body node and optional aggregate wrapper.
     ///
-    /// WHAT: the `aggregate_wrapper` subtree carries the text, child templates,
-    /// and dynamic expressions that surround the loop aggregate output. The
-    /// `AggregateOutput` marker node inside that subtree is replaced at fold
-    /// time with the already-folded aggregate string.
+    /// The wrapper consumes the completed text or ordered aggregate at each
+    /// `AggregateOutput` marker. A presence-only receiver needs no marker.
     /// WHY: representing wrapper contents directly in TIR lets folding reuse the existing
     ///      node walker rather than a separate fold path.
     Loop {
@@ -342,7 +416,7 @@ pub(crate) enum TemplateIrNodeKind {
     ///      numeric origin has no selected type, so parse-time TIR must not hold a payload (or a
     ///      fabricated type) for the position. Carrying the position as a node keeps the
     ///      completed value in authored document order through render-unit preparation,
-    ///      head-chain composition, formatting and subtree copies, and body-root completion
+    ///      receiver application, formatting and subtree copies, and body-root completion
     ///      replaces this node with the exact payload shape its role names.
     RetainedNumericIntake(RetainedNumericIntakeRole),
 }
@@ -357,6 +431,8 @@ pub(crate) enum TemplateIrNodeKind {
 /// carries the loop's aggregate wrapper without duplicating that body identity.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RetainedControlFlowRenderUnit {
+    /// The ordered control retains its original body and has no text aggregate wrapper.
+    Ordered,
     /// The retained role's body was composed as a conditional render unit.
     Conditional,
     /// The retained role's loop body was formatted and has this aggregate wrapper.
@@ -373,9 +449,15 @@ pub(crate) enum RetainedControlFlowRenderUnit {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RetainedNumericIntakeRole {
-    /// A head-origin expression splice: completion installs a `DynamicExpression` at the
-    /// position's reserved expression site.
-    HeadExpression { expression_site: ExpressionSiteId },
+    /// An expression waiting on body-root completion and its authored receiving contract.
+    Expression {
+        expression_site: ExpressionSiteId,
+        origin: TemplateSegmentOrigin,
+        output: Option<ConstructionOutput>,
+        routed_argument: Option<super::RoutedSlotArgument>,
+        receiver_witness: Option<SourceSpan>,
+        text_body_interpolation: bool,
+    },
 
     /// A conditional loop header whose boolean condition is retained: completion installs the
     /// whole `Loop` node in place, so the position keeps the allocated header site and its current
@@ -429,19 +511,113 @@ pub(crate) enum TemplateBranchSelectorKind {
 }
 
 impl RetainedNumericIntakeRole {
+    pub(crate) fn required_const_rejection(
+        &self,
+    ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
+        use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+        match self {
+            Self::Expression { .. } => {
+                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead
+            }
+            Self::ConditionalLoopCondition { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopConditionNotConst
+            }
+            Self::LoopRange { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
+            }
+            Self::LoopCollection { .. } => {
+                InvalidTemplateStructureReason::TemplateLoopSourceNotConst
+            }
+            Self::ConditionalSelector {
+                kind: TemplateBranchSelectorKind::Bool,
+                ..
+            } => InvalidTemplateStructureReason::TemplateIfConditionNotConst,
+            Self::ConditionalSelector {
+                kind: TemplateBranchSelectorKind::OptionPresent,
+                ..
+            } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+        }
+    }
+
+    /// Header inference defers the selector or loop operands, not the authored body.
+    pub(super) fn control_parts(
+        &self,
+    ) -> Option<(TemplateIrNodeId, Option<RetainedControlFlowRenderUnit>)> {
+        match self {
+            Self::Expression { .. } => None,
+            Self::ConditionalLoopCondition {
+                body, render_unit, ..
+            }
+            | Self::LoopRange {
+                body, render_unit, ..
+            }
+            | Self::LoopCollection {
+                body, render_unit, ..
+            }
+            | Self::ConditionalSelector {
+                body, render_unit, ..
+            } => Some((*body, *render_unit)),
+        }
+    }
+
+    pub(super) fn control_parts_mut(
+        &mut self,
+    ) -> Option<(
+        &mut TemplateIrNodeId,
+        &mut Option<RetainedControlFlowRenderUnit>,
+    )> {
+        match self {
+            Self::Expression { .. } => None,
+            Self::ConditionalLoopCondition {
+                body, render_unit, ..
+            }
+            | Self::LoopRange {
+                body, render_unit, ..
+            }
+            | Self::LoopCollection {
+                body, render_unit, ..
+            }
+            | Self::ConditionalSelector {
+                body, render_unit, ..
+            } => Some((body, render_unit)),
+        }
+    }
+
     /// Whether this position completes into a control-flow owner node.
     ///
     /// WHY: placement readers (template root selection, head-prefix extraction, contribution shape)
     ///      must treat a retained control-flow position exactly like the `Loop`/`Conditional` node
     ///      it becomes, before body-root completion installs that node.
     pub(crate) fn completes_into_control_flow(&self) -> bool {
-        matches!(
-            self,
-            Self::ConditionalLoopCondition { .. }
-                | Self::LoopRange { .. }
-                | Self::LoopCollection { .. }
-                | Self::ConditionalSelector { .. }
-        )
+        self.control_parts().is_some()
+    }
+}
+
+impl TemplateIrNodeKind {
+    /// Visit the body before the aggregate, regardless of header readiness.
+    /// Supplied guards have a separate presence policy; expressions are leaves.
+    pub(in crate::compiler_frontend::ast::templates) fn control_roots(
+        &self,
+    ) -> Option<(TemplateIrNodeId, Option<TemplateIrNodeId>)> {
+        match self {
+            Self::Conditional { body, .. } => Some((*body, None)),
+            Self::Loop {
+                body,
+                aggregate_wrapper,
+                ..
+            } => Some((*body, *aggregate_wrapper)),
+            Self::RetainedNumericIntake(role) => {
+                let (body, render_unit) = role.control_parts()?;
+                let aggregate_wrapper = match render_unit {
+                    Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
+                        Some(aggregate_wrapper)
+                    }
+                    _ => None,
+                };
+                Some((body, aggregate_wrapper))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -449,54 +625,31 @@ impl RetainedNumericIntakeRole {
 //  TIR Slot Placeholder
 // -------------------------
 
-/// TIR-owned payload for an unresolved slot occurrence.
-///
-/// WHAT: records the slot key, stable occurrence ID, and the
-/// TIR-owned wrapper-set IDs needed by the remaining runtime slot planner.
-/// WHY: the AST `SlotPlaceholder` stores recursive `Template` values. TIR must
-/// not own those templates directly; wrapper sets store module-local
-/// `TemplateIrId`s instead, keeping wrapper routing in the store-owned plan.
+/// One authored slot occurrence with its own fallback and wrapper identities.
 #[derive(Clone, Debug)]
 pub(crate) struct TirSlotPlaceholder {
-    /// Slot key (name and source span from the original placeholder).
+    /// Routing key shared by occurrences with the same name or position.
     pub(crate) key: SlotKey,
 
     /// Stable occurrence ID for this slot placeholder.
     pub(crate) occurrence_id: SlotOccurrenceId,
 
-    /// Compile-time `String` fallback authored on this exact occurrence.
+    /// Compile-time fallback authored on this exact occurrence and checked against its receiver.
     ///
-    /// WHAT: keeps the module-local constant ID while the module's constant store is
-    /// alive. Composition and folding fall back to this value only when no routed
-    /// contribution reaches the occurrence; public projection lowers it to an owned
-    /// stable folded string before the store is released.
+    /// Composition and folding use this constant only if no routed contribution
+    /// reaches the occurrence. Portable text projection owns its folded string
+    /// before the module's constant store is released.
     /// WHY: defaults belong to occurrences, not slot keys. Repeated occurrences of one
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
     pub(crate) default: Option<ConstValueId>,
 
-    /// Wrappers already applied around this slot's fallback content.
-    ///
-    /// WHAT: references a `TemplateWrapperSet` that was already resolved and
-    /// applied to the placeholder's fallback children in the AST path.
-    /// WHY: TIR does not own recursive wrapper templates; it stores the
-    /// module-local wrapper-set ID so folding can replay the applied wrappers.
+    /// Receiver edges accumulated when this occurrence was forwarded through another slot.
     pub(crate) applied_child_wrapper_set: Option<TemplateWrapperSetId>,
 
-    /// Wrappers to apply around this slot's resolved children.
-    ///
-    /// WHAT: references a `TemplateWrapperSet` that must wrap any children
-    /// contributed into this slot during composition.
-    /// WHY: this captures the wrapper context from the AST placeholder so
-    /// composition can apply the correct wrappers without re-parsing the
-    /// original template expression.
+    /// Decorators declared on the construction that owns this occurrence.
     pub(crate) child_wrapper_set: Option<TemplateWrapperSetId>,
 
-    /// Whether parent-provided child wrappers should be skipped for this slot.
-    ///
-    /// WHAT: when true, the slot explicitly overrides the inherited wrapper
-    /// context and only uses its own `child_wrapper_set`.
-    /// WHY: some slot directives suppress outer wrappers to avoid double-wrapping
-    /// or to force raw child insertion.
+    /// `$fresh` skips the immediate parent, not the occurrence's own decorators.
     pub(crate) skip_parent_child_wrappers: bool,
 
     /// Whether this exact occurrence is fixed by the application that composed it.

@@ -165,7 +165,7 @@ impl From<PlaceUse> for ValidationAccess {
     fn from(usage: PlaceUse) -> Self {
         match usage {
             PlaceUse::Read => Self::ReadGraph,
-            PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
+            PlaceUse::ReadValue | PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
             PlaceUse::Mutate { deep: true } => Self::MutateGraph,
             PlaceUse::Mutate { deep: false } | PlaceUse::WriteEntries | PlaceUse::Acquire => {
                 Self::Mutate
@@ -3386,8 +3386,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             payload = Some(leaf);
         }
         let payload = payload.expect("nonempty fresh destinations");
-        if !matches!(types.get(payload), Some(TypeDefinition::Struct(structure))
-            if structure.generic_parameters.is_none()
+        if !matches!(types.get(payload), Some(TypeDefinition::Custom(structure))
+            if structure.is_field_only()
+                && structure.generic_parameters.is_none()
                 && structure.fields.iter().all(|field| scalar(field.type_id)))
         {
             return;

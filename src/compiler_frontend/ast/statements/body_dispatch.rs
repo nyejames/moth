@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::statements::body_symbol::{
     parse_symbol_statement, parse_this_statement, reject_numeric_dependency_in_multi_bind,
 };
 use crate::compiler_frontend::ast::statements::branching::create_branch;
+use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::declared_regions::classify_deferred_declared_region_header;
 use crate::compiler_frontend::ast::statements::diagnostics::{
     UnexpectedScopeCloseContext, last_child_closer_span, scope_closer_layout_error,
@@ -29,8 +30,8 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
 };
 use crate::compiler_frontend::ast::statements::loops::create_loop;
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_colon_separated_arm_header, current_token_starts_match_arm_header,
-    same_line_match_arm_anchor,
+    current_token_starts_colon_separated_arm_header, same_line_match_arm_anchor,
+    token_index_starts_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::multi_bind::{
     MultiBindStatement, parse_multi_bind_statement,
@@ -41,7 +42,9 @@ use crate::compiler_frontend::ast::statements::value_production::{
     ProducedValues, ThenValueContinuation, ThenValueSlot, ValueReceiverKind,
     is_missing_produced_value_boundary, parse_retained_produced_values,
 };
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::template::{Template, TemplateType};
+use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{AstConstraintBoundary, AstConstraintStatementSpan};
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
@@ -122,6 +125,14 @@ fn statement_dispatch_error(diagnostic: DiagnosticDraft) -> ExpressionParseError
     diagnostic.into()
 }
 
+struct StatementTemplateResources<'a, 'env> {
+    type_interner: &'a mut AstTypeInterner<'env>,
+    expression_builder: &'a mut AstExpressionBuilder,
+    const_values: &'a mut ConstValueStore,
+    string_table: &'a mut StringTable,
+    path_fork: &'a mut PathInternerFork,
+}
+
 /// Parses one template that statement dispatch owns and rejects a root body-only directive.
 ///
 /// WHAT: a `$note` or `$supplied` belongs inside a template body, so a root one reports its
@@ -131,24 +142,32 @@ fn statement_dispatch_error(diagnostic: DiagnosticDraft) -> ExpressionParseError
 fn parse_statement_template(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
+    resources: StatementTemplateResources<'_, '_>,
+    position: TemplatePosition,
+    receiving: TemplateReceivingEvidence,
 ) -> StatementDispatchResult<Template> {
-    let template_span = Some(token_stream.current_span());
-    let template = Template::new_with_type_interner(
-        token_stream,
-        context.scope,
-        context,
+    let StatementTemplateResources {
         type_interner,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
-    )?;
+    } = resources;
+    let template_span = Some(token_stream.current_span());
+    let template_context = context.new_template_parsing_context();
+    let template = Template::new_with_type_interner(
+        token_stream,
+        context.scope,
+        &template_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        position,
+        receiving,
+        string_table,
+        path_fork,
+    )?
+    .template;
     let placement_error = {
         let store = context.template_ir_store.borrow();
         let template_ir = store
@@ -226,7 +245,7 @@ fn function_signature_opening(
 /// WHAT: a known `$config` token is never a statement or block-value entry, so every statement
 ///       and block-value start routes here instead of the generic unexpected-token path.
 /// WHY: one helper keeps the directive named and the span authored across body dispatch and
-///      curly-brace value parsing.
+///      ordinary bracket constructions.
 pub(crate) fn source_directive_wrong_target_error(
     token_stream: &AstCursor,
     string_table: &mut StringTable,
@@ -268,7 +287,7 @@ fn keyword_binding_name_error(
         || next.is_builtin_scalar_type_name()
         || matches!(
             next,
-            TokenTag::SYMBOL | TokenTag::DATATYPE_NONE | TokenTag::OPEN_CURLY | TokenTag::COMMA
+            TokenTag::SYMBOL | TokenTag::DATATYPE_NONE | TokenTag::TEMPLATE_HEAD | TokenTag::COMMA
         );
     if !name_shape || !logical_line_has_assignment(token_stream) {
         return None;
@@ -413,7 +432,7 @@ fn finish_pending_statement_constraints(
     cursor: &AstCursor<'_>,
     pending: PendingStatementConstraints,
 ) {
-    context.source_constraints.set(pending.enclosing);
+    context.set_source_constraints(pending.enclosing);
     let Some(function) = context.constraint_function else {
         return;
     };
@@ -456,11 +475,11 @@ pub(crate) fn parse_function_body_statements(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<ParsedBody> {
-    // Header capture already balanced a function body at its own closer, so that `;` never reaches
-    // this loop. The signature colon still encloses every opener the body contains, and it is the
-    // canonical token immediately before the captured range.
+    // Header capture balances the callable's `}`. The signature colon remains the layout anchor
+    // for Alpha controls and is the canonical token immediately before the captured body.
     if body_opening.is_none() && context.kind == ContextKind::Function {
         context.enclosing_opener = function_signature_opening(token_stream)?;
+        token_stream.record_callable_closer();
     }
 
     // Authored statement order for this body, including every position whose statement could not
@@ -499,14 +518,14 @@ pub(crate) fn parse_function_body_statements(
                 },
                 |cursor| {
                     in_match_arm
-                        && (current_token_starts_match_arm_header(cursor).is_some()
+                        && (token_index_starts_match_arm_header(cursor, cursor.position())
                             || current_token_starts_colon_separated_arm_header(cursor))
                 },
             )?;
             if !attachment.constraints.is_empty() {
-                let enclosing = context.source_constraints.get();
+                let enclosing = context.source_constraints();
                 let effective = enclosing.union(attachment.constraints);
-                context.source_constraints.set(effective);
+                context.set_source_constraints(effective);
                 pending_statement_constraints = Some(PendingStatementConstraints {
                     enclosing,
                     effective,
@@ -532,8 +551,7 @@ pub(crate) fn parse_function_body_statements(
             })
         {
             token_stream.advance();
-            let fragment_span = Some(token_stream.current_span());
-            let template = parse_statement_template(
+            let receiving = check_entry_bracket(
                 token_stream,
                 &context,
                 type_interner,
@@ -541,6 +559,20 @@ pub(crate) fn parse_function_body_statements(
                 const_values,
                 string_table,
                 path_fork,
+            )?;
+            let fragment_span = Some(token_stream.current_span());
+            let template = parse_statement_template(
+                token_stream,
+                &context,
+                StatementTemplateResources {
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                },
+                TemplatePosition::EntryFragment,
+                receiving,
             )?;
             let expression = expression_builder.template(template, ValueMode::MutableOwned)?;
 
@@ -555,8 +587,7 @@ pub(crate) fn parse_function_body_statements(
         // Match-arm bodies end when the next line-initial arm header or `else` is reached.
         // Same-line accidental second arms are rejected here before statement dispatch.
         if context.kind == ContextKind::MatchArm {
-            if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                debug_assert_eq!(candidate.start_index, token_stream.position());
+            if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
                 break;
             }
 
@@ -711,6 +742,7 @@ pub(crate) fn parse_function_body_statements(
                 create_branch(
                     token_stream,
                     context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
+                    &context.kind,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -812,7 +844,9 @@ pub(crate) fn parse_function_body_statements(
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         ContextKind::Loop => InvalidFallibleHandlingReason::ThenInsideLoopBody,
-                        ContextKind::CatchHandler | ContextKind::Template => {
+                        ContextKind::CatchHandler
+                        | ContextKind::Template
+                        | ContextKind::ConstTemplate => {
                             InvalidFallibleHandlingReason::ThenCrossesBlockedConstruct
                         }
                         _ => InvalidFallibleHandlingReason::ThenWithNoActiveValueTarget,
@@ -910,16 +944,15 @@ pub(crate) fn parse_function_body_statements(
                     )));
                 }
 
-                ContextKind::Template => {
+                ContextKind::Template | ContextKind::ConstTemplate => {
                     return Err(statement_dispatch_error(unexpected_scope_close(
                         UnexpectedScopeCloseContext::Template,
                         token_stream,
                     )));
                 }
 
-                // Top-level code owns no block, so a `;` here can only be a stray closer.
-                // Accepting it would end the start body and silently drop what follows.
-                ContextKind::Module => {
+                // Neither an entry nor the outermost function body is closed by `;`.
+                ContextKind::Module | ContextKind::Function => {
                     return Err(statement_dispatch_error(unexpected_scope_close(
                         UnexpectedScopeCloseContext::TopLevel,
                         token_stream,
@@ -951,11 +984,15 @@ pub(crate) fn parse_function_body_statements(
                 parse_statement_template(
                     token_stream,
                     &context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    path_fork,
+                    StatementTemplateResources {
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        string_table,
+                        path_fork,
+                    },
+                    TemplatePosition::Value,
+                    TemplateReceivingEvidence::infer(),
                 )?;
                 return Err(statement_dispatch_error(
                     choices_control_flow::invalid_standalone_statement(

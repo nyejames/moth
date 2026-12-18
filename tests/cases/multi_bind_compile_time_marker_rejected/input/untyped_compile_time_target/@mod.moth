@@ -1,8 +1,8 @@
-pair || -> String, I32:
+pair {  -> String, I32:
     return "Priya", 2
-;
+}
 
-run ||:
+run { :
     name #, count = pair()
     io.line([: [name] [count]])
-;
+}

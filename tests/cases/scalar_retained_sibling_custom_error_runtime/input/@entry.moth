@@ -17,25 +17,25 @@ CustomFailure = |
     marker I32,
 |
 
-ready_custom |fail Bool| -> I32, CustomFailure!:
+ready_custom {fail Bool  -> I32, CustomFailure!:
     if fail:
         return! CustomFailure(marker = 9)
     ;
     return 5
-;
+}
 
-pending_identity |value I32| -> I32:
+pending_identity {value I32  -> I32:
     return value
-;
+}
 
-recover_custom |err CustomFailure| -> Bool:
+recover_custom {err CustomFailure  -> Bool:
     return err.marker is 9
-;
+}
 
-sibling_probe |fail Bool| -> Bool:
+sibling_probe {fail Bool  -> Bool:
     pending = 1
     outcome = ready_custom(fail) is pending_identity(pending) catch |err| then recover_custom(err)
     return outcome
-;
+}
 
 ~[:scalar retained sibling custom failure=[sibling_probe(true)] success=[sibling_probe(false)]]

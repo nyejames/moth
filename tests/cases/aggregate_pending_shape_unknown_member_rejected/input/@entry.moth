@@ -5,5 +5,5 @@
 -- the ordinary unknown-member diagnostic at the member name without resolving or
 -- defaulting the pending origins first.
 
-entries = {1 = 2}
+entries = [1 = 2]
 entries.unsupported()

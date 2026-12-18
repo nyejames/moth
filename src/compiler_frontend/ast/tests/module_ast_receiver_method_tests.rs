@@ -21,7 +21,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationCode, InvalidDeclarationView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::datatypes::{BuiltinScalarReceiver, ReceiverKey, builtin_type_ids};
@@ -63,6 +64,8 @@ fn empty_receiver_entry(
         receiver,
         source_file,
         receiver_mutable: false,
+        evaluation: CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature: FunctionSignature {
             parameters: vec![],
@@ -184,7 +187,7 @@ fn receiver_method_lookup_skips_a_visible_entry_absent_from_the_catalog() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let method_name = string_table.intern("label");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String);
+    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
     let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
 
     // A visible entry can lack its catalogue row. That absence cannot prove the receiver lacks
@@ -244,7 +247,7 @@ fn receiver_method_lookup_keeps_value_carried_fallback_past_an_absent_visible_en
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let method_name = string_table.intern("label");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String);
+    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
     let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
 
     let absent_visible_path = interned_path(
@@ -311,12 +314,12 @@ fn visible_method_lookup_prefers_same_file_before_catalog_fallback() {
     let local_entry = empty_receiver_entry(
         interned_path(&["src", "render_local"], &mut string_table, &mut path_fork),
         local_source.to_owned(),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String),
+        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
     );
     let package_entry = empty_receiver_entry(
         interned_path(&["lib", "render"], &mut string_table, &mut path_fork),
         exported_source,
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String),
+        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
     );
     assert_ne!(
         local_entry.function_path, package_entry.function_path,
@@ -348,12 +351,12 @@ fn visible_method_lookup_uses_stable_catalog_fallback_order() {
     let first_entry = empty_receiver_entry(
         interned_path(&["lib", "a_render"], &mut string_table, &mut path_fork),
         interned_path(&["lib", "a.moth"], &mut string_table, &mut path_fork),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String),
+        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
     );
     let second_entry = empty_receiver_entry(
         interned_path(&["lib", "z_render"], &mut string_table, &mut path_fork),
         interned_path(&["lib", "z.moth"], &mut string_table, &mut path_fork),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::String),
+        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
     );
     assert_ne!(
         first_entry.function_path, second_entry.function_path,
@@ -498,19 +501,19 @@ fn recursive_runtime_struct_cycles_are_rejected() {
         );
     }
     let mut type_environment = TypeEnvironment::new();
-    let (_, struct_a_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_a_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_a,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, struct_b_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_b_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_b,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let mut struct_fields = FxHashMap::default();
@@ -569,12 +572,12 @@ fn non_recursive_runtime_structs_are_allowed() {
     );
 
     let mut type_environment = TypeEnvironment::new();
-    type_environment.register_nominal_struct(StructTypeDefinition {
+    type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_a,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let mut struct_fields = FxHashMap::default();

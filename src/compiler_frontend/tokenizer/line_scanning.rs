@@ -8,8 +8,87 @@
 use crate::compiler_frontend::compiler_messages::SourceScopeConstruct;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRef, TokenTag};
 use crate::compiler_frontend::utilities::token_scan::{NestingDepth, TokenFactView};
+
+/// Classifies Alpha scope openers without treating every colon as a block.
+///
+/// The caller owns the scope stack and delimiter nesting. A match arm cannot declare a region,
+/// and a continued expression cannot start one merely by crossing a physical line.
+pub(crate) struct AlphaScopeHeaders {
+    pub(crate) pending: Option<SourceScopeConstruct>,
+    pub(crate) previous: Option<TokenTag>,
+    at_line_start: bool,
+    region_after_colon: bool,
+}
+
+impl AlphaScopeHeaders {
+    pub(crate) fn new(at_line_start: bool, region_after_colon: bool) -> Self {
+        Self {
+            pending: None,
+            previous: None,
+            at_line_start,
+            region_after_colon,
+        }
+    }
+
+    pub(crate) fn advance<'a>(
+        &mut self,
+        current: TokenRef<'a>,
+        next: Option<TokenRef<'a>>,
+        at_scope_depth: bool,
+        region_allowed: bool,
+    ) -> Option<(SourceScopeConstruct, TokenRef<'a>)> {
+        let tag = current.tag();
+        let opening = match tag {
+            TokenTag::IF | TokenTag::CATCH | TokenTag::LOOP => {
+                self.pending = at_scope_depth.then_some(match tag {
+                    TokenTag::IF => SourceScopeConstruct::IfBlock,
+                    TokenTag::CATCH => SourceScopeConstruct::CatchHandler,
+                    _ => SourceScopeConstruct::LoopBlock,
+                });
+                None
+            }
+            TokenTag::THEN | TokenTag::FAT_ARROW | TokenTag::END => {
+                self.pending = None;
+                None
+            }
+            TokenTag::COLON => self
+                .pending
+                .take()
+                .filter(|_| at_scope_depth)
+                .map(|construct| {
+                    let construct = if self.previous == Some(TokenTag::IS) {
+                        SourceScopeConstruct::MatchBlock
+                    } else {
+                        construct
+                    };
+                    (construct, current)
+                }),
+            TokenTag::SYMBOL
+                if self.at_line_start
+                    && at_scope_depth
+                    && region_allowed
+                    && (!self.previous.is_some_and(tag_continues_into_next_line)
+                        || (self.region_after_colon && self.previous == Some(TokenTag::COLON))) =>
+            {
+                next.filter(|token| token.tag() == TokenTag::COLON)
+                    .map(|colon| (SourceScopeConstruct::DeclaredRegion, colon))
+            }
+            _ => None,
+        };
+        self.at_line_start = tag == TokenTag::NEWLINE;
+        if !self.at_line_start {
+            self.previous = Some(tag);
+        }
+        opening
+    }
+}
+
+/// Whether the previous token needs the next physical line as part of its expression.
+pub(crate) fn tag_continues_into_next_line(tag: TokenTag) -> bool {
+    tag.continues_expression() && !matches!(tag, TokenTag::END | TokenTag::TYPE_PARAMETER_BRACKET)
+}
 
 /// Tag-based fat-arrow scan over short-lived indexed facts.
 ///
@@ -78,9 +157,9 @@ impl ScopeOpening {
 /// How a scope closer sits on its physical line.
 ///
 /// WHAT: classifies one authored `;` against its opening site and its previous token.
-/// WHY: functions, choices, traits and executable blocks all close under the same layout
-///      contract. One classifier keeps every stage from re-deriving the rule, while the typed
-///      variant lets each owner emit its own family diagnostic.
+/// WHY: choice and trait shells and inner Alpha blocks use the same `;` layout contract.
+///      Sharing the classifier keeps their diagnostics consistent.
+///      The callable's own `}` does not use this classifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CloserPlacement {
     /// The closer shares its physical line with the scope's opening site.
@@ -205,10 +284,8 @@ pub(crate) fn nested_scope_opening_diagnostic(
 /// WHAT: a closer that directly follows another `;` is an additional closer; a closer directly
 ///       after a `NEWLINE` stands alone; otherwise the closer is inline only when its opening
 ///       site shares its physical line.
-/// WHY: "only whitespace before a standalone closer" is exactly "the previous token is
-///       `NEWLINE`", and a second closer on the same line is always invalid. Keeping both rules
-///       here means the Stage 2 declaration owners and the AST statement owners classify the
-///       same token the same way.
+/// WHY: a preceding `NEWLINE` makes an Alpha `;` standalone, but a preceding `;` on the same
+///      line is never legal. This applies only to Alpha closers, not a callable's outer brace.
 ///
 /// `None` means the closer had no canonical predecessor, which cannot happen for authored source.
 pub(crate) fn closer_placement(
@@ -235,10 +312,8 @@ pub(crate) fn closer_placement(
 
 /// Classify the token that follows the closer at `closer`.
 ///
-/// WHAT: only `NEWLINE`, `EOF` or the end of the token store are legal line endings; another `;`
-///       is an additional closer and any other token is authored content.
-/// WHY: the trailing half of the scope layout contract is the same for every closer owner, and a
-///       comment emits no token, so `NEWLINE` already means "whitespace or a comment follows".
+/// A newline or EOF ends the line. Another `;` is an additional Alpha closer and
+/// any other token is authored content.
 pub(crate) fn closer_trailing(tokens: &SourceTokens, closer: TokenIndex) -> CloserTrailing {
     let Some(next_index) = closer
         .index()
@@ -261,26 +336,6 @@ pub(crate) fn closer_trailing(tokens: &SourceTokens, closer: TokenIndex) -> Clos
     }
 }
 
-/// Build the layout diagnostic for one scope closer, if its line placement is invalid.
-///
-/// WHAT: maps the closer's placement and trailing tokens to one typed MOTH-SYNTAX-0041 reason
-///       with the role labels that explain it.
-/// WHY: every stage that consumes a scope closer must issue the same family for the same authored
-///       shape exactly once. Keeping the mapping beside the line evidence stops each owner from
-///       rebuilding the rule and its labels.
-///
-/// `opening_span` labels the active scope opener for a misplaced multiline closer.
-pub(crate) fn closer_layout_diagnostic(
-    tokens: &SourceTokens,
-    opening: TokenIndex,
-    opening_span: SourceSpan,
-    closer: TokenIndex,
-    closer_span: SourceSpan,
-) -> Option<DiagnosticDraft> {
-    let placement = closer_placement(tokens, opening, closer);
-    closer_layout_diagnostic_for_placement(tokens, placement, opening_span, closer, closer_span)
-}
-
 /// Build the trailing half of a scope closer's layout diagnostic.
 ///
 /// WHAT: reports an additional closer or authored content after `closer`, ignoring placement.
@@ -291,11 +346,16 @@ pub(crate) fn closer_trailing_diagnostic(
     tokens: &SourceTokens,
     closer: TokenIndex,
     closer_span: SourceSpan,
+    callable_closer: Option<TokenIndex>,
 ) -> Option<DiagnosticDraft> {
     use crate::compiler_frontend::compiler_messages::InvalidScopeLayoutReason;
     use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
     use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 
+    // A callable's own excluded brace may share the final inner Alpha closer's line.
+    if callable_closer.is_some_and(|boundary| boundary.index() == closer.index() + 1) {
+        return None;
+    }
     match closer_trailing(tokens, closer) {
         CloserTrailing::LineEnd => None,
         CloserTrailing::AdditionalCloser {
@@ -323,24 +383,22 @@ pub(crate) fn closer_trailing_diagnostic(
     }
 }
 
-/// Build the layout diagnostic for an already classified closer.
+/// Apply the shared Alpha `;` layout contract at its effective opening site.
 ///
-/// WHAT: maps one placement and the closer's trailing token to the same typed draft as
-///       [`closer_layout_diagnostic`].
-/// WHY: capture classifies its function closer once to compare it with the last inner closer,
-///      then reuses that fact instead of walking the same physical line twice.
-pub(crate) fn closer_layout_diagnostic_for_placement(
+/// `opening_span` labels the original opener even if an `else` or `=>` supplied the site.
+pub(crate) fn closer_layout_diagnostic(
     tokens: &SourceTokens,
-    placement: Option<CloserPlacement>,
+    opening: TokenIndex,
     opening_span: SourceSpan,
     closer: TokenIndex,
     closer_span: SourceSpan,
+    callable_closer: Option<TokenIndex>,
 ) -> Option<DiagnosticDraft> {
     use crate::compiler_frontend::compiler_messages::InvalidScopeLayoutReason;
     use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
     use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 
-    match placement {
+    match closer_placement(tokens, opening, closer) {
         Some(CloserPlacement::AdditionalCloser { previous_closer }) => {
             return Some(
                 token_lexical::invalid_scope_layout(
@@ -368,7 +426,7 @@ pub(crate) fn closer_layout_diagnostic_for_placement(
         Some(CloserPlacement::Inline | CloserPlacement::Standalone) | None => {}
     }
 
-    closer_trailing_diagnostic(tokens, closer, closer_span)
+    closer_trailing_diagnostic(tokens, closer, closer_span, callable_closer)
 }
 
 #[cfg(test)]

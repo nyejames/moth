@@ -6,7 +6,9 @@
 
 use super::call_arguments::ParsedCallArguments;
 use super::error::{ExpressionParseError, NumericDeferral};
-use super::eval_expression::{evaluate_expression, extract_expression_span};
+use super::eval_expression::{
+    complete_required_const_calls, evaluate_expression, extract_expression_span,
+};
 use super::expression_rpn::{ExpressionRpnItem, single_operand};
 use super::expression_store::{AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr};
 use super::failure_facts::{ExpressionFailureFacts, FailureDisposition, TypedErrorProducer};
@@ -16,14 +18,15 @@ use super::parse_expression_dispatch::{
 };
 use super::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
+    NumericFragmentRetention, OrderedLiteralContext,
 };
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::field_access::{
     DeferredCallReceiver, GenericSuccessSlots, RetainedOperandContinuation, RetainedPostfixStep,
-    RetainedTerminalCall, retained_operand_numeric_origin_shape, retained_operand_result_shape,
-    retained_terminal_call,
+    RetainedTerminalCall, StoredTemplateUse, retained_operand_numeric_origin_shape,
+    retained_operand_result_shape, retained_terminal_call,
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -44,18 +47,23 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::syntax_errors::expression_position::c_family_operator_mistake_near;
-use crate::compiler_frontend::type_coercion::parse_context::is_numeric_literal_destination_type_id;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
+};
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::ExpressionBoundaryDepth;
+use crate::compiler_frontend::utilities::token_scan::{
+    DelimiterBoundary, NestingDepth, innermost_unclosed_opener,
+};
 
 // WHAT: shared expression parser entry with configurable trailing-newline behavior.
 // WHY: callers parsing comma-separated lists outside parentheses (for example
@@ -111,10 +119,19 @@ fn create_parsed_expression(
         let deferred_input = pending_typed_error_input(&mut input, &deferred_context);
         return match create_parsed_expression(deferred_input, statement_position)? {
             ParsedStatementExpression::Value(expression) => {
+                let expression = finish_expression_calls(&mut input, expression)?;
                 validate_completed_typed_errors(input.expression_builder.view_owned(expression)?)?;
                 Ok(ParsedStatementExpression::Value(expression))
             }
-            ParsedStatementExpression::NeverCall(never_call) => {
+            ParsedStatementExpression::NeverCall(mut never_call) => {
+                never_call.complete_operand_calls(
+                    input.scope_context,
+                    input.type_interner.environment(),
+                    input.expression_builder,
+                    input.const_values,
+                    input.string_table,
+                    input.path_fork,
+                )?;
                 never_call.validate_typed_errors(input.expression_builder)?;
                 Ok(ParsedStatementExpression::NeverCall(never_call))
             }
@@ -148,6 +165,28 @@ fn create_parsed_expression(
         .map(ParsedStatementExpression::Value)
 }
 
+/// Only the enclosing ordinary expression knows all its mandatory operands.
+/// Scheduled declarations, discarded payloads and interpreted bodies have
+/// independent owners for selecting calls.
+fn finish_expression_calls(
+    input: &mut ExpressionParseInput<'_, '_, '_>,
+    expression: OwnedExpr,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let context = input.scope_context;
+    if !context.completes_calls_eagerly() || context.stages_expression_calls() {
+        return Ok(expression);
+    }
+    Ok(complete_required_const_calls(
+        context,
+        expression,
+        input.type_interner.environment(),
+        input.expression_builder,
+        input.const_values,
+        input.string_table,
+        input.path_fork,
+    )?)
+}
+
 /// Reborrows one expression entry's resources under the pending typed-error context.
 ///
 /// WHAT: builds the deferred input and carries every parser flag across the re-dispatch.
@@ -172,11 +211,14 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
         },
         input.trailing_policy,
     );
+    deferred_input.construction_receiver = input.construction_receiver;
+    deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
+    deferred_input.head_construction = input.head_construction;
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
+    deferred_input.stored_template_use = input.stored_template_use;
     deferred_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    deferred_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    deferred_input.route_argument_context = input.route_argument_context;
+    deferred_input.numeric_retention = input.numeric_retention;
     deferred_input.mismatch_context = input.mismatch_context;
     deferred_input
 }
@@ -190,12 +232,16 @@ fn finish_collected_fragment(
     // evaluated. The position's own receiving context travels with it so completion evaluates the
     // exact authored syntax at the resolved destination. An eligible origin boundary additionally
     // retains literal-only recipes, which a later exact receiver may still type.
-    let retained = if input.retain_pending_numeric_fragment {
-        crate::compiler_frontend::ast::numeric_construction::items_contain_pending(&nodes)
-    } else {
-        crate::compiler_frontend::ast::numeric_construction::items_contain_unresolvable_numeric(
-            &nodes,
-        )
+    use crate::compiler_frontend::ast::numeric_construction::{
+        item_is_literal_recipe_shape, items_contain_pending, items_contain_unresolvable_numeric,
+    };
+    let retained = match input.numeric_retention {
+        NumericFragmentRetention::UnresolvedOnly => items_contain_unresolvable_numeric(&nodes),
+        NumericFragmentRetention::LiteralRecipe => {
+            items_contain_unresolvable_numeric(&nodes)
+                || nodes.iter().all(item_is_literal_recipe_shape) && items_contain_pending(&nodes)
+        }
+        NumericFragmentRetention::AllPending => items_contain_pending(&nodes),
     };
     if retained {
         // A direct use of one pending origin at an exact receiving boundary is that origin's
@@ -338,6 +384,7 @@ fn create_expression_until_with_seeded_items(
             stop_tokens,
             seed_items,
         )?;
+        let expression = finish_expression_calls(&mut input, expression)?;
         validate_completed_typed_errors(input.expression_builder.view_owned(expression)?)?;
         return Ok(expression);
     }
@@ -361,13 +408,17 @@ fn create_expression_until_with_seeded_items_inner(
     // Reuse the bounded window scan: locate the stop token, narrow the cursor, collect the
     // remainder onto the seed, then restore the cursor onto the stop token.
     let start_index = input.token_stream.position();
-    let mut depth = ExpressionBoundaryDepth::default();
+    let mut depth = NestingDepth::default();
     while !input.token_stream.is_at_end() {
-        if depth.is_top_level() && stop_tokens.contains(&input.token_stream.current_tag()) {
+        let tag = input.token_stream.current_tag();
+        if depth.is_top_level() && stop_tokens.contains(&tag) {
             break;
         }
-        depth.step_tag(input.token_stream.current_tag());
-        if input.token_stream.current_tag() == TokenTag::EOF {
+        if tag == TokenTag::TEMPLATE_HEAD && input.token_stream.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
+        if tag == TokenTag::EOF {
             break;
         }
         input.token_stream.advance();
@@ -432,9 +483,9 @@ fn create_expression_until_with_seeded_items_inner(
         },
     );
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    inner_input.route_argument_context = input.route_argument_context;
+    inner_input.numeric_retention = input.numeric_retention;
     inner_input.stop_at_named_entry = input.stop_at_named_entry;
+    inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
     inner_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     let mut collected = seed_items;
     let early = collect_expression_fragment_into(&mut inner_input, &mut collected)?;
@@ -453,15 +504,25 @@ fn create_expression_until_with_seeded_items_inner(
 
 /// Register a retained fragment's exact receiving constraint on the origin it uses directly.
 ///
-/// WHAT: the position's exact literal destination is the receiver. A position with no literal
-///       destination registers nothing here; a non-numeric known parameter is registered by its
-///       call argument owner through the same rule.
+/// A selected slot can still be waiting for its member width. A spread
+/// supplies an entire sequence, not a direct use of its scalar member.
 /// WHY: a direct use constrains its origin before body-root defaults run, and a computed fragment
 ///      never constrains its operands backwards.
 fn register_retained_fragment_witness(
     input: &ExpressionParseInput<'_, '_, '_>,
     nodes: &[ExpressionRpnItem],
 ) -> ConstructionResult<()> {
+    if let Some(
+        OrderedLiteralContext::PendingMember(member) | OrderedLiteralContext::PendingScalar(member),
+    ) = input.ordered_literal_receiver
+        && input.stored_template_use != StoredTemplateUse::SPREAD
+        && let Some(reference) = single_direct_pending_reference(nodes)
+    {
+        input
+            .scope_context
+            .numeric_state_mut()
+            .defer_template_entry_reference(member, reference);
+    }
     let Some(expected_type_id) = input.expected_type.literal_destination_type_id() else {
         return Ok(());
     };
@@ -641,7 +702,8 @@ fn retain_pending_fragment_catch(
         fragment_span,
         DeferredExpressionSuffix::None,
     );
-    let Some(payload) = retain_pending_catch_handler(handled, protected_shape, suffix) else {
+    let Some(payload) = retain_pending_catch_handler(handled, protected_shape, suffix, catch_span)
+    else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "a parsed `catch` suffix was classified as postfix propagation",
@@ -803,6 +865,15 @@ pub(crate) fn fragment_typed_error_summary(
     expression_builder: &AstExpressionBuilder,
     items: &[ExpressionRpnItem],
 ) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
+    typed_error_summary_from_operands(expression_builder, |visit| visit(items))
+}
+
+pub(crate) fn typed_error_summary_from_operands(
+    expression_builder: &AstExpressionBuilder,
+    walk: impl FnOnce(
+        &mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure>,
+) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
     /// Two producers share one error only when both are concrete and equal, or both retain the
     /// same shape. Any other pair stays a disagreement: a pending producer's type is not known
     /// until its shape completes, and the completion owner decides whether it really conflicts.
@@ -891,17 +962,24 @@ pub(crate) fn fragment_typed_error_summary(
                 }
                 // A retained operand continuation keeps its operand and postfix steps, so a
                 // pending method or builtin producer reaches the handler contract as the completed
-                // chain exposes it. Other deferred expression kinds are not walked here.
+                // chain exposes it. A deferred template likewise owns the authored operand fragments.
                 ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
-                    if let DeferredExpression::OperandContinuation(continuation) =
-                        expression.as_ref()
-                    {
-                        collect_operand_continuation(
-                            expression_builder,
-                            continuation,
-                            first,
-                            conflicting,
-                        )?;
+                    match expression.as_ref() {
+                        DeferredExpression::OperandContinuation(continuation) => {
+                            collect_operand_continuation(
+                                expression_builder,
+                                continuation,
+                                first,
+                                conflicting,
+                            )?
+                        }
+                        DeferredExpression::Template(template) => {
+                            let (primary, secondary) = template.typed_errors;
+                            for fact in [primary, secondary].into_iter().flatten() {
+                                record(fact, first, conflicting);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -1076,7 +1154,7 @@ pub(crate) fn fragment_typed_error_summary(
 
     let mut first = None;
     let mut conflicting = None;
-    collect(expression_builder, items, &mut first, &mut conflicting)?;
+    walk(&mut |items| collect(expression_builder, items, &mut first, &mut conflicting))?;
     Ok((first, conflicting))
 }
 
@@ -1194,6 +1272,15 @@ fn collect_expression_fragment(
     }
 }
 
+pub(crate) struct ExpressionFrame {
+    position: usize,
+    items: Vec<ExpressionRpnItem>,
+    groups: Vec<GroupFrame>,
+    expected: ExpectedType,
+    cast: CastTargetContext,
+    negative: bool,
+}
+
 fn collect_expression_fragment_into(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     expression: &mut Vec<ExpressionRpnItem>,
@@ -1210,7 +1297,19 @@ fn collect_expression_fragment_into(
     // deferred groups into one RPN stream, resolves the final type, and folds constants.
     let root_allow_boundary_catch = input.trailing_policy.allow_boundary_catch;
     let mut next_number_negative = false;
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     let mut group_frames: Vec<GroupFrame> = Vec::new();
+    if let Some(saved) = input.scope_context.directive_frame() {
+        let DirectiveFrame::Expression(frame) = saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        input.token_stream.set_position(frame.position)?;
+        *expression = frame.items;
+        group_frames = frame.groups;
+        next_number_negative = frame.negative;
+        *input.expected_type = frame.expected;
+        *input.cast_target_context = frame.cast;
+    }
     while input.token_stream.position() < input.token_stream.length() {
         let token = input.token_stream.current_tag();
         let in_group = !group_frames.is_empty();
@@ -1243,7 +1342,18 @@ fn collect_expression_fragment_into(
         // Inside a group the `)` is always consumed, so a missing `)` reports as a delimiter error.
         // A group is never a receiving boundary and takes expected-result evidence from its own
         // parse, so only the root keeps the grammar's boundary and consumption policy.
+        let stored_template_use = match group_frames.last() {
+            Some(frame) if expression.len() == frame.item_start() => {
+                frame.parent_stored_template_use.inside_group()
+            }
+            None if expression.is_empty() => input.stored_template_use,
+            _ => StoredTemplateUse::ORDINARY,
+        };
         let mut dispatch_state = ExpressionDispatchState {
+            construction_receiver: input.construction_receiver,
+            ordered_literal_receiver: input.ordered_literal_receiver,
+            head_construction: input.head_construction,
+            structural_insert: input.structural_insert,
             expected_type: input.expected_type,
             cast_target_context: input.cast_target_context,
             value_mode: input.value_mode,
@@ -1254,14 +1364,16 @@ fn collect_expression_fragment_into(
                 || in_group,
             expression,
             next_number_negative: &mut next_number_negative,
-            retain_pending_numeric_fragment: input.retain_pending_numeric_fragment,
-            route_argument_context: input.route_argument_context,
+            retain_pending_numeric_fragment: input.numeric_retention
+                == NumericFragmentRetention::AllPending,
+            stored_template_use,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,
             group_frames: &mut group_frames,
             expression_builder: &mut *input.expression_builder,
             const_values: &mut *input.const_values,
         };
+        let position = input.token_stream.position();
         let dispatch_step = dispatch_expression_token(
             token,
             input.token_stream,
@@ -1270,23 +1382,14 @@ fn collect_expression_fragment_into(
             &mut dispatch_state,
             input.string_table,
             input.path_fork,
-        )?;
-        input.route_argument_context = None;
-        let (close_group, early_value) = match dispatch_step {
-            ExpressionTokenStep::Continue => (false, None),
-            ExpressionTokenStep::Advance => {
-                input.token_stream.advance();
-                (false, None)
-            }
-            ExpressionTokenStep::CloseGroup => (true, None),
-            // A break inside a group ends the group as one operand, and the parent re-dispatches
-            // the same token. A value-template return has already consumed the group's `)`.
-            ExpressionTokenStep::Break if dispatch_state.in_group() => (true, None),
-            ExpressionTokenStep::Break => break,
-            ExpressionTokenStep::Return(value) if dispatch_state.in_group() => (true, Some(value)),
-            ExpressionTokenStep::Return(value) => return Ok(Some(value)),
-        };
-        if close_group {
+        )
+        .and_then(|step| {
+            let early = match step {
+                ExpressionTokenStep::CloseGroup => None,
+                ExpressionTokenStep::Break if dispatch_state.in_group() => None,
+                ExpressionTokenStep::Return(value) if dispatch_state.in_group() => Some(value),
+                other => return Ok(other),
+            };
             close_innermost_group(
                 input.token_stream,
                 input.scope_context,
@@ -1294,9 +1397,35 @@ fn collect_expression_fragment_into(
                 &mut dispatch_state,
                 input.string_table,
                 input.path_fork,
-                early_value,
+                early,
                 root_allow_boundary_catch,
             )?;
+            Ok(ExpressionTokenStep::Continue)
+        });
+        match dispatch_step {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::Expression(Box::new(ExpressionFrame {
+                        position,
+                        items: std::mem::take(expression),
+                        groups: group_frames,
+                        expected: *input.expected_type,
+                        cast: *input.cast_target_context,
+                        negative: next_number_negative,
+                    })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error),
+            Ok(ExpressionTokenStep::Continue) => {}
+            Ok(ExpressionTokenStep::Advance) => {
+                input.token_stream.advance();
+            }
+            Ok(ExpressionTokenStep::CloseGroup) => crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "Expression dispatch returned a group close after closing the innermost group"
+            ),
+            Ok(ExpressionTokenStep::Break) => break,
+            Ok(ExpressionTokenStep::Return(value)) => return Ok(Some(value)),
         }
     }
 
@@ -1332,8 +1461,8 @@ pub(crate) fn create_expression_until(
 ///
 /// WHAT: parses like `create_expression_until`, then reports the authored token an early-stopping
 ///       fragment left behind instead of discarding it with the window.
-/// WHY: a collection-literal entry owns its complete authored syntax, so `{1; 2}` must name the
-///      `;` at its own span rather than silently accepting the literal after dropping `; 2`.
+/// WHY: A literal entry owns its complete syntax, so `[1; 2]` must name the authored `;`
+///      rather than silently accepting the literal after dropping `; 2`.
 pub(crate) fn create_complete_expression_until(
     input: ExpressionParseInput<'_, '_, '_>,
     stop_tokens: &[TokenTag],
@@ -1348,6 +1477,24 @@ enum WindowCompletion {
     AllowEarlyStop,
     /// A fragment that stops early is a source error at the token it stopped on.
     RequireWholeWindow,
+}
+
+/// A bracket terminates its own operand even when a group inside it is still open.
+pub(super) fn unexpected_bracket_close(
+    closer: SourceSpan,
+    opening: Option<SourceSpan>,
+) -> ExpressionParseError {
+    let mut diagnostic = token_lexical::unexpected_token_from_tag(
+        DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE),
+        Some(closer),
+    );
+    if let Some(opening) = opening {
+        diagnostic = diagnostic.with_label(
+            Some(opening),
+            Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+        );
+    }
+    diagnostic.into()
 }
 
 fn create_expression_until_with_policy(
@@ -1377,14 +1524,33 @@ fn create_expression_until_with_policy(
     let start_index = input.token_stream.position();
     // The boundary scan walks the live cursor and restores the entry position:
     // indexed reads re-scan segment prefixes on every step.
-    let mut depth = ExpressionBoundaryDepth::default();
+    let mut depth = NestingDepth::default();
     while !input.token_stream.is_at_end() {
-        if depth.is_top_level() && stop_tokens.contains(&input.token_stream.current_tag()) {
-            break;
+        let tag = input.token_stream.current_tag();
+        if stop_tokens.contains(&tag) {
+            if depth.is_top_level() {
+                break;
+            }
+            // A bracket closer cannot close an inner parenthesis or brace.
+            // The owning literal's window ends here, not in the next statement.
+            if tag == TokenTag::TEMPLATE_CLOSE && !depth.in_bracket() {
+                let opening = innermost_unclosed_opener(
+                    start_index..input.token_stream.position(),
+                    DelimiterBoundary::BracketClose,
+                    |index| input.token_stream.token_ref_at(index),
+                );
+                return Err(unexpected_bracket_close(
+                    input.token_stream.current_span(),
+                    opening.map(|token| token.source_span()),
+                ));
+            }
         }
-        depth.step_tag(input.token_stream.current_tag());
+        if tag == TokenTag::TEMPLATE_HEAD && input.token_stream.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
         // A malformed payload is surfaced by typed readers at the consuming parser boundary.
-        if input.token_stream.current_tag() == TokenTag::EOF {
+        if tag == TokenTag::EOF {
             break;
         }
         input.token_stream.advance();
@@ -1478,8 +1644,8 @@ fn create_expression_until_with_policy(
     // this, a deferral raised inside a bounded parse would look like a swallowed sub-fragment and
     // its consumer could never retain the complete position.
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
-    inner_input.retain_pending_numeric_fragment = input.retain_pending_numeric_fragment;
-    inner_input.route_argument_context = input.route_argument_context;
+    inner_input.numeric_retention = input.numeric_retention;
+    inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
 
     let result = create_expression_with_trailing_newline_policy(inner_input);
 

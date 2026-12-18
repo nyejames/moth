@@ -1,9 +1,9 @@
 -- Prove short-circuit behavior by surfacing RHS invocation count.
 
-rhs_or |calls ~I32| -> Bool:
+rhs_or {calls ~I32  -> Bool:
     ~calls = calls + 1
     return false
-;
+}
 
 lhs = true
 calls ~= 0

@@ -1,104 +1,104 @@
 $fast_math
-add_i8 |left I8, right I8| -> I8:
+add_i8 {left I8, right I8  -> I8:
     return left + right
-;
+}
 
 $fast_math
-mul_i8 |left I8, right I8| -> I8:
+mul_i8 {left I8, right I8  -> I8:
     return left * right
-;
+}
 
 $fast_math
-neg_i8 |value I8| -> I8:
+neg_i8 {value I8  -> I8:
     return -value
-;
+}
 
 $fast_math
-sub_u16 |left U16, right U16| -> U16:
+sub_u16 {left U16, right U16  -> U16:
     return left - right
-;
+}
 
 $fast_math
-mul_i32 |left I32, right I32| -> I32:
+mul_i32 {left I32, right I32  -> I32:
     return left * right
-;
+}
 
 $fast_math
-mul_u32 |left U32, right U32| -> U32:
+mul_u32 {left U32, right U32  -> U32:
     return left * right
-;
+}
 
 $fast_math
-quotient_i32 |dividend I32, divisor I32| -> I32:
+quotient_i32 {dividend I32, divisor I32  -> I32:
     return dividend // divisor
-;
+}
 
 $fast_math
-remainder_i32 |dividend I32, divisor I32| -> I32:
+remainder_i32 {dividend I32, divisor I32  -> I32:
     return dividend % divisor
-;
+}
 
 $fast_math
-add_i64 |left I64, right I64| -> I64:
+add_i64 {left I64, right I64  -> I64:
     return left + right
-;
+}
 
 $fast_math
-mul_u64 |left U64, right U64| -> U64:
+mul_u64 {left U64, right U64  -> U64:
     return left * right
-;
+}
 
 $fast_math
-pow_i32 |base I32, exponent I32| -> I32:
+pow_i32 {base I32, exponent I32  -> I32:
     return base ^ exponent
-;
+}
 
 $fast_math
-pow_u32 |base U32, exponent U32| -> U32:
+pow_u32 {base U32, exponent U32  -> U32:
     return base ^ exponent
-;
+}
 
 $fast_math
-mixed_i8_u8 |left I8, right U8| -> I16:
+mixed_i8_u8 {left I8, right U8  -> I16:
     return left + right
-;
+}
 
 $fast_math
-real_divide |dividend I32, divisor I32| -> F64:
+real_divide {dividend I32, divisor I32  -> F64:
     return dividend / divisor
-;
+}
 
-format_i8 |value I8| -> String:
+format_i8 {value I8  -> String:
     return cast value
-;
+}
 
-format_i16 |value I16| -> String:
+format_i16 {value I16  -> String:
     return cast value
-;
+}
 
-format_i32 |value I32| -> String:
+format_i32 {value I32  -> String:
     return cast value
-;
+}
 
-format_i64 |value I64| -> String:
+format_i64 {value I64  -> String:
     return cast value
-;
+}
 
-format_u16 |value U16| -> String:
+format_u16 {value U16  -> String:
     return cast value
-;
+}
 
-format_u32 |value U32| -> String:
+format_u32 {value U32  -> String:
     return cast value
-;
+}
 
-format_u64 |value U64| -> String:
+format_u64 {value U64  -> String:
     return cast value
-;
+}
 
-format_f64 |value F64| -> String:
+format_f64 {value F64  -> String:
     return cast value
-;
+}
 
 add_left_i8 I8 = 127
 add_right_i8 I8 = 1

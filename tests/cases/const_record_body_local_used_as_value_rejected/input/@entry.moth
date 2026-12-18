@@ -3,9 +3,9 @@ Palette = |
     green String = "green",
 |
 
-use_palette ||:
+use_palette { :
     palette #= Palette()
     io.line([: [palette]])
-;
+}
 
 use_palette()

@@ -6,63 +6,63 @@
 -- reset is owned by the analysis unit tests. HTML-Wasm rejects this surface, so
 -- its block expects the existing structured rejection.
 
-u8_sum |left U8, right I8| -> I16:
+u8_sum {left U8, right I8  -> I16:
     return left + right
-;
+}
 
-grow_then_fail |target ~I32| -> I32, Error!:
+grow_then_fail {target ~I32  -> I32, Error!:
     ~target += 10
     ~target += 2147483647
     return target
-;
+}
 
-divide_zero |value I32, divisor I32| -> I32, Error!:
+divide_zero {value I32, divisor I32  -> I32, Error!:
     return value // divisor
-;
+}
 
-first_failure |huge I32, divisor I32| -> I32, Error!:
+first_failure {huge I32, divisor I32  -> I32, Error!:
     overflowed = huge + 1
     divided = huge // divisor
     return overflowed + divided
-;
+}
 
-narrow_down |value U32| -> U8, Error!:
+narrow_down {value U32  -> U8, Error!:
     return cast value
-;
+}
 
-narrow_round_trip |value U32| -> U32, Error!:
+narrow_round_trip {value U32  -> U32, Error!:
     wide U64 = cast value
     return cast wide
-;
+}
 
-double_narrow |value U32| -> U32, Error!:
+double_narrow {value U32  -> U32, Error!:
     wide U64 = cast value
     doubled = wide + wide
     return cast doubled
-;
+}
 
-record_once |calls ~I32, marker U8| -> U8:
+record_once {calls ~I32, marker U8  -> U8:
     ~calls += 1
     return marker
-;
+}
 
-set_to_max |target ~U32|:
+set_to_max {target ~U32 :
     ~target = 4294967295
-;
+}
 
-pinned_then_call || -> U32, Error!:
+pinned_then_call {  -> U32, Error!:
     small ~U32 = 0
     ~small = small + 1
     set_to_max(~small)
     return small + 1
-;
+}
 
-rebound |value U32| -> U32, Error!:
+rebound {value U32  -> U32, Error!:
     small ~U32 = 0
     ~small = small + 1
     ~small = copy value
     return small + 1
-;
+}
 
 holder ~I32 = 1
 mutation_code ~U32 = 0

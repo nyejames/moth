@@ -8,6 +8,7 @@
 //! owner is the only physical resolver for directory paths, so later stages receive settled
 //! targets and cannot rediscover the filesystem. It never parses expressions or reads bytes.
 
+use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -59,7 +60,6 @@ fn physical_source_kind(canonical: &Path) -> Option<SourceFileKind> {
 pub(crate) struct FileReferenceResolver<'a> {
     source_tree_index: &'a SourceTreeIndex,
     resource_inputs: &'a mut ResourceInputRegistry,
-    containment_root: PathBuf,
     settled: FxHashMap<(PathBuf, PathBuf, PreparedFileReferenceClass), PhysicalResolution>,
 }
 
@@ -81,11 +81,7 @@ enum PhysicalInvalidReason {
     TargetIsDirectory,
     TargetNotRegular,
     ReservedConfigFile,
-}
-
-enum LexicalCaseCheck {
-    Clear,
-    Mismatch { provided: String, expected: String },
+    PackageLibraryPath,
 }
 
 impl<'a> FileReferenceResolver<'a> {
@@ -96,7 +92,6 @@ impl<'a> FileReferenceResolver<'a> {
         Self {
             source_tree_index,
             resource_inputs,
-            containment_root: source_tree_index.entry_root().to_path_buf(),
             settled: FxHashMap::default(),
         }
     }
@@ -179,22 +174,32 @@ impl<'a> FileReferenceResolver<'a> {
             return Ok(self.diagnostic_outcome(source_file, reference, authored_path, reason));
         }
 
+        let package_libraries = self.source_tree_index.package_libraries();
+        let enters_package_library = |path: &Path| {
+            package_libraries
+                .iter()
+                .any(|library| library.contains_path(path))
+        };
+
         let candidate = join_components(&root_directory, &authored_components);
-        if self.lexically_escapes_module_boundary(consumer_module_id, &candidate) {
-            return Ok(self.diagnostic_outcome(
-                source_file,
-                reference,
-                authored_path,
-                InvalidCompileTimePathReason::EscapesModuleBoundary,
-            ));
+        let lexical_failure = if enters_package_library(&candidate) {
+            Some(InvalidCompileTimePathReason::PackageLibraryPath)
+        } else if self.lexically_escapes_module_boundary(consumer_module_id, &candidate) {
+            Some(InvalidCompileTimePathReason::EscapesModuleBoundary)
+        } else {
+            None
+        };
+        if let Some(reason) = lexical_failure {
+            return Ok(self.diagnostic_outcome(source_file, reference, authored_path, reason));
         }
-        let containment_root = self.containment_root.clone();
-        let resolution = self.resolve_physical_target(
+        let resolution = resolve_physical_target_cached(
+            &mut self.settled,
             &root_directory,
-            &containment_root,
             &candidate,
             &authored_components,
             reference.class,
+            package_libraries,
+            || Ok(self.source_tree_index.entry_root().to_path_buf()),
         )?;
         let canonical = match resolution {
             PhysicalResolution::Target(canonical) => canonical,
@@ -203,15 +208,28 @@ impl<'a> FileReferenceResolver<'a> {
                 canonical_ancestor,
                 missing_directory_prefix,
             } => {
-                let reason = canonical_ancestor.as_deref().is_some_and(|ancestor| {
-                    self.canonical_ancestor_escapes_module_boundary(consumer_module_id, ancestor)
-                });
-                if reason {
+                let missing_boundary_failure = if enters_package_library(&watch_path)
+                    || missing_directory_prefix
+                        .as_deref()
+                        .is_some_and(enters_package_library)
+                    || canonical_ancestor
+                        .as_deref()
+                        .is_some_and(enters_package_library)
+                {
+                    Some(InvalidCompileTimePathReason::PackageLibraryPath)
+                } else if canonical_ancestor.as_deref().is_some_and(|ancestor| {
+                    self.directory_escapes_module_boundary(consumer_module_id, ancestor)
+                }) {
+                    Some(InvalidCompileTimePathReason::EscapesModuleBoundary)
+                } else {
+                    None
+                };
+                if let Some(reason) = missing_boundary_failure {
                     return Ok(self.diagnostic_outcome(
                         source_file,
                         reference,
                         authored_path,
-                        InvalidCompileTimePathReason::EscapesModuleBoundary,
+                        reason,
                     ));
                 }
                 // A missing target behind a visible alias can still resolve under a hidden
@@ -269,6 +287,15 @@ impl<'a> FileReferenceResolver<'a> {
             ));
         }
 
+        if enters_package_library(&canonical) {
+            return Ok(self.diagnostic_outcome(
+                source_file,
+                reference,
+                authored_path,
+                InvalidCompileTimePathReason::PackageLibraryPath,
+            ));
+        }
+
         // Canonical directory ancestry catches a visible symlink alias whose physical target lies
         // inside an excluded `_` subtree. The terminal file name is not a directory component.
         if canonical.parent().is_some_and(|parent| {
@@ -285,9 +312,12 @@ impl<'a> FileReferenceResolver<'a> {
         let target_parent = canonical.parent().unwrap_or(&root_directory);
         if self
             .source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(target_parent)
-            != Some(consumer_module_id)
+            .is_registered_package_path(target_parent)
+            || self
+                .source_tree_index
+                .module_identities()
+                .nearest_module_for_directory(target_parent)
+                != Some(consumer_module_id)
         {
             return Ok(self.diagnostic_outcome(
                 source_file,
@@ -412,24 +442,6 @@ impl<'a> FileReferenceResolver<'a> {
         })
     }
 
-    fn resolve_physical_target(
-        &mut self,
-        root_directory: &Path,
-        containment_root: &Path,
-        candidate: &Path,
-        authored_components: &[String],
-        class: PreparedFileReferenceClass,
-    ) -> Result<PhysicalResolution, InfrastructureFailure> {
-        resolve_physical_target_cached(
-            &mut self.settled,
-            root_directory,
-            containment_root,
-            candidate,
-            authored_components,
-            class,
-        )
-    }
-
     fn lexically_escapes_module_boundary(
         &self,
         consumer_module_id: ModuleId,
@@ -438,21 +450,20 @@ impl<'a> FileReferenceResolver<'a> {
         let Some(parent) = candidate.parent() else {
             return false;
         };
-        self.source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(parent)
-            .is_some_and(|module_id| module_id != consumer_module_id)
+        self.directory_escapes_module_boundary(consumer_module_id, parent)
     }
 
-    fn canonical_ancestor_escapes_module_boundary(
+    fn directory_escapes_module_boundary(
         &self,
         consumer_module_id: ModuleId,
-        canonical_ancestor: &Path,
+        directory: &Path,
     ) -> bool {
-        self.source_tree_index
-            .module_identities()
-            .nearest_module_for_directory(canonical_ancestor)
-            .is_some_and(|module_id| module_id != consumer_module_id)
+        self.source_tree_index.is_registered_package_path(directory)
+            || self
+                .source_tree_index
+                .module_identities()
+                .nearest_module_for_directory(directory)
+                .is_some_and(|module_id| module_id != consumer_module_id)
     }
     fn indexed_source(
         &self,
@@ -528,77 +539,93 @@ impl<'a> FileReferenceResolver<'a> {
 fn resolve_physical_target_cached(
     settled: &mut FxHashMap<(PathBuf, PathBuf, PreparedFileReferenceClass), PhysicalResolution>,
     root_directory: &Path,
-    containment_root: &Path,
     candidate: &Path,
     authored_components: &[String],
     class: PreparedFileReferenceClass,
+    package_libraries: &[ValidatedPackageLibrary],
+    containment_root: impl FnOnce() -> Result<PathBuf, InfrastructureFailure>,
 ) -> Result<PhysicalResolution, InfrastructureFailure> {
     let key = (root_directory.to_path_buf(), candidate.to_path_buf(), class);
     if let Some(resolution) = settled.get(&key) {
         return Ok(resolution.clone());
     }
 
-    let resolution = match lexical_case_check(root_directory, authored_components)? {
-        LexicalCaseCheck::Mismatch { provided, expected } => {
-            PhysicalResolution::Invalid(PhysicalInvalidReason::CaseMismatch { provided, expected })
-        }
-        LexicalCaseCheck::Clear => match fs::canonicalize(candidate) {
-            Ok(canonical) => {
-                if !canonical.starts_with(containment_root) {
-                    PhysicalResolution::Invalid(PhysicalInvalidReason::EscapesSymlink)
-                } else {
-                    let metadata = fs::metadata(&canonical).map_err(|error| {
-                        InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, &canonical, format!("Failed to inspect file-value target: {error}"))
-                    })?;
-                    if metadata.is_dir() {
-                        PhysicalResolution::Invalid(PhysicalInvalidReason::TargetIsDirectory)
-                    } else if !metadata.is_file() {
-                        PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
-                    } else if path_names_reserved_config_file(&canonical) {
-                        // An authored extension can alias the build-only config file through a
-                        // symlink. The canonical name decides the reservation, so neither source
-                        // nor resource dispatch may observe the target.
-                        PhysicalResolution::Invalid(PhysicalInvalidReason::ReservedConfigFile)
-                    } else {
-                        PhysicalResolution::Target(canonical)
-                    }
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let missing = resolve_missing_target_evidence(candidate)?;
-                if missing.non_directory_ancestor {
-                    PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
-                } else if missing
-                    .canonical_ancestor
-                    .as_deref()
-                    .is_some_and(|ancestor| !ancestor.starts_with(containment_root))
-                {
-                    PhysicalResolution::Invalid(PhysicalInvalidReason::EscapesSymlink)
-                } else if missing.missing_directory_prefix.is_none()
-                    && path_names_reserved_config_file(&missing.watch_path)
-                {
-                    // A dangling alias whose terminal physical spelling is the config file stays
-                    // reserved; it must not publish a watch interest either.
-                    PhysicalResolution::Invalid(PhysicalInvalidReason::ReservedConfigFile)
-                } else {
-                    PhysicalResolution::Missing {
-                        watch_path: missing.watch_path,
-                        canonical_ancestor: missing.canonical_ancestor,
-                        missing_directory_prefix: missing.missing_directory_prefix,
-                    }
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::NotADirectory => {
-                PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
-            }
-            Err(error) => {
-                return Err(InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, candidate, format!("Failed to resolve file-value target: {error}")));
-            }
-        },
-    };
+    let resolution =
+        match lexical_case_check(root_directory, authored_components, package_libraries)? {
+            Some(reason) => PhysicalResolution::Invalid(reason),
+            None => resolve_physical_target(candidate, &containment_root()?)?,
+        };
 
     settled.insert(key, resolution.clone());
     Ok(resolution)
+}
+
+/// Settle an authored physical candidate against its filesystem containment root.
+fn resolve_physical_target(
+    candidate: &Path,
+    containment_root: &Path,
+) -> Result<PhysicalResolution, InfrastructureFailure> {
+    Ok(match fs::canonicalize(candidate) {
+        Ok(canonical) => {
+            if !canonical.starts_with(containment_root) {
+                PhysicalResolution::Invalid(PhysicalInvalidReason::EscapesSymlink)
+            } else {
+                let metadata = fs::metadata(&canonical).map_err(|error| {
+                    InfrastructureFailure::filesystem(
+                        CompilerStage::ProjectBuildAssembly,
+                        &canonical,
+                        format!("Failed to inspect file-value target: {error}"),
+                    )
+                })?;
+                if metadata.is_dir() {
+                    PhysicalResolution::Invalid(PhysicalInvalidReason::TargetIsDirectory)
+                } else if !metadata.is_file() {
+                    PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
+                } else if path_names_reserved_config_file(&canonical) {
+                    // An authored extension can alias the build-only config file through a
+                    // symlink. The canonical name decides the reservation, so neither source
+                    // nor resource dispatch may observe the target.
+                    PhysicalResolution::Invalid(PhysicalInvalidReason::ReservedConfigFile)
+                } else {
+                    PhysicalResolution::Target(canonical)
+                }
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let missing = resolve_missing_target_evidence(candidate)?;
+            if missing.non_directory_ancestor {
+                PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
+            } else if missing
+                .canonical_ancestor
+                .as_deref()
+                .is_some_and(|ancestor| !ancestor.starts_with(containment_root))
+            {
+                PhysicalResolution::Invalid(PhysicalInvalidReason::EscapesSymlink)
+            } else if missing.missing_directory_prefix.is_none()
+                && path_names_reserved_config_file(&missing.watch_path)
+            {
+                // A dangling alias whose terminal physical spelling is the config file stays
+                // reserved; it must not publish a watch interest either.
+                PhysicalResolution::Invalid(PhysicalInvalidReason::ReservedConfigFile)
+            } else {
+                PhysicalResolution::Missing {
+                    watch_path: missing.watch_path,
+                    canonical_ancestor: missing.canonical_ancestor,
+                    missing_directory_prefix: missing.missing_directory_prefix,
+                }
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotADirectory => {
+            PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
+        }
+        Err(error) => {
+            return Err(InfrastructureFailure::filesystem(
+                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                candidate,
+                format!("Failed to resolve file-value target: {error}"),
+            ));
+        }
+    })
 }
 
 struct MissingTargetEvidence {
@@ -697,12 +724,19 @@ fn resolve_missing_target_evidence(
                                 }
                                 Some(prefix)
                             };
+                            let canonical_ancestor = canonicalize_existing_path(&current)?;
+                            let missing_directory_prefix = missing_directory_prefix.map(|prefix| {
+                                match (&canonical_ancestor, prefix.strip_prefix(&current)) {
+                                    (Some(ancestor), Ok(suffix)) => ancestor.join(suffix),
+                                    _ => prefix,
+                                }
+                            });
                             return Ok(MissingTargetEvidence {
                                 watch_path: next,
                                 non_directory_ancestor: fs::symlink_metadata(&current)
                                     .map(|metadata| !metadata.is_dir())
                                     .unwrap_or(false),
-                                canonical_ancestor: canonicalize_existing_path(&current)?,
+                                canonical_ancestor,
                                 missing_directory_prefix,
                             });
                         }
@@ -730,7 +764,7 @@ fn resolve_missing_target_evidence(
     }
 }
 
-/// Canonicalize a physical path that was already proven to be the longest existing prefix.
+/// Canonicalize a listed path or a proven prefix, retaining disappearance as missing evidence.
 fn canonicalize_existing_path(
     existing_path: &Path,
 ) -> Result<Option<PathBuf>, InfrastructureFailure> {
@@ -742,7 +776,7 @@ fn canonicalize_existing_path(
         Err(error) => Err(InfrastructureFailure::filesystem(
             crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
             existing_path,
-            format!("Failed to resolve missing file-value ancestor: {error}"),
+            format!("Failed to resolve file-value path: {error}"),
         )),
     }
 }
@@ -766,26 +800,26 @@ fn path_names_reserved_config_file(path: &Path) -> bool {
         .is_some_and(|name| name == CONFIG_FILE_NAME)
 }
 
-/// Check authored lexical spelling before canonicalization follows any symlink.
+/// Check spelling along the authored path without listing any package library through an alias.
 fn lexical_case_check(
     root_directory: &Path,
     components: &[String],
-) -> Result<LexicalCaseCheck, InfrastructureFailure> {
+    package_libraries: &[ValidatedPackageLibrary],
+) -> Result<Option<PhysicalInvalidReason>, InfrastructureFailure> {
     let mut current = root_directory.to_path_buf();
-    for component in components {
+    'components: for component in components {
         let entries = match fs::read_dir(&current) {
             Ok(entries) => entries,
             Err(error)
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
             {
-                return Ok(LexicalCaseCheck::Clear);
+                return Ok(None);
             }
             Err(error) => {
                 return Err(InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, &current, format!("Failed to inspect file-value path casing: {error}")));
             }
         };
 
-        let mut exact_match = false;
         let folded_component = component.to_lowercase();
         let mut case_insensitive_matches = Vec::new();
         for entry in entries {
@@ -797,30 +831,47 @@ fn lexical_case_check(
                 continue;
             };
             if name == component {
-                exact_match = true;
-                break;
+                current.push(component);
+                if !package_libraries.is_empty() {
+                    let file_type = entry.file_type().map_err(|error| {
+                        InfrastructureFailure::filesystem(
+                            CompilerStage::ProjectBuildAssembly,
+                            &current,
+                            format!("Failed to inspect file-value path component: {error}"),
+                        )
+                    })?;
+                    // Keep the physical parent for following components so an alias to a
+                    // library ancestor cannot hide the boundary.
+                    if file_type.is_symlink()
+                        && let Some(canonical) = canonicalize_existing_path(&current)?
+                    {
+                        current = canonical;
+                    }
+                    if package_libraries
+                        .iter()
+                        .any(|library| library.contains_path(&current))
+                    {
+                        return Ok(Some(PhysicalInvalidReason::PackageLibraryPath));
+                    }
+                }
+                continue 'components;
             }
             if name.to_lowercase() == folded_component {
                 case_insensitive_matches.push(name.to_owned());
             }
         }
 
-        if exact_match {
-            current.push(component);
-        } else if let Some(expected) =
-            stable_case_mismatch(component, &mut case_insensitive_matches)
-        {
-            return Ok(LexicalCaseCheck::Mismatch {
+        if let Some(expected) = stable_case_mismatch(component, &mut case_insensitive_matches) {
+            return Ok(Some(PhysicalInvalidReason::CaseMismatch {
                 provided: component.to_owned(),
                 expected,
-            });
-        } else {
-            // The canonicalization step distinguishes a missing component from other IO errors.
-            current.push(component);
+            }));
         }
+        // Physical resolution distinguishes a missing component from other IO errors.
+        current.push(component);
     }
 
-    Ok(LexicalCaseCheck::Clear)
+    Ok(None)
 }
 
 /// Select deterministic evidence for a strict-spelling mismatch.
@@ -851,6 +902,9 @@ fn invalid_reason(
         PhysicalInvalidReason::TargetNotRegular => InvalidCompileTimePathReason::TargetNotRegular,
         PhysicalInvalidReason::ReservedConfigFile => {
             InvalidCompileTimePathReason::ReservedConfigFile
+        }
+        PhysicalInvalidReason::PackageLibraryPath => {
+            InvalidCompileTimePathReason::PackageLibraryPath
         }
     }
 }
@@ -953,7 +1007,7 @@ pub(crate) enum SingleFileReferenceOutcome {
 /// for a child module root file, with the probe verdict cached per directory.
 pub(crate) struct SingleFileReferenceResolver<'a> {
     root_directory: PathBuf,
-    containment_root: PathBuf,
+    physical_root: Option<PathBuf>,
     boundary_cache: FxHashMap<PathBuf, bool>,
     source_file_kinds: &'a SourceFileKindRegistry,
     resource_inputs: &'a mut ResourceInputRegistry,
@@ -966,15 +1020,20 @@ impl<'a> SingleFileReferenceResolver<'a> {
         source_file_kinds: &'a SourceFileKindRegistry,
         resource_inputs: &'a mut ResourceInputRegistry,
     ) -> Self {
-        let containment_root = root_directory.clone();
         Self {
             root_directory,
-            containment_root,
+            physical_root: None,
             boundary_cache: FxHashMap::default(),
             source_file_kinds,
             resource_inputs,
             settled: FxHashMap::default(),
         }
+    }
+
+    /// The native root established for physical references, if one has been needed.
+    #[cfg(test)]
+    pub(crate) fn physical_root(&self) -> Option<&Path> {
+        self.physical_root.as_deref()
     }
 
     pub(crate) fn resolve(
@@ -1037,7 +1096,11 @@ impl<'a> SingleFileReferenceResolver<'a> {
 
         let candidate = join_components(&self.root_directory, &authored_components);
         let lexically_escapes = match candidate.parent() {
-            Some(parent) => self.chain_escapes_module_boundary(parent)?,
+            Some(parent) => Self::chain_escapes_module_boundary(
+                &mut self.boundary_cache,
+                parent,
+                &self.root_directory,
+            )?,
             None => false,
         };
         if lexically_escapes {
@@ -1051,14 +1114,52 @@ impl<'a> SingleFileReferenceResolver<'a> {
             });
         }
 
+        // Resolve the physical root only after lexical checks, and retain it for this resolver.
+        // Authored paths continue to use the lexical root; canonical paths use the physical one.
         let resolution = resolve_physical_target_cached(
             &mut self.settled,
             &self.root_directory,
-            &self.containment_root,
             &candidate,
             &authored_components,
             reference.class,
+            &[],
+            || {
+                if let Some(root) = &self.physical_root {
+                    return Ok(root.clone());
+                }
+                // An empty lexical parent means the current directory, never an unrestricted
+                // prefix for canonical physical paths.
+                let root_to_canonicalize = if self.root_directory.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    &self.root_directory
+                };
+                let root = match fs::canonicalize(root_to_canonicalize) {
+                    Ok(root) => root,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        root_to_canonicalize.to_path_buf()
+                    }
+                    Err(error) => {
+                        return Err(InfrastructureFailure::filesystem(
+                            CompilerStage::ProjectBuildAssembly,
+                            &self.root_directory,
+                            format!("Failed to resolve file-value root: {error}"),
+                        ));
+                    }
+                };
+                self.physical_root = Some(root.clone());
+                Ok(root)
+            },
         )?;
+        let physical_root = self
+            .physical_root
+            .as_deref()
+            .unwrap_or(&self.root_directory);
         let canonical = match resolution {
             PhysicalResolution::Target(canonical) => canonical,
             PhysicalResolution::Missing {
@@ -1067,7 +1168,11 @@ impl<'a> SingleFileReferenceResolver<'a> {
                 missing_directory_prefix,
             } => {
                 let escapes = match canonical_ancestor.as_deref() {
-                    Some(ancestor) => self.chain_escapes_module_boundary(ancestor)?,
+                    Some(ancestor) => Self::chain_escapes_module_boundary(
+                        &mut self.boundary_cache,
+                        ancestor,
+                        physical_root,
+                    )?,
                     None => false,
                 };
                 if escapes {
@@ -1080,13 +1185,15 @@ impl<'a> SingleFileReferenceResolver<'a> {
                         ..result
                     });
                 }
-                let hidden_missing_target = watch_path.parent().is_some_and(|parent| {
-                    path_has_hidden_component_below(parent, &self.containment_root)
-                }) || canonical_ancestor.as_deref().is_some_and(
-                    |ancestor| path_has_hidden_component_below(ancestor, &self.containment_root),
-                ) || missing_directory_prefix.as_deref().is_some_and(
-                    |prefix| path_has_hidden_component_below(prefix, &self.containment_root),
-                );
+                let hidden_missing_target =
+                    watch_path.parent().is_some_and(|parent| {
+                        path_has_hidden_component_below(parent, &self.root_directory)
+                    }) || canonical_ancestor.as_deref().is_some_and(|ancestor| {
+                        path_has_hidden_component_below(ancestor, physical_root)
+                    }) || missing_directory_prefix.as_deref().is_some_and(|prefix| {
+                        path_has_hidden_component_below(prefix, physical_root)
+                            || path_has_hidden_component_below(prefix, &self.root_directory)
+                    });
                 if hidden_missing_target {
                     return Ok(SingleFileResolvedReference {
                         outcome: invalid_path_outcome(
@@ -1121,7 +1228,7 @@ impl<'a> SingleFileReferenceResolver<'a> {
 
         if canonical
             .parent()
-            .is_some_and(|parent| path_has_hidden_component_below(parent, &self.containment_root))
+            .is_some_and(|parent| path_has_hidden_component_below(parent, physical_root))
         {
             return Ok(SingleFileResolvedReference {
                 outcome: invalid_path_outcome(
@@ -1133,7 +1240,11 @@ impl<'a> SingleFileReferenceResolver<'a> {
             });
         }
 
-        if self.chain_escapes_module_boundary(&canonical)? {
+        if Self::chain_escapes_module_boundary(
+            &mut self.boundary_cache,
+            canonical.parent().unwrap_or(physical_root),
+            physical_root,
+        )? {
             return Ok(SingleFileResolvedReference {
                 outcome: invalid_path_outcome(
                     authored_path,
@@ -1204,17 +1315,18 @@ impl<'a> SingleFileReferenceResolver<'a> {
     /// report whether any directory on that chain is the root of another normal or support module.
     /// Each probe is one `read_dir` cached per directory, so repeated occurrences never re-read.
     fn chain_escapes_module_boundary(
-        &mut self,
+        boundary_cache: &mut FxHashMap<PathBuf, bool>,
         path: &Path,
+        root: &Path,
     ) -> Result<bool, InfrastructureFailure> {
         for directory in path.ancestors() {
-            if directory == self.root_directory {
+            if directory == root {
                 break;
             }
-            if !directory.starts_with(&self.root_directory) {
+            if !directory.starts_with(root) {
                 break;
             }
-            if self.directory_is_module_root_boundary(directory)? {
+            if Self::directory_is_module_root_boundary(boundary_cache, directory)? {
                 return Ok(true);
             }
         }
@@ -1225,10 +1337,10 @@ impl<'a> SingleFileReferenceResolver<'a> {
     /// verdict. Missing and non-directory paths are not boundaries; other read failures are
     /// infrastructure errors.
     fn directory_is_module_root_boundary(
-        &mut self,
+        boundary_cache: &mut FxHashMap<PathBuf, bool>,
         directory: &Path,
     ) -> Result<bool, InfrastructureFailure> {
-        if let Some(is_boundary) = self.boundary_cache.get(directory) {
+        if let Some(is_boundary) = boundary_cache.get(directory) {
             return Ok(*is_boundary);
         }
         let is_boundary = match fs::read_dir(directory) {
@@ -1260,8 +1372,7 @@ impl<'a> SingleFileReferenceResolver<'a> {
                 return Err(InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, directory, format!("Failed to inspect module boundary directory: {error}")));
             }
         };
-        self.boundary_cache
-            .insert(directory.to_path_buf(), is_boundary);
+        boundary_cache.insert(directory.to_path_buf(), is_boundary);
         Ok(is_boundary)
     }
 }

@@ -1,5 +1,5 @@
 Traffic :: Red, Yellow, Green;
 
-identity |t Traffic| -> Traffic:
+identity {t Traffic  -> Traffic:
     return t
-;
+}

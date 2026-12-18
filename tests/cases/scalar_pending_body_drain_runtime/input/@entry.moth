@@ -13,7 +13,7 @@
 -- fully validated before the dead handler is pruned, and the protected success
 -- result still returns 200.
 
-pick_value |flag Bool| -> I16:
+pick_value {flag Bool  -> I16:
     chosen I16 = if flag:
         held = 7
         then held
@@ -22,7 +22,7 @@ pick_value |flag Bool| -> I16:
         then alternate
     ;
     return chosen
-;
+}
 
 left I8 = 100
 right U8 = 100

@@ -4,49 +4,49 @@
 -- casts; infallible pairs use plain cast.
 @helpers try_to_i32
 
-uint_to_int |value U32| -> I32, Error!:
+uint_to_int {value U32  -> I32, Error!:
     return cast value
-;
+}
 
-int_to_uint |value I32| -> U32, Error!:
+int_to_uint {value I32  -> U32, Error!:
     return cast value
-;
+}
 
-float_to_uint |value F64| -> U32, Error!:
+float_to_uint {value F64  -> U32, Error!:
     return cast value
-;
+}
 
-f32_to_uint |value F32| -> U32, Error!:
+f32_to_uint {value F32  -> U32, Error!:
     return cast value
-;
+}
 
-uint_to_float |value U32| -> F64:
+uint_to_float {value U32  -> F64:
     return cast value
-;
+}
 
-narrow_from_uint |value U32| -> U8, Error!:
+narrow_from_uint {value U32  -> U8, Error!:
     return cast value
-;
+}
 
-narrow_to_uint |value U8| -> U32:
+narrow_to_uint {value U8  -> U32:
     return cast value
-;
+}
 
-uint_to_scaled |value U32| -> Dec2:
+uint_to_scaled {value U32  -> Dec2:
     return cast value
-;
+}
 
-scaled_to_uint |value Dec2| -> U32, Error!:
+scaled_to_uint {value Dec2  -> U32, Error!:
     return cast value
-;
+}
 
-text_to_uint |text String| -> U32, Error!:
+text_to_uint {text String  -> U32, Error!:
     return cast text
-;
+}
 
-uint_to_text |value U32| -> String:
+uint_to_text {value U32  -> String:
     return cast value
-;
+}
 
 small_int I32 = 41
 small_uint U32 = int_to_uint(small_int) catch:

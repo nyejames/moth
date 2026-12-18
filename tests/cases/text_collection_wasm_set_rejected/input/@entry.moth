@@ -1,0 +1,4 @@
+text ~= "Hi"
+~text.set(0, 'B') catch:
+;
+~[:[text]]

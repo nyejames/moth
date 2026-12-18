@@ -105,36 +105,45 @@ fn keeps_unknown_field_policy_on_nodes() {
 }
 
 #[test]
-fn project_policy_snapshot_preserves_known_policies_and_unknown_fallback() {
-    let policies = BuilderSurface::with_mandatory_core()
-        .config_schemas
-        .project()
-        .project_field_config_policies();
+fn project_schema_contains_only_known_field_policies() {
+    let surface = BuilderSurface::with_mandatory_core();
+    let schema = surface.config_schemas.project();
+    assert_eq!(
+        schema.node(schema.root()).unknown_fields,
+        UnknownFieldPolicy::Reject
+    );
+    let policy = |name| {
+        schema
+            .node(schema.root())
+            .field_ids()
+            .iter()
+            .map(|id| schema.field(*id))
+            .find(|field| field.name == name)
+            .map(|field| field.config_policy)
+    };
 
-    assert_eq!(
-        policies.policy_for("name"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("version"),
-        ProjectFieldConfigPolicy::Configurable
-    );
-    assert_eq!(
-        policies.policy_for("template_const_loop_iteration_limit"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("max_errors_per_module"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("max_errors_per_project"),
-        ProjectFieldConfigPolicy::FixedOnly
-    );
-    assert_eq!(
-        policies.policy_for("unregistered_metadata"),
-        ProjectFieldConfigPolicy::Configurable
-    );
+    for name in ["version", "author", "license"] {
+        assert_eq!(
+            policy(name),
+            Some(ProjectFieldConfigPolicy::Configurable),
+            "{name}"
+        );
+    }
+    for name in [
+        "name",
+        "template_const_loop_iteration_limit",
+        "const_work_limit",
+        "const_memory_limit_mb",
+        "max_errors_per_module",
+        "max_errors_per_project",
+    ] {
+        assert_eq!(
+            policy(name),
+            Some(ProjectFieldConfigPolicy::FixedOnly),
+            "{name}"
+        );
+    }
+    assert_eq!(policy("unregistered_metadata"), None);
 }
 
 #[test]
@@ -688,24 +697,14 @@ fn surface_accepts_storable_sections_and_rich_entry_schemas() {
 #[test]
 fn surface_root_slots_require_addressable_symbols() {
     let mut surface = BuilderSurface::with_mandatory_core();
-    for name in ["title", "page_title", "_if", "Δ", "IF", "title"] {
+    for name in ["title", "page_title", "_if", "Δ", "IF", "title", "String"] {
         surface.register_root_slot(name);
     }
     surface
         .validate()
         .expect("symbol names and duplicates are valid");
 
-    for name in [
-        "",
-        "_",
-        " ",
-        "page title",
-        "1",
-        "1title",
-        "if",
-        "true",
-        "String",
-    ] {
+    for name in ["", "_", " ", "page title", "1", "1title", "if", "true"] {
         let mut surface = BuilderSurface::with_mandatory_core();
         surface.register_root_slot(name);
         let error = surface.validate().expect_err("unaddressable root slot");

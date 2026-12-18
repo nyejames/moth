@@ -4,7 +4,6 @@
 //! WHY: extra plan markers are dead retained nodes and indicate an unnecessary
 //!      wrapper-context walk.
 
-use super::super::RuntimeSlotPlanningServices;
 use super::materialize_tir_native_runtime_slot_plan;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -47,19 +46,15 @@ fn undecorated_named_application_keeps_only_site_markers() {
         collect_tir_slot_layout_with_context(&store, wrapper, TemplateViewContext::default())
             .expect("the undecorated wrapper layout should collect");
     assert!(
-        !layout.schema.has_inherited_wrapper_contexts,
+        !layout.schema.has_child_wrapper_contexts,
         "a wrapper without fixed-child decorators has no inherited wrapper context"
     );
 
     let mut contributions = TirSlotContributions::default();
-    contributions.extend_named_nodes(title, vec![contribution]);
+    contributions.extend_nodes(&SlotKey::Named(title), [contribution]);
 
     let expressions = AstExpressionBuilder::new().expect("expression builder");
     let const_values = ConstValueStore::default();
-    let services = RuntimeSlotPlanningServices {
-        string_table: &string_table,
-        external_package_registry: None,
-    };
 
     materialize_tir_native_runtime_slot_plan(
         &mut store,
@@ -69,7 +64,7 @@ fn undecorated_named_application_keeps_only_site_markers() {
         TemplateViewContext::default(),
         &layout.schema,
         &contributions,
-        &services,
+        &string_table,
     )
     .expect("an undecorated runtime named-slot application should materialize");
 

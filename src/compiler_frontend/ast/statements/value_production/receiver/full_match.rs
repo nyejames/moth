@@ -100,6 +100,7 @@ pub(super) fn parse_value_match_at_receiver(
         scrutinee,
         token_stream,
         context,
+        &context.kind,
         type_interner,
         expression_builder,
         const_values,

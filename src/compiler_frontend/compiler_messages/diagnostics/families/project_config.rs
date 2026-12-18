@@ -11,7 +11,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     NumberLiteralCode, OptFixedScalarFact, OptNumberScaleFact,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelMessageCode;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    LabelDraftMessage, LabelMessageCode,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
@@ -44,6 +46,7 @@ unit_code! {
         HiddenPath = 10,
         ReservedConfigFile = 11,
         ProviderOwnedContentTarget = 12,
+        PackageLibraryPath = 13,
     }
 }
 
@@ -65,6 +68,7 @@ impl InvalidCompileTimePathCode {
             InvalidCompileTimePathReason::ProviderOwnedContentTarget => {
                 Self::ProviderOwnedContentTarget
             }
+            InvalidCompileTimePathReason::PackageLibraryPath => Self::PackageLibraryPath,
         }
     }
 
@@ -104,6 +108,7 @@ impl InvalidCompileTimePathCode {
             Self::ProviderOwnedContentTarget => {
                 InvalidCompileTimePathReason::ProviderOwnedContentTarget
             }
+            Self::PackageLibraryPath => InvalidCompileTimePathReason::PackageLibraryPath,
         })
     }
 }
@@ -134,6 +139,24 @@ unit_code! {
         ProjectGlobalsReexportNotAllowed = 16,
         ProviderRequiresBinding = 17,
         ContinuationEnteredStatement = 18,
+        BuildQualifierNotAllowed = 19,
+        ExpectedBuildQualifier = 20,
+        ExternalPackageNameRequired = 21,
+        ExternalPackageSelectionsNotAllowed = 22,
+        ReservedExternalPackageRoot = 23,
+        DuplicateExternalPackageRoot = 24,
+        InvalidBuildYear = 25,
+        InvalidBuildMonth = 26,
+        InvalidBuildDay = 27,
+        InvalidBuildMinor = 28,
+        InvalidBuildMicro = 29,
+        BuildCounterLeadingZero = 30,
+        BuildCounterOutOfRange = 31,
+        InvalidBuildLabelStart = 32,
+        InvalidBuildLabelCharacter = 33,
+        InvalidBuildLabelUnderscore = 34,
+        DuplicateExternalPackageName = 35,
+        ReservedExternalPackageBindingName = 36,
     }
 }
 
@@ -172,8 +195,10 @@ diagnostic_family! {
         facts: [
             clause_kind: UnitFact<DependencyClauseKind>,
             reason: UnitFact<InvalidDependencyClauseReason>,
+            previous_build: OptStringFact,
+            duplicate_build: OptStringFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
         extra: None,
         ctor: manual,
         reason_key: reason,
@@ -191,8 +216,30 @@ pub(crate) fn invalid_dependency_clause(
     DiagnosticDraft::with_facts(&INVALID_DEPENDENCY_CLAUSE, span, |cursor| {
         cursor.push::<UnitFact<DependencyClauseKind>>(&clause_kind)?;
         cursor.push::<UnitFact<InvalidDependencyClauseReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&None)?;
+        cursor.push::<OptStringFact>(&None)?;
         Ok(())
     })
+}
+
+pub(crate) fn duplicate_external_package_name(
+    previous_build: StringId,
+    duplicate_build: StringId,
+    previous_span: SourceSpan,
+    duplicate_span: SourceSpan,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&INVALID_DEPENDENCY_CLAUSE, Some(duplicate_span), |cursor| {
+        cursor.push::<UnitFact<DependencyClauseKind>>(&DependencyClauseKind::Namespace)?;
+        cursor.push::<UnitFact<InvalidDependencyClauseReason>>(
+            &InvalidDependencyClauseReason::DuplicateExternalPackageName,
+        )?;
+        cursor.push::<OptStringFact>(&Some(previous_build))?;
+        cursor.push::<OptStringFact>(&Some(duplicate_build))
+    })
+    .with_label(
+        Some(previous_span),
+        Some(LabelDraftMessage::PreviousDeclaration),
+    )
 }
 
 diagnostic_family! {
@@ -426,7 +473,6 @@ unit_code! {
         EntryRootPackagePrefixCollision = 53,
         SourcePackageMissingRoot = 54,
         NoRootModuleEntries = 56,
-        ConfigImportUnsupported = 58,
         FileValuePathUnsupported = 59,
         SourceFileFolderCollision = 60,
         InvalidModuleRootFileName = 61,
@@ -541,7 +587,6 @@ impl InvalidConfigCode {
             InvalidConfigReason::ModuleRootFileNotRegularFile { .. } => {
                 Self::ModuleRootFileNotRegularFile
             }
-            InvalidConfigReason::ConfigImportUnsupported => Self::ConfigImportUnsupported,
             InvalidConfigReason::FileValuePathUnsupported => Self::FileValuePathUnsupported,
             InvalidConfigReason::SourceFileFolderCollision { .. } => {
                 Self::SourceFileFolderCollision
@@ -1288,9 +1333,6 @@ pub(crate) fn decode_invalid_config(
                 directory: strings.take()?,
                 target: strings.take()?,
             }
-        }
-        InvalidConfigCode::ConfigImportUnsupported => {
-            InvalidConfigReason::ConfigImportUnsupported
         }
         InvalidConfigCode::FileValuePathUnsupported => {
             InvalidConfigReason::FileValuePathUnsupported

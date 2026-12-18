@@ -2,8 +2,12 @@
 //!
 //! WHAT: converts HIR control flow/expressions into executable JS and symbol maps.
 //! WHY: JS is the stable near-term backend and needs deterministic lowering output.
+//! The pre-emission worklist owns each function's host text storage table. It records
+//! how JS represents already validated sharing, not a source memory strategy. Emission
+//! consumes the table without inspecting borrow facts or inferring text storage.
 
 use crate::backends::js::JsModule;
+use crate::backends::js::js_function::ControlFlowStrategy;
 use crate::backends::js::js_statement::NumericDelivery;
 use crate::backends::js::numeric_carrier::{JsFastStoreConversion, JsNumericOperationLowering};
 use crate::backends::js::runtime::NumericRuntimeHelperUsage;
@@ -34,7 +38,7 @@ pub fn lower_hir_to_js(
     hir: &HirModule,
     numeric_proofs: &NumericProofs,
     string_table: &StringTable,
-    config: JsLoweringConfig,
+    config: JsLoweringConfig<'_>,
     type_environment: &TypeEnvironment,
     path_table: &PathTable,
 ) -> Result<JsModule, InfrastructureFailure> {
@@ -56,20 +60,22 @@ pub(crate) struct JsEmitter<'hir> {
     pub(crate) numeric_proofs: &'hir NumericProofs,
     pub(crate) string_table: &'hir StringTable,
     pub(crate) path_table: &'hir PathTable,
-    pub(crate) config: JsLoweringConfig,
+    pub(crate) config: JsLoweringConfig<'hir>,
     pub(crate) type_environment: &'hir TypeEnvironment,
     pub(crate) out: String,
     pub(crate) indent: usize,
     pub(crate) function_name_by_id: HashMap<FunctionId, String>,
     pub(crate) local_name_by_id: HashMap<LocalId, String>,
+    pub(crate) text_storage: super::value_use::TextStorage,
     pub(crate) field_name_by_id: HashMap<FieldId, String>,
-    pub(crate) current_function: Option<FunctionId>,
+    pub(crate) current_function: Option<&'hir HirFunction>,
     pub(crate) used_identifiers: HashSet<String>,
     pub(crate) temp_counter: usize,
     /// Set of external function IDs referenced while lowering emitted JS functions.
     /// Used to conditionally emit runtime helpers.
     pub(crate) referenced_external_functions:
         HashSet<crate::compiler_frontend::external_packages::ExternalFunctionId>,
+    pub(crate) used_collection_text_length: bool,
     /// Whether choice equality was lowered, requiring the runtime helper.
     pub(crate) used_choice_equality: bool,
     /// Whether an emitted assertion terminator needs the structural fault helper.
@@ -79,17 +85,15 @@ pub(crate) struct JsEmitter<'hir> {
     pub(crate) used_cast_policies: HashSet<BuiltinCastPolicyId>,
 }
 
-/// One function chosen for emission, paired with the live block closure computed for it once.
-///
-/// WHAT: the function selected for emission plus the block set that map discovery, numeric-helper
-///       discovery, cast-policy discovery and dispatcher emission all read.
-/// WHY: one precomputed closure per function keeps a single owner for the pass and keeps the set
-///      travelling with the function it describes.
+/// One function paired with the CFG and host storage facts prepared before emission.
 struct FunctionEmission<'hir> {
     function: &'hir HirFunction,
     /// Blocks reachable through an edge that can execute. Local declarations use the separate
     /// unpruned closure.
     live_blocks: Vec<BlockId>,
+    declaration_blocks: Vec<BlockId>,
+    control_flow: ControlFlowStrategy,
+    text_storage: super::value_use::TextStorage,
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -98,7 +102,7 @@ impl<'hir> JsEmitter<'hir> {
         numeric_proofs: &'hir NumericProofs,
         string_table: &'hir StringTable,
         path_table: &'hir PathTable,
-        config: JsLoweringConfig,
+        config: JsLoweringConfig<'hir>,
         type_environment: &'hir TypeEnvironment,
     ) -> Self {
         Self {
@@ -112,11 +116,13 @@ impl<'hir> JsEmitter<'hir> {
             indent: 0,
             function_name_by_id: HashMap::new(),
             local_name_by_id: HashMap::new(),
+            text_storage: super::value_use::TextStorage::default(),
             field_name_by_id: HashMap::new(),
             current_function: None,
             used_identifiers: HashSet::new(),
             temp_counter: 0,
             referenced_external_functions: HashSet::new(),
+            used_collection_text_length: false,
             used_choice_equality: false,
             used_assertions: false,
             used_cast_policies: HashSet::new(),
@@ -156,7 +162,13 @@ impl<'hir> JsEmitter<'hir> {
                 self.emit_line("");
             }
 
-            self.emit_function(emission.function, &emission.live_blocks)?;
+            self.text_storage = emission.text_storage;
+            self.emit_function(
+                emission.function,
+                &emission.declaration_blocks,
+                &emission.live_blocks,
+                emission.control_flow,
+            )?;
         }
 
         self.emit_core_package_helpers();
@@ -200,7 +212,7 @@ impl<'hir> JsEmitter<'hir> {
                 self.indent += 1;
                 self.emit_line("var moth_error = moth_result.value;");
                 self.emit_line(
-                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error), moth_error.__moth_location ?? null);",
+                    "globalThis.__moth_record_entry_failure(__moth_error_code(moth_error), __moth_error_message(moth_error));",
                 );
                 self.indent -= 1;
                 self.emit_line("}");
@@ -228,12 +240,7 @@ impl<'hir> JsEmitter<'hir> {
         })
     }
 
-    /// Selects the emitted functions and computes each live block closure once.
-    ///
-    /// WHAT: pairs every function the emission policy includes with the live reachable set that
-    ///       every discovery scan and dispatcher body reads.
-    /// WHY: the closure is identical for all consumers; computing it here keeps one owner without
-    ///      making each scan build its own set or reclassify numeric Invokes.
+    /// Prepares the selected functions and their text storage before emitting any JS.
     fn functions_to_emit(&self) -> Result<Vec<FunctionEmission<'hir>>, InfrastructureFailure> {
         let mut functions = Vec::with_capacity(self.hir.functions.len());
         for function in self
@@ -242,9 +249,16 @@ impl<'hir> JsEmitter<'hir> {
             .iter()
             .filter(|function| self.config.function_emission_policy.includes(function.id))
         {
+            let declaration_blocks = self.collect_declaration_blocks(function.entry)?;
+            let live_blocks = self.collect_reachable_blocks(function.entry)?;
+            let text_storage =
+                self.collect_text_storage(function, &declaration_blocks, &live_blocks)?;
             functions.push(FunctionEmission {
                 function,
-                live_blocks: self.collect_reachable_blocks(function.entry)?,
+                live_blocks,
+                declaration_blocks,
+                control_flow: self.choose_control_flow_strategy(function)?,
+                text_storage,
             });
         }
         functions.sort_by_key(|emission| emission.function.id.0);

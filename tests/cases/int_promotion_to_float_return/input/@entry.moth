@@ -1,13 +1,13 @@
 -- Raw whole literals and literal expressions take the immediate F64 return receiver.
 -- Bound I32 expressions instead require an explicit cast.
 
-get_float || -> F64:
+get_float {  -> F64:
     return 1
-;
+}
 
-get_float_expr || -> F64:
+get_float_expr {  -> F64:
     return 2 + 3
-;
+}
 
 result = get_float()
 result2 = get_float_expr()

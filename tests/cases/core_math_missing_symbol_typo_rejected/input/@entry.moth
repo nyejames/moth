@@ -1,5 +1,5 @@
 @core/math pi
 
-foo || -> I32:
+foo {  -> I32:
     return 1
-;
+}

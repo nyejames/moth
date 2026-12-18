@@ -200,6 +200,12 @@ macro_rules! token_schema {
                 })
             }
 
+            /// Infix expression operators, independent of physical-line continuation rules.
+            pub(crate) fn is_binary_expression_operator(self) -> bool {
+                !matches!(self, Self::NEGATIVE | Self::NOT)
+                    && self.schema().is_some_and(|schema| schema.precedence.is_some())
+            }
+
             /// Whether this token cannot end an expression because its grammar requires input
             /// after it.
             pub(crate) fn requires_following_operand(self) -> bool {
@@ -257,8 +263,8 @@ macro_rules! token_schema {
 
             /// Whether this tag is a builtin scalar type spelling in source.
             ///
-            /// WHAT: the schema-owned fact behind type-position checks for `Bool`, `String`,
-            ///      `Char` and every exact scalar spelling (`I8`..`F64`, `Byte`).
+            /// WHAT: the schema-owned fact behind type-position checks for `Bool`, `Char`
+            ///      and every exact scalar spelling (`I8`..`F64`, `Byte`).
             /// WHY: every type-position parser must accept the same builtin scalar spelling set,
             ///      so the set is derived from the taxonomy class here instead of being repeated
             ///      tag by tag at each call site. `None`, `True` and `False` share the builtin-type
@@ -466,7 +472,7 @@ token_schema! {
         "`{`",
         Static,
         0,
-        TOKEN_CLASS_DELIMITER | TOKEN_CLASS_OPERAND_START,
+        TOKEN_CLASS_DELIMITER,
         None
     ),
     (
@@ -671,16 +677,6 @@ token_schema! {
         DATATYPE_FALSE,
         42,
         "`False`",
-        Static,
-        0,
-        TOKEN_CLASS_BUILTIN_TYPE,
-        None
-    ),
-    (
-        DatatypeString,
-        DATATYPE_STRING,
-        43,
-        "`String`",
         Static,
         0,
         TOKEN_CLASS_BUILTIN_TYPE,
@@ -997,7 +993,7 @@ token_schema! {
         "`[`",
         Static,
         0,
-        TOKEN_CLASS_DELIMITER,
+        TOKEN_CLASS_DELIMITER | TOKEN_CLASS_OPERAND_START,
         None
     ),
     (
@@ -1020,7 +1016,6 @@ token_schema! {
         0,
         None
     ),
-    (Yield, YIELD, 94, "`yield`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         DatatypeI8,
         DATATYPE_I8,

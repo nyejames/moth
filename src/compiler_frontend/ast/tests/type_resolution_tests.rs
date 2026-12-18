@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstantValueFold, FoldRequirement, FoldServices, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore,
+    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{ContextKind, ScopeContext};
+use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::type_resolution::{
     StructFieldResolutionError, TypeResolutionContext, resolve_parsed_type_annotation,
     resolve_struct_field_types, validate_map_key_type,
@@ -39,15 +40,14 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, NamespaceMemberRole, NamespaceRecordKind, NamespaceTypeValueMisuseKind,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-    PublicConstTemplateSlot, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, SlotReceiver, TemplateOutput, TemplatePatternKind, TemplatePiece,
+    TemplateSlot,
 };
 use crate::compiler_frontend::headers::binding_environment::{
     NamespaceRecord, NamespaceRecordSource, NamespaceTypeMember, NamespaceValueMember,
@@ -102,9 +102,52 @@ fn expected_source_span(source: &str, text: &str) -> SourceSpan {
     SourceSpan::new(SourceId::COMPILATION_ROOT, local)
 }
 
+fn string_type(string_table: &mut StringTable) -> ParsedTypeRef {
+    ParsedTypeRef::Named {
+        name: string_table.intern("String"),
+        span: None,
+        local_binding: None,
+    }
+}
+
+#[test]
+fn predefined_text_alias_is_not_a_value_constructor() {
+    for source in ["text = String(\"Moth\")\n", "String(\"Moth\")\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0037",
+            Some("type_used_as_value.bare_type_name"),
+        );
+        assert_eq!(
+            site_span(diagnostic.primary_site()),
+            Some(expected_source_span(source, "String")),
+        );
+    }
+}
+
+#[test]
+fn predefined_text_alias_does_not_accept_type_arguments() {
+    for source in [
+        "text #String of Char = \"Moth\"\n",
+        "Text as String\ntext #Text of Char = \"Moth\"\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0057",
+            Some("invalid_generic_instantiation.type_does_not_accept_arguments"),
+        );
+        assert_eq!(
+            site_span(diagnostic.primary_site()),
+            Some(expected_source_span(source, "of")),
+        );
+    }
+}
+
 #[test]
 fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
-    let source = "bad |items {F64 = I32}|:\n;\n";
+    let source = "bad {items [F64 = I32] :\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -119,9 +162,9 @@ fn signature_member_ast_diagnostic_retains_exact_member_anchor() {
 
 #[test]
 fn template_nonconstant_reference_in_struct_default_keeps_invalid_default_classification() {
-    let source = "runtime || -> String:\n\
+    let source = "runtime {  -> String:\n\
     return \"dynamic\"\n\
-;\n\
+}\n\
 Widget = |\n\
     content String = [: [runtime()]],\n\
 |\n";
@@ -146,7 +189,7 @@ Widget = |\n\
 
 #[test]
 fn choice_variant_ast_diagnostic_retains_exact_variant_anchor() {
-    let source = "Status :: WithValue |value {F64 = I32}|;\n";
+    let source = "Status :: WithValue |value [F64 = I32]|;\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -244,11 +287,13 @@ fn callable_shell_type_lookup_rejects_bare_and_qualified_annotations() {
             ParsedTypeRef::Qualified {
                 path: vec![namespace_name, callable_name],
                 span,
+                local_binding: None,
             }
         } else {
             ParsedTypeRef::Named {
                 name: callable_name,
                 span,
+                local_binding: None,
             }
         };
         let diagnostic = resolve_parsed_type_annotation(
@@ -293,6 +338,7 @@ fn parsed_annotation_resolution_preserves_unresolved_authored_name() {
     let annotation = ParsedTypeRef::Named {
         name: missing,
         span: None,
+        local_binding: None,
     };
 
     let diagnostic =
@@ -311,7 +357,7 @@ fn parsed_annotation_resolution_preserves_unresolved_authored_name() {
 #[test]
 fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
     let source =
-        "outer_collection {MissingCollection} = {1}\nouter_map {String = MissingMap} = {}\n";
+        "outer_collection [MissingCollection] = [1]\nouter_map [String = MissingMap] = [=]\n";
     let mut string_table = StringTable::new();
     let path_fork = PathInternerFork::empty();
     let const_values = ConstValueStore::default();
@@ -328,8 +374,9 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
         element: Box::new(ParsedTypeRef::Named {
             name: collection_name,
             span: Some(expected_source_span(source, "MissingCollection")),
+            local_binding: None,
         }),
-        span: Some(expected_source_span(source, "{MissingCollection}")),
+        span: Some(expected_source_span(source, "[MissingCollection]")),
         fixed_capacity: None,
     };
     let collection_diagnostic = resolve_parsed_type_annotation(
@@ -357,12 +404,13 @@ fn parsed_annotation_resolution_prefers_inner_spans_for_nested_unknown_types() {
 
     let map_value_name = string_table.intern("MissingMap");
     let map = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Named {
             name: map_value_name,
             span: Some(expected_source_span(source, "MissingMap")),
+            local_binding: None,
         }),
-        span: Some(expected_source_span(source, "{String = MissingMap}")),
+        span: Some(expected_source_span(source, "[String = MissingMap]")),
     };
     let map_diagnostic = resolve_parsed_type_annotation(
         &map,
@@ -414,6 +462,7 @@ fn parsed_annotation_resolution_rejects_unknown_qualified_type_name() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![namespace_name, missing_name],
         span: Some(expected_source_span(source, "source.QualifiedMissing")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -490,6 +539,7 @@ fn namespaced_type_member_candidates_exclude_values_and_child_namespaces() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, poin_name],
         span: Some(expected_source_span(source, "math.Poin")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -540,6 +590,7 @@ fn namespaced_type_member_skips_candidates_when_requested() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, poin_name],
         span: Some(expected_source_span(source, "math.Poin")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -581,6 +632,7 @@ fn namespaced_nested_type_member_names_the_walked_path() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, tools_name, missing_name],
         span: Some(expected_source_span(source, "math.tools.Missing")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -619,6 +671,7 @@ fn namespaced_intermediate_member_candidates_are_child_namespaces_only() {
     let annotation = ParsedTypeRef::Qualified {
         path: vec![math_name, toolz_name, point_name],
         span: Some(expected_source_span(source, "math.toolz.Point")),
+        local_binding: None,
     };
 
     let diagnostic =
@@ -662,7 +715,7 @@ fn unknown_type_name_suggests_close_visible_candidates() {
         ),
         (
             "close generic parameter",
-            "identity type A |value A| -> Aa:\n    return value\n;\n",
+            "identity type A {value A  -> Aa:\n    return value\n}\n",
             Some("Did you mean 'A'"),
         ),
         ("unrelated name", "x Xyzzy = 1\n", None),
@@ -748,6 +801,7 @@ fn unknown_type_name_does_not_suggest_invisible_local_types() {
     let annotation = ParsedTypeRef::Named {
         name: unknown_name,
         span: None,
+        local_binding: None,
     };
 
     let diagnostic =
@@ -845,7 +899,7 @@ fn constant_capacity_resolves_to_fixed_collection() {
         .try_intern_components(&[capacity_name])
         .expect("test path fits");
     owned_constants
-        .bind_body_local(capacity_path, value_id)
+        .bind_body_local(capacity_path, value_id, value_id.index())
         .expect("fixture constant binds");
     let constant_declaration = Declaration {
         id: capacity_path,
@@ -879,6 +933,7 @@ fn constant_capacity_resolves_to_fixed_collection() {
         fixed_capacity: Some(ParsedCollectionCapacity::BareConstant {
             name: capacity_name,
             span: None,
+            local_binding: None,
         }),
     };
 
@@ -973,7 +1028,7 @@ fn nested_fixed_collections_fold_both_capacities() {
 fn struct_field_alias_bare_capacity_constant_folds_after_constants() {
     let source = r#"
 capacity #I32 = 4
-Names as {capacity String}
+Names as [capacity String]
 
 Buffer = |
     items Names,
@@ -1008,20 +1063,31 @@ Buffer = |
 
 /// Builds a slot-bearing const template as owned content for field-default validation.
 ///
-/// WHAT: the unresolved public template carries one default slot.
+/// WHAT: the unresolved stored pattern carries one default slot.
 /// WHY: the fixture needs a template-shaped folded default without retaining TIR authority.
-fn slot_field_default_template() -> PublicConstTemplate {
-    PublicConstTemplate {
-        kind: PublicConstTemplateKind::Wrapper,
-        pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
-            key: PublicTemplateSlotKey::Default,
-            default: None,
-            default_provenance: SyntheticInterfaceProvenance::empty(),
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
-        })],
-        conditional_child_wrappers: Vec::new(),
+fn slot_field_default_template() -> StoredConstTemplate {
+    StoredConstTemplate::Portable {
+        pattern: Box::new(ConstTemplatePattern {
+            kind: TemplatePatternKind::Wrapper,
+            output: TemplateOutput::Text,
+            receivers: vec![SlotReceiver {
+                key: SlotKey::Default,
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: None,
+            }],
+            pieces: vec![TemplatePiece::Slot(TemplateSlot {
+                key: SlotKey::Default,
+                default: None,
+                applied_child_wrappers: Vec::new(),
+                child_wrappers: Vec::new(),
+                skip_parent_child_wrappers: false,
+            })],
+            conditional_child_wrappers: Vec::new(),
+            folded_provenance: Default::default(),
+        }),
+        authored_insert: None,
+        sites: None,
     }
 }
 
@@ -1294,9 +1360,9 @@ fn function_return_bare_capacity_constant_folds_to_type_id() {
     let source = r#"
 capacity #I32 = 3
 
-make || -> {capacity I32}:
+make {  -> [capacity I32]:
     assert(false, "signature only")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
 
@@ -1328,9 +1394,9 @@ make || -> {capacity I32}:
 #[test]
 fn never_return_contract_resolves_without_a_return_type_id() {
     let source = r#"
-fatal || -> !:
+fatal {  -> !:
     assert(false, "unreachable")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
 
@@ -1427,21 +1493,21 @@ fn assert_source_invalid_map_type(
 #[test]
 fn map_type_syntax_resolves_across_source_type_surfaces() {
     let source = r#"
-StringScores as {String = I32}
-NestedScores as {String = StringScores}
+StringScores as [String = I32]
+NestedScores as [String = StringScores]
 
 User = |
     scores StringScores,
-    grouped {Bool = StringScores},
+    grouped [Bool = StringScores],
 |
 
 Payload ::
     WithMap | values NestedScores |
 ;
 
-use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = StringScores}:
+use_maps {scores StringScores, direct [Bool = [String = I32]]  -> [Char = StringScores]:
     assert(false, "signature only")
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let builtins = *ast.type_environment.builtins();
@@ -1497,7 +1563,7 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
     let payload_type_id = nominal_type_id(&ast, &mut string_table, &mut path_fork, "Payload");
     let payload_definition = ast
         .type_environment
-        .choice_definition_for(payload_type_id)
+        .custom_type_for(payload_type_id)
         .expect("Payload should be a choice");
     let with_map_name = string_table.intern("WithMap");
     let with_map = payload_definition
@@ -1505,9 +1571,7 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
         .iter()
         .find(|variant| variant.name == with_map_name)
         .expect("WithMap variant should be registered");
-    let ChoiceVariantPayloadDefinition::Record { fields } = &with_map.payload else {
-        panic!("WithMap should have a record payload");
-    };
+    let fields = &with_map.payload;
     let values_type_id = fields
         .iter()
         .find(|field| {
@@ -1523,32 +1587,32 @@ use_maps |scores StringScores, direct {Bool = {String = I32}}| -> {Char = String
 #[test]
 fn map_type_syntax_rejects_invalid_source_key_types() {
     assert_source_invalid_map_type(
-        "bad |items {F64 = I32}|:\n;\n",
+        "bad {items [F64 = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for F64 keys",
     );
     assert_source_invalid_map_type(
-        "User = |\n    id I32,\n|\n\nbad |items {User = I32}|:\n;\n",
+        "User = |\n    id I32,\n|\n\nbad {items [User = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for struct keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {{String} = I32}|:\n;\n",
+        "bad {items [[String] = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for collection keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {{String = I32} = I32}|:\n;\n",
+        "bad {items [[String = I32] = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for map keys",
     );
     assert_source_invalid_map_type(
-        "bad |items {String = {String = {String = I32}}}|:\n;\n",
+        "bad {items [String = [String = [String = I32]]] :\n}\n",
         "invalid_map_type.excessive_inline_nesting",
         "ExcessiveInlineNesting for depth-three inline maps",
     );
     assert_source_invalid_map_type(
-        "Holder type Key = |\n    values {Key = I32},\n|\n",
+        "Holder type Key = |\n    values [Key = I32],\n|\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for generic map keys",
     );
@@ -1571,7 +1635,7 @@ fn map_type_resolves_for_supported_key() {
     );
 
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
             scalar: FixedScalar::I32,
             span: None,
@@ -1714,13 +1778,13 @@ fn map_type_rejects_excessive_inline_nesting() {
         &PathInternerFork::empty(),
     ));
 
-    // {String = {String = {String = I32}}} is depth 3 and should be rejected
+    // [String = [String = [String = I32]]] is depth 3 and should be rejected.
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Map {
-            key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+            key: Box::new(string_type(&mut string_table)),
             value: Box::new(ParsedTypeRef::Map {
-                key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+                key: Box::new(string_type(&mut string_table)),
                 value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
                     scalar: FixedScalar::I32,
                     span: None,
@@ -1774,11 +1838,11 @@ fn map_type_allows_two_level_nesting() {
         &const_values,
     );
 
-    // {String = {String = I32}} is depth 2 and should be allowed
+    // [String = [String = I32]] is depth 2 and should be allowed.
     let parsed = ParsedTypeRef::Map {
-        key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+        key: Box::new(string_type(&mut string_table)),
         value: Box::new(ParsedTypeRef::Map {
-            key: Box::new(ParsedTypeRef::BuiltinString { span: None }),
+            key: Box::new(string_type(&mut string_table)),
             value: Box::new(ParsedTypeRef::BuiltinFixedScalar {
                 scalar: FixedScalar::I32,
                 span: None,
@@ -2028,7 +2092,7 @@ fn const_heavy_declaration_graph_compiles_on_the_test_stack() {
     let mut source = String::new();
     for index in 0..count {
         source.push_str(&format!(
-            "calc{index} #|value I32| -> I32:\n    return value + 1\n;\n"
+            "calc{index} #{{value I32  -> I32:\n    return value + 1\n}}\n"
         ));
         source.push_str(&format!("folded{index} #I32 = calc{index}({index})\n"));
     }

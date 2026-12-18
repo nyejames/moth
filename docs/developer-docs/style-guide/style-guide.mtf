@@ -2,15 +2,12 @@
 
 This document owns implementation style for new and refactored compiler code.
 
-@./testing.mtf (Test strategy and test construction guide).
+@./#testing-standards (Test strategy and test construction guide).
 
-@./validation.mtf (Final technical gates and completion checks guide).
+@./#validation-gates (Final technical gates and completion checks guide).
 
-Priorities:
-
-1. Readability
-2. Modularity
-3. Correctness and diagnostics
+Correctness and meaningful diagnostics are requirements. Among correct solutions,
+prioritise readability and then modularity.
 
 ### No user-input panics
 

@@ -1,6 +1,6 @@
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 count ~= 1
 ~count = 2

@@ -1,3 +1,0 @@
-read |value Wire of String I32| -> String:
-    return value
-;

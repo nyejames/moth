@@ -53,18 +53,6 @@ impl<'hir> JsEmitter<'hir> {
                 variant_index,
                 fields,
             } => self.lower_variant_construct(carrier, *variant_index, *fields),
-            HirExpressionKind::RouteConstruct {
-                choice_id,
-                variant_index,
-                fields,
-                ..
-            } => self.lower_variant_construct(
-                &HirVariantCarrier::Choice {
-                    choice_id: *choice_id,
-                },
-                *variant_index,
-                *fields,
-            ),
 
             HirExpressionKind::Bool(value) => Ok(value.to_string()),
             HirExpressionKind::Char(value) => Ok(escape_js_char(*value)),
@@ -85,7 +73,7 @@ impl<'hir> JsEmitter<'hir> {
                 let mut pairs = Vec::with_capacity(fields.len());
                 for (field_id, value) in fields {
                     let field_name = self.field_name(*field_id)?.to_owned();
-                    let field_value = self.lower_expr(*value)?;
+                    let field_value = self.lower_retained_edge(*value)?;
                     pairs.push(format!("{field_name}: {field_value}"));
                 }
 
@@ -97,7 +85,7 @@ impl<'hir> JsEmitter<'hir> {
                     .expressions
                     .values(*elements)
                     .iter()
-                    .map(|element| self.lower_expr(*element))
+                    .map(|element| self.lower_retained_edge(*element))
                     .collect::<Result<Vec<_>, _>>()?;
 
                 let items = format!("[{}]", lowered.join(", "));
@@ -111,31 +99,24 @@ impl<'hir> JsEmitter<'hir> {
                 };
 
                 if let Some(fixed_capacity) = collection_shape.fixed_capacity {
-                    // Capacities are source-visible I32 counts, so their emitted literal uses the
-                    // exact I32 carrier (a decimal Number).
-                    let capacity = i64::from(i32::try_from(fixed_capacity).map_err(|_| {
+                    let capacity = i32::try_from(fixed_capacity).map_err(|_| {
                         InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
                             "JS fixed collection capacity exceeds the I32 capacity carrier",
                         )
-                    })?);
-                    let capacity = FixedScalarValue::signed(FixedScalar::I32, capacity)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
-                    let fixed_capacity =
-                        JsNumericCarrier::fixed_literal(capacity).ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::BackendLowering,
-                                "JS fixed collection capacity exceeds the I32 capacity carrier",
-                            )
-                        })?;
+                    })?;
+                    // A checked i32 always fits the signed I32 scalar and the JS Number carrier.
+                    let Some(capacity_literal) =
+                        FixedScalarValue::signed(FixedScalar::I32, i64::from(capacity))
+                            .and_then(JsNumericCarrier::fixed_literal)
+                    else {
+                        crate::compiler_bug!(
+                            CompilerStage::BackendLowering,
+                            "JS backend cannot format a checked I32 collection capacity"
+                        );
+                    };
                     Ok(format!(
-                        "__moth_fixed_collection({}, {})",
-                        items, fixed_capacity
+                        "__moth_fixed_collection({items}, {capacity_literal})"
                     ))
                 } else {
                     Ok(items)
@@ -162,7 +143,20 @@ impl<'hir> JsEmitter<'hir> {
                 source,
                 variant_index,
                 field_index,
-            } => self.lower_variant_payload_get(carrier, *source, *variant_index, *field_index),
+            } => {
+                let field = self.lower_variant_payload_get(
+                    carrier,
+                    *source,
+                    *variant_index,
+                    *field_index,
+                    false,
+                )?;
+                if expression.ty == self.type_environment.builtins().string {
+                    Ok(format!("__moth_unwrap_text({field})"))
+                } else {
+                    Ok(field)
+                }
+            }
         }
     }
 
@@ -255,7 +249,7 @@ impl<'hir> JsEmitter<'hir> {
         let hir = self.hir;
         let mut entries = vec![];
         for field in hir.expressions.variant_fields(fields) {
-            let js_value = self.lower_expr(field.value)?;
+            let js_value = self.lower_retained_edge(field.value)?;
             if let Some(name) = field.name {
                 let js_name = escape_js_string(self.string_table.resolve(name));
                 entries.push(format!("{js_name}: {js_value}"));
@@ -279,12 +273,13 @@ impl<'hir> JsEmitter<'hir> {
 
     // WHAT: lowers a variant payload field access into a JS bracket-access expression.
     // WHY: bracket access is safe for field names that collide with JS reserved words.
-    fn lower_variant_payload_get(
+    pub(super) fn lower_variant_payload_get(
         &mut self,
         carrier: &HirVariantCarrier,
         source: HirValueId,
         variant_index: usize,
         field_index: usize,
+        retain: bool,
     ) -> Result<String, InfrastructureFailure> {
         let source_js = self.lower_expr(source)?;
         let field_name_js = match carrier {
@@ -311,7 +306,13 @@ impl<'hir> JsEmitter<'hir> {
             }
             HirVariantCarrier::Option => "\"value\"".to_owned(),
         };
-        Ok(format!("({source_js})[{field_name_js}]"))
+        if retain {
+            Ok(format!(
+                "__moth_retain_text_payload({source_js}, {field_name_js})"
+            ))
+        } else {
+            Ok(format!("({source_js})[{field_name_js}]"))
+        }
     }
 
     /// Whether a resolved type is a nominal choice type.
@@ -319,7 +320,9 @@ impl<'hir> JsEmitter<'hir> {
     /// WHY: choice carriers are object literals with a `tag` property, so equality
     /// must compare tags rather than using reference equality.
     fn is_choice_type_id(&self, type_id: TypeId) -> bool {
-        self.type_environment.variants_for(type_id).is_some()
+        self.type_environment
+            .custom_type_for(type_id)
+            .is_some_and(|definition| definition.has_variants())
     }
 
     // ----------------------------
@@ -458,9 +461,9 @@ impl<'hir> JsEmitter<'hir> {
                 },
             ) => {
                 let inner_equality = self.lower_typed_equality(
-                    format!("({left}).value"),
+                    self.lower_comparable_payload(&left, left_type),
                     left_type,
-                    format!("({right}).value"),
+                    self.lower_comparable_payload(&right, right_type),
                     right_type,
                 );
                 format!(
@@ -473,7 +476,7 @@ impl<'hir> JsEmitter<'hir> {
                 OptionComparisonSide::Other { type_id },
             ) => {
                 let inner_equality = self.lower_typed_equality(
-                    format!("({left}).value"),
+                    self.lower_comparable_payload(&left, inner_type),
                     inner_type,
                     right,
                     type_id,
@@ -488,7 +491,7 @@ impl<'hir> JsEmitter<'hir> {
                 let inner_equality = self.lower_typed_equality(
                     left,
                     type_id,
-                    format!("({right}).value"),
+                    self.lower_comparable_payload(&right, inner_type),
                     inner_type,
                 );
                 format!("((({right}).tag === \"some\") && {inner_equality})")
@@ -521,6 +524,15 @@ impl<'hir> JsEmitter<'hir> {
             carrier,
             JsNumericCarrier::BigInteger { .. } | JsNumericCarrier::ScaledInteger { .. }
         ))
+    }
+
+    pub(crate) fn lower_comparable_payload(&self, carrier: &str, payload_type: TypeId) -> String {
+        let value = format!("({carrier}).value");
+        if payload_type == self.type_environment.builtins().string {
+            format!("__moth_unwrap_text({value})")
+        } else {
+            value
+        }
     }
 
     /// Lower equality according to the semantic types of both operands.
@@ -571,7 +583,6 @@ impl<'hir> JsEmitter<'hir> {
 
         loop {
             rendered.push_str(match operator {
-                HirUnaryOp::Neg => "(-",
                 HirUnaryOp::Not => "(!",
             });
             closing_parentheses += 1;
@@ -625,7 +636,7 @@ impl<'hir> JsEmitter<'hir> {
         let mut lowered_entries = Vec::with_capacity(entries.len());
         for entry in entries {
             let key = self.lower_expr(entry.key)?;
-            let value = self.lower_expr(entry.value)?;
+            let value = self.lower_retained_edge(entry.value)?;
             lowered_entries.push(format!("[{key}, {value}]"));
         }
 
@@ -647,7 +658,6 @@ pub(crate) fn escape_js_string(value: &str) -> String {
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
-            '\0' => escaped.push_str("\\0"),
             control if control.is_control() => {
                 escaped.push_str(&format!("\\u{:04X}", control as u32));
             }
@@ -734,21 +744,10 @@ pub(super) fn js_cast_expression_for_policy(
 }
 
 fn escape_js_char(value: char) -> String {
-    let mut escaped = String::from("\"");
-
-    match value {
-        '\\' => escaped.push_str("\\\\"),
-        '"' => escaped.push_str("\\\""),
-        '\n' => escaped.push_str("\\n"),
-        '\r' => escaped.push_str("\\r"),
-        '\t' => escaped.push_str("\\t"),
-        '\0' => escaped.push_str("\\0"),
-        control if control.is_control() => {
-            escaped.push_str(&format!("\\u{:04X}", control as u32));
-        }
-        normal => escaped.push(normal),
+    if value == '\0' {
+        // The closing quote immediately follows the NUL escape in a Char literal.
+        return "\"\\0\"".to_owned();
     }
 
-    escaped.push('"');
-    escaped
+    escape_js_string(value.encode_utf8(&mut [0; 4]))
 }

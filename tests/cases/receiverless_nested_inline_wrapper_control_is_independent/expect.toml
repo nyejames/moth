@@ -1,0 +1,33 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
+message_contains = ["These contributions do not share one element type."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.ordered_construction"
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.ordered_construction"
+path = "input/@entry.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 3
+reason = "invalid_template_structure.ordered_construction"
+path = "input/@entry.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 4
+reason = "invalid_template_structure.ordered_construction"
+path = "input/@entry.moth"
+line = 16

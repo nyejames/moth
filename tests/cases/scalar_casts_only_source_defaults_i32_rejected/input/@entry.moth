@@ -3,17 +3,17 @@
 -- exposes as an invalid same-type cast (invalid_cast.same_source_and_target).
 -- If a cast target wrongly constrained the source, the wider casts first would
 -- make the later I32 cast a valid conversion and this diagnostic would vanish.
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
-receive_i64 |value I64| -> String:
+receive_i64 {value I64  -> String:
     return cast value
-;
+}
 
-receive_i32 |value I32| -> String:
+receive_i32 {value I32  -> String:
     return cast value
-;
+}
 
 source = 1
 wide = receive_u64(cast source)

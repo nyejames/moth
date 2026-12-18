@@ -393,8 +393,8 @@ fn selected_invoke_outcome_records_one_attributed_publication() {
         ),
     ] {
         let source = format!(
-            "sample || -> I32, Error!:\n    {body}\n;\n\
-             probe || -> I32:\n    return sample() catch then 0\n;"
+            "sample {{  -> I32, Error!:\n    {body}\n}}\n\
+             probe {{  -> I32:\n    return sample() catch then 0\n}}"
         );
         let fixture = PreparedHirFixture::new(&source);
         let module = &fixture.hir;
@@ -441,7 +441,7 @@ fn selected_invoke_outcome_records_one_attributed_publication() {
         let boundary =
             register_timing_boundary(TimingBoundaryKind::MainProject, || "borrow".into());
         let module_key = register_timing_module(boundary, 0, "invoke", 1, source.len() as u64);
-        let mut checker = checker.with_timing(Some(BorrowTiming {
+        let checker = checker.with_timing(Some(BorrowTiming {
             owner: timing_owner,
             context: Some(TimingContext::for_module(module_key)),
         }));

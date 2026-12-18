@@ -1,18 +1,18 @@
 @profiles PackageProfile, package_greeting
 guest #= "guest"
 
-show_optional |value String?| -> String:
+show_optional {value String?  -> String:
     description = if value is:
         none => then "ABSENT"
         "" => then "EMPTY"
         |text| => then text
     ;
     return description
-;
+}
 
-constant_default |name String? = guest| -> String:
+constant_default {name String? = guest  -> String:
     return show_optional(name)
-;
+}
 
 DefaultProfile = |
     name String? = guest,
@@ -26,9 +26,9 @@ OuterProfile = |
     inner InnerProfile,
 |
 
-render_generic type T |value T, name String? = guest| -> String:
+render_generic type T {value T, name String? = guest  -> String:
     return show_optional(name)
-;
+}
 
 GenericProfile type T = |
     value T,
@@ -39,33 +39,33 @@ NamedProfile = |
     name String,
 |
 
-label |this NamedProfile, greeting String? = guest| -> String:
+label {this NamedProfile, greeting String? = guest  -> String:
     return [:[show_optional(greeting)]-[this.name]]
-;
+}
 
-format_optional_u8 |value U8?| -> String:
+format_optional_u8 {value U8?  -> String:
     text String = if value is:
         none => then "ABSENT"
         |payload| => then cast payload
     ;
     return text
-;
+}
 
-render_u8 |value U8? = 255| -> String:
+render_u8 {value U8? = 255  -> String:
     return format_optional_u8(value)
-;
+}
 
-format_optional_dec |value Dec2?| -> String:
+format_optional_dec {value Dec2?  -> String:
     text String = if value is:
         none => then "ABSENT"
         |payload| => then cast payload
     ;
     return text
-;
+}
 
-render_dec |value Dec2? = 1.20| -> String:
+render_dec {value Dec2? = 1.20  -> String:
     return format_optional_dec(value)
-;
+}
 
 constant_guest = constant_default()
 constant_none = constant_default(none)

@@ -21,7 +21,12 @@ const SOURCE_PACKAGE_DIR: &str = "moth/builder/game/core";
 const PROJECT_FIXTURE_DIR: &str = "moth/project";
 
 /// The project fixture files the build reads. A facade-only project is a valid SDK target.
-const PROJECT_FILES: &[&str] = &["@config.moth", "@package.moth"];
+const PROJECT_FILES: &[&str] = &[
+    "@config.moth",
+    "@package.moth",
+    "packages/renderer/2027.2-debug/@config.moth",
+    "packages/renderer/2027.2-debug/@package.moth",
+];
 
 /// The exact artefact the fixture publishes while native Wasm compilation is unavailable.
 const EXPECTED_STATUS_ARTEFACT: &str = concat!(
@@ -63,11 +68,11 @@ impl ProjectFixture {
         fs::create_dir_all(fixture.path()).expect("should create the fixture project copy");
 
         for file in PROJECT_FILES {
-            fs::copy(
-                fixture_path(PROJECT_FIXTURE_DIR).join(file),
-                fixture.path().join(file),
-            )
-            .unwrap_or_else(|error| panic!("should copy fixture file '{file}': {error}"));
+            let destination = fixture.path().join(file);
+            fs::create_dir_all(destination.parent().expect("fixture file has a parent"))
+                .expect("should create the fixture file's parent directory");
+            fs::copy(fixture_path(PROJECT_FIXTURE_DIR).join(file), destination)
+                .unwrap_or_else(|error| panic!("should copy fixture file '{file}': {error}"));
         }
 
         fixture

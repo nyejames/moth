@@ -1,6 +1,6 @@
 entry = "."
 
-# The growable binding cannot convert to the fixed {2 U64} parameter, so the
+# The growable binding cannot convert to the fixed [2 U64] parameter, so the
 # later receiver is an ordinary type mismatch at the argument.
 
 [backends.html]

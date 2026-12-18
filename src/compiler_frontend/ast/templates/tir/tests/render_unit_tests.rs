@@ -14,6 +14,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
     Style, TemplateSegmentOrigin, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::tir::head_prefix_tir_nodes;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind,
@@ -32,7 +33,6 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 use crate::compiler_frontend::ast::templates::tir::wrapper_sets::wrapper_reference_for_template;
-use crate::compiler_frontend::ast::templates::tir::{head_prefix_tir_nodes, sequence_children};
 use crate::compiler_frontend::compiler_errors::{
     InfrastructureDetail, InfrastructureErrors, InfrastructureFailure,
 };
@@ -68,21 +68,6 @@ fn push_template_entry(
         TemplateIrSummary::default(),
         None,
     ))
-}
-
-fn candidate_root_children(
-    store: &TemplateIrStore,
-    root_node: TemplateIrNodeId,
-) -> Vec<TemplateIrNodeId> {
-    let TemplateIrNodeKind::Sequence { children } = &store
-        .get_node(root_node)
-        .expect("candidate root should exist")
-        .kind
-    else {
-        panic!("candidate root should be a sequence");
-    };
-
-    children.to_owned()
 }
 
 #[test]
@@ -190,7 +175,9 @@ fn wrapper_candidates_reuse_parser_structural_child_template() {
     let aggregate_root =
         build_aggregate_wrapper_candidate_root_from_tir_nodes(&[parser_child_node], &mut store)
             .expect("aggregate candidate should reuse parser structural child");
-    let aggregate_children = candidate_root_children(&store, aggregate_root);
+    let aggregate_children = store
+        .sequence_children(aggregate_root)
+        .expect("aggregate candidate root should be a sequence");
     assert_eq!(aggregate_children[0], parser_child_node);
     assert!(matches!(
         store.get_node(aggregate_children[0]).expect("aggregate child should exist").kind,
@@ -211,20 +198,29 @@ fn wrapper_candidates_reuse_parser_structural_child_template() {
         TemplateIrNodeKind::AggregateOutput
     ));
 
+    let body_root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence {
+            children: vec![body_node],
+        },
+        None,
+    ));
     let conditional_root = build_conditional_body_candidate_root_from_tir_nodes(
         &[parser_child_node],
-        &[body_node],
+        body_root,
         &mut store,
     )
     .expect("conditional body candidate should reuse parser structural child");
-    let conditional_children = candidate_root_children(&store, conditional_root);
-    assert_eq!(conditional_children, vec![parser_child_node, body_node]);
+    let conditional_children = store
+        .sequence_children(conditional_root)
+        .expect("conditional body candidate root should be a sequence");
+    assert_eq!(conditional_children, [parser_child_node, body_node]);
 }
 
 #[test]
 fn sequence_children_rejects_missing_and_non_sequence_roots() {
     let store = TemplateIrStore::new();
-    let missing_error = sequence_children(&store, TemplateIrNodeId::new(99))
+    let missing_error = store
+        .sequence_children(TemplateIrNodeId::new(99))
         .expect_err("missing node should be rejected");
     assert!(
         missing_error.message.contains("sequence-children lookup")
@@ -236,7 +232,8 @@ fn sequence_children_rejects_missing_and_non_sequence_roots() {
     let mut string_table = StringTable::new();
     let mut non_sequence_store = TemplateIrStore::new();
     let text_node = push_text_node(&mut non_sequence_store, &mut string_table, "leaf");
-    let non_sequence_error = sequence_children(&non_sequence_store, text_node)
+    let non_sequence_error = non_sequence_store
+        .sequence_children(text_node)
         .expect_err("non-sequence root should be rejected");
     assert!(
         non_sequence_error

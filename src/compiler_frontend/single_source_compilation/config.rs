@@ -3,31 +3,30 @@
 //! WHAT: the compiler-owned stage sequence for one authored `@config.moth` — tokenization,
 //!       declaration-shell preparation, interface binding for the single authored source, local
 //!       declaration ordering, AST folding and folded-value projection — stopping at owned
-//!       folded declarations.
+//!       folded declarations and separate exact package requests for the build system.
 //! WHY:  config is written in normal Moth syntax but must bootstrap before source-package discovery
 //!       exists, so it needs a shorter path than canonical module compilation. That path is a named
 //!       compiler service rather than a build-owned stage sequence: the build system supplies the
-//!       source and consumes folded declaration values, and never composes preparation, binding,
-//!       ordering or AST itself.
+//!       source and consumes the outputs without composing preparation, binding, ordering or AST.
 //!
 //! The service produces no HIR, borrow facts, link facts or public interface. It owns the config
 //! dialect surface — which declaration shapes, start-body statements and dependency clauses
 //! `@config.moth` accepts — and the authored key-name spans config diagnostics underline. Config
 //! key schema and the application of folded values to project settings stay build-owned.
 
-use crate::builder_surface::config_schema::{ProjectFieldConfigPolicies, ProjectFieldConfigPolicy};
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::{Ast, AstBuildContext, AstBuildInput};
 use crate::compiler_frontend::build_config::{
-    BuildConfigInputSet, BuildInputName, BuilderConfigGlobalSet, ConfigResolutionRecord,
-    ConfigResolutionServices, FoldedConfigProjectFieldDependency,
+    BuildConfigInputSet, BuilderConfigGlobalSet, ConfigResolutionRecord, ConfigResolutionServices,
+    FoldedConfigProjectFieldDependency,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, NominalOriginResolver,
+    project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -47,12 +46,12 @@ use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
     convert_const_value_to_folded_tree,
 };
-use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareError, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole,
     Header, HeaderKind, HeaderParseOptions, HeaderPreparationFailure, bind_module_headers,
     prepare_file_from_tokens, prepare_header_syntax,
 };
+use crate::compiler_frontend::headers::{ExternalPackageDeclaration, SourceTokenOwner};
 use crate::compiler_frontend::module_compilation::{
     AstRecoveryPolicy, ConstExecutionLimits, DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
 };
@@ -87,15 +86,15 @@ pub(crate) struct ConfigCompilationRequest<'a> {
     pub(crate) build_config_inputs: &'a BuildConfigInputSet,
     /// Typed platform-neutral primitive globals supplied by the selected builder.
     pub(crate) builder_config_globals: &'a BuilderConfigGlobalSet,
-    /// Builder-schema policy for grouped-project fields.
-    pub(crate) project_field_config_policies: ProjectFieldConfigPolicies,
 }
 
-/// The folded config source a caller validates and applies.
+/// Folded config values and independent build inputs a caller validates and applies.
 pub(crate) struct CompiledConfigSource {
     /// One owned folded declaration per authored top-level compile-time constant, in the
     /// declaration-table order the module store produces.
     pub(crate) declarations: Vec<FoldedConfigDeclaration>,
+    /// Authored exact package requests, in source order. These never enter config binding.
+    pub(crate) external_package_declarations: Vec<ExternalPackageDeclaration>,
     /// Declaration-owned bootstrap resolution facts for the build config handoff.
     ///
     /// WHY: `build_system::project_config::compile_project_config_file` moves these records into
@@ -117,22 +116,29 @@ pub(crate) struct ConfigCompilationOutcome {
     pub(crate) span_builder: ExtendedSpanBuilder,
 }
 
-/// WHAT: carries the authored key name, its owned folded value, and exact optional spans for the
-///       declaration and key name. Direct record-field initializer spans remain aligned with the
-///       folded fields. Public folded values stay location-free; provenance is retained only in
-///       these exact span fields.
-/// WHY: build-side validation consumes owned values with no donor-local AST identity, so the
-///       compiler service resolves every donor-local handle while the module is still in scope.
+/// One authored declaration in module order. Only records can supply settings;
+/// each field carries its own value and source location.
 pub(crate) struct FoldedConfigDeclaration {
     pub(crate) name: StringId,
-    pub(crate) value: PublicFoldedValue,
+    pub(crate) fields: Option<Vec<FoldedConfigField>>,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) name_span: Option<SourceSpan>,
-    pub(crate) direct_field_spans: Vec<Option<SourceSpan>>,
-    pub(crate) direct_field_dependencies: Vec<Vec<BuildInputName>>,
 }
 
-/// Compile one authored `@config.moth` to owned folded declarations and retain its source spans.
+pub(crate) struct FoldedConfigField {
+    pub(crate) name: String,
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) value: PublicFoldedValue,
+    pub(crate) type_identity: CanonicalTypeIdentity,
+}
+
+#[derive(Default)]
+struct ConfigDeclarationProjection {
+    declarations: Vec<FoldedConfigDeclaration>,
+    project_field_dependencies: Vec<FoldedConfigProjectFieldDependency>,
+}
+
+/// Compile one authored `@config.moth` to owned values and package requests with source spans.
 ///
 /// The service returns its live source builder on every outcome; the build caller owns finalization.
 pub(crate) fn compile_config_source(
@@ -257,7 +263,7 @@ fn compile_prepared_config_source(
     let bound_headers = bind_module_headers(
         prepared,
         request.binding_packages,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         None,
         &SourceDatabase::empty(),
@@ -290,11 +296,8 @@ fn compile_prepared_config_source(
     );
 
     // Fold the ordered declarations. Config stops here: no HIR, borrow facts or interface.
-    let config_resolution = ConfigResolutionServices::new(
-        request.build_config_inputs,
-        request.builder_config_globals,
-        request.project_field_config_policies.clone(),
-    );
+    let config_resolution =
+        ConfigResolutionServices::new(request.build_config_inputs, request.builder_config_globals);
     let ast = Ast::new(
         AstBuildInput {
             headers: sorted.headers,
@@ -336,79 +339,27 @@ fn compile_prepared_config_source(
         return Err(capture_config_diagnostics(config_rejections, string_table));
     }
 
-    let declarations = project_authored_config_declarations(
+    let ConfigDeclarationProjection {
+        declarations,
+        project_field_dependencies,
+    } = project_authored_config_declarations(
         &ast,
         authored_scope,
         &authored_key_name_provenance,
-        request.binding_packages,
+        request,
         string_table,
         path_fork,
         &config_resolution,
     )?;
-    let project_field_dependencies =
-        project_config_field_dependencies(&declarations, string_table)?;
 
     Ok(CompiledConfigSource {
         declarations,
+        external_package_declarations: std::mem::take(
+            &mut prepared_file.external_package_declarations,
+        ),
         resolution_records: config_resolution.take_records(),
         project_field_dependencies,
     })
-}
-/// Project folded `ConstValue` provenance into owned project-field dependency records.
-///
-/// Each receiving project field's folded metadata already carries the union of every
-/// declaration-owned input that contributed to its value. The join reads that provenance
-/// through `input_names_for_provenance`, so this is the sole semantic owner for
-/// project-field dependence.
-fn project_config_field_dependencies(
-    declarations: &[FoldedConfigDeclaration],
-    string_table: &mut StringTable,
-) -> Result<Vec<FoldedConfigProjectFieldDependency>, InfrastructureFailure> {
-    let Some(project) = declarations
-        .iter()
-        .find(|declaration| string_table.resolve(declaration.name) == "project")
-    else {
-        return Ok(Vec::new());
-    };
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        if project
-            .direct_field_dependencies
-            .iter()
-            .all(|names| names.is_empty())
-        {
-            return Ok(Vec::new());
-        }
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "config project-field dependency was recorded for a non-record project value",
-        ));
-    };
-    if project.direct_field_dependencies.len() != fields.len() {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "config field provenance must align with folded record fields",
-        ));
-    }
-
-    let mut projected = Vec::new();
-    for (index, field) in fields.iter().enumerate() {
-        let input_names = project
-            .direct_field_dependencies
-            .get(index)
-            .cloned()
-            .unwrap_or_default();
-        if input_names.is_empty() {
-            continue;
-        }
-        projected.push(FoldedConfigProjectFieldDependency {
-            field_name: string_table.intern(&field.name),
-            input_names,
-            type_identity: field.type_identity.clone(),
-            value: field.value.clone(),
-            span: project.direct_field_spans.get(index).copied().flatten(),
-        });
-    }
-    Ok(projected)
 }
 
 // -------------------------
@@ -521,21 +472,17 @@ fn reject_mutable_config_bindings(
 //  Folded Declaration Projection
 // -------------------------
 
-/// WHAT: iterates the module store's declaration-table rows, keeps the authored-scope constants
-///       and converts each one through the shared folded-value converter, resolving donor-local
-///       string and type identities while the module is still in scope. Record values also
-///       project initializer spans in the same order as the folded fields.
-/// WHY:  the owned folded-value vocabulary is the one boundary shape build-side validation
-///       consumes; no donor-local AST, const-store or type identity may cross it.
+/// Project settings in declaration order while field values, their source
+/// spans and config-input provenance still have their module-local owners.
 fn project_authored_config_declarations(
     ast: &Ast,
     authored_scope: PathId,
     authored_key_name_provenance: &HashMap<PathId, Option<SourceSpan>>,
-    binding_packages: &ExternalPackageRegistry,
+    request: &ConfigCompilationRequest<'_>,
     string_table: &mut StringTable,
     path_fork: &PathInternerFork,
     config_resolution: &ConfigResolutionServices,
-) -> Result<Vec<FoldedConfigDeclaration>, PreparedFailure> {
+) -> Result<ConfigDeclarationProjection, PreparedFailure> {
     let nominal_origins = ConfigNominalOriginResolver {
         type_environment: &ast.type_environment,
     };
@@ -543,7 +490,7 @@ fn project_authored_config_declarations(
     let projection_context = CanonicalTypeProjectionContext::new(
         &nominal_origins,
         &generic_parameter_origins,
-        binding_packages,
+        request.binding_packages,
     );
     let folded_value_context = FoldedValueProjectionContext {
         type_environment: &ast.type_environment,
@@ -553,7 +500,7 @@ fn project_authored_config_declarations(
         path_fork,
     };
 
-    let mut declarations = Vec::new();
+    let mut projection = ConfigDeclarationProjection::default();
     for row in ast.const_values.iter_module_constant_views() {
         let (path, value_id, metadata) = (row.path, row.id, row.metadata);
 
@@ -566,141 +513,94 @@ fn project_authored_config_declarations(
         let Some(name) = path_fork.component(*path) else {
             continue;
         };
-
-        let value =
-            convert_const_value_to_folded_tree(&ast.const_values, value_id, &folded_value_context)?;
-        let direct_field_spans = project_direct_field_spans(&ast.const_values, value_id)?;
-        if let PublicFoldedValue::Record(fields) = &value {
-            if fields.len() != direct_field_spans.len() {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "config field provenance must align with folded record fields",
-                )
-                .into());
-            }
-        } else if !direct_field_spans.is_empty() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "config field provenance was projected for a non-record value",
-            )
-            .into());
-        }
-        let direct_field_dependencies =
-            project_direct_field_dependencies(&ast.const_values, value_id, config_resolution)?;
-        if string_table.resolve(name) == "project"
-            && let PublicFoldedValue::Record(fields) = &value
-        {
-            for (index, dependencies) in direct_field_dependencies.iter().enumerate() {
-                if dependencies.is_empty() {
-                    continue;
-                }
-                let Some(field) = fields.get(index) else {
-                    continue;
-                };
-                if config_resolution.project_field_policy(&field.name)
-                    == ProjectFieldConfigPolicy::FixedOnly
-                {
-                    let field_name = string_table.intern(&field.name);
-                    return Err(PreparedFailure::capture_diagnosed(
-                        DiagnosticBag::from(config_diagnostic(
-                            Some(field_name),
-                            InvalidConfigReason::ConfigQualifierFixedField,
-                            direct_field_spans.get(index).copied().flatten(),
-                        )),
-                        string_table.take_for_handoff(),
-                        None,
-                        None,
-                    ));
-                }
-            }
-        }
-
+        let is_project = string_table.resolve(name) == "project";
+        let fields = project_setting_fields(
+            &ast.const_values,
+            value_id,
+            &folded_value_context,
+            is_project.then_some((
+                config_resolution,
+                &mut projection.project_field_dependencies,
+            )),
+        )?;
         let name_span = authored_key_name_provenance
             .get(path)
             .copied()
             .flatten()
             .or(metadata.span);
-
-        declarations.push(FoldedConfigDeclaration {
+        projection.declarations.push(FoldedConfigDeclaration {
             name,
-            value,
+            fields,
             span: metadata.span,
             name_span,
-            direct_field_spans,
-            direct_field_dependencies,
         });
     }
 
-    Ok(declarations)
+    Ok(projection)
 }
 
-/// Project direct record-field initializer spans in folded-field order.
-fn project_direct_field_spans(
+fn project_setting_fields(
     const_values: &ConstValueStore,
-    value_id: ConstValueId,
-) -> Result<Vec<Option<SourceSpan>>, InfrastructureFailure> {
-    let Some(payload) = const_values.payload(value_id) else {
-        crate::compiler_bug!(
-            CompilerStage::ConstantEvaluation,
-            "config field-span projection: missing const-store value"
-        );
-    };
-
-    match payload {
-        ConstValuePayload::Record(fields) => Ok(fields
-            .iter()
-            .map(|field| {
-                const_values
-                    .metadata(field.value)
-                    .and_then(|metadata| metadata.span)
-            })
-            .collect()),
-
-        ConstValuePayload::OptionSome(inner) | ConstValuePayload::Coerced(inner) => {
-            project_direct_field_spans(const_values, *inner)
+    mut value_id: ConstValueId,
+    context: &FoldedValueProjectionContext<'_>,
+    mut project_dependencies: Option<(
+        &ConfigResolutionServices,
+        &mut Vec<FoldedConfigProjectFieldDependency>,
+    )>,
+) -> Result<Option<Vec<FoldedConfigField>>, InfrastructureFailure> {
+    let fields = loop {
+        match const_values
+            .payload(value_id)
+            .expect("a registered config constant has a value")
+        {
+            ConstValuePayload::Coerced(inner) => value_id = *inner,
+            ConstValuePayload::Record(fields) => break fields,
+            _ => return Ok(None),
         }
-
-        _ => Ok(Vec::new()),
-    }
-}
-
-fn project_direct_field_dependencies(
-    const_values: &ConstValueStore,
-    value_id: ConstValueId,
-    config_resolution: &ConfigResolutionServices,
-) -> Result<Vec<Vec<BuildInputName>>, InfrastructureFailure> {
-    let Some(payload) = const_values.payload(value_id) else {
-        crate::compiler_bug!(
-            CompilerStage::ConstantEvaluation,
-            "config field-dependency projection: missing const-store value"
-        );
     };
-    match payload {
-        ConstValuePayload::Record(fields) => Ok(fields
-            .iter()
-            .map(|field| {
-                const_values
-                    .metadata(field.value)
-                    .map(|metadata| {
-                        config_resolution
-                            .input_names_for_provenance(&metadata.synthetic_interface_provenance)
-                    })
-                    .unwrap_or_default()
+    fields
+        .iter()
+        .map(|field| {
+            let name = context
+                .path_fork
+                .component(field.name)
+                .expect("a record field has a name");
+            let metadata = const_values
+                .metadata(field.value)
+                .expect("a record field has value metadata");
+            let value = convert_const_value_to_folded_tree(const_values, field.value, context)?;
+            let type_identity = project_type_id_to_canonical_identity(
+                metadata.type_id,
+                context.type_environment,
+                context.projection_context,
+            )?;
+            if let Some((resolution, dependencies)) = &mut project_dependencies {
+                let input_names =
+                    resolution.input_names_for_provenance(&metadata.synthetic_interface_provenance);
+                if !input_names.is_empty() {
+                    dependencies.push(FoldedConfigProjectFieldDependency {
+                        field_name: name,
+                        input_names,
+                        span: metadata.span,
+                    });
+                }
+            }
+            Ok(FoldedConfigField {
+                name: context.string_table.resolve(name).to_owned(),
+                span: metadata.span,
+                value,
+                type_identity,
             })
-            .collect()),
-        ConstValuePayload::OptionSome(inner) | ConstValuePayload::Coerced(inner) => {
-            project_direct_field_dependencies(const_values, *inner, config_resolution)
-        }
-        _ => Ok(Vec::new()),
-    }
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// Resolves config folded-value nominal origins through the module's registered canonical
 /// identities.
 ///
 /// WHAT: reads the canonical identity the config module's type environment registered for a
-///       nominal. Config rejects dependency clauses, so it registers no imported nominal and
-///       declares no exported origin.
+///       nominal. Config binds no package requests and declares no exported origin.
 /// WHY:  the shared folded-value projection needs one `NominalOriginResolver`; a config nominal
 ///       without a registered canonical identity has no owned boundary identity to project.
 struct ConfigNominalOriginResolver<'a> {
@@ -770,9 +670,9 @@ fn capture_header_diagnostics(
 
 /// Tokenize and header-parse the single authored config file, then apply the config dialect surface.
 ///
-/// Dependency clauses are rejected from the retained structural shell before interface binding can
-/// resolve a package or filesystem target. Every span tokenization encodes lands in the caller's
-/// builder, which survives success, diagnosed rejection and infrastructure failure alike.
+/// Header preparation validates exact package declarations without resolving or binding their
+/// targets. Every span tokenization encodes lands in the caller's builder, which survives all
+/// outcomes.
 fn prepare_config_file(
     request: &ConfigCompilationRequest<'_>,
     authored_scope: PathId,
@@ -783,7 +683,7 @@ fn prepare_config_file(
     let lexed = match tokenize(
         request.source_code,
         authored_scope,
-        TokenizerEntryMode::SourceFile,
+        TokenizerEntryMode::ProjectConfig,
         request.style_directives,
         string_table,
         path_fork,
@@ -849,16 +749,6 @@ fn prepare_config_file(
     };
 
     let mut diagnosed = DiagnosticBag::new();
-    for dependency_clause in &output.file_dependency_clauses {
-        let diagnostic = config_diagnostic(
-            None,
-            InvalidConfigReason::ConfigImportUnsupported,
-            Some(dependency_clause.dependency.span),
-        );
-        validate_preparation_draft_spans(&diagnostic, request.file_id)
-            .map_err(PreparedFailure::from)?;
-        diagnosed.push(diagnostic);
-    }
     for file_reference in output.structural_file_references.iter() {
         let diagnostic = config_diagnostic(
             None,
@@ -923,9 +813,6 @@ fn collect_authored_config_key_name_provenance(
 /// compiler-owned constants, and record-shaped helpers must be declared as anonymous const
 /// records and referenced by name. Trait surfaces are source-module metadata and are
 /// deliberately kept out of config.
-/// Dependency clauses are rejected from `FileFrontendPrepareOutput.file_dependency_clauses` before
-/// this declaration validation. Authored start-body statements are rejected after AST folding, in
-/// this service.
 fn validate_authored_config_surface(
     headers: &[Header],
     path_fork: &PathInternerFork,

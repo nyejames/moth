@@ -1,9 +1,16 @@
 `return` produces the success values declared by a function.
 
+A contextual closure uses the same result contract. A return exits the
+innermost callable invocation, including a closure, rather than its forming
+function. See @../closures/#closures-reference (Closures) for callable control
+boundaries.
+
 [codeblock, $code "moth":
-    double |value I32| -> I32:
+    double {
+        value I32 -> I32
+    :
         return value * 2
-    ;
+    }
 ]
 
 ### Success returns
@@ -34,17 +41,23 @@ Three contracts are distinct:
 - Write `-> !` only when the callable never returns control normally.
 
 [codeblock, $code "moth":
-    greet |name String|:
+    greet {
+        name String
+    :
         io.line([: Hello, [name]])
-    ;
+    }
 
-    load_name || -> String:
+    load_name {
+        -> String
+    :
         assert(false, "not implemented")
-    ;
+    }
 
-    fatal |message String| -> !:
+    fatal {
+        message String -> !
+    :
         assert(false, message)
-    ;
+    }
 ]
 
 Only the explicit `-> !` contract propagates divergence across a call.
@@ -57,9 +70,11 @@ Callers of `load_name` still see an ordinary `String` result. See
 A function may declare and return more than one success value.
 
 [codeblock, $code "moth":
-    pair || -> String, I32:
+    pair {
+        -> String, I32
+    :
         return "Priya", 2
-    ;
+    }
 
     name, count = pair()
 ]
@@ -70,9 +85,11 @@ Each target independently declares a new binding or updates an existing place.
 An update requires a leading `~` on that target:
 
 [codeblock, $code "moth":
-    next || -> I32, String:
+    next {
+        -> I32, String
+    :
         return 1, "ready"
-    ;
+    }
 
     count ~= 0
     ~count, message = next()
@@ -114,13 +131,15 @@ A function signature may contain at most one error-channel slot marked with
 That slot must be last.
 
 [codeblock, $code "moth":
-    load |id String| -> String, Error!:
-        if id is "":
+    load {
+        id String -> String, Error!
+    :
+        if id is "" {
             return! Error("Missing id")
-        ;
+        }
 
         return "value"
-    ;
+    }
 ]
 
 `return!`, postfix propagation and `catch` are documented by
@@ -152,7 +171,7 @@ unavailable.
 ### Binding freshness and allocation identity
 
 Every function result enters a fresh caller binding. This does not imply a
-fresh allocation. Returning an existing record, collection, map, string
+fresh allocation. Returning an existing Custom Type value, collection, map, string
 allocation, opaque handle or projection preserves its allocation identity and
 lifetime owner. The result binding never points at the callee's parameter or
 local binding slot.
@@ -167,14 +186,16 @@ result graph.
 Inferred alias relationships govern borrow and lifetime validation without
 changing the source type.
 
-External alias metadata describes whether a foreign result aliases an argument
-allocation. It does not expose binding references to source code and does not
-allow host code to return a Moth binding cell.
+A named Custom Type can carry declaration-owned anonymous children across a
+function boundary. This adds no source spelling for a standalone hidden return
+type. See @../custom-types/#anonymous-custom-types (Anonymous custom types).
+
+A foreign result can alias an argument value when its contract permits it. A host cannot return a Moth binding itself.
 
 ### Fallible and multiple returns
 
 Fallible success values may alias a parameter allocation. Multiple return values
 may alias parameters or each other. Each returned value enters its own caller
 binding, defined only on the successful path. The separate error channel defines
-no success value on failure. Any physical result carrier belongs to the target
-ABI and proves neither fresh allocations nor disjoint results. Runtime lowering preserves those allocation relationships. Nested const calls and value-producing receivers likewise preserve live result relationships under the const access contract.
+no success value on failure. Nested const calls and value-producing blocks
+preserve these relationships under the const access rules.

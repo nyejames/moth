@@ -5,67 +5,121 @@
 -- A known I64 parameter also types the raw leaf of a named operand argument as a plain call,
 -- including through one optional collection or map layer.
 
-read_u64s |values {U64}| -> String, Error!:
+Board = |scores [String = I32], rows [String = [I32]]|
+
+empty_count #{
+    items [I32] -> I32
+:
+    return items.length()
+}
+
+empty_size #I32 = empty_count([])
+
+read_rows {rows [[I32]] -> I32, Error!:
+    first = rows.get(0)!
+    return first.get(0)!
+}
+
+project_row {-> [I32], Error!:
+    return ([[7]]).get(0)!
+}
+
+initial_scores {
+    n I32 -> [String = I32]
+:
+    if n is:
+        0 => return [=]
+        < 10 => return ["first" = n]
+        else => return ["last" = n]
+    ;
+}
+
+read_board {
+    scores [String = I32], bytes [2 Byte] -> String, Error!
+:
+    size = scores.length + bytes.length()
+    first = bytes.get(0)!
+    value U8 = cast first
+    return [:[size]=[value]]
+}
+
+read_u64s {values [U64]  -> String, Error!:
     first = values.get(0)!
     return cast first
-;
+}
 
-read_i64s |values {I64}| -> String, Error!:
+read_i64s {values [I64]  -> String, Error!:
     first = values.get(0)!
     return cast first
-;
+}
 
-read_optional |values {U64}?| -> I32:
+read_optional {values [U64]?  -> I32:
     return if values is:
         |present| => then present.length()
-        none => then 0
+        none => then -1
     ;
-;
+}
 
-read_optional_map |values {U64 = U64}?| -> I32:
+read_optional_map {values [U64 = U64]?  -> I32:
     return if values is:
         |present| => then present.length
-        none => then 0
+        none => then -1
     ;
-;
+}
 
-read_optional_i64s |values {I64}?| -> String, Error!:
+read_optional_i64s {values [I64]?  -> String, Error!:
     return if values is:
         |present| => then cast present.get(0)!
         none => then "missing"
     ;
-;
+}
 
-read_optional_i64_map |values {String = I64}?| -> String, Error!:
+read_optional_i64_map {values [String = I64]?  -> String, Error!:
     return if values is:
         |present| => then cast present.get("a")!
         none => then "missing"
     ;
-;
+}
 
-render_receivers || -> String, Error!:
-    inline = read_u64s({4_294_967_296})!
+render_receivers {  -> String, Error!:
+    inline = read_u64s([4_294_967_296])!
 
-    grid = {{4_294_967_297}}
+    grid = [[4_294_967_297]]
     projected = read_u64s(grid.get(0)!)!
 
-    caught_grid = {{4_294_967_298}}
+    caught_grid = [[4_294_967_298]]
     recovered = read_u64s(caught_grid.get(0)) catch then "missing"
 
     -- Index 9 is absent, so the nested get fails before read_u64s runs.
-    absent_grid = {{4_294_967_299}}
+    absent_grid = [[4_294_967_299]]
     absent = read_u64s(absent_grid.get(9)) catch then "missing"
 
-    optional_array = read_optional({18_446_744_073_709_551_615})
-    optional_map = read_optional_map({18_446_744_073_709_551_615 = 18_446_744_073_709_551_614})
+    optional_array = read_optional([18_446_744_073_709_551_615])
+    optional_map = read_optional_map([18_446_744_073_709_551_615 = 18_446_744_073_709_551_614])
+
+    board = Board([=], rows = ["first" = []])
+    row = board.rows.get("first")!
+    direct = read_board([=], [255])!
+    named_board = read_board(bytes = [1, 2], scores = (([=])))!
+    scores [String = I32] = [=]
+    bound = read_board(scores, [0])!
+    returned = read_board(initial_scores(0), [0])!
+    populated = read_board(initial_scores(1), [0])!
+    empty_array = read_optional([])
+    empty_map = read_optional_map([=])
+    absent_array = read_optional(none)
+    absent_map = read_optional_map(none)
+    projected_row = read_u64s(([[4_294_967_300]]).get(0)!)!
+    rows [[I32]] = [([project_row()!]).get(0)!]
+    cell = read_rows(rows)! + read_rows([([[1]]).get(0)!])!
 
     base I32 = 10
-    named = read_i64s({base + 1})!
-    optional_named = read_optional_i64s({base + 1})!
-    optional_named_map = read_optional_i64_map({"a" = base + 2})!
+    named = read_i64s([base + 1])!
+    optional_named = read_optional_i64s([base + 1])!
+    optional_named_map = read_optional_i64_map(["a" = base + 2])!
 
-    return [:aggregate_parameter_projection_receivers inline=[inline] projected=[projected] recovered=[recovered] absent=[absent] optional_array=[optional_array] optional_map=[optional_map] named=[named] optional_named=[optional_named] optional_named_map=[optional_named_map]]
-;
+    return [:aggregate_parameter_projection_receivers inline=[inline] projected=[projected] recovered=[recovered] absent=[absent] optional_array=[optional_array] optional_map=[optional_map] named=[named] optional_named=[optional_named] optional_named_map=[optional_named_map] sizes=[empty_size]/[board.scores.length]/[row.length()]/[direct]/[named_board]/[bound]/[returned]/[populated] present=[empty_array]/[empty_map] missing=[absent_array]/[absent_map] row=[projected_row]/[cell]]
+}
 
 result = render_receivers() catch then "failed"
 ~[:[result]]

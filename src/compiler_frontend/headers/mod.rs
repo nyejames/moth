@@ -33,4 +33,6 @@ mod top_level_classifier;
 mod trait_headers;
 mod types;
 pub(crate) use types::SyntheticContentPayload;
-pub(crate) use types::{HeaderParseFailure, SourceTokenOwner, SourceTokenOwners};
+pub(crate) use types::{
+    ExternalPackageDeclaration, HeaderParseFailure, SourceTokenOwner, SourceTokenOwners,
+};

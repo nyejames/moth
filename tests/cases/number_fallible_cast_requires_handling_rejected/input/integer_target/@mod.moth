@@ -1,4 +1,4 @@
 $export
-number_to_integer |value Dec2| -> I32:
+number_to_integer {value Dec2  -> I32:
     return cast value
-;
+}

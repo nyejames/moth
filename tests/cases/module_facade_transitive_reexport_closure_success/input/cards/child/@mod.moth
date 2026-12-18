@@ -9,11 +9,11 @@ PublicCard = |
 |
 
 $export
-make_card |text String| -> PublicCard:
+make_card {text String  -> PublicCard:
     return PublicCard(HiddenLabel(text))
-;
+}
 
 $export
-render_card |card PublicCard| -> String:
+render_card {card PublicCard  -> String:
     return card.label.text
-;
+}

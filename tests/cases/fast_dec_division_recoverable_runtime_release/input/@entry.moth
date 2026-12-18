@@ -2,16 +2,16 @@
 -- block as the dividing operation that really fails; the success call observes both values,
 -- and the failing call must still recover through ordinary Dec semantics.
 $fast_math
-adjust_dec |dividend Dec2, divisor Dec2| -> Dec2, Error!:
+adjust_dec {dividend Dec2, divisor Dec2  -> Dec2, Error!:
     shifted = dividend + 0
     negated = -shifted
     return negated / divisor
-;
+}
 
 $fast_math
-power_dec |base Dec1, exponent I32| -> Dec1, Error!:
+power_dec {base Dec1, exponent I32  -> Dec1, Error!:
     return base ^ exponent
-;
+}
 
 one Dec2 = 1
 zero Dec2 = 0

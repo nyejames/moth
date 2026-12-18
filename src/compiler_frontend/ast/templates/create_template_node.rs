@@ -1,21 +1,16 @@
 //! Template node construction orchestrator.
 //!
-//! WHAT: Provides `Template::new()` — the main entry point for creating a
-//! template AST node from a token stream. Delegates to focused submodules
-//! for head parsing, body parsing, composition, formatting, and folding.
+//! Head and body intake record each authored contribution at its TIR position.
+//! Evidence determines the receiver before completion types retained operands and
+//! installs their roles. A body-root-dependent construction suspends with its
+//! original intake list, then resumes the same completion before publication.
 //!
-//! WHY: Template construction crosses several tightly ordered responsibilities. Keeping the
-//! orchestration here and the implementation details in sibling modules makes the stage boundary
-//! explicit without rebuilding template state in later frontend phases.
-//!
-//! ## Runtime metadata ownership
-//!
-//! `Template::new()` is the authoritative owner of final runtime template metadata.
-//! It finalizes the parser-owned TIR root and writes the classified kind to the
-//! owning TIR entry before returning. AST finalization consumes that TIR reference
-//! rather than rebuilding parser structure.
+//! Publication records the final kind and returns a durable TIR reference.
+//! AST finalisation reads that reference instead of rebuilding parser structure.
+//! Folding and HIR handoff have separate owners.
 
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -24,7 +19,8 @@ use crate::compiler_frontend::ast::templates::template::{
 };
 use crate::compiler_frontend::ast::templates::template_body_parser::{
     NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
-    parse_template_body,
+    complete_contribution, complete_declarations, finish_inferred_structural_children,
+    parse_template_body, select_inferred_output,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -32,17 +28,21 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     validate_runtime_template_control_flow_slot_artifacts,
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
-    ParsedTemplateHead, TemplateHeadParseRequest, finish_child_decorators, parse_template_head,
+    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, finish_child_decorators,
+    install_receiver, parse_template_head, prepare_child_decorators,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    RuntimeTemplateReason, TemplateConstructionContext, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase, TemplateTirReference,
-    TemplateWrapperReference, TirView, attach_wrapper_context_overlay,
-    compose_tir_head_chain_from_template, prepare_tir_view_with_source_scope,
+    CapacityProofMode, ClaimedTemplateOperand, ConstructionOutput, ContributionEvidence,
+    DerivedTemplateMetadata, NumericTemplateIntakeSiteId, RuntimeTemplateReason,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
+    TemplateTirPhase, TirView, WrapperApplicationInputs, apply_head_receiver,
+    attach_wrapper_context_overlay, named_insert_head_target, prepare_tir_view_with_source_scope,
+    prove_fixed_template_capacity, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -50,18 +50,40 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::numeric_construction::BodyDraft;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypingError;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ExpressionRpnItem, single_operand,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
+};
+use crate::compiler_frontend::ast::expressions::parse_expression::typed_error_summary_from_operands;
+use crate::compiler_frontend::ast::expressions::parse_expression_templates::{
+    retain_template_expression, try_fold_template_expression,
+};
+use crate::compiler_frontend::ast::numeric_construction::{
+    BodyDraft, DeferredExpression, DeferredExpressionCompletion, DeferredExpressionServices,
+    DeferredNumericExpression, TypedErrorFact,
+};
+use crate::compiler_frontend::ast::numeric_known_shape::{
+    KnownShape, KnownShapeId, register_shape_witness, shape_has_forward_leaf,
+};
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
-use crate::compiler_frontend::instrumentation::{
-    AstCounter, FrontendCounter, add_ast_counter, increment_frontend_counter,
+use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
+use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::value_mode::ValueMode;
 #[cfg(test)]
 use crate::compiler_frontend::{
     datatypes::environment::TypeEnvironment, type_coercion::compatibility::TypeCompatibilityCache,
@@ -69,25 +91,225 @@ use crate::compiler_frontend::{
 
 const SYNTHETIC_CONTENT_CONSTANT_NAME: &str = "content";
 
-/// Template construction is the durable local error boundary for head/body/TIR work. It carries
-/// source diagnostics and internal TIR or retained-syntax failures separately until the AST
-/// caller selects its reporting lane.
-type TemplateConstructionResult = Result<Template, TemplateError>;
-
 /// The immediate result of nested template construction.
 ///
 /// `Template` remains the durable two-field handle. The preparation is carried
 /// only across the construction-to-fold boundary because it proves the exact
-/// view that construction just validated. Runtime-capable callers discard it;
-/// const-required callers pass it to folding. Storing it on the handle would
+/// view that construction just validated. Immediate folding can reuse it only
+/// in the same mode and view. Storing it on the handle would
 /// make preparation part of durable template identity.
 #[derive(Debug)]
 pub(crate) struct PreparedTemplateConstruction {
     pub(crate) template: Template,
     pub(crate) preparation: TemplatePreparation,
+    pub(super) retained_slot_default:
+        Option<Box<super::template_head_parser::core_directives::RetainedTemplateOperand>>,
 }
 
 type PreparedTemplateConstructionResult = Result<PreparedTemplateConstruction, TemplateError>;
+
+/// A closed body child may establish shape before it can finish its own
+/// declarations. Only its immediate parent can own that continuation.
+#[derive(Debug)]
+pub(super) enum NestedTemplate {
+    Prepared(PreparedTemplateConstruction),
+    Waiting(Box<super::template_body_parser::PendingChild>),
+}
+
+impl NestedTemplate {
+    pub(super) fn into_prepared(self) -> PreparedTemplateConstructionResult {
+        match self {
+            Self::Prepared(value) => Ok(value),
+            Self::Waiting(..) => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A structural child escaped its owning template body.",
+            )
+            .into()),
+        }
+    }
+}
+
+impl PreparedTemplateConstruction {
+    /// Only an expression consumer can retain a typed value for numeric replay.
+    /// Statement placement and entry fragments consume the parsed root directly.
+    pub(crate) fn into_expression(
+        self,
+        context: &ScopeContext,
+        expression_builder: &AstExpressionBuilder,
+    ) -> PreparedTemplateConstructionResult {
+        if context.stages_expression_calls() && self.preparation.facts.has_retained_numeric_intakes
+        {
+            use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
+            let template = &self.template;
+            let reference = template.tir_reference;
+            let store = context.template_ir_store.borrow();
+            let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+            let root = view.root_template()?;
+            // An open helper must reach head intake as a template. Its enclosing
+            // application takes ownership of pending positions after composition.
+            if !matches!(
+                root.kind,
+                TemplateType::StringFunction | TemplateType::String
+            ) || store
+                .completed_slot_schema(reference.root, reference.context)
+                .is_some_and(|schema| schema.has_any_slots())
+            {
+                return Ok(self);
+            }
+            let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
+            let shape = context
+                .numeric_state_mut()
+                .intern_shape(KnownShape::Concrete {
+                    type_id: root.output.result_type(),
+                    span: template.span,
+                })?;
+            let mut positions = Vec::new();
+            let numeric = context.numeric_state();
+            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
+                walk_tir_view_failure_payloads(&view, expression_builder, &mut |payload| {
+                    match payload {
+                        TemplatePayload::Expression(value) => {
+                            visit(&[ExpressionRpnItem::Operand(value.id())])
+                        }
+                        TemplatePayload::Retained(node) => {
+                            positions.push(node);
+                            store.visit_retained_operand_fragments(node, &numeric, visit)
+                        }
+                        TemplatePayload::LoopFailure(_) => Ok(()),
+                    }
+                })
+            })?;
+            drop(numeric);
+            drop(store);
+            context
+                .template_ir_store
+                .borrow_mut()
+                .transfer_template_intakes_to_replay(context.numeric_domain_id(), &positions)?;
+            return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                DeferredTemplateConstruction {
+                    shape,
+                    skips_parent_child_wrappers,
+                    typed_errors,
+                    replay: std::cell::RefCell::new(TemplateReplay::Typed {
+                        template: self.template,
+                        positions,
+                    }),
+                },
+            )));
+        }
+        Ok(self)
+    }
+}
+
+pub(crate) struct TemplateFrame {
+    construction: TemplateConstructionContext,
+    build: TemplateBuildState,
+    stage: TemplateStage,
+}
+
+enum TemplateStage {
+    Head,
+    Decorators {
+        position: usize,
+        mode: TemplateBodyParseMode<ScopeContext<()>>,
+        style: Option<Style>,
+        end: TemplateBodyEndPolicy,
+    },
+    Body(BodyStart),
+}
+
+struct BodyStart {
+    style: Option<Style>,
+    end: TemplateBodyEndPolicy,
+}
+
+#[derive(Debug)]
+pub(super) struct TemplateFinish {
+    pub(super) construction_context: TemplateConstructionContext,
+    pub(super) build_state: TemplateBuildState,
+    pub(super) construction_span: Option<SourceSpan>,
+    pub(super) control_flow_validation: TemplateControlFlowValidationMode,
+    pub(super) preparation_mode: TemplatePreparationMode,
+    pub(super) complete_independent_body: bool,
+    pub(super) structural_child: bool,
+}
+
+impl TemplateFinish {
+    pub(super) fn forward_slots(&mut self, parent: &mut TemplateConstructionContext) {
+        let child = &mut self.construction_context;
+        match self.build_state.kind {
+            TemplateType::SlotInsert(key) => {
+                if child.declares_receiver && parent.keeps_insert_slots(key) {
+                    parent.inherit_slots(child);
+                }
+                parent.record_insert_key(key);
+            }
+            TemplateType::Supplied(key) => parent.inherit_child_slots(child, Some(key)),
+            _ if child.carrier_insert.is_some() => {
+                parent.inherit_slots(child);
+                if let Some((super::tir::StructuralInsertOperand::Inline { key, .. }, _)) =
+                    child.carrier_insert
+                {
+                    parent.record_insert_key(key);
+                }
+            }
+            _ => parent.inherit_child_slots(child, None),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct DeferredTemplateConstruction {
+    pub(crate) shape: KnownShapeId,
+    /// Authored occurrence fact, available before the deferred value exists.
+    pub(super) skips_parent_child_wrappers: bool,
+    replay: std::cell::RefCell<TemplateReplay>,
+    pub(crate) typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
+}
+
+/// Replicated TIR positions share this one source completion. They do not copy its draft.
+#[derive(Debug)]
+enum TemplateReplay {
+    /// A complete structural operand travels through transparent expression
+    /// groups, but is consumed by template intake, never by numeric replay.
+    Structural(Option<Box<super::template_body_parser::PendingChild>>),
+    Pending(Box<TemplateReplayDraft>),
+    /// Output type and composition are settled. Selection still needs
+    /// the installed numeric operands, including any pending loop header.
+    Typed {
+        template: Template,
+        positions: Vec<TemplateIrNodeId>,
+    },
+    Resolving,
+    Complete(ExprId),
+}
+
+#[derive(Debug)]
+struct TemplateReplayDraft {
+    finish: TemplateFinish,
+    intakes: Vec<ReplayOperand>,
+    retained_positions: Vec<TemplateIrNodeId>,
+}
+
+#[derive(Debug)]
+struct ReplayOperand {
+    index: usize,
+    structural_child: bool,
+    value: ReplayValue,
+}
+
+/// Inference consumes only the recipes needed to choose the output. The
+/// contribution pass uses those results without executing the source again.
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // Keep the existing recipe inline, not boxed per operand.
+enum ReplayValue {
+    Pending(ClaimedTemplateOperand),
+    Ready {
+        site: NumericTemplateIntakeSiteId,
+        value: ExprId,
+    },
+    Consumed,
+}
 
 /// Explicit parser facts for a Moth content constant.
 ///
@@ -121,8 +343,7 @@ pub(crate) struct TemplatePathTables<'a> {
 /// The parser cursor and scope services stay as direct parameters, while these values travel
 /// together from the ordinary and Moth-content entry points into the shared constructor.
 struct NestedTemplateConstruction<'a> {
-    direct_child_wrappers: Vec<TemplateWrapperReference>,
-    parse_options: NestedTemplateParseOptions,
+    parse_options: NestedTemplateParseOptions<'a>,
     tables: TemplatePathTables<'a>,
     entry: Option<MothContentTemplateEntry>,
 }
@@ -131,15 +352,30 @@ struct NestedTemplateConstruction<'a> {
 //  Template Construction
 // -------------------------
 
+/// Placement distinguishes standalone values from structural body children.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplatePosition {
+    Value,
+    BodyChild {
+        ordered_scalar: bool,
+        text_body_interpolation: bool,
+        retain_body_operand: bool,
+    },
+    EntryFragment,
+    BuilderRoot,
+}
+
+impl TemplatePosition {
+    pub(super) fn is_entry(self) -> bool {
+        matches!(self, Self::EntryFragment | Self::BuilderRoot)
+    }
+}
+
 impl Template {
-    /// Creates a new template node by parsing the token stream.
+    /// Constructs a template in the current type environment.
     ///
-    /// This is the main public entry point. It delegates to:
-    /// 1. `parse_template_head` — head directives, expressions, style config
-    /// 2. `parse_template_body` — body string tokens, nested templates, slots
-    /// 3. Composition — child wrapper application, head-chain resolution
-    /// 4. Formatting — style-directed body formatting
-    /// 5. Validation — directive-owned warnings and slot insertion checks
+    /// Head and body intake record authored evidence. Completion resolves
+    /// retained operands before this construction becomes a template value.
     #[allow(
         clippy::too_many_arguments,
         reason = "the caller owns the interner, so stream, scope, builders and tables stay separate borrows"
@@ -151,28 +387,32 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
+        position: TemplatePosition,
+        receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
-    ) -> TemplateConstructionResult {
+    ) -> PreparedTemplateConstructionResult {
         let default_style =
             default_nested_style_for_source_path(source_path, string_table, path_fork);
-        let construction = Self::new_nested_template(
+        Self::new_nested_template(
             token_stream,
             source_path,
             context,
             type_interner,
             expression_builder,
             const_values,
-            direct_child_wrappers,
-            NestedTemplateParseOptions::runtime_capable().with_default_style(default_style),
+            NestedTemplateParseOptions {
+                default_style,
+                position,
+                receiving,
+                ..NestedTemplateParseOptions::runtime_capable()
+            },
             TemplatePathTables {
                 string_table,
                 path_fork,
             },
-        )?;
-
-        Ok(construction.template)
+        )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     /// Creates a template for a context that must fold during AST construction.
@@ -191,7 +431,8 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
+        position: TemplatePosition,
+        receiving: TemplateReceivingEvidence,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
@@ -204,30 +445,30 @@ impl Template {
             type_interner,
             expression_builder,
             const_values,
-            direct_child_wrappers,
-            NestedTemplateParseOptions::const_required().with_default_style(default_style),
+            NestedTemplateParseOptions {
+                default_style,
+                position,
+                receiving,
+                ..NestedTemplateParseOptions::const_required()
+            },
             TemplatePathTables {
                 string_table,
                 path_fork,
             },
         )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     #[cfg(test)]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the interner is built here, so stream, scope, builders and tables stay separate"
-    )]
     pub(crate) fn new(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        templates_inherited: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
-    ) -> TemplateConstructionResult {
+    ) -> Result<Template, TemplateError> {
         let mut type_environment = TypeEnvironment::new();
         let mut compatibility_cache = TypeCompatibilityCache::new();
         let mut type_interner =
@@ -239,24 +480,21 @@ impl Template {
             &mut type_interner,
             expression_builder,
             const_values,
-            templates_inherited,
+            TemplatePosition::Value,
+            TemplateReceivingEvidence::infer(),
             string_table,
             path_fork,
         )
+        .map(|construction| construction.template)
     }
 
     #[cfg(test)]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the interner is built here, so stream, scope, builders and tables stay separate"
-    )]
     pub(crate) fn new_const_required(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        templates_inherited: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
@@ -271,19 +509,17 @@ impl Template {
             &mut type_interner,
             expression_builder,
             const_values,
-            templates_inherited,
+            TemplatePosition::Value,
+            TemplateReceivingEvidence::infer(),
             string_table,
             path_fork,
         )
     }
 
     /// Construct a const-required template whose body is borrowed from a Moth source header.
-    ///
-    /// This crate boundary mirrors the independent source, scope, type, wrapper, table and
-    /// provenance inputs used by the retained-header caller.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Moth-content construction keeps cursor, source path and scope, mutable type/expression/constant/string/path owners, child wrappers and outer provenance span separate"
+        reason = "Moth-content construction keeps cursor, source path and scope, mutable type/expression/constant/string/path owners and outer provenance span separate"
     )]
     pub(crate) fn new_moth_content_constant_with_type_interner(
         token_stream: &mut AstCursor<'_>,
@@ -292,7 +528,6 @@ impl Template {
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
         outer_span: Option<SourceSpan>,
@@ -305,7 +540,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateConstruction {
-                direct_child_wrappers,
                 parse_options: NestedTemplateParseOptions::const_required(),
                 tables: TemplatePathTables {
                     string_table,
@@ -314,6 +548,7 @@ impl Template {
                 entry: Some(MothContentTemplateEntry::markdown(outer_span)),
             },
         )
+        .and_then(NestedTemplate::into_prepared)
     }
 
     /// Internal constructor for nested templates parsed from a template body.
@@ -321,17 +556,16 @@ impl Template {
         clippy::too_many_arguments,
         reason = "recursive parsing keeps stream, scope, interner, builders, options and tables separate"
     )]
-    pub(crate) fn new_nested_template(
+    pub(super) fn new_nested_template(
         token_stream: &mut AstCursor<'_>,
         source_path: PathId,
         context: &ScopeContext,
         type_interner: &mut AstTypeInterner<'_>,
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
-        direct_child_wrappers: Vec<TemplateWrapperReference>,
-        parse_options: NestedTemplateParseOptions,
+        parse_options: NestedTemplateParseOptions<'_>,
         tables: TemplatePathTables<'_>,
-    ) -> PreparedTemplateConstructionResult {
+    ) -> Result<NestedTemplate, TemplateError> {
         Self::new_nested_template_with_entry(
             token_stream,
             source_path,
@@ -340,7 +574,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateConstruction {
-                direct_child_wrappers,
                 parse_options,
                 tables,
                 entry: None,
@@ -356,9 +589,8 @@ impl Template {
         expression_builder: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
         construction: NestedTemplateConstruction<'_>,
-    ) -> PreparedTemplateConstructionResult {
+    ) -> Result<NestedTemplate, TemplateError> {
         let NestedTemplateConstruction {
-            direct_child_wrappers,
             parse_options,
             tables,
             entry,
@@ -371,12 +603,15 @@ impl Template {
             control_flow_validation,
             preparation_mode,
             default_style,
+            single_expression_child,
+            position,
+            receiving,
+            parent_body,
         } = parse_options;
-        // The parser-local build state accumulates head/body metadata while
-        // parsing. The durable `Template` is constructed once after
-        // authoritative TIR identity exists, not mutated throughout parsing.
-        let mut build_state = TemplateBuildState::new();
-
+        let receiving = TemplateReceivingEvidence {
+            text_receiver: receiving.text_receiver || position.is_entry(),
+            ..receiving
+        };
         // A Moth-content donor has no authored `[`; ordinary and nested templates enter on one.
         let opening_span = entry.is_none().then(|| token_stream.current_span());
 
@@ -384,329 +619,1380 @@ impl Template {
             .as_ref()
             .and_then(|entry| entry.outer_span)
             .or_else(|| Some(token_stream.current_span()));
-        let mut construction_context =
-            TemplateConstructionContext::new(context.template_ir_store.clone(), construction_span)
-                .with_source_constraints(context.source_constraints());
+        let slot_intake = receiving.slot_intake.as_ref();
+        let insert_target = match receiving.structural_insert {
+            Some(super::tir::StructuralInsertOperand::Inline { opening, key })
+                if opening == token_stream.position() =>
+            {
+                Some(key)
+            }
+            _ => None,
+        };
+        let named_argument = insert_target.and_then(|key| slot_intake?.named(key));
+        let pending_insert = insert_target.and_then(|key| slot_intake?.pending_named(key));
+        let presence_only = named_argument.is_some_and(|slot| !slot.consumes_value())
+            || pending_insert.is_some_and(|(_, consumes)| !consumes);
+        // Resumption still needs the active insert policy, but not another
+        // receiver lookup or raw-text walk over the construction's body.
+        let insert_scope = if presence_only {
+            context.presence_only_scope()
+        } else {
+            None
+        };
+        let context = insert_scope.as_ref().unwrap_or(context);
+        let (mut build_state, mut construction_context, stage) = if let Some(saved) =
+            context.directive_frame()
+        {
+            let DirectiveFrame::Template(frame) = saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            (frame.build, frame.construction, frame.stage)
+        } else {
+            let mut build_state = TemplateBuildState::new();
+            let mut construction_context = TemplateConstructionContext::new(
+                context.template_ir_store.clone(),
+                construction_span,
+            )
+            .with_numeric_policy(context.numeric_policy.get());
 
-        // ---------------------
-        //  Parse template head
-        // ---------------------
-        //
+            construction_context.pending_member = receiving.pending_member;
+            construction_context.head_declarations = receiving.head_declarations.clone();
+            if construction_context.head_declarations.is_none()
+                && let Some(parent) = parent_body
+                    .filter(|parent| parent.output().is_none() && parent.pending_member.is_none())
+            {
+                construction_context.pending_declarations = parent.pending_declarations.clone();
+            }
+            construction_context.text_body_interpolation = matches!(
+                position,
+                TemplatePosition::BodyChild {
+                    text_body_interpolation: true,
+                    ..
+                },
+            );
+            construction_context.retain_body_operand = matches!(
+                position,
+                TemplatePosition::BodyChild {
+                    retain_body_operand: true,
+                    ..
+                }
+            );
+            construction_context.retain_text_slot_operands = receiving.retain_text_slot_operands;
+            construction_context.enclosing_output = receiving.enclosing_output;
+            construction_context.inherited_slot_output = receiving.inherited_slot_output;
+
+            construction_context.classified_head = receiving.classified_head;
+            construction_context.ordered_spread_receiver = receiving.ordered_spread_receiver;
+
+            let specialised_inferred_element = match (&context.generic_construction, opening_span) {
+                (Some(facts), Some(span)) => facts.inferred_element(span)?,
+                _ => None,
+            };
+
+            if let Some(insert) = receiving
+                .structural_insert
+                .filter(|_| insert_target.is_none())
+            {
+                construction_context.carrier_insert = Some((insert, slot_intake.cloned()));
+            }
+            let unknown_insert_target = slot_intake.is_some()
+                && insert_target.is_some()
+                && named_argument.is_none()
+                && pending_insert.is_none();
+            build_state.unbound_named_insert = unknown_insert_target;
+            if entry.is_some()
+                || unknown_insert_target
+                || construction_context.carrier_insert.is_some() && slot_intake.is_some()
+            {
+                // Entry fragments use text. A selected insert establishes its own
+                // output; routing rejects an unknown key. A locally stored carrier
+                // keeps its declaration's context.
+                construction_context.set_output(ConstructionOutput::Text);
+            } else if let Some(element_type) = specialised_inferred_element {
+                construction_context.set_output(ConstructionOutput::from_inferred_element(
+                    element_type,
+                    type_interner.environment_mut_for_derived_types(),
+                ));
+            } else if receiving.pending_member.is_none()
+                && let Some(output) = resolve_construction_output(
+                    &receiving,
+                    type_interner.environment(),
+                    token_stream,
+                    string_table,
+                    TemplateHeadLookup {
+                        context,
+                        expression_builder,
+                        const_values,
+                        path_fork,
+                        environment: type_interner.environment(),
+                    },
+                )?
+            {
+                construction_context.set_output(output);
+            } else if construction_context.carrier_insert.is_some() {
+                construction_context.set_output(ConstructionOutput::Text);
+            }
+
+            construction_context.is_slot_insert_head = insert_target.is_some()
+                || slot_intake.is_none()
+                    && construction_context.is_ordered()
+                    && named_insert_head_target(
+                        token_stream,
+                        token_stream.position(),
+                        string_table,
+                        context,
+                    )?
+                    .is_some();
+            if let Some(argument) = named_argument.filter(|argument| argument.output().is_ordered())
+            {
+                construction_context.set_output(
+                    argument
+                        .output()
+                        .unbounded(type_interner.environment_mut_for_derived_types()),
+                );
+                construction_context.inherited_slot_intake =
+                    slot_intake.map(|cursor| cursor.for_key(argument.key));
+            } else if pending_insert.is_some()
+                && let Some(key) = insert_target
+            {
+                construction_context.inherited_slot_intake =
+                    slot_intake.map(|cursor| cursor.for_key(key));
+            }
+
+            (build_state, construction_context, TemplateStage::Head)
+        };
+
         // A Moth content entry supplies the virtual `$md` directive effects without adding
         // wrapper tokens to the donor stream. Ordinary templates still parse their authored head.
-        let (parsed_head, default_style, end_policy) = if let Some(entry) = entry {
-            build_state.style = entry.style;
-            (
-                ParsedTemplateHead {
-                    body_mode: TemplateBodyParseMode::Normal,
-                    has_explicit_template_directive: true,
-                },
-                Some(markdown_default_style()),
-                TemplateBodyEndPolicy::DonorExhaustionIsClose,
-            )
+        let (body_mode, start) = if let TemplateStage::Body(start) = stage {
+            (TemplateBodyParseMode::Normal, start)
         } else {
-            let parsed_head = parse_template_head(
-                token_stream,
-                TemplateHeadParseRequest {
+            let (body_mode, default_style, end_policy) = if let TemplateStage::Decorators {
+                position,
+                mode,
+                style,
+                end,
+            } = stage
+            {
+                token_stream.set_position(position)?;
+                (mode.map_scope(|scope| scope.resume(context)), style, end)
+            } else if let Some(entry) = entry {
+                build_state.style = entry.style;
+                (
+                    TemplateBodyParseMode::Normal,
+                    Some(markdown_default_style()),
+                    TemplateBodyEndPolicy::DonorExhaustionIsClose,
+                )
+            } else {
+                let parsed_head = match parse_template_head(
+                    token_stream,
+                    TemplateHeadParseRequest {
+                        context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        build_state: &mut build_state,
+                        construction_context: &mut construction_context,
+                        control_flow_validation,
+                        string_table,
+                        path_fork,
+                        opening_span,
+                        single_expression_child,
+                        position,
+                    },
+                ) {
+                    Err(TemplateError::DirectiveOperand(mut wait)) => {
+                        wait.frames
+                            .push(DirectiveFrame::Template(Box::new(TemplateFrame {
+                                build: build_state,
+                                construction: construction_context,
+                                stage: TemplateStage::Head,
+                            })));
+                        return Err(TemplateError::DirectiveOperand(wait));
+                    }
+                    result => result?,
+                };
+                if let Some((type_id, span)) = construction_context.unrouted_head_scalar
+                    && !build_state.unbound_named_insert
+                {
+                    return Err(templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
+                        span,
+                    )
+                    .into());
+                }
+                apply_default_style_if_needed(
+                    &mut build_state,
+                    &parsed_head,
+                    default_style.as_ref(),
+                );
+                (
+                    parsed_head.body_mode,
+                    default_style,
+                    TemplateBodyEndPolicy::RequireClose,
+                )
+            };
+
+            let routed_body_argument = match build_state.kind {
+                TemplateType::SlotInsert(_) => named_argument,
+                TemplateType::Supplied(_) => slot_intake
+                    .and_then(|cursor| cursor.argument(super::tir::SlotContributionPart::Run)),
+                _ if receiving.inherited_slot_output.is_some() => slot_intake
+                    .and_then(|cursor| cursor.argument(super::tir::SlotContributionPart::Separate)),
+                _ => None,
+            };
+            if let Some(argument) = routed_body_argument {
+                construction_context.inherited_slot_output = Some(argument.output());
+                construction_context.inherited_slot_intake =
+                    slot_intake.map(|cursor| cursor.for_key(argument.key));
+            } else if matches!(position, TemplatePosition::BodyChild { .. })
+                && matches!(
+                    build_state.kind,
+                    TemplateType::String | TemplateType::StringFunction
+                )
+                && construction_context.output().is_none()
+                && construction_context.head_receiver.is_none()
+            {
+                construction_context.inherited_slot_intake =
+                    slot_intake.and_then(|cursor| cursor.pending_child(context));
+            } else if matches!(build_state.kind, TemplateType::Supplied(_)) {
+                // The guard owns its render scratch, not the contract for the slots it declares.
+                construction_context.inherited_slot_output = construction_context
+                    .enclosing_output
+                    .or(construction_context.output());
+            }
+
+            // A named fill and a guard body compose into a slot's output, not into
+            // the element-shaped scratch of an ordinary nested child. Fixed bounds
+            // are proved on the effective application after routing and replay.
+            if matches!(build_state.kind, TemplateType::Supplied(_))
+                && let Some(output) = construction_context.inherited_slot_output
+                && output.is_ordered()
+            {
+                construction_context.set_output(
+                    output.unbounded(type_interner.environment_mut_for_derived_types()),
+                );
+            }
+
+            // A guard declares a live key; its render scratch is not receiver
+            // evidence. A named insert can expose new slots only if its
+            // immediate receiver consumes the payload.
+            match build_state.kind {
+                TemplateType::Supplied(_) => {
+                    // A pending guard must not escape through the structural
+                    // operand continuation as an open head or decorator.
+                    if position == TemplatePosition::Value
+                        && construction_context.head_declarations.is_some()
+                    {
+                        return Err(templates::supplied_outside_template_body(
+                            string_table.intern(
+                                crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME,
+                            ),
+                            build_state.body_only_directive_span.or(construction_span),
+                        )
+                        .into());
+                    }
+                    construction_context.declares_receiver = true;
+                    construction_context.pending_declarations = None;
+                }
+                TemplateType::SlotInsert(_)
+                    if named_argument.is_some() || pending_insert.is_some() =>
+                {
+                    if let Some(earlier) = &mut construction_context.head_declarations {
+                        earlier.carries_slots &= !presence_only;
+                    }
+                }
+                TemplateType::String | TemplateType::StringFunction => {}
+                _ => {
+                    if !build_state.has_child_decorators() {
+                        construction_context.pending_declarations = None;
+                    }
+                    construction_context.head_declarations = None;
+                }
+            }
+            if build_state.has_child_decorators()
+                || construction_context.pending_declarations.is_some()
+                    && construction_context.output().is_some()
+            {
+                let mut services = DeferredExpressionServices {
                     context,
                     type_interner,
                     expression_builder,
                     const_values,
-                    build_state: &mut build_state,
-                    construction_context: &mut construction_context,
-                    control_flow_validation,
                     string_table,
                     path_fork,
-                    opening_span,
-                },
-            )?;
-            apply_default_style_if_needed(&mut build_state, &parsed_head, default_style.as_ref());
+                };
+                match prepare_child_decorators(
+                    &mut build_state,
+                    &mut construction_context,
+                    &mut services,
+                ) {
+                    Err(TemplateError::DirectiveOperand(mut wait)) => {
+                        wait.frames
+                            .push(DirectiveFrame::Template(Box::new(TemplateFrame {
+                                build: build_state,
+                                construction: construction_context,
+                                stage: TemplateStage::Decorators {
+                                    position: token_stream.position(),
+                                    mode: body_mode.map_scope(|scope| scope.suspend()),
+                                    style: default_style,
+                                    end: end_policy,
+                                },
+                            })));
+                        return Err(TemplateError::DirectiveOperand(wait));
+                    }
+                    result => result?,
+                }
+            }
+
+            if construction_context.output().is_none()
+                && matches!(
+                    build_state.kind,
+                    TemplateType::Comment | TemplateType::SlotDefinition(_)
+                )
+            {
+                // A marker has no construction of its own. Its helper root supplies
+                // neither a value nor type evidence to the surrounding body.
+                construction_context.set_output(ConstructionOutput::Text);
+            }
+
+            if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE
+                && matches!(
+                    build_state.kind,
+                    TemplateType::SlotInsert(_) | TemplateType::Supplied(_)
+                )
+            {
+                let output = construction_context
+                    .output()
+                    .unwrap_or(ConstructionOutput::Text);
+                construction_context.set_output(output);
+                super::template_body_parser::record_selected_empty(
+                    &mut construction_context,
+                    output,
+                    type_interner.environment(),
+                    expression_builder,
+                    const_values,
+                    string_table,
+                )?;
+            }
+
             (
-                parsed_head,
-                default_style,
-                TemplateBodyEndPolicy::RequireClose,
+                body_mode,
+                BodyStart {
+                    style: default_style,
+                    end: end_policy,
+                },
             )
         };
 
-        // Both decorator edges become one direct-child wrapper before the body
-        // parser hands wrappers to nested templates and slot declarations.
-        finish_child_decorators(&mut build_state, &context.template_ir_store)?;
-
         // Stage 2: Parse the template body (strings, nested templates, slots)
-        parse_template_body(
+        match parse_template_body(
             token_stream,
             &mut build_state,
             &mut construction_context,
             TemplateBodyParseRequest {
                 context,
-                end_policy,
+                head_receiver_output: matches!(position, TemplatePosition::Value)
+                    .then_some(receiving.enclosing_output)
+                    .flatten(),
+                end_policy: start.end,
                 type_interner,
                 expression_builder,
                 const_values,
-                body_mode: parsed_head.body_mode,
-                direct_child_wrappers: &direct_child_wrappers,
+                body_mode,
                 control_flow_validation,
                 string_table,
-                default_style: default_style.clone(),
+                default_style: start.style.clone(),
                 source_path,
                 path_fork,
                 opening_span,
             },
-        )?;
-
-        // Stage 3-5: render-unit shaping.
-        //
-        // Linear templates always install a TIR-formatted root. Control-flow
-        // templates keep branch/body units structured so later folding/lowering
-        // can stay lazy.
-        let style = build_state.style.to_owned();
-        let has_control_flow = construction_context.control_flow_node_id().is_some();
-        if has_control_flow {
-            prepare_control_flow_render_units(
-                &construction_context,
-                ControlFlowRenderUnitRequest {
-                    style: &style,
-                    context,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                },
-            )?;
+        ) {
+            Err(TemplateError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::Template(Box::new(TemplateFrame {
+                        build: build_state,
+                        construction: construction_context,
+                        stage: TemplateStage::Body(start),
+                    })));
+                return Err(TemplateError::DirectiveOperand(wait));
+            }
+            result => result?,
         }
 
-        // Finish parser-emitted TIR with a provisional kind. The kind is
-        // updated after classification once the TIR-native composition block
-        // below has produced the final post-composition reference.
-        //
-        // Prepared control-flow owner roots are at Formatted phase because
-        // render-unit preparation has installed formatted body content. Linear
-        // templates start at Parsed; linear formatting installs the formatted
-        // reference below.
-        let owner_phase = if has_control_flow {
-            TemplateTirPhase::Formatted
-        } else {
-            TemplateTirPhase::Parsed
+        let mut finish = TemplateFinish {
+            construction_context,
+            build_state,
+            construction_span,
+            control_flow_validation,
+            preparation_mode,
+            complete_independent_body: context.is_numeric_body_root(),
+            structural_child: matches!(position, TemplatePosition::BodyChild { .. }),
         };
-        let mut tir_reference = construction_context.finish(
-            build_state.style.to_owned(),
-            build_state.kind.to_owned(),
-            owner_phase,
+        let receiver_shape = finish
+            .construction_context
+            .pending_receiver()
+            .map(|(_, shape)| shape)
+            .or_else(|| finish.construction_context.pending_payload_shape());
+        let forward = if receiver_shape.is_some() {
+            receiver_shape
+        } else {
+            finish
+                .construction_context
+                .contributions
+                .iter()
+                .find_map(|entry| match entry.evidence {
+                    ContributionEvidence::Retained {
+                        element_shape,
+                        needs_replay: true,
+                        ..
+                    } => Some(element_shape),
+                    _ => None,
+                })
+        };
+        if let Some(forward) = forward
+            && (receiver_shape.is_some() || finish.construction_context.output().is_none())
+        {
+            if preparation_mode == TemplatePreparationMode::ConstRequired {
+                let construction = &finish.construction_context;
+                let store = construction.store();
+                let retained_control = construction
+                    .control_flow_node_id()
+                    .and_then(|id| store.get_node(id))
+                    .and_then(|node| match &node.kind {
+                        TemplateIrNodeKind::RetainedNumericIntake(role) => {
+                            Some((role.required_const_rejection(), node.span))
+                        }
+                        _ => None,
+                    });
+                let (reason, span) = retained_control.unwrap_or((
+                    InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead,
+                    construction_span,
+                ));
+                return Err(templates::invalid_template_structure(reason, span).into());
+            }
+            if !receiving.retain_inferred_output && receiver_shape.is_none() {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: OrderedConstructionRestriction::MissingEvidence,
+                    },
+                    construction_span,
+                )
+                .into());
+            }
+            let shape = if receiver_shape.is_some() {
+                // A head operand retains its whole shape. Applying it does not
+                // construct another collection around the receiver.
+                forward
+            } else {
+                let mut state = context.numeric_state_mut();
+                let environment = type_interner.environment();
+                for entry in &finish.construction_context.contributions {
+                    let exact = entry.evidence.known_result_type();
+                    if let Some(exact) = exact {
+                        if let Ok(element) = super::template_body_parser::contribution_element_type(
+                            entry.position,
+                            exact,
+                            entry.span,
+                            environment,
+                        ) {
+                            finish.construction_context.inferred_element =
+                                Some((element, entry.span));
+                        }
+                        // This is only a hint. The authored join owns a failed projection.
+                        break;
+                    }
+                }
+                let mut joint = None;
+                for entry in &finish.construction_context.contributions {
+                    let ContributionEvidence::Retained {
+                        element_shape: shape,
+                        exact_type: None,
+                        weak: None,
+                        ..
+                    } = entry.evidence
+                    else {
+                        continue;
+                    };
+                    if !shape_has_forward_leaf(&state, shape) {
+                        if let Some((receiver, span)) = finish.construction_context.inferred_element
+                        {
+                            state.defer_template_literal_hint(shape, receiver, span);
+                        }
+                        if let Some(prior) = joint {
+                            state.defer_template_literal_peers(prior, shape);
+                        } else {
+                            joint = Some(shape);
+                        }
+                    }
+                }
+                let element =
+                    if let Some((type_id, span)) = finish.construction_context.inferred_element {
+                        // A comparison may still await its operands while its Bool
+                        // result is exact. Do not send such slots through a numeric
+                        // forward class or use the fill to infer their element type.
+                        if finish.construction_context.declares_receiver {
+                            let output = ConstructionOutput::from_inferred_element(
+                                type_id,
+                                type_interner.environment_mut_for_derived_types(),
+                            );
+                            finish.construction_context.bind_slot_output(output);
+                        }
+                        state.intern_shape(KnownShape::Concrete { type_id, span })?
+                    } else {
+                        forward
+                    };
+                state.intern_shape(KnownShape::Collection {
+                    element,
+                    fixed_capacity: None,
+                })?
+            };
+            let mut retained_positions = Vec::new();
+            let typed_errors = typed_error_summary_from_operands(expression_builder, |visit| {
+                finish
+                    .construction_context
+                    .visit_authored_operand_fragments(
+                        context,
+                        expression_builder,
+                        &mut retained_positions,
+                        visit,
+                    )
+            })?;
+            let mut store = context.template_ir_store.borrow_mut();
+            store.transfer_template_intakes_to_replay(
+                context.numeric_domain_id(),
+                &retained_positions,
+            )?;
+            let intakes = finish
+                .construction_context
+                .contributions
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    matches!(entry.evidence, ContributionEvidence::Retained { .. })
+                })
+                .map(|(index, entry)| {
+                    let intake = store.claim_expression_intake(entry.node)?;
+                    // The draft still owns the authored role, even if the child exposes no slots.
+                    let structural_child = deferred_operand(&intake.expression.items).is_some_and(|template| {
+                        matches!(&*template.replay.borrow(), TemplateReplay::Pending(draft)
+                            if draft.finish.structural_child || matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_)))
+                    });
+                    Ok(ReplayOperand { index, structural_child, value: ReplayValue::Pending(intake) })
+                })
+                .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+
+            return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                DeferredTemplateConstruction {
+                    shape,
+                    skips_parent_child_wrappers: finish
+                        .build_state
+                        .style
+                        .skip_parent_child_wrappers,
+                    replay: std::cell::RefCell::new(TemplateReplay::Pending(Box::new(
+                        TemplateReplayDraft {
+                            finish,
+                            intakes,
+                            retained_positions,
+                        },
+                    ))),
+                    typed_errors,
+                },
+            )));
+        }
+        if finish.construction_context.waits_for_head() {
+            let child = Box::new(super::template_body_parser::PendingChild::new(
+                finish, context,
+            ));
+            if position == TemplatePosition::Value {
+                let shape = context
+                    .numeric_state_mut()
+                    .intern_shape(KnownShape::Concrete {
+                        type_id: child.output()?.result_type(),
+                        span: construction_span,
+                    })?;
+                return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
+                    DeferredTemplateConstruction {
+                        shape,
+                        skips_parent_child_wrappers: child.skips_parent_wrappers(),
+                        // This is a structural marker, not an expression value.
+                        typed_errors: (None, None),
+                        replay: std::cell::RefCell::new(TemplateReplay::Structural(Some(child))),
+                    },
+                )));
+            }
+            return Ok(NestedTemplate::Waiting(child));
+        }
+        finish_template(
+            finish,
+            DeferredExpressionServices {
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        )
+        .map(NestedTemplate::Prepared)
+    }
+}
+impl DeferredTemplateConstruction {
+    /// Structural body children and inserts keep the same slots across both
+    /// declaration and numeric suspension. Only an insert skips a loose position.
+    pub(super) fn forward_slots(&self, parent: &mut TemplateConstructionContext) -> bool {
+        let mut replay = self.replay.borrow_mut();
+        let TemplateReplay::Pending(draft) = &mut *replay else {
+            return false;
+        };
+        let insert = matches!(draft.finish.build_state.kind, TemplateType::SlotInsert(_));
+        if insert || draft.finish.structural_child {
+            draft.finish.forward_slots(parent);
+        }
+        insert
+    }
+
+    pub(super) fn receiver_schema(
+        &self,
+    ) -> Result<Option<super::tir::TirSlotSchema<Option<ConstructionOutput>>>, InfrastructureFailure>
+    {
+        match &*self.replay.borrow() {
+            TemplateReplay::Pending(draft) => draft.finish.construction_context.pending_schema(),
+            _ => Ok(None),
+        }
+    }
+}
+
+pub(super) fn deferred_operand(
+    items: &[ExpressionRpnItem],
+) -> Option<&DeferredTemplateConstruction> {
+    let ExpressionRpnItem::PendingNumericExpression { expression, .. } = single_operand(items)?
+    else {
+        return None;
+    };
+    let DeferredExpression::Template(template) = expression.as_ref() else {
+        return None;
+    };
+    Some(template)
+}
+
+pub(super) fn take_structural_operand(
+    items: &[ExpressionRpnItem],
+) -> Option<Box<super::template_body_parser::PendingChild>> {
+    let mut replay = deferred_operand(items)?.replay.borrow_mut();
+    let TemplateReplay::Structural(child) = &mut *replay else {
+        return None;
+    };
+    child.take()
+}
+pub(crate) fn complete_deferred_template<'env>(
+    deferred: &DeferredTemplateConstruction,
+    value_mode: ValueMode,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let DeferredTemplateConstruction { shape, replay, .. } = deferred;
+    let shape = *shape;
+    let TemplateReplayDraft {
+        mut finish,
+        mut intakes,
+        retained_positions,
+    } = {
+        let mut replay = replay.borrow_mut();
+        if let TemplateReplay::Complete(value) = *replay {
+            return Ok(session.session_services().expression_builder.own(value));
+        }
+        let work = std::mem::replace(&mut *replay, TemplateReplay::Resolving);
+        drop(replay);
+        match work {
+            TemplateReplay::Pending(draft) => *draft,
+            TemplateReplay::Typed {
+                template,
+                positions,
+            } => {
+                session.resolve_template_intake_positions(&positions)?;
+                let services = session.session_services();
+                let output = services
+                    .context
+                    .template_ir_store
+                    .borrow()
+                    .get_template(template.tir_reference.root)
+                    .ok_or_else(|| {
+                        invalid_template_replay("a typed template lost its composed root")
+                    })?
+                    .output;
+                let value = retain_template_expression(
+                    services.expression_builder,
+                    template,
+                    output.result_type(),
+                    value_mode,
+                    services.context,
+                )?;
+                *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
+                return Ok(value);
+            }
+            TemplateReplay::Structural(_) => {
+                return Err(invalid_template_replay(
+                    "a structural operand escaped template intake",
+                ));
+            }
+            TemplateReplay::Resolving | TemplateReplay::Complete(_) => {
+                return Err(invalid_template_replay(
+                    "a retained template operand re-entered source completion",
+                ));
+            }
+        }
+    };
+    let construction = &mut finish.construction_context;
+    let pending_payload = construction.pending_payload_shape().is_some();
+    let pending_receiver = construction.pending_receiver().map(|(index, _)| {
+        // pending_receiver reads this same head's boundary.
+        let head = construction.head_receiver.take().unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "pending receiver has no head"
+            )
+        });
+        (index, head.span)
+    });
+    let mut retained_failure = None;
+    for operand in &mut intakes {
+        if pending_payload {
+            break;
+        }
+        let index = operand.index;
+        let entry = &mut construction.contributions[index];
+        let receiver = pending_receiver.filter(|(boundary, _)| index == *boundary);
+        if receiver.is_none()
+            && !matches!(
+                entry.evidence,
+                ContributionEvidence::Retained {
+                    exact_type: None,
+                    weak: None,
+                    ..
+                }
+            )
+        {
+            continue;
+        }
+        let ReplayValue::Pending(intake) =
+            std::mem::replace(&mut operand.value, ReplayValue::Consumed)
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "replay consumed an operand twice"
+            )
+        };
+        if let Some((_, site)) = receiver {
+            let value = session.resolve_template_operand(
+                DeferredNumericExpression {
+                    span: entry.span,
+                    ..intake.expression
+                },
+                intake.policy,
+            )?;
+            let node = entry.node;
+            let services = session.session_services();
+            let expression = services.expression_builder.view_owned(value)?;
+            let ExpressionOperationView::Template(template) = expression.operation() else {
+                return Err(invalid_template_replay(
+                    "a retained receiver was not a template",
+                ));
+            };
+            let reference = template.tir_reference;
+            let (output, declaration, schema) = {
+                let mut store = services.context.template_ir_store.borrow_mut();
+                let schema =
+                    super::tir::open_receiver_schema(&store, reference)?.ok_or_else(|| {
+                        invalid_template_replay("the retained receiver lost its slots")
+                    })?;
+                let root = store.get_template(reference.root).ok_or_else(|| {
+                    invalid_template_replay("the retained receiver lost its root")
+                })?;
+                let output = root.output;
+                let declaration = root.declaration_site.unwrap_or(super::tir::TemplateSite {
+                    span: template.span,
+                    owner: None,
+                });
+                store.install_completed_numeric_intake(intake.site, value.id(), None)?;
+                store.install_child(node, &reference, false)?;
+                (output, declaration, schema)
+            };
+            let declaration = services.context.template_site_owners.resolve(declaration);
+            install_receiver(construction, output, declaration, site, schema, |_| {
+                Ok(node)
+            })?;
+            break;
+        }
+        let value = session
+            .resolve_template_operand(
+                DeferredNumericExpression {
+                    span: entry.span,
+                    ..intake.expression
+                },
+                intake.policy,
+            )
+            .and_then(|value| {
+                let result_type = session
+                    .session_services()
+                    .expression_builder
+                    .view_owned(value)?
+                    .require_single(ValueReceiverContext::TemplateInterpolation)?;
+                Ok((result_type, value.id()))
+            });
+        match value {
+            Ok((result_type, value)) => {
+                entry.evidence = ContributionEvidence::Ready(result_type);
+                operand.value = ReplayValue::Ready {
+                    site: intake.site,
+                    value,
+                };
+            }
+            Err(error) => {
+                retained_failure = Some((index, error));
+                break;
+            }
+        }
+    }
+    let output = select_inferred_output(
+        construction,
+        &mut session.session_services(),
+        retained_failure,
+    )?;
+    // Numeric replay already owns the result. It cannot hand a second
+    // structural continuation to a head that has finished parsing.
+    complete_declarations(construction, Some(output), &mut session.session_services())?;
+    let mut intakes = intakes.into_iter().peekable();
+    let expected =
+        output.interpolation_expected_type(session.session_services().type_interner.environment());
+    for (index, entry) in std::mem::take(&mut construction.contributions)
+        .into_iter()
+        .enumerate()
+    {
+        if pending_receiver.is_some_and(|(boundary, _)| index == boundary) {
+            intakes.next();
+            continue;
+        }
+        let replayed = match intakes.next_if(|operand| operand.index == index) {
+            Some(ReplayOperand {
+                value: ReplayValue::Ready { site, value },
+                structural_child,
+                ..
+            }) => Some((site, value, structural_child)),
+            Some(ReplayOperand {
+                value: ReplayValue::Pending(intake),
+                structural_child,
+                ..
+            }) => {
+                // A fill borrows the whole contract. An ordinary child can
+                // instead occupy one row of a nested ordered receiver.
+                if let Some(template) = deferred_operand(&intake.expression.items)
+                    && let TemplateReplay::Pending(child) = &mut *template.replay.borrow_mut()
+                    && child
+                        .finish
+                        .construction_context
+                        .pending_payload_shape()
+                        .is_some()
+                {
+                    let services = session.session_services();
+                    let environment = services.type_interner.environment_mut_for_derived_types();
+                    let child = &mut child.finish.construction_context;
+                    let target = if !child.is_slot_insert_head
+                        && let ConstructionOutput::Ordered { element_type, .. } = output
+                        && let Some(row) = super::tir::collection_receiver_output(
+                            ExpectedType::Known(element_type),
+                            environment,
+                        ) {
+                        row
+                    } else {
+                        output.unbounded(environment)
+                    };
+                    child.set_output(target);
+                }
+                let value = session.resolve_template_operand(
+                    DeferredNumericExpression {
+                        expected: if matches!(intake.expression.expected, ExpectedType::Infer)
+                            && matches!(
+                                entry.evidence,
+                                ContributionEvidence::Retained { weak: Some(_), .. }
+                            ) {
+                            expected
+                        } else {
+                            intake.expression.expected
+                        },
+                        span: entry.span,
+                        ..intake.expression
+                    },
+                    intake.policy,
+                )?;
+                Some((intake.site, value.id(), structural_child))
+            }
+            Some(_) => {
+                return Err(invalid_template_replay(
+                    "receiver operand reached contribution replay",
+                ));
+            }
+            None => None,
+        };
+        complete_contribution(
+            construction,
+            output,
+            entry,
+            pending_payload && construction.is_slot_insert_head
+                || pending_receiver.is_some_and(|(boundary, _)| index > boundary),
+            replayed,
+            &mut session.session_services(),
         )?;
-        let style = build_state.style.to_owned();
+    }
+    finish_inferred_structural_children(construction, output, session.session_services())?;
+    let type_id = output.result_type();
+    if !pending_payload {
+        let services = session.session_services();
+        let mut state = services.context.numeric_state_mut();
+        register_shape_witness(
+            &mut state,
+            services.type_interner.environment(),
+            shape,
+            type_id,
+            finish.construction_span,
+        );
+    }
+    prepare_template_finish(&finish, &mut session.session_services())?;
+    session.resolve_template_intake_positions(&retained_positions)?;
+    // A closed ordered expression has the same value boundary as one that
+    // never suspended. Structural children and open receivers still need their
+    // TIR; finalisation of a retained expression can fold text, not collections.
+    let ordinary_ordered = !finish.structural_child
+        && output.is_ordered()
+        && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_));
+    let prepared = finish_prepared_template(finish, session.session_services())?;
+    let services = session.session_services();
+    let template = prepared.template;
+    let value = if ordinary_ordered
+        && !services.context.is_const_body()
+        && !prepared.preparation.facts.has_open_slots
+        && let Some(folded) = try_fold_template_expression(
+            &template,
+            template.span,
+            value_mode,
+            services.context,
+            Some(&prepared.preparation),
+            services.context.has_const_functions(),
+            services.expression_builder,
+            services.const_values,
+            services.string_table,
+            services.type_interner.environment(),
+        )
+        .map_err(ExpressionTypingError::from)?
+    {
+        folded
+    } else {
+        retain_template_expression(
+            services.expression_builder,
+            template,
+            type_id,
+            value_mode,
+            services.context,
+        )?
+    };
+    *replay.borrow_mut() = TemplateReplay::Complete(value.id());
+    Ok(value)
+}
+
+fn invalid_template_replay(message: &str) -> ExpressionParseError {
+    InfrastructureFailure::internal(CompilerStage::AstConstruction, message).into()
+}
+
+fn prepare_template_finish(
+    finish: &TemplateFinish,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) -> Result<(), TemplateError> {
+    let construction = &finish.construction_context;
+    if construction.is_ordered() && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_))
+    {
+        reject_ordered_lane_restrictions(&finish.build_state, finish.construction_span)?;
+    }
+    if construction.control_flow_node_id().is_some() {
+        prepare_control_flow_render_units(
+            construction,
+            ControlFlowRenderUnitRequest {
+                allow_runtime_plans: matches!(
+                    finish.control_flow_validation,
+                    TemplateControlFlowValidationMode::RuntimeCapable
+                ) && !services.context.is_const_body(),
+                style: &finish.build_state.style,
+                context: services.context,
+                expression_builder: services.expression_builder,
+                const_values: services.const_values,
+                string_table: services.string_table,
+                environment: services.type_interner.environment_mut_for_derived_types(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn finish_template(
+    finish: TemplateFinish,
+    mut services: DeferredExpressionServices<'_, '_>,
+) -> PreparedTemplateConstructionResult {
+    prepare_template_finish(&finish, &mut services)?;
+    finish_prepared_template(finish, services)
+}
+
+fn finish_prepared_template(
+    finish: TemplateFinish,
+    mut services: DeferredExpressionServices<'_, '_>,
+) -> PreparedTemplateConstructionResult {
+    let TemplateFinish {
+        mut construction_context,
+        mut build_state,
+        construction_span,
+        control_flow_validation,
+        preparation_mode,
+        complete_independent_body,
+        structural_child,
+    } = finish;
+    if !build_state.unbound_named_insert
+        && !(construction_context.is_ordered()
+            && build_state.ordered_insert_has_restricted_directive())
+        && let Some(output) = construction_context.output()
+    {
+        finish_child_decorators(&mut build_state, output, &mut services)?;
+    }
+    let DeferredExpressionServices {
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = services;
+    let has_control_flow = construction_context.control_flow_node_id().is_some();
+    let is_insert_carrier = construction_context.carrier_insert.is_some();
+    let construction_is_ordered = construction_context.is_ordered();
+    let is_application = construction_context.head_receiver.is_some();
+    let skip_linear_formatting = construction_is_ordered || build_state.unbound_named_insert;
+    let head_receiver = if has_control_flow {
+        None
+    } else {
+        construction_context.head_receiver.take()
+    };
+
+    // Finish parser-emitted TIR with a provisional kind. The kind is
+    // updated after classification once the TIR-native composition block
+    // below has produced the final post-composition reference.
+    //
+    // Prepared control-flow owner roots are at Formatted phase because
+    // render-unit preparation has installed formatted body content. Linear
+    // templates start at Parsed; linear formatting installs the formatted
+    // reference below.
+    let owner_phase = if has_control_flow {
+        TemplateTirPhase::Formatted
+    } else {
+        TemplateTirPhase::Parsed
+    };
+    let mut tir_reference = construction_context.finish(
+        build_state.style.to_owned(),
+        build_state.kind.to_owned(),
+        owner_phase,
+    )?;
+    if !skip_linear_formatting {
         install_formatted_tir_reference_for_linear_template(
             &mut tir_reference,
             has_control_flow,
-            &style,
+            &build_state.style,
             context,
             expression_builder,
             const_values,
             string_table,
         )?;
+    }
 
-        {
-            // Head-chain composition materializes slot routing as needed, while
-            // `$before`/`$after` direct-child wrappers are represented as
-            // wrapper-context overlays. Both passes update the parser-owned TIR
-            // reference directly. There is no second template representation to
-            // reconstruct here.
-            //
-            // Wrapper-context overlays are attached after head-chain composition
-            // so they use the final child occurrence IDs. Slot-resolution
-            // context lives on each composed child reference.
-
-            let template_id = tir_reference.root;
-
-            // --- Head-chain composition ---
-
-            add_ast_counter(AstCounter::TemplateTirHeadChainCompositionCalls, 1);
-
-            let original_root = {
-                let store = context.template_ir_store.borrow();
-                store
-                    .get_template(template_id)
-                    .map(|t| t.root)
-                    .ok_or_else(|| {
-                        TemplateError::from(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "Template head-chain composition started from a missing TIR root.",
-                        ))
-                    })?
-            };
-
-            let composed_root = compose_tir_head_chain_from_template(
-                &mut context.template_ir_store.borrow_mut(),
-                expression_builder,
+    if let Some(receiver) = head_receiver.as_ref() {
+        let mut store = context.template_ir_store.borrow_mut();
+        let template_id = tir_reference.root;
+        let root = store
+            .get_template(template_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Head receiver application started from an absent template.",
+                )
+            })?
+            .root;
+        let composed = apply_head_receiver(
+            &mut store,
+            root,
+            Some(receiver),
+            None,
+            &WrapperApplicationInputs {
+                expressions: expression_builder,
                 const_values,
-                template_id,
                 string_table,
-                matches!(
+                allow_runtime_plans: matches!(
                     control_flow_validation,
                     TemplateControlFlowValidationMode::RuntimeCapable
                 ),
-                Some(context.external_package_registry.as_ref()),
-            )?;
+                external_package_registry: Some(context.external_package_registry.as_ref()),
+            },
+            type_interner.environment_mut_for_derived_types(),
+            context,
+        )?;
+        tir_reference.root = store.push_structurally_derived_template(
+            template_id,
+            composed,
+            DerivedTemplateMetadata::preserve_source(),
+        )?;
+    }
 
-            if composed_root != original_root {
-                add_ast_counter(AstCounter::TemplateTirHeadChainCompositionHits, 1);
+    // Routing lifts an insert's children out of this root. Attach its edges to
+    // those children, not to an overlay that stays behind on the carrier.
+    if matches!(build_state.kind, TemplateType::SlotInsert(_))
+        && (has_control_flow
+            || !build_state.child_wrappers.is_empty()
+            || build_state.style.skip_parent_child_wrappers)
+        && !construction_is_ordered
+    {
+        super::tir::attach_insert_edges(
+            &mut context.template_ir_store.borrow_mut(),
+            &mut tir_reference,
+            &build_state.child_wrappers,
+            build_state.style.skip_parent_child_wrappers,
+        )?;
+    } else if !build_state.child_wrappers.is_empty() {
+        attach_wrapper_context_overlay(
+            &mut tir_reference,
+            &build_state.child_wrappers,
+            is_application,
+            &context.template_ir_store,
+        )?;
+    }
+    if skip_linear_formatting && !tir_reference.phase.is_at_least(TemplateTirPhase::Composed) {
+        tir_reference.phase = TemplateTirPhase::Composed;
+    }
 
-                let mut template_ir_store = context.template_ir_store.borrow_mut();
-                let composed_template_id = template_ir_store.push_structurally_derived_template(
-                    template_id,
-                    composed_root,
-                    crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-                )?;
-
-                let phase = if tir_reference.phase.is_at_least(TemplateTirPhase::Formatted) {
-                    TemplateTirPhase::Formatted
-                } else {
-                    TemplateTirPhase::Composed
-                };
-
-                tir_reference = TemplateTirReference {
-                    root: composed_template_id,
-                    phase,
-                    context: tir_reference.context,
-                };
-            }
-
-            let wrapper_context_owns_direct_children = !build_state.child_wrappers.is_empty();
-
-            // --- Wrapper-context overlay ---
-            //
-            // Record `$fresh` suppression and inherited wrapper-set context on
-            // the final authoritative root after head-chain composition so the
-            // occurrence keys match the structural root consumed downstream.
-            if wrapper_context_owns_direct_children {
-                attach_wrapper_context_overlay(
-                    &mut tir_reference,
-                    &build_state.child_wrappers,
-                    &context.template_ir_store,
-                )
-                .map_err(TemplateError::from)?;
-            }
-        }
-
-        // A const-required template whose scope is an independent numeric root owns its retained
-        // numeric positions: no enclosing statement body will complete them, so complete them here
-        // before preparation reads the authoritative view. A const-required template expression
-        // parsed inside another constant context joins that parent's domain and is deliberately
-        // excluded; its positions stay with the enclosing scope instead of being drained here.
-        if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
-            && context.is_numeric_body_root()
+    {
+        let mut store = context.template_ir_store.borrow_mut();
+        let root = store.get_template(tir_reference.root).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Completed template was absent while validating its slot schema.",
+            )
+        })?;
+        if root.summary.has_open_slots_or_guards()
+            || root.summary.insert_contribution_count != 0
+            || root.conditional_child_wrapper_set.is_some()
+            || tir_reference.context.wrapper_context.is_some()
+            || matches!(root.kind, TemplateType::SlotInsert(_))
         {
-            complete_numeric_body(
-                BodyDraft::new(),
-                context,
-                type_interner,
+            let schema = super::tir::collect_tir_slot_schema_with_context(
+                &store,
+                tir_reference.root,
+                tir_reference.context,
+            )?;
+            if let Some(conflict) = schema.conflict() {
+                let later = context.template_site_owners.resolve(conflict.later.site());
+                let earlier = context
+                    .template_site_owners
+                    .resolve(conflict.earlier.site());
+                let draft = templates::invalid_template_slot(
+                    InvalidTemplateSlotReason::ConflictingReceivingTypes,
+                    None,
+                    None,
+                    conflict.later.span,
+                );
+                let draft = later.apply_primary(draft);
+                return Err(earlier
+                    .apply(draft, LabelDraftMessage::PreviousDeclaration)
+                    .into());
+            }
+            store.remember_completed_slot_schema(tir_reference, std::rc::Rc::new(schema));
+        }
+    }
+
+    // A const-required template whose scope is an independent numeric root owns its retained
+    // numeric positions: no enclosing statement body will complete them, so complete them here
+    // before preparation reads the authoritative view. A const-required template expression
+    // parsed inside another constant context joins that parent's domain and is deliberately
+    // excluded; its positions stay with the enclosing scope instead of being drained here.
+    if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
+        && complete_independent_body
+    {
+        complete_numeric_body(
+            BodyDraft::new(),
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+    }
+
+    // Preparation from the effective TirView of the final
+    // reference (post-composition).
+    //
+    // The reference is now either a composed root with slots expanded and
+    // inserts consumed, or a formatted linear root. Preparation reads
+    // that authoritative view — preserving exact root, phase and view context
+    // identity — without a separate TIR allocation.
+    let (template_preparation, capacity_bound) = {
+        let store = context.template_ir_store.borrow();
+        let view = TirView::with_minimum_phase(
+            &store,
+            tir_reference.root,
+            tir_reference.phase,
+            TemplateTirPhase::Composed,
+            tir_reference.context,
+        )
+        .map_err(TemplateError::from)?;
+        let preparation = prepare_tir_view_with_source_scope(
+            &view,
+            expression_builder,
+            const_values,
+            if build_state.unbound_named_insert || is_insert_carrier {
+                // Carriers leave const preparation to the consuming fill.
+                // For an unbound key, routing reports the application error.
+                TemplatePreparationMode::Value
+            } else {
+                preparation_mode
+            },
+            context,
+        )?;
+        // Structural children can be copied, formatted or flattened by the
+        // parent. Only the enclosing value has their final expression sites.
+        let capacity_bound = if preparation.facts.has_retained_numeric_intakes {
+            if !structural_child {
+                context
+                    .numeric_state_mut()
+                    .defer_capacity_proof(tir_reference);
+            }
+            None
+        } else {
+            let retain_calls = (context.in_required_declaration()
+                || context.stages_expression_calls())
+                && !context.in_discarded_payload();
+            let proof = prove_fixed_template_capacity(
+                &view,
+                type_interner.environment(),
                 expression_builder,
                 const_values,
                 string_table,
-                path_fork,
+                if retain_calls {
+                    CapacityProofMode::Retained
+                } else {
+                    CapacityProofMode::Complete
+                },
             )?;
-        }
-
-        // Preparation from the effective TirView of the final
-        // reference (post-composition).
-        //
-        // The reference is now either a composed root with slots expanded and
-        // inserts consumed, or a formatted linear root. Preparation reads
-        // that authoritative view — preserving exact root, phase and view context
-        // identity — without a separate TIR allocation.
-        let template_preparation = {
-            let store = context.template_ir_store.borrow();
-            let view = TirView::with_minimum_phase(
-                &store,
-                tir_reference.root,
-                tir_reference.phase,
-                TemplateTirPhase::Composed,
-                tir_reference.context,
-            )
-            .map_err(TemplateError::from)?;
-            prepare_tir_view_with_source_scope(
-                &view,
-                expression_builder,
-                const_values,
-                preparation_mode,
-                context,
-            )?
+            // An enclosing selector may skip a whole expression argument.
+            // Without a selected proof its independent bound is still due.
+            if !structural_child && proof.deferred && !context.in_required_declaration() {
+                context
+                    .numeric_state_mut()
+                    .defer_capacity_proof(tir_reference);
+            }
+            proof.root_bound
         };
+        (preparation, capacity_bound)
+    };
 
-        build_state.refresh_kind_from_preparation(&template_preparation.facts);
+    build_state.refresh_kind_from_preparation(&template_preparation.facts);
+    let is_insert = matches!(build_state.kind, TemplateType::SlotInsert(_));
 
-        // A compile-time template has no parent template to receive an escaped `$in name: ...`
-        // helper. Head-chain composition already ran, so a surviving contribution cannot be
-        // routed and the constant would otherwise fail later as a generic non-foldable value.
-        if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
-            && matches!(
-                template_preparation.outcome,
-                TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::SlotContribution)
-            )
-        {
-            let escaped_insert = {
-                let store = context.template_ir_store.borrow();
-                let view = TirView::with_minimum_phase(
-                    &store,
-                    tir_reference.root,
-                    tir_reference.phase,
-                    TemplateTirPhase::Composed,
-                    tir_reference.context,
-                )
-                .map_err(TemplateError::from)?;
-                first_escaped_insert_site(&view)?
-            };
-            if let Some(site) = escaped_insert {
-                return Err(templates::invalid_template_slot(
-                    InvalidTemplateSlotReason::NamedInsertOutsideParentSlot,
-                    site.slot_name,
-                    site.insert_name,
-                    site.span.or(construction_span),
-                )
-                .into());
-            }
-        }
-
-        // Write the parser-local classification through the store owner before
-        // constructing the durable handle. All later consumers read this TIR entry through the
-        // handle.
-        let template_id = tir_reference.root;
-        let mut template_ir_store = context.template_ir_store.borrow_mut();
-        template_ir_store.set_template_kind(template_id, build_state.kind.to_owned())?;
-        if let Some(directive_span) = build_state.slot_insert_directive_span {
-            template_ir_store.set_slot_insert_directive_span(template_id, directive_span)?;
-        }
-        drop(template_ir_store);
-
-        let template = Template {
-            tir_reference,
-            span: construction_span,
-            body_only_directive_span: build_state.body_only_directive_span,
-        };
-
-        if matches!(
-            control_flow_validation,
-            TemplateControlFlowValidationMode::RuntimeCapable
-        ) && template_preparation.facts.has_escaped_insert_helpers
-        {
-            let store = context.template_ir_store.borrow();
-
-            validate_runtime_template_control_flow_slot_artifacts(&template, &store)?;
-        }
-
-        increment_frontend_counter(FrontendCounter::TemplateCount);
-        match control_flow_validation {
-            TemplateControlFlowValidationMode::ConstRequired => {
-                increment_frontend_counter(FrontendCounter::ConstTemplateCount);
-            }
-            TemplateControlFlowValidationMode::RuntimeCapable => {
-                increment_frontend_counter(FrontendCounter::RuntimeTemplateCount);
-            }
-        }
-
-        Ok(PreparedTemplateConstruction {
-            template,
-            preparation: template_preparation,
-        })
+    // Write the parser-local classification through the store owner before
+    // constructing the durable handle. All later consumers read this TIR entry through the
+    // handle.
+    let template_id = tir_reference.root;
+    let mut template_ir_store = context.template_ir_store.borrow_mut();
+    template_ir_store.set_template_kind(template_id, build_state.kind)?;
+    if is_application {
+        template_ir_store.mark_receiver_application(template_id)?;
     }
+    if let Some(bound) = capacity_bound {
+        template_ir_store.set_capacity_bound(template_id, bound)?;
+    }
+    if let Some(kind) = template_preparation.stored_template_kind() {
+        template_ir_store.remember_stored_template_kind(tir_reference, kind);
+    }
+    if let Some(directive_span) = build_state.slot_insert_directive_span {
+        template_ir_store.set_slot_insert_directive_span(template_id, directive_span)?;
+    }
+    drop(template_ir_store);
+
+    let template = Template {
+        tir_reference,
+        span: construction_span,
+        body_only_directive_span: build_state.body_only_directive_span,
+    };
+
+    // Validate a fill before storage or guard-only discard. A retained
+    // control can already contain an unresolved insert in its body.
+    let facts = template_preparation.facts;
+    if is_insert && (facts.has_escaped_insert_helpers || facts.has_retained_numeric_intakes)
+        || facts.has_escaped_insert_helpers
+            && matches!(
+                control_flow_validation,
+                TemplateControlFlowValidationMode::RuntimeCapable
+            )
+    {
+        let store = context.template_ir_store.borrow();
+
+        validate_runtime_template_control_flow_slot_artifacts(
+            &template,
+            &store,
+            expression_builder,
+        )?;
+    }
+
+    // An inner application has already consumed its own fills. A surviving
+    // insert cannot cross another fill, even if the latter is stored or discarded.
+    let escaped_fill = is_insert && facts.has_escaped_insert_helpers;
+    let escaped_constant = matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
+        && !is_insert_carrier
+        && matches!(
+            template_preparation.outcome,
+            TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::SlotContribution)
+        );
+    if escaped_fill || escaped_constant {
+        let store = context.template_ir_store.borrow();
+        let view = TirView::with_minimum_phase(
+            &store,
+            tir_reference.root,
+            tir_reference.phase,
+            TemplateTirPhase::Composed,
+            tir_reference.context,
+        )?;
+        if let Some(site) = first_escaped_insert_site(&view, expression_builder)? {
+            let reason = if escaped_fill {
+                InvalidTemplateSlotReason::InsertTargetsUnknownNamedSlot
+            } else {
+                InvalidTemplateSlotReason::NamedInsertOutsideParentSlot
+            };
+            return Err(templates::invalid_template_slot(
+                reason,
+                site.slot_name,
+                site.insert_name,
+                site.span.or(construction_span),
+            )
+            .into());
+        }
+    }
+
+    increment_frontend_counter(FrontendCounter::TemplateCount);
+    match control_flow_validation {
+        TemplateControlFlowValidationMode::ConstRequired => {
+            increment_frontend_counter(FrontendCounter::ConstTemplateCount);
+        }
+        TemplateControlFlowValidationMode::RuntimeCapable => {
+            increment_frontend_counter(FrontendCounter::RuntimeTemplateCount);
+        }
+    }
+
+    Ok(PreparedTemplateConstruction {
+        template,
+        preparation: template_preparation,
+        retained_slot_default: build_state.retained_slot_default,
+    })
 }
 
 fn default_nested_style_for_source_path(
@@ -721,7 +2007,7 @@ fn default_nested_style_for_source_path(
     Some(markdown_default_style())
 }
 
-fn is_moth_template_content_constant_path(
+pub(crate) fn is_moth_template_content_constant_path(
     source_path: PathId,
     string_table: &StringTable,
     path_fork: &PathInternerFork,
@@ -781,6 +2067,28 @@ fn apply_default_style_if_needed(
     }
 }
 
+fn reject_ordered_lane_restrictions(
+    build_state: &TemplateBuildState,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    if let Some(restriction) = build_state.style.ordered_output_restriction() {
+        let source = build_state
+            .style
+            .ordered_directive_site
+            .map(|(_, source)| source);
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+            source.or(span),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "tests/create_template_node/mod.rs"]
 mod create_template_node_tests;
+
+#[cfg(test)]
+#[path = "tests/ordered_construction/mod.rs"]
+mod ordered_construction_tests;

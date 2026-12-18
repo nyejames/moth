@@ -6,15 +6,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
 [$in title:["@core/css"]]
 [$in description:["Inline style fragments from the universal Core source package."]]
 [$in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # @core/css
 

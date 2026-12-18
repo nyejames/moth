@@ -2,9 +2,8 @@
 
 This README guides humans and agents editing `docs/docs/patterns/`. The pages
 are a user-facing introduction to building larger Moth programs and an
-**authority for intended composition patterns**. They describe the accepted
-final design, including work not yet implemented. They are not an alternate
-language grammar or a status matrix.
+**authority for intended composition patterns**. Write examples in the language described by the topic references.
+Keep implementation status in the progress matrices.
 
 ## Why this section exists
 
@@ -33,8 +32,8 @@ page, docs index, sidebar, pager and this map together.
 ### Source is the composition system
 
 - Use normal nominal types, values, const functions, functions, collections,
-  choices and templates. Do not invent a `$component` directive, macros,
-  closures or a second HTML-specific expression language.
+  choices and templates. HTML composition uses the same expression language
+  as the rest of Moth.
 - Use local `$slot` / `$in` for immediate template composition. Ordinary
   slots do not search ancestor templates and their contribution routing does
   not escape bindings or function results.
@@ -43,9 +42,11 @@ page, docs index, sidebar, pager and this map together.
   and explicit resource dependencies. An `html_page()`-style const function
   composes these records. The helper names and exact signatures are
   **illustrative proposals**, not fixed shipped `@core/html` API.
-- Direct entry templates `[...]` are const-required by default. Only
-  `~[...]` creates a runtime top-level fragment. `#[]` is removed. An
-  ordinary `#=` binding still declares a compile-time value.
+- Direct entry templates `[...]` are const-required by default. The
+  parameterless source directive `$runtime` on the preceding line makes one
+  direct entry template a runtime body fragment. It cannot annotate a named
+  builder contribution. An ordinary `#=` binding still declares a compile-time
+  value.
 - Use plain `.mtf` content assets for authored Markdown and reusable
   static text. Their implicit `content` constant uses the fixed HTML template
   prelude. They do not inherit declarations from a containing entry.
@@ -59,15 +60,15 @@ page, docs index, sidebar, pager and this map together.
 - Component authors declare the resources their result needs. The page
   explicitly forwards them to the builder. Builders own resource validation,
   output placement, URL contexts and stylesheet deduplication by stable
-  resource origin. Source Strings do not compare unresolved resources by
+  resource origin. Source strings do not compare unresolved resources by
   rendered URL.
-- The current HTML `stylesheets` slot accepts exactly one tracked CSS
-  resource per insert. Passing a concatenated structural String containing
-  several CSS origins is an **intended extension to investigate** and is not
-  current source acceptance. Examples using it must say so. A collection-
-  valued builder handoff is an alternative still open, not a settled syntax.
+- Each HTML `stylesheets` insert takes one tracked CSS resource. Use separate
+  direct inserts for independent resources. Additional resource handoffs
+  remain separate design work.
+- A bracket applies one receiving wrapper. Apply several named style inserts
+  to that receiver in the same head. Nest another receiving element explicitly.
 - The current `head` slot deduplicates *complete direct contributions*
-  after URL rendering. Concatenating several head snippets into one String
+  after URL rendering. Concatenating several head snippets into one string
   loses the per-snippet boundary: do not claim independent head/script
   deduplication. A final component representation must preserve required
   contribution boundaries or explicitly keep head contributions separate.
@@ -93,7 +94,7 @@ page, docs index, sidebar, pager and this map together.
 
 ### Runtime is explicit and typed
 
-- Constructing or rendering an HTML String does not mount a DOM object, create
+- Constructing or rendering an HTML string does not mount a DOM object, create
   a subscription, start a listener or trigger a rerender. Ordinary runtime
   functions activate behaviour after the page's elements exist.
 - `@builder/web/page` owns page location and navigation capabilities. The intended
@@ -103,9 +104,9 @@ page, docs index, sidebar, pager and this map together.
   permanent JS helper.
 - The intended `@builder/web/events` requires Channel delivery, structured async,
   host-to-Moth ingress, scheduling and lifetime ownership. Browser events
-  become ordinary typed messages. `Route of ...` supplies constructor
-  completion, **not** a destination or callback. `Wire of T` preserves a
-  binding's identity, **not** a subscription.
+  become ordinary typed messages. In the planned closure design, a Moth-owned
+  component can call a handler to construct a message. The consumer chooses
+  where to send it and when to redraw.
 - There is no accepted final user-facing event subscription API yet. Do not
   fabricate concrete `listen()`, `mount()`, `on_change()` or callback
   signatures and call them official. Show the message/data flow as a diagram
@@ -147,19 +148,17 @@ Each pattern page should contain:
 - An **Advanced** explanation of dependency boundaries, tradeoffs, relevant
   compiler/builder ownership, error/lifetime behaviour and what to avoid.
 - Links to the canonical language, packages and project docs for exact rules.
-- A clear local note before conceptual code that uses unimplemented features.
-  Use present tense for settled semantics. Use "planned", "proposed" or
-  "illustrative" for unsettled package APIs.
 - A meaningful next-page link or entry pager.
 
-Prefer complete, idiomatic examples over disconnected signatures. A code block
-should have one clear purpose, no obsolete syntax and no invented type
-conversions. A proposed declaration can be useful, but label it as proposed and
-do not imply it compiles on the current alpha. Avoid offering two equally
-prominent ways to do the same common task.
+Describe language and package behaviour in the present tense. Keep support
+status in the progress matrix. Omit speculative API signatures. Show how an
+application divides responsibilities when exact package signatures are open.
 
-Show literal fragment syntax in prose as a quoted String, such as
-`["~[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
+Prefer complete, idiomatic examples. Give each block one clear purpose and
+show the simplest way to achieve it.
+
+Show literal fragment syntax in prose as a quoted string, such as
+`["[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
 from the template parser, so a bare fragment in prose runs as a nested template
 instead of reading as an example.
 
@@ -173,7 +172,8 @@ the relevant unsuffixed references and the current roadmap/progress matrix:
 - `docs/docs/templates/`, `docs/docs/constants/` and
   `docs/compiler-design-overview.md` for TIR, constant semantics and slots.
 - `docs/docs/directives/directives.mtf` for directive attachment/ownership.
-- `docs/docs/wiring/wiring.mtf` for Wire, Route and Channel constraints.
+- `docs/docs/closures/closures.mtf` for callback signatures, captures and retention.
+- `docs/docs/async/channels.mtf` for channel transport and endpoint lifetimes.
 - `docs/docs/packages/core/`, `docs/docs/packages/builder/` and
   `docs/docs/packages/external-binding-contracts.mtf` for @core/html, @core/css,
   @builder/web/page, DOM prerequisites and JS ABI limits.
@@ -189,8 +189,12 @@ design review. Never silently change a language rule in an illustrative guide.
 
 Before publishing changes, confirm:
 
-1. Syntax uses `[...]` / `~[...]` for direct entry fragments, `#|...|`
-   for future const functions and `$export` with the three current roots.
+1. Syntax uses bare `[...]` for const-required direct entry fragments and
+   preceding-line `$runtime` for runtime body fragments,
+   `#{` for const functions with the signature on its own line and `$export`
+   with the three current roots. Callback slots use head-only braces and
+   contextual literals use `{names: body}` with explicit returns. A function
+   with no arguments or returns opens with `{:`.
 2. Code imports legal packages through their correct facade and respects
    same-module versus cross-module visibility.
 3. `.mtf` examples use documented source/formatting rules and links.
@@ -200,13 +204,5 @@ Before publishing changes, confirm:
 6. Basic and Advanced sections complement rather than repeat each other.
 7. Sidebar and entry links resolve to real pages. Run the documentation gate
    from `docs/developer-docs/style-guide/validation.mtf` when available.
-8. Any new public API suggestion is explicitly labelled and discussed with
-   the project lead before it becomes an accepted package contract.
-
-## Planned next work
-
-This guide intentionally precedes two separate design/implementation plans:
-one for a minimal `@builder/web/dom` synchronous package and one for deferred
-`@builder/web/events`/Channel host ingress. Do not treat their implementation as part
-of this documentation PR. The component library API is also a future
-`@core/html` source-package design task.
+8. Discuss new public API suggestions with the project lead before including
+   them in an example.

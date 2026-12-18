@@ -3,13 +3,13 @@ Trait incompatibility records that two traits cannot both be claimed by the same
 ### Trait incompatibility syntax
 
 [codeblock, $code "moth":
-    TEXT must:
-        text |This| -> String
-    ;
+    TEXT = {
+        text {This -> String},
+    }
 
-    FALLIBLE_TEXT must:
-        try_text |This| -> String, Error!
-    ;
+    FALLIBLE_TEXT = {
+        try_text {This -> String, Error!},
+    }
 
     TEXT must not FALLIBLE_TEXT
 ]
@@ -18,6 +18,8 @@ Trait incompatibility records that two traits cannot both be claimed by the same
 
 - Incompatibility is trait metadata.
 - It is symmetric.
+- `ANY` cannot appear on either side of `must not` because every eligible
+  type satisfies it.
 - A concrete type cannot explicitly conform to both sides.
 - Several incompatible traits may be listed.
 - It affects conformance validation only.

@@ -4,10 +4,10 @@ Box type T = |
 |
 
 $export
-make_box type T |value T| -> Box of T:
+make_box type T {value T  -> Box of T:
     return Box(value)
-;
+}
 
-label type T |this Box of T| -> String:
+label type T {this Box of T  -> String:
     return "generic namespace receiver"
-;
+}

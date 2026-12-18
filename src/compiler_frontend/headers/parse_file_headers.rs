@@ -6,7 +6,7 @@
 //! WHY: syntax preparation must complete before provider interfaces exist, so callers prepare
 //! retained syntax first and bind it later without retokenizing or reparsing source.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::arena::{HeaderStats, TokenStats};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -31,6 +31,7 @@ use crate::compiler_frontend::headers::constant_dependencies::{
     ConstantDependencyInput, add_constant_initializer_dependencies,
 };
 use crate::compiler_frontend::headers::dependency_canonicalization::canonicalize_local_ordering_hints;
+use crate::compiler_frontend::headers::file_dependency_clauses::ConfigDependencyValidation;
 use crate::compiler_frontend::headers::file_parser::{finish_file_output, parse_headers_in_file};
 use crate::compiler_frontend::headers::ordering_hints::collect_qualified_reference_ordering_hints;
 use crate::compiler_frontend::headers::public_exports::build_public_exports;
@@ -139,6 +140,8 @@ pub fn parse_file_headers_with_table(
     let mut parse_context = HeaderParseContext {
         file_role,
         is_config_file,
+        config_dependencies: (file_role == FileRole::ConfigBootstrap)
+            .then(ConfigDependencyValidation::default),
         style_directives:
             crate::compiler_frontend::style_directives::StyleDirectiveRegistry::built_ins(),
         string_table,
@@ -174,6 +177,19 @@ pub fn parse_file_headers_with_table(
         .map(|state| (state, cursor.position()))
     };
     let file_output = match parsed {
+        Ok((state, _))
+            if let Some(diagnostic) =
+                parse_context
+                    .config_dependencies
+                    .as_ref()
+                    .and_then(|dependencies| {
+                        dependencies.unclaimed_qualifier(&path_syntax, file_id)
+                    }) =>
+        {
+            Err(FileFrontendPrepareFailure::Diagnosed(
+                state.into_error(diagnostic),
+            ))
+        }
         Ok((state, end_index)) => finish_file_output(
             owner,
             source_file,
@@ -535,7 +551,7 @@ fn collect_source_build_config_contracts(
 pub(in crate::compiler_frontend) fn bind_module_headers(
     prepared: PreparedHeaderSyntax,
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &crate::compiler_frontend::public_interface::SourceProviderDependencySet<
         '_,
     >,
@@ -570,7 +586,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
             source_files,
             external_package_registry,
             source_provider_dependencies,
-            external_dependency_resolution_table,
+            external_imports,
             string_table,
             path_fork,
         )
@@ -587,7 +603,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
     let binding_environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         source_files,
         string_table,

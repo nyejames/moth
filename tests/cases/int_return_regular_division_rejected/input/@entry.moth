@@ -1,5 +1,5 @@
-calc || -> I32:
+calc {  -> I32:
     return 5 / 2
-;
+}
 
 calc()

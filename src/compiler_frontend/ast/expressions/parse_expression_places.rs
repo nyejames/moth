@@ -17,29 +17,30 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::ValueDeclarationRef;
+use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::numeric_construction::NumericBindingId;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidCopyTargetReason, InvalidReceiverCallReason, ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidCopyTargetReason,
+    InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// One parsed `copy` operand.
@@ -51,7 +52,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 ///      default value that the language has not selected.
 pub(super) enum ParsedCopyPlace {
     /// A ready place payload with its concrete type.
-    Ready { place: PlaceId, type_id: TypeId },
+    Ready {
+        place: PlaceId,
+        type_id: TypeId,
+        is_const_record: bool,
+    },
     /// A pending numeric binding reference whose copy completes at the body root.
     PendingNumeric {
         binding: NumericBindingId,
@@ -126,7 +131,6 @@ pub(super) fn parse_mutable_receiver_expression(
                 expression,
                 RetainedOperandInput {
                     chain_access: PostfixChainAccess::mutable_marker(marker_span),
-                    expected: ExpectedType::Infer,
                     value_mode: &ValueMode::MutableReference,
                 },
                 context,
@@ -150,6 +154,16 @@ pub(super) fn parse_mutable_receiver_expression(
         )
         .into());
     };
+
+    if context.rejects_const_initializer_operand(receiver) {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                token_stream.current_string_id_in(string_table)?,
+                Some(token_stream.current_span()),
+            ),
+        ));
+    }
 
     token_stream.advance();
     let receiver_expression = parse_field_access_expression_with_receiver_access(
@@ -291,6 +305,16 @@ pub(super) fn parse_copy_place_expression(
                 .into());
             };
 
+            if context.rejects_const_initializer_operand(place_declaration) {
+                return Err(ExpressionParseError::NonConstantReferenceInConstant(
+                    choices_control_flow::compile_time_evaluation_error(
+                        CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                        token_stream.current_string_id_in(string_table)?,
+                        Some(token_stream.current_span()),
+                    ),
+                ));
+            }
+
             if context
                 .source_callable_contract(place_declaration)
                 .is_some()
@@ -309,11 +333,11 @@ pub(super) fn parse_copy_place_expression(
                 let reference_expression = reference_expression_from_declaration(
                     place_declaration,
                     context,
-                    type_interner,
                     expression_builder,
                     const_values,
                     string_table,
                     reference_span,
+                    StoredTemplateUse::at_reference(token_stream, StoredTemplateUse::ORDINARY),
                 )?;
                 token_stream.advance();
 
@@ -328,6 +352,7 @@ pub(super) fn parse_copy_place_expression(
                         // A `copy` operand is a place: an authored boundary catch never attaches to
                         // a retained receiver call here.
                         false,
+                        StoredTemplateUse::ORDINARY,
                         context,
                         type_interner,
                         expression_builder,
@@ -356,6 +381,7 @@ pub(super) fn parse_copy_place_expression(
                 let copied_view = expression_builder.view_owned(copied_expression)?;
                 let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
                 let copied_span = copied_view.span();
+                let is_const_record = copied_view.is_const_record_value();
                 let Some(place) =
                     place_expression_from_expression(expression_builder, copied_expression)?
                 else {
@@ -366,7 +392,11 @@ pub(super) fn parse_copy_place_expression(
                     .into());
                 };
 
-                Ok(ParsedCopyPlace::Ready { place, type_id })
+                Ok(ParsedCopyPlace::Ready {
+                    place,
+                    type_id,
+                    is_const_record,
+                })
             }
         }
 
@@ -414,7 +444,7 @@ fn resolve_place_root<'a>(
     token_stream: &mut AstCursor,
     context: &'a ScopeContext,
     string_table: &mut StringTable,
-) -> Result<ValueDeclarationRef<'a>, ExpressionParseError> {
+) -> Result<ScopeDeclarationRef<'a>, ExpressionParseError> {
     let span = token_stream.current_span();
     let declaration = match token_stream.current_tag() {
         TokenTag::THIS => context.resolve_this_reference(string_table.intern("this"), span)?,
@@ -427,7 +457,7 @@ fn resolve_place_root<'a>(
                         "place root symbol had no string payload",
                     )
                 })?;
-            context.resolve_value_reference(symbol_id, span)?
+            context.resolve_value_reference(symbol_id, span, string_table)?
         }
         _ => {
             return Err(InfrastructureFailure::internal(

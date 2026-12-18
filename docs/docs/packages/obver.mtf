@@ -1,0 +1,143 @@
+# Obvious Versioning (ObVer)
+
+Obvious Versioning (ObVer) is a calendar-based versioning standard.
+
+It's ideal for software that wants to tie its major version to a date (sometimes used as a separate "edition"), or that needs to track different builds of the same software.
+
+ObVer is designed to make it easy to:
+- See when a major version was first released
+- Distinguish alternative builds and pre-releases from official releases
+- Read and compare compact version numbers using one consistent set of rules
+
+ObVer combines ideas from @https://calver.org (CalVer) and @https://semver.org (SemVer).
+
+ObVer uses a calendar date in place of SemVer's major number, defines one format with optional month and day precision, and specifies how labels identify and select builds.
+
+Where terminology isn't defined here, use the definitions from SemVer.
+
+## Format
+
+[codeblock, $code "text":
+    YYYY[-MM[-DD]].MINOR[.MICRO][-LABEL]
+]
+
+- `YYYY` is the four-digit UTC year of the major version.
+- `MM` is the optional two-digit month (`01` to `12`).
+- `DD` is the optional two-digit day, which requires `MM` and must form a valid Gregorian date.
+- `MINOR` counts backward-compatible feature releases within a major version, starting at `0`.
+- `MICRO` counts backward-compatible patch releases within a minor version, starting at `0`.
+- `LABEL` optionally identifies an alternative build.
+
+The year and any month or day form the major version (`MAJOR`). Together with `MINOR` and `MICRO`, this forms the numeric version. The complete version, including any label, is the build identifier.
+
+Dates use the Gregorian calendar and UTC. `0000` isn't a valid date.
+
+Numeric counters use one to six decimal digits without leading zeroes, except 0.
+
+## Release rules
+
+The official release history consists of unlabelled releases, which follow these rules:
+
+- The first official release must be `MAJOR.0`, regardless of any earlier labelled builds.
+- A backward-incompatible change to the public contract requires a new date-based major version. Reset `MINOR` and `MICRO` to `0`.
+- A backward-compatible feature release increments `MINOR` by one within its major version and resets `MICRO` to `0`.
+- A release containing only backward-compatible fixes increments `MICRO` by one within its minor version.
+- A changed source revision published as an official release requires a new numeric version.
+
+The date of a new official major version must match the UTC date on which that major version is first released, to the precision specified. Each new official major version must be numerically greater than all previous official major versions.
+
+Normally, the year is enough. Add the current UTC month or day when another breaking release requires a distinct major version in the same year. After a month-qualified major version, a new major version in the same year cannot return to the year-only form. Once a major version includes the current UTC day, no further official major version can be introduced on that day.
+
+A major version can remain in use across multiple years. Older major and minor versions can continue to receive backward-compatible releases after newer versions have been released. Increment the relevant counter from the latest official release within the major or minor version being updated.
+
+## Ordering
+
+Compare numeric versions in this order: year, month, day, `MINOR` and `MICRO`.
+Missing month, day and `MICRO` components compare as `0`. Labels never affect precedence.
+Compare parsed numbers, not strings.
+
+Omit `MICRO` whenever it's `0`. For example, `2026.32` and `2026.32.0` compare equally, but only `2026.32` is canonical.
+Tools can accept the explicit `.0` on input but must emit the canonical spelling.
+
+An example of versions in ascending order:
+
+[codeblock, $code "text":
+    2026.0
+    2026.32
+    2026.32.1
+    2026-11.0
+    2026-11-20.0
+    2026-11-20.2.1
+    2027.0
+]
+
+Numeric ordering is independent of the order in which builds are published.
+
+## Build labels
+
+A label is a lowercase ASCII `snake_case` identifier.
+It starts with a letter and uses only lowercase letters, digits and single underscores separating non-empty parts.
+Append it after one hyphen. ObVer doesn't define reserved label names.
+
+[codeblock, $code "text":
+    2027.2
+    2027.2-alpha
+    2027.2-beta
+    2027.2-debug
+    2027.2-preview
+    2027.2-wasm
+    2027.2.1-re_release
+]
+
+Labels identify builds that differ from the official release history in their source code, build configuration or both. A labelled build can use an existing official version or a numeric version that hasn't been officially released yet. Publishing a labelled build doesn't reserve that numeric version or advance the official release history.
+
+Labelled builds must follow the version format but don't have to follow the official release rules. Changes to a labelled build can be published under a different label, a different numeric version or both.
+
+`2027.2-debug` and `2027.2` have equal numeric precedence but identify different builds. Published build identifiers must be unique and immutable within the project.
+
+The definition of a "build" is flexible, but some good examples are:
+- Using different compilers or build systems to build the same source code. The behaviour of the output should be identical in this case, but the builds are labelled differently for clarity.
+- A version of the software on a parallel branch experimenting with changes to an existing version, clearly marked as separate from the official release history.
+- A pre-release or special version that may differ from the main release history but should be clearly marked as separate.
+
+## Selecting builds
+
+An exact version request must match the complete build identifier, including the presence or absence of a label. Resolution fails if that build doesn't exist.
+
+Use the unlabelled identifier for the official stable release. A numeric version may exist only as labelled builds. If an official release later uses that numeric version, its source code may differ from the earlier builds.
+
+Sharing a numeric version doesn't guarantee compatibility between builds. Consumers must still satisfy the platform, feature or ABI requirements of the selected build. ObVer doesn't define version ranges or compatibility-based build selection.
+
+## Pre-release versioning
+
+A pre-release is a development build published before its intended official release. Developers can choose when their API is stable and ready for an official release.
+
+Pre-releases must have a label that indicates their status, such as `alpha`, `beta`, `rc` or `pre_release`. As with other labelled builds, changes to their numeric versions carry no compatibility guarantees.
+
+Before the first official release, you can carry a label such as `beta` through development and reset the version when the software is ready. The first official release begins at `MAJOR.0`, even if that version compares lower than earlier pre-releases. The major date is taken from the date of the first official release, rather than the date of an earlier pre-release.
+
+For example, the following builds could be published in this order (some intermediate releases are omitted):
+
+[codeblock, $code "text":
+    2027.0-beta
+    2027.1-beta
+    2027.2-beta
+    2027.0
+    2027.1
+    2027-01.2
+    2027-01.2.1
+    2027-01.2.1-hotfix
+]
+
+The first unlabelled release serves the same purpose as SemVer's `1.0.0` release. Later pre-release phases cannot reset an established official release history.
+
+## Tooling
+
+ObVer needs its own parser, comparator and build selector.
+Some numeric forms also satisfy SemVer syntax, but tools must use ObVer's ordering and build selection rules.
+
+The format uses characters suitable for ordinary directory names, filenames and Git tags without rewriting separators.
+
+ObVer can replace separate software edition names. Support policies are outside the scope of the standard.
+
+Here is a @https://github.com/nyejames/obver_parser (Rust library that implements an ObVer parser).

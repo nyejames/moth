@@ -62,6 +62,167 @@ fn has_resolved_outcome_reason(
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn directory_file_values_respect_registered_package_and_library_boundaries() {
+    use super::super::source_tree_index::ProjectSourcePackageFacts;
+    use crate::build_system::package_libraries::validate_package_libraries;
+    use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("test root should be created");
+    let project = fs::canonicalize(temp.path()).expect("project root should canonicalize");
+    let package = project.join("vendor/sdk_ui");
+    fs::create_dir_all(&package).expect("package directory should be created");
+    fs::write(project.join("@entry.moth"), "").expect("entry root should be created");
+    fs::write(package.join("@package.moth"), "").expect("package facade should be created");
+    fs::write(package.join("notes.mtf"), "package content").expect("content should be created");
+    symlink("vendor/sdk_ui", project.join("alias")).expect("package directory alias");
+    fs::create_dir_all(project.join("physical/installed")).expect("library directory");
+    fs::write(
+        project.join("physical/installed/notes.mtf"),
+        "library content",
+    )
+    .expect("library content");
+    symlink("physical/installed", project.join("local_library")).expect("configured library alias");
+    symlink("physical/installed", project.join("sneak")).expect("another alias into the library");
+    symlink("physical", project.join("sneak_parent")).expect("alias to a library ancestor");
+    symlink(
+        "physical/uncreated/nested/notes.mtf",
+        project.join("dangling.mtf"),
+    )
+    .expect("alias through a missing library boundary");
+    let packages = PreparedSourcePackageRoots::from_entries([(
+        "builder/test/ui".to_owned(),
+        package.clone(),
+        package.join("@package.moth"),
+    )]);
+    let mut config = Config::new(project.clone());
+    config.validated_package_libraries = validate_package_libraries(
+        &project,
+        Some(&[
+            "local_library".to_owned(),
+            "physical/uncreated/nested".to_owned(),
+        ]),
+        None,
+        None,
+        &mut StringTable::new(),
+    )
+    .expect("package library roots should validate");
+    let index = SourceTreeIndex::discover(
+        project.clone(),
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        &config,
+        ProjectSourcePackageFacts::Prepared(&packages),
+        &SourceFileKindRegistry::default(),
+        &ExternalImportProviderRegistry::default(),
+        &mut StringTable::new(),
+    )
+    .expect("project source tree should build");
+    let consumer_module = index
+        .module_identities()
+        .module_id_for_directory(&project)
+        .expect("project entry should have a module");
+
+    let mut resources = ResourceInputRegistry::new();
+    let source_files = SourceDatabase::empty();
+    let mut strings = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut path_syntax = PathSyntaxTable::new();
+    let mut discovered_content_sources = Vec::new();
+    let mut resolver = FileReferenceResolver::new(&index, &mut resources);
+    let module_boundary = InvalidCompileTimePathCode::EscapesModuleBoundary;
+    let library_boundary = InvalidCompileTimePathCode::PackageLibraryPath;
+    for (path, class, expected) in [
+        (
+            "vendor/sdk_ui/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            module_boundary,
+        ),
+        (
+            "alias/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            module_boundary,
+        ),
+        (
+            "alias/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+            module_boundary,
+        ),
+        (
+            "local_library/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/notes.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/NOTES.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak_parent/installed/NOTES.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+        (
+            "sneak/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+            library_boundary,
+        ),
+        (
+            "physical/installed/missing.svg",
+            PreparedFileReferenceClass::ResourceFile,
+            library_boundary,
+        ),
+        (
+            "dangling.mtf",
+            PreparedFileReferenceClass::ContentSource,
+            library_boundary,
+        ),
+    ] {
+        let path_id = path_fork
+            .try_intern_portable_path(path, &mut strings)
+            .expect("test path should fit");
+        let source = SourceId::COMPILATION_ROOT;
+        let span = LocalSpan::source_start();
+        let path_syntax_id = path_syntax
+            .try_push_for_source(path_id, source, span)
+            .expect("test path syntax should fit");
+        let reference = PreparedFileReference {
+            span: SourceSpan::new(source, span),
+            source_file: source,
+            path_syntax: path_syntax_id,
+            class,
+        };
+        let resolved = resolver
+            .resolve(
+                consumer_module,
+                &path_syntax,
+                &reference,
+                &source_files,
+                &mut strings,
+                &path_fork,
+                &mut discovered_content_sources,
+            )
+            .expect("a package boundary must produce an authored diagnostic");
+        assert!(
+            has_resolved_outcome_reason(resolved.outcome, expected),
+            "expected a package-boundary rejection for {path}"
+        );
+    }
+    assert!(discovered_content_sources.is_empty());
+    assert!(resources.records().is_empty());
+    assert!(resources.missing_watch_interests().is_empty());
+}
+
 #[test]
 fn case_mismatch_evidence_is_sorted_and_unicode_lowercased() {
     let mut ambiguous = vec!["data".to_owned(), "Data".to_owned()];
@@ -127,6 +288,69 @@ fn synthetic_physical_resolution_cache_reuses_settled_outcome() {
         SingleFileReferenceOutcome::Resource { .. }
     ));
     assert_eq!(resource_inputs.records().len(), 1);
+}
+
+#[test]
+fn synthetic_lexical_root_uses_physical_root_for_targets_and_boundaries() {
+    let temp = tempfile::tempdir().expect("test root should be created");
+    let canonical_root = fs::canonicalize(temp.path()).expect("root should canonicalize");
+    // On Windows this deliberately removes the canonical verbatim prefix, as an in-memory
+    // display name may use the ordinary spelling. Other hosts exercise the same ownership path.
+    let root = crate::compiler_frontend::utilities::basic::normalize_windows_verbatim_path(
+        &canonical_root,
+    );
+    fs::create_dir_all(root.join("child")).expect("child directory should exist");
+    fs::write(root.join("child/@entry.moth"), "").expect("module root should exist");
+    fs::write(root.join("logo.svg"), "resource").expect("resource should exist");
+    fs::write(root.join("child/logo.svg"), "resource").expect("child resource should exist");
+
+    let kinds = SourceFileKindRegistry::new();
+    let mut inputs = ResourceInputRegistry::new();
+    let mut resolver = SingleFileReferenceResolver::new(root.clone(), &kinds, &mut inputs);
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut syntax = PathSyntaxTable::new();
+    let owner = root.join("page.mtf");
+    let mut resolve = |authored: &str| {
+        let path = paths
+            .try_intern_portable_path(authored, &mut strings)
+            .unwrap();
+        let path_syntax = syntax
+            .try_push_for_source(path, SourceId::COMPILATION_ROOT, LocalSpan::source_start())
+            .unwrap();
+        let reference = PreparedFileReference {
+            span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            source_file: SourceId::COMPILATION_ROOT,
+            path_syntax,
+            class: PreparedFileReferenceClass::ResourceFile,
+        };
+        resolver
+            .resolve(&owner, &syntax, &reference, &mut strings, &paths)
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(
+        resolve("logo.svg"),
+        SingleFileReferenceOutcome::Resource { .. }
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("missing.svg"),
+        InvalidCompileTimePathCode::MissingTarget
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("child/logo.svg"),
+        InvalidCompileTimePathCode::EscapesModuleBoundary
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("child/missing.svg"),
+        InvalidCompileTimePathCode::EscapesModuleBoundary
+    ));
+    assert!(has_invalid_path_reason(
+        resolve("_hidden/missing.svg"),
+        InvalidCompileTimePathCode::HiddenPath
+    ));
+    assert_eq!(inputs.records().len(), 1);
+    assert_eq!(inputs.missing_watch_interests().len(), 1);
 }
 
 #[test]
@@ -1062,6 +1286,7 @@ fn package_boundary_resources_inherit_registration_provenance() {
             StablePackageIdentity::source_package(origin, prefix),
             prefix,
             membership,
+            None,
             &SourceFileKindRegistry::new(),
             &ExternalImportProviderRegistry::default(),
             &mut discovery_strings,

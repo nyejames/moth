@@ -13,9 +13,12 @@
 //! expression, so the enclosing fragment owner retains it with the pending operand in place.
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
-    ExplicitConstantPayload, explicit_constant_operand, registered_external_const_eval_op,
+    ExplicitConstantPayload, FoldRequirement, const_cast_policy, explicit_constant_operand,
+    registered_external_const_eval_op,
 };
-use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
+use crate::compiler_frontend::ast::const_values::resolver::{
+    ConstTemplateScope, classify_template_from_effective_tir,
+};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
@@ -24,7 +27,7 @@ use crate::compiler_frontend::ast::expressions::call_arguments::{
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterExpectation,
-    expectations_from_host_function, expectations_from_user_parameters, resolve_call_arguments,
+    expectations_from_host_function, expectations_from_source_parameters, resolve_call_arguments,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression::HandledFallibleHostFunctionCallInput;
@@ -248,7 +251,7 @@ pub(crate) fn parse_function_call_expression(
     // A numeric-dependent argument is retained in place: argument compatibility cannot run
     // before its type is selected, and the call must resume with the same slot routing.
     let parameter_expectations =
-        expectations_from_user_parameters(&signature.parameters, path_fork);
+        expectations_from_source_parameters(&signature.parameters, path_fork, *id, context);
     let raw_args = parse_call_arguments_typed_with_numeric_retention(
         token_stream,
         context,
@@ -304,7 +307,7 @@ pub(crate) fn parse_function_call_expression(
     // nested const call receives them when the outer call executes.
     if evaluation == CallableEvaluation::Const {
         validate_const_call_arguments(
-            &args,
+            args.iter().map(|argument| argument.value),
             id,
             call_span,
             context,
@@ -726,7 +729,7 @@ pub(crate) fn resolve_user_function_call_arguments(
 ///      only when the declaration executes; applying the call-site rule while validating the
 ///      declaration would reject valid const-to-const calls such as `inner(x)`.
 pub(crate) fn validate_const_call_arguments(
-    arguments: &[CallArgument<OwnedExpr>],
+    operands: impl IntoIterator<Item = OwnedExpr>,
     callee_path: &PathId,
     call_span: Option<SourceSpan>,
     context: &ScopeContext,
@@ -735,14 +738,30 @@ pub(crate) fn validate_const_call_arguments(
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     if context.is_const_body() {
-        return Ok(());
+        // These declarations must finish before the enclosing executable
+        // exists. Its partial registry cannot decide which calls are legal.
+        // Removing a local `#` does not remove a directive's own obligation.
+        let reason = if context.in_required_declaration() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
+        } else if context.is_local_const_initializer() {
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
+        } else {
+            return Ok(());
+        };
+        return Err(choices_control_flow::compile_time_evaluation_error(
+            reason,
+            path_fork.component(*callee_path),
+            call_span,
+        )
+        .into());
     }
-    for argument in arguments {
+    for operand in operands {
         let kind = const_argument_kind(
-            expression_builder.view_owned(argument.value)?,
+            expression_builder.view_owned(operand)?,
             context,
             expression_builder,
             const_values,
+            path_fork,
         )?;
         if matches!(kind, ConstValueKind::NonConst) {
             let mut diagnostic = choices_control_flow::compile_time_evaluation_error(
@@ -775,7 +794,41 @@ pub(crate) fn const_argument_kind(
     context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<ConstValueKind, ExpressionParseError> {
+    // A runtime template can discard a required call before TIR const
+    // preparation. Its arguments must still have compile-time cast evidence.
+    if (context.in_discarded_payload() || context.stages_expression_calls())
+        && let ExpressionOperationView::Cast { facts, .. } = view.operation()
+    {
+        const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
+    }
+    // A scheduled declaration has no runtime parameters. Its lexical loop
+    // and pattern bindings become values only when TIR selects the body.
+    // Preparation checks the exact binding paths, including inactive sites.
+    if context.retains_required_calls()
+        && !context.in_discarded_payload()
+        && let ExpressionOperationView::Reference(path) = view.operation()
+        && context.is_body_local_path(path)
+    {
+        return Ok(ConstValueKind::Composite);
+    }
+    // A const call may produce a nominal value that can also be used at runtime. Its
+    // declaration still owns compile-time content even without the const-record classification.
+    if let ExpressionOperationView::Reference(path) = view.operation()
+        && let Some(value) = context.explicit_constant_value(&path, path_fork, const_values)
+    {
+        return Ok(const_values
+            .metadata(value)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "explicit constant reference outside its content owner",
+                )
+            })?
+            .value_kind);
+    }
+
     // A registered infallible host call is compile-time executable even though the call's own
     // evaluation classification stays Runtime. Its arguments must still be compile-time values.
     // The call is matched first so the lookup only refines an operation this classifier already
@@ -786,7 +839,13 @@ pub(crate) fn const_argument_kind(
     {
         for argument in call.arguments().iter() {
             if matches!(
-                const_argument_kind(argument.value(), context, expression_builder, const_values)?,
+                const_argument_kind(
+                    argument.value(),
+                    context,
+                    expression_builder,
+                    const_values,
+                    path_fork,
+                )?,
                 ConstValueKind::NonConst
             ) {
                 return Ok(ConstValueKind::NonConst);
@@ -802,14 +861,14 @@ pub(crate) fn const_argument_kind(
                 &context.template_ir_store,
                 expression_builder,
                 const_values,
-                Some(context.external_package_registry.as_ref()),
+                ConstTemplateScope::Required(context),
             )
         })
         .map_err(ExpressionParseError::from)?;
     if !matches!(kind, ConstValueKind::NonConst) {
         return Ok(kind);
     }
-    const_composite_argument_kind(view, context, expression_builder, const_values)
+    const_composite_argument_kind(view, context, expression_builder, const_values, path_fork)
 }
 
 /// Classify data construction whose leaves include required const calls.
@@ -824,11 +883,12 @@ fn const_composite_argument_kind(
     context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<ConstValueKind, ExpressionParseError> {
     let all_constant = |values: &mut dyn Iterator<Item = ExpressionView<'_>>| {
         for value in values {
             if matches!(
-                const_argument_kind(value, context, expression_builder, const_values)?,
+                const_argument_kind(value, context, expression_builder, const_values, path_fork)?,
                 ConstValueKind::NonConst
             ) {
                 return Ok(false);
@@ -837,17 +897,18 @@ fn const_composite_argument_kind(
         Ok::<bool, ExpressionParseError>(true)
     };
 
+    if let Some(call) = view.operation().source_const_call() {
+        let mut operands = call
+            .receiver
+            .into_iter()
+            .chain(call.arguments.iter().map(|argument| argument.value()));
+        return if all_constant(&mut operands)? {
+            Ok(ConstValueKind::Composite)
+        } else {
+            Ok(ConstValueKind::NonConst)
+        };
+    }
     match view.operation() {
-        ExpressionOperationView::Call(call)
-            if call.metadata().evaluation == CallableEvaluation::Const =>
-        {
-            let mut arguments = call.arguments().iter().map(|argument| argument.value());
-            if all_constant(&mut arguments)? {
-                Ok(ConstValueKind::Composite)
-            } else {
-                Ok(ConstValueKind::NonConst)
-            }
-        }
         ExpressionOperationView::Collection(values) => {
             if all_constant(&mut values.iter())? {
                 Ok(ConstValueKind::Composite)
@@ -856,18 +917,14 @@ fn const_composite_argument_kind(
             }
         }
         ExpressionOperationView::Map(entries) => {
-            let mut values = entries
-                .iter()
-                .flat_map(|entry| [entry.key(), entry.value()]);
-            if all_constant(&mut values)? {
+            if all_constant(&mut entries.keys_and_values())? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)
             }
         }
         ExpressionOperationView::Struct { fields }
-        | ExpressionOperationView::Choice { fields, .. }
-        | ExpressionOperationView::RouteConstruct { fields, .. } => {
+        | ExpressionOperationView::Choice { fields, .. } => {
             if all_constant(&mut fields.iter().map(|field| field.value()))? {
                 Ok(ConstValueKind::Composite)
             } else {
@@ -880,7 +937,7 @@ fn const_composite_argument_kind(
         | ExpressionOperationView::LogicalNot { operand: value }
         | ExpressionOperationView::NumericUnary { operand: value, .. }
         | ExpressionOperationView::PropagateOption { value } => {
-            const_argument_kind(value, context, expression_builder, const_values)
+            const_argument_kind(value, context, expression_builder, const_values, path_fork)
         }
         ExpressionOperationView::NumericBinary { left, right, .. }
         | ExpressionOperationView::LogicalBinary { left, right, .. }

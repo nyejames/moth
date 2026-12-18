@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 
 #[test]
 fn trait_declaration_headers_parse_requirement_shells() {
@@ -33,8 +34,8 @@ fn trait_declaration_headers_parse_requirement_shells() {
 
     let copy_requirement = &declaration.requirements[2];
     assert!(matches!(
-        copy_requirement.signature.parameters[1].type_annotation,
-        ParsedTypeRef::This { .. }
+        copy_requirement.signature.parameters[1].kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::This { .. })
     ));
     assert!(matches!(
         copy_requirement.signature.ordinary_return_slots()[0].value,
@@ -187,7 +188,7 @@ fn trait_requirement_rejects_mutable_this_after_receiver() {
 #[test]
 fn trait_requirement_rejects_composed_this_type_forms() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, values {This}|\n;\n",
+        "BAD must:\n    wrong |This, values [This]|\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -489,18 +490,22 @@ fn multiline_trait_closer_after_a_requirement_reports_the_closer_and_must_colon(
 
 #[test]
 fn trait_closer_trailing_code_reports_the_first_trailing_token() {
-    let source = "MARKER must:\n; io.line(\"x\")\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    for (source, trailing) in [
+        ("MARKER must:\n; io.line(\"x\")\n", "io"),
+        ("MARKER must:\n;}\n", "}"),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
 
-    assert_scope_layout_diagnostic(
-        outcome,
-        "trait closer trailing code",
-        "invalid_scope_layout.content_after_closer",
-        source_span_for(source, "io", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
+        assert_scope_layout_diagnostic(
+            outcome,
+            "trait closer trailing code",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, trailing, 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, ";", 0),
+            )],
+        );
+    }
 }

@@ -11,11 +11,11 @@ publish the selected names under a public route instead of the facade root.
     @components/card CardData as Card, render_card
 
     $export @forms/numbers
-    @core/math PI, sin
+    @core/math pi, sin
 ]
 
-This publishes `Card` and `render_card` at the facade root and `PI` and `sin`
-under the nested `forms/numbers` route, reached as `@library/forms/numbers PI`.
+This publishes `Card` and `render_card` at the facade root and `pi` and `sin`
+under the nested `forms/numbers` route, reached as `@library/forms/numbers pi`.
 `CardData` remains available under its original name only if the facade also
 selects it without an alias. A leaf `as` alias is both the local selected name
 and the public name.
@@ -74,6 +74,12 @@ Re-exports require a nonempty list of flat, explicit selections. Whole namespace
 Re-exports preserve the selected declaration's origin, type and callable error
 contract through any number of hops. The publishing facade owns the binding. A
 route changes where that binding appears, not its origin identity.
+
+Every public leaf follows the resolved declaration's naming category, including
+an authored `as` rename. Function and constant leaves use `snake_case`, type
+leaves use `PascalCase` and trait leaves use `UPPER_CASE`. A wrong-case public
+name is a hard diagnostic. Route-path spelling follows its separate path
+contract. See @../language-overview/#comments-and-naming (Comments and naming).
 
 The public identity is `(route, leaf)`. Distinct names in one route merge into
 one public namespace. Two selected names that resolve to the same leaf in one

@@ -17,6 +17,7 @@
 use super::module_identity::{ModuleId, ModuleIdentityRecord, ModuleIdentityTable};
 use super::source_loading::io_kind_indicates_damaged_install;
 use crate::build_system::output::ValidatedDirectoryOutputSettings;
+use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::external_import_providers::provider::ExternalFileExtension;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
@@ -32,7 +33,9 @@ use crate::compiler_frontend::compiler_messages::{
 };
 #[cfg(test)]
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
-use crate::compiler_frontend::paths::path_normalization::directory_name_is_hidden;
+use crate::compiler_frontend::paths::path_normalization::{
+    directory_name_is_hidden, join_and_normalize_components,
+};
 use crate::compiler_frontend::project_globals::claims_project_globals_name;
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootFiles, ModuleRootRole, StableModuleOriginIdentity, StableOwnedSourceIdentity,
@@ -42,10 +45,10 @@ use crate::compiler_frontend::source::{
     SourceDatabase, SourceId, SourceKind, SourceRegistrationIndex,
 };
 use crate::compiler_frontend::source_packages::root_file::{
-    file_name_is_config_file, file_name_is_invalid_module_root_marker,
+    PreparedSourcePackageRoots, file_name_is_config_file, file_name_is_invalid_module_root_marker,
     file_name_is_module_root_file, module_root_role_for_file_name,
 };
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::counter_observation;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
@@ -104,6 +107,7 @@ pub(crate) struct SourceTreeDiscoveryStats {
 pub(crate) struct SourceTreeSkipPolicy {
     configured_directories: Vec<PathBuf>,
     canonical_output_directories: Vec<PathBuf>,
+    package_libraries: Vec<ValidatedPackageLibrary>,
 }
 
 /// Validated project-level inputs shared by source-tree discovery and output-policy exclusion.
@@ -114,9 +118,10 @@ pub(super) struct SourceTreeProjectContext<'a> {
 }
 
 impl SourceTreeSkipPolicy {
-    fn from_validated_output_settings(
+    fn from_project_config(
         entry_root: &Path,
         validated_output_settings: Option<&ValidatedDirectoryOutputSettings>,
+        package_libraries: &[ValidatedPackageLibrary],
     ) -> Self {
         let mut configured_directories = Vec::new();
         let mut canonical_output_directories = Vec::new();
@@ -147,6 +152,7 @@ impl SourceTreeSkipPolicy {
         Self {
             configured_directories,
             canonical_output_directories,
+            package_libraries: package_libraries.to_vec(),
         }
     }
 
@@ -179,6 +185,13 @@ impl SourceTreeSkipPolicy {
                 .configured_directories
                 .binary_search_by(|candidate| candidate.as_path().cmp(directory))
                 .is_ok()
+            || self.is_package_library_path(directory)
+    }
+
+    fn is_package_library_path(&self, path: &Path) -> bool {
+        self.package_libraries
+            .iter()
+            .any(|root| root.contains_path(path))
     }
 
     /// Whether any canonical directory between `path` and the selected root is skipped.
@@ -510,6 +523,10 @@ pub(crate) struct SourceTreeIndex {
     owned_source_indices: Vec<Vec<SourceRecordIndex>>,
     unrooted_source_indices: Vec<SourceRecordIndex>,
     canonical_path_to_source_index: FxHashMap<PathBuf, SourceRecordIndex>,
+    /// Package-owned physical boundaries within the project tree. Their modules and sources
+    /// live exclusively in their package indexes.
+    registered_package_directories: BTreeSet<PathBuf>,
+    package_libraries: Vec<ValidatedPackageLibrary>,
     stats: SourceTreeDiscoveryStats,
 }
 
@@ -542,11 +559,45 @@ struct SourceTreeBoundary<'a> {
 #[derive(Clone, Copy)]
 enum SourceTreeBoundaryKind<'a> {
     Project {
-        source_packages: &'a SourcePackageRegistry,
+        source_packages: ProjectSourcePackageFacts<'a>,
     },
     Package {
         package_prefix: &'a str,
     },
+}
+
+/// A directory build knows the package owners before indexing its project. Bounded single-file
+/// discovery still uses the registered spellings for its existing prefix check.
+#[derive(Clone, Copy)]
+pub(super) enum ProjectSourcePackageFacts<'a> {
+    Prepared(&'a PreparedSourcePackageRoots),
+    Registered(&'a SourcePackageRegistry),
+}
+
+impl<'a> From<&'a SourcePackageRegistry> for ProjectSourcePackageFacts<'a> {
+    fn from(registry: &'a SourcePackageRegistry) -> Self {
+        Self::Registered(registry)
+    }
+}
+
+impl<'a> ProjectSourcePackageFacts<'a> {
+    fn prefixes_and_roots(self) -> Vec<(&'a str, Option<&'a Path>)> {
+        match self {
+            Self::Prepared(packages) => packages
+                .roots()
+                .iter()
+                .map(|(prefix, root)| (prefix.as_str(), Some(root.as_path())))
+                .collect(),
+            Self::Registered(packages) => packages
+                .iter()
+                .map(|package| (package.package_prefix.as_str(), None))
+                .collect(),
+        }
+    }
+}
+
+fn is_below_registered_package_root(roots: &BTreeSet<PathBuf>, path: &Path) -> bool {
+    !roots.is_empty() && path.ancestors().any(|ancestor| roots.contains(ancestor))
 }
 
 impl SourceTreeIndex {
@@ -576,20 +627,19 @@ impl SourceTreeIndex {
     /// `.mtf` and `.md`) and every explicit
     /// provider-owned file whose extension is registered with the external provider registry but is
     /// not a compiler `SourceFileKind`. Unknown extensions never enter owned source sets. After
-    /// deterministic `ModuleIdentityTable` construction, each recognized candidate is classified
-    /// under its nearest containing normal or support root into the central [`SourceRecord`]
-    /// table. Recognized candidates with no enclosing
-    /// module root remain explicit unrooted [`SourceRecord`]s rather than being silently
-    /// discarded. Sorted rows are handed to the boundary's compiler-facing registration index.
+    /// deterministic `ModuleIdentityTable` construction, each recognized candidate belongs to
+    /// the nearest containing directory with any module root, including an entry-only root.
+    /// Candidates with no enclosing module remain explicit unrooted [`SourceRecord`]s.
+    /// Sorted rows go to the boundary's compiler-facing registration index.
     ///
     /// WHY the context carries a config source: bootstrap registers the physical config source
     /// before discovery. Passing that source lets the traversal exclude its canonical target from
     /// ordinary-source admission without copying the path into build settings.
-    pub(super) fn discover(
+    pub(super) fn discover<'a>(
         entry_root: PathBuf,
         project_context: SourceTreeProjectContext<'_>,
         config: &Config,
-        source_packages: &SourcePackageRegistry,
+        source_packages: impl Into<ProjectSourcePackageFacts<'a>>,
         source_file_kinds: &SourceFileKindRegistry,
         external_import_providers: &ExternalImportProviderRegistry,
         string_table: &mut StringTable,
@@ -603,11 +653,14 @@ impl SourceTreeIndex {
             package_identity: StablePackageIdentity::project_local(&config.project_name),
             package_set_membership: PackageSetMembership::Ordinary,
             config_source,
-            skip_policy: SourceTreeSkipPolicy::from_validated_output_settings(
+            skip_policy: SourceTreeSkipPolicy::from_project_config(
                 &entry_root,
                 validated_output_settings,
+                &config.validated_package_libraries,
             ),
-            kind: SourceTreeBoundaryKind::Project { source_packages },
+            kind: SourceTreeBoundaryKind::Project {
+                source_packages: source_packages.into(),
+            },
         };
         Self::discover_for_boundary(
             boundary,
@@ -627,11 +680,16 @@ impl SourceTreeIndex {
     /// `SourceId`s are assigned later by that boundary's `SourceDatabase`. Reusing the project
     /// traversal avoids a parallel package traversal while preserving package-specific
     /// missing-root and multiple-root diagnostics at the package root directory.
-    pub(crate) fn discover_package(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "package root identity and bootstrap source must be paired with their discovery services"
+    )]
+    pub(super) fn discover_package(
         canonical_root: PathBuf,
         package_identity: StablePackageIdentity,
         package_prefix: &str,
         package_set_membership: PackageSetMembership,
+        config_source: Option<ProjectConfigSource<'_>>,
         source_file_kinds: &SourceFileKindRegistry,
         external_import_providers: &ExternalImportProviderRegistry,
         string_table: &mut StringTable,
@@ -640,7 +698,7 @@ impl SourceTreeIndex {
             entry_root: canonical_root,
             package_identity,
             package_set_membership,
-            config_source: None,
+            config_source,
             skip_policy: SourceTreeSkipPolicy::default(),
             kind: SourceTreeBoundaryKind::Package { package_prefix },
         };
@@ -675,26 +733,54 @@ impl SourceTreeIndex {
         } = boundary;
         let config_canonical_path = config_source.and_then(|source| source.canonical_path());
         let config_source_id = config_source.map(|source| source.source_id);
+        let reserves_project_globals = matches!(kind, SourceTreeBoundaryKind::Project { .. })
+            || boundary_package.exact_build().is_some();
         let damaged_package = DamagedPackageBoundary::for_boundary(kind, package_set_membership);
+        let registered_prefixes = match kind {
+            SourceTreeBoundaryKind::Project { source_packages } => {
+                source_packages.prefixes_and_roots()
+            }
+            SourceTreeBoundaryKind::Package { .. } => Vec::new(),
+        };
+        let registered_package_directories = registered_prefixes
+            .iter()
+            .filter_map(|(_, root)| *root)
+            .filter(|root| *root != entry_root.as_path() && root.starts_with(&entry_root))
+            .map(Path::to_path_buf)
+            .collect();
+        enum DirectoryScan {
+            Sources(PathBuf),
+            PackageFolders(PathBuf),
+        }
         // One stable package identity shared by every structural module in this boundary:
         // normal roots, support roots and their role-neutral helper origin. It is derived from
         // the configured project name (project boundary) or the registry's `PackageOrigin` plus
         // package prefix (package boundary), never from an absolute path.
         let mut stats = SourceTreeDiscoveryStats::default();
-        let mut queue = VecDeque::from([entry_root.clone()]);
+        let mut queue = VecDeque::from([DirectoryScan::Sources(entry_root.clone())]);
         let mut visited_directories = BTreeSet::new();
         let mut records = Vec::new();
         let mut root_claims = Vec::new();
         let mut root_claim_by_canonical = FxHashMap::<PathBuf, usize>::default();
         let mut recognized_candidates: Vec<DiscoveredSourceCandidate> = Vec::new();
 
-        while let Some(directory) = queue.pop_front() {
+        while let Some(scan) = queue.pop_front() {
             // Symlink aliases are one physical subtree; canonicalize before indexing so aliases
             // cannot duplicate source identities, and do not traverse aliases outside this
             // boundary.
-            let directory = fs::canonicalize(&directory).map_err(|error| {
-                Self::directory_read_error(&directory, error, damaged_package.as_ref())
-            })?;
+            let (directory, package_folders_only) = match scan {
+                DirectoryScan::Sources(path) => {
+                    let directory = fs::canonicalize(&path).map_err(|error| {
+                        Self::directory_read_error(&path, error, damaged_package.as_ref())
+                    })?;
+                    let package_owned = is_below_registered_package_root(
+                        &registered_package_directories,
+                        &directory,
+                    );
+                    (directory, package_owned)
+                }
+                DirectoryScan::PackageFolders(canonical) => (canonical, true),
+            };
             if !directory.starts_with(&entry_root)
                 || !visited_directories.insert(directory.clone())
                 || skip_policy.canonical_ancestor_is_skipped(&directory, &entry_root)
@@ -705,9 +791,8 @@ impl SourceTreeIndex {
 
             let entries = Self::sorted_directory_entries(&directory, damaged_package.as_ref())?;
 
-            let mut subdirectories = Vec::new();
             let mut source_files_by_stem: BTreeMap<String, String> = BTreeMap::new();
-            let mut dependency_folder_names: BTreeSet<String> = BTreeSet::new();
+            let mut dependency_folders = BTreeMap::new();
             let mut directory_roots: Vec<DiscoveredDirectoryRoot> = Vec::new();
 
             for entry in entries {
@@ -723,11 +808,29 @@ impl SourceTreeIndex {
                 };
 
                 if is_dir {
+                    // Configured libraries are outside ordinary source ownership, even when
+                    // their directory or a visible alias uses a reserved marker spelling.
+                    if skip_policy.is_package_library_path(&path) {
+                        stats.dirs_skipped += 1;
+                        continue;
+                    }
+                    let resolved_library_candidate = (listed_type.is_none()
+                        && !skip_policy.package_libraries.is_empty())
+                    .then(|| canonicalize_source_path(&path));
+                    if let Some(Ok(canonical)) = &resolved_library_candidate
+                        && skip_policy.is_package_library_path(canonical)
+                    {
+                        stats.dirs_skipped += 1;
+                        continue;
+                    }
+
                     // Root markers are reserved source filenames. A directory or directory
                     // symlink reachable under one of those names is a malformed authored root,
                     // not a traversable module directory. An invalid marker name stays a closed
                     // vocabulary error even when it is not a regular file.
-                    if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+                    if !package_folders_only
+                        && let Some(file_name) = path.file_name().and_then(|name| name.to_str())
+                    {
                         if file_name_is_invalid_module_root_marker(file_name) {
                             return Err(invalid_module_root_file_name_error(
                                 &directory,
@@ -741,6 +844,8 @@ impl SourceTreeIndex {
                                 file_name,
                                 &directory,
                                 &path,
+                                resolved_library_candidate
+                                    .unwrap_or_else(|| canonicalize_source_path(&path)),
                                 string_table,
                             ));
                         }
@@ -754,7 +859,10 @@ impl SourceTreeIndex {
                     let resolved_directory = if listed_type.is_some() {
                         None
                     } else {
-                        Some(canonicalize_source_path(&path)?)
+                        Some(
+                            resolved_library_candidate
+                                .unwrap_or_else(|| canonicalize_source_path(&path))?,
+                        )
                     };
                     let eligible = match resolved_directory.as_deref() {
                         Some(resolved) => {
@@ -772,9 +880,22 @@ impl SourceTreeIndex {
                             .ok_or_else(|| {
                                 non_utf8_filesystem_name_error(&path, "source tree folder name")
                             })?;
-                        dependency_folder_names.insert(folder_name.to_owned());
-                        subdirectories.push(path);
+                        dependency_folders.insert(
+                            folder_name.to_owned(),
+                            EligibleDirectoryEntry {
+                                listed_path: path,
+                                identity: match resolved_directory {
+                                    Some(canonical) => {
+                                        EligibleDirectoryIdentity::Aliased(canonical)
+                                    }
+                                    None => EligibleDirectoryIdentity::Physical,
+                                },
+                            },
+                        );
                     }
+                    continue;
+                }
+                if package_folders_only {
                     continue;
                 }
 
@@ -803,6 +924,7 @@ impl SourceTreeIndex {
                                 file_name,
                                 &directory,
                                 &path,
+                                canonicalize_source_path(&path),
                                 string_table,
                             ));
                         }
@@ -832,10 +954,7 @@ impl SourceTreeIndex {
                 // `@project` namespace; a genuine project source still reaches the rejection.
                 let claims_project_globals =
                     source_stem_from_file_name(file_name).is_some_and(claims_project_globals_name);
-                if let SourceTreeBoundaryKind::Project { .. } = kind
-                    && directory == entry_root
-                    && claims_project_globals
-                {
+                if reserves_project_globals && directory == entry_root && claims_project_globals {
                     // An ordinary entry compares its listed path; a symlink resolves once here.
                     // Either the alias is the build-only config source and leaves admission, or
                     // it is a genuine project claim and is rejected below.
@@ -913,6 +1032,10 @@ impl SourceTreeIndex {
                 // targets stay silent.
                 let canonical_parent = canonical_path.parent();
                 if !canonical_path.starts_with(&entry_root)
+                    || is_below_registered_package_root(
+                        &registered_package_directories,
+                        &canonical_path,
+                    )
                     || canonical_path
                         .file_name()
                         .is_some_and(|name| name == CONFIG_FILE_NAME)
@@ -994,11 +1117,11 @@ impl SourceTreeIndex {
             }
 
             // Check sibling source file/folder dependency-name collisions from the same sorted
-            // entries. Skipped folders are absent from dependency_folder_names so they cannot
+            // entries. Skipped folders are absent from dependency_folders so they cannot
             // create false collisions.
             for (stem, file_name) in &source_files_by_stem {
-                if let Some(folder_name) = dependency_folder_names
-                    .iter()
+                if let Some(folder_name) = dependency_folders
+                    .keys()
                     .find(|folder_name| folder_name.eq_ignore_ascii_case(stem))
                 {
                     let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
@@ -1019,10 +1142,10 @@ impl SourceTreeIndex {
                     ));
                 }
             }
-            if let SourceTreeBoundaryKind::Project { .. } = kind
+            if reserves_project_globals
                 && directory == entry_root
-                && dependency_folder_names
-                    .iter()
+                && dependency_folders
+                    .keys()
                     .any(|name| claims_project_globals_name(name))
             {
                 let diagnostic =
@@ -1038,36 +1161,33 @@ impl SourceTreeIndex {
                 ));
             }
 
-            // A project folder whose entry-root-relative path equals a registered source package
-            // prefix would claim that package's identity, whichever module owns the folder.
-            // Ancestor folders alone may coexist with nested prefixes. Components compare
-            // ASCII-case-insensitively, as package identities do, so the result doesn't depend on
-            // the host filesystem. The canonical directory path keeps this independent of
-            // traversal order. Package boundaries carry no prefix-collision packages, so this
-            // check is skipped for them.
-            if let SourceTreeBoundaryKind::Project {
-                source_packages, ..
-            } = kind
-            {
-                // Traversal skips canonical directories outside the entry root before this
-                // point, so every visited project directory has an entry-relative path.
+            // Exact registered prefixes reserve physical project folder names regardless of
+            // compilation ownership. A package's own directory counts as one claim, and another
+            // folder with the same case-folded name remains a separate claimant.
+            if !registered_prefixes.is_empty() {
                 let relative_directory = directory
                     .strip_prefix(&entry_root)
-                    .expect("visited project directories stay inside the entry root");
-                if let Some((package, folder_name)) = source_packages.iter().find_map(|package| {
-                    let (parent, name) = split_package_prefix(&package.package_prefix);
-                    if !package_parent_matches(parent, relative_directory) {
-                        return None;
-                    }
-                    dependency_folder_names
-                        .iter()
-                        .find(|folder_name| folder_name_claims_package_component(folder_name, name))
-                        .map(|folder_name| (package, folder_name))
-                }) {
-                    let colliding_folder = directory.join(folder_name);
+                    .expect("visited directories stay inside the entry root");
+                if let Some((prefix, folder)) =
+                    registered_prefixes.iter().find_map(|&(prefix, root)| {
+                        let (parent, name) = split_package_prefix(prefix);
+                        if !package_parent_matches(parent, relative_directory) {
+                            return None;
+                        }
+                        dependency_folders
+                            .values()
+                            .find(|folder| {
+                                let canonical = folder.canonical_path();
+                                let same_package = root == Some(canonical)
+                                    && registered_package_directories.contains(canonical);
+                                folder.listed_name_matches(name) && !same_package
+                            })
+                            .map(|folder| (prefix, folder))
+                    })
+                {
                     return Err(entry_root_package_prefix_collision_error(
-                        &package.package_prefix,
-                        &colliding_folder,
+                        prefix,
+                        &folder.listed_path,
                         string_table,
                     ));
                 }
@@ -1120,8 +1240,18 @@ impl SourceTreeIndex {
                 });
             }
 
-            subdirectories.sort();
-            queue.extend(subdirectories);
+            // Keep the ordinary breadth-first order even inside package boundaries. An
+            // eligible alias there can reach project-owned sources before their physical path.
+            let mut subdirectories: Vec<_> = dependency_folders.into_values().collect();
+            subdirectories.sort_by(|left, right| left.listed_path.cmp(&right.listed_path));
+            queue.extend(subdirectories.into_iter().map(|folder| {
+                let canonical = folder.canonical_path();
+                if is_below_registered_package_root(&registered_package_directories, canonical) {
+                    DirectoryScan::PackageFolders(canonical.to_path_buf())
+                } else {
+                    DirectoryScan::Sources(folder.listed_path)
+                }
+            }));
         }
 
         validate_module_root_claims(&root_claims, string_table)?;
@@ -1161,6 +1291,8 @@ impl SourceTreeIndex {
             owned_source_indices,
             unrooted_source_indices,
             canonical_path_to_source_index,
+            registered_package_directories,
+            package_libraries: skip_policy.package_libraries,
             stats,
         })
     }
@@ -1316,6 +1448,28 @@ impl SourceTreeIndex {
         &self.entry_root
     }
 
+    /// The path crosses from the directory project into an independent registered package.
+    pub(crate) fn is_registered_package_path(&self, path: &Path) -> bool {
+        is_below_registered_package_root(&self.registered_package_directories, path)
+    }
+
+    /// Classify a checked module-relative dependency without probing the filesystem or admitting
+    /// a project namespace entry for the package.
+    pub(super) fn module_relative_path_enters_registered_package(
+        &self,
+        module_id: ModuleId,
+        path_components: &[StringId],
+        string_table: &StringTable,
+    ) -> bool {
+        if self.registered_package_directories.is_empty() {
+            return false;
+        }
+        let module_directory = self.module_identities.record(module_id).root_directory();
+        let candidate =
+            join_and_normalize_components(module_directory, path_components, string_table);
+        self.is_registered_package_path(&candidate)
+    }
+
     /// Registration provenance that decides this boundary's damaged-package-set lane.
     pub(crate) fn package_set_membership(&self) -> PackageSetMembership {
         self.package_set_membership
@@ -1385,6 +1539,10 @@ impl SourceTreeIndex {
         &self.sources
     }
 
+    pub(super) fn package_libraries(&self) -> &[ValidatedPackageLibrary] {
+        &self.package_libraries
+    }
+
     /// Build the compact compiler-facing registration rows in this index's deterministic order.
     ///
     /// Rows are already sorted by [`SourceLogicalIdentity`]. The boundary source database consumes
@@ -1407,8 +1565,9 @@ impl SourceTreeIndex {
 
     /// The source-row handles owned by one canonical module, indexed by `ModuleId`.
     ///
-    /// Every recognized compiler source or provider-owned file whose nearest containing normal or
-    /// support root is this module appears in portable module-relative source order.
+    /// Every recognized compiler source or provider-owned file whose nearest rooted directory
+    /// is this module appears in portable module-relative source order, including for
+    /// entry-only modules.
     pub(crate) fn owned_source_indices(&self, module_id: ModuleId) -> &[SourceRecordIndex] {
         &self.owned_source_indices[module_id.index()]
     }
@@ -1717,9 +1876,10 @@ fn reject_non_regular_module_root(
     file_name: &str,
     directory: &Path,
     visible_root_file: &Path,
+    canonical_target: Result<PathBuf, InfrastructureFailure>,
     string_table: &mut StringTable,
 ) -> PreparedFailure {
-    let canonical_target = match canonicalize_source_path(visible_root_file) {
+    let canonical_target = match canonical_target {
         Ok(canonical_target) => canonical_target,
         Err(error) => {
             // Resolution can fail before classification when a symlinked facade target becomes
@@ -2035,15 +2195,10 @@ fn entry_root_relative_logical_path(
 /// Classify every recognized candidate discovered during traversal and assign its portable logical
 /// identity and explicit ownership, ready for deterministic `SourceId` assignment.
 ///
-/// WHAT: classifies every recognized candidate under its nearest containing normal or support
-/// root by walking parent directories through the identity table. A nested module root and all
-/// files beneath it transfer to the nested module because the nearest-module walk finds it
-/// first. Unrooted internal subdirectories stay owned by their nearest ancestor module. The
-/// Recognized candidates with no enclosing module root become explicit deterministic unrooted
-/// classified sources.
-/// WHY: one authoritative classification is the single input for source ownership. Each
-/// classified source carries its portable logical identity and explicit ownership.
-/// Source ordering uses the stable identity's explicit ordering.
+/// Walk parent directories through the module identity table. A directory with any module
+/// root can own sources, including an entry-only directory. A nested root owns the sources
+/// closest to it, and candidates with no enclosing root remain unrooted. The resulting stable
+/// logical identities determine source order.
 fn classify_owned_sources(
     module_identities: &ModuleIdentityTable,
     recognized_candidates: Vec<DiscoveredSourceCandidate>,
@@ -2284,9 +2439,9 @@ impl EligibleDirectoryEntry {
 
 /// Classify one immediate or recursive directory entry for the synthetic namespace inventory.
 ///
-/// WHAT: applies the same listed-type, alias and skip-policy rules as the bounded single-file
-/// scan and returns the entry's authored path, UTF-8 file name and directory identity when the
-/// entry is a directory.
+/// WHAT: applies the listed-type, alias and skip-policy rules that `discover_for_boundary`
+/// uses for directory traversal. Returns the entry's authored path and UTF-8 file name,
+/// plus its directory identity when applicable.
 /// WHY: the top-level key scan and the reserved-directory source inspection must agree on which
 /// entries can become importable synthetic namespace claims. Registered-prefix probing also needs
 /// the canonical destination so it reaches the outcome directory compilation reaches after

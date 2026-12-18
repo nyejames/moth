@@ -17,11 +17,11 @@ fn source_expressions_and_nominal_construction_are_not_mon_calls() {
     let reference = "result = base";
     let template = "result = [:Hello[name]]";
     let call_literal = "value = measure(x = 1)";
-    let call_declarations = "measure |x I32| -> I32:\n    return x\n;\n\n";
+    let call_declarations = "measure {x I32  -> I32:\n    return x\n}\n\n";
     let call_source = concat!(
-        "measure |x I32| -> I32:\n",
+        "measure {x I32  -> I32:\n",
         "    return x\n",
-        ";\n\n",
+        "}\n\n",
         "data #= (value = 1)\n",
         "measure(x = 1)\n",
     );

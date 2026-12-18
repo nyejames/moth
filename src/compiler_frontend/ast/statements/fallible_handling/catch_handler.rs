@@ -143,6 +143,7 @@ pub(crate) struct DeferredCatchHandler {
     /// WHY: body-root defaults must see the fallback witnesses before they choose the literal's
     ///      width, so the class exists at retention and completion reads its merged receiver.
     pub(crate) protected_shape: Option<KnownShapeId>,
+    pub(crate) catch_span: Option<SourceSpan>,
     pub(crate) handler: RetainedCatchHandler,
 }
 
@@ -244,6 +245,7 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
         mut handled,
         ready_site,
         protected_shape,
+        catch_span,
         handler,
     } = handler;
 
@@ -281,6 +283,7 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
                 services.expression_builder,
                 services.const_values,
                 services.string_table,
+                catch_span,
             )?
         }
     };
@@ -938,21 +941,28 @@ fn resolved_catch_site(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    catch_span: Option<SourceSpan>,
 ) -> Result<(OwnedExpr, TypeId, Vec<TypeId>), ExpressionParseError> {
     match producer_catch_site(expression, expression_builder)? {
-        ProducerCatchOutcome::Producer(producer) => producer.recovery(expression_builder),
-        ProducerCatchOutcome::NoErrorChannel(expression) => {
-            let span = expression_builder.view_owned(expression)?.span();
-            completed_catch_attachment(
-                expression,
-                context,
-                type_interner,
+        ProducerCatchOutcome::Producer(mut producer) => {
+            producer.validate_recovery(
                 expression_builder,
-                const_values,
+                context,
+                type_interner.environment(),
                 string_table,
-                span,
-            )
+                catch_span,
+            )?;
+            producer.recovery(expression_builder)
         }
+        ProducerCatchOutcome::NoErrorChannel(expression) => completed_catch_attachment(
+            expression,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            catch_span,
+        ),
     }
 }
 

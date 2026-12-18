@@ -1,170 +1,520 @@
-//! TIR-native slot contribution routing.
-//!
-//! WHAT: partitions fill-template content into the slot buckets declared by a
-//!       wrapper template's schema. Explicit `$in` helpers are routed
-//!       by target key; remaining loose content is coalesced into chunks and
-//!       assigned to positional slots first, then the default slot.
-//!
-//! WHY: this is the TIR-native routing phase. Separating routing from schema
-//!      discovery and placeholder expansion keeps each file focused on one
-//!      step of the composition pipeline.
+//! Routes fill payloads in authored order so runtime evaluation does not follow
+//! placeholder order. Presence is separate because even an empty insert
+//! suppresses defaults. Structural replay builds its per-key buckets on demand.
 
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
-use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+use crate::compiler_frontend::ast::templates::tir::node::{
+    RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
+use crate::compiler_frontend::ast::templates::tir::{
+    RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
+    OrderedConstructionRestriction,
+};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::helpers::{
     children_of_node, extra_loose_content_without_default_slot_error,
     internal_infrastructure_failure, loose_content_without_default_slot_error,
-    root_node_id_for_template, unknown_slot_target_error,
+    unknown_slot_target_error,
 };
 use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 
 /// Typed result for slot-contribution routing.
 type ContributionResult<T> = Result<T, TemplateError>;
 
-/// Partitioned TIR node IDs bucketed by slot target.
-///
-/// WHAT: holds the routed TIR content for each slot key.
-/// WHY: TIR-native slot composition needs to partition fill content by target
-///      slot before expanding placeholders or building runtime plans.
+/// Routed payloads in authored order. A present key may have no payload.
 #[derive(Debug, Default)]
 pub(crate) struct TirSlotContributions {
-    pub(crate) default_nodes: Vec<TemplateIrNodeId>,
-    pub(crate) named_nodes: FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-    pub(crate) positional_nodes: FxHashMap<usize, Vec<TemplateIrNodeId>>,
-    /// Targets that received an explicit routing decision, even when the routed
-    /// content was empty.
-    ///
-    /// WHAT: records slot presence independently of the contribution node list.
-    /// WHY: an explicitly empty contribution (`[$in title:]`) still suppresses the
-    ///      occurrence default, but an empty node list alone cannot distinguish that
-    ///      from an unrouted slot.
-    pub(crate) routed_targets: FxHashSet<SlotKey>,
+    authored_nodes: Vec<RoutedPayload>,
+    presence: FxHashMap<SlotKey, SlotPresence>,
+    pub(super) leaves_open_occurrences: bool,
+    pub(super) check_required_calls: bool,
+}
+
+#[derive(Debug)]
+struct RoutedPayload {
+    /// None while loose content is waiting for a positional or default target.
+    target: Option<SlotKey>,
+    argument: Option<super::super::RoutedSlotArgument>,
+    node: TemplateIrNodeId,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SlotPresence {
+    #[default]
+    Empty,
+    Content,
 }
 
 impl TirSlotContributions {
-    /// Appends routed nodes to the default-slot bucket.
-    pub(crate) fn extend_default_nodes(&mut self, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Default);
-        self.default_nodes.extend(nodes);
+    /// Append one explicit fill, including empty presence.
+    pub(crate) fn extend_nodes(
+        &mut self,
+        target: &SlotKey,
+        nodes: impl IntoIterator<Item = TemplateIrNodeId>,
+    ) {
+        let start = self.authored_nodes.len();
+        for node in nodes {
+            self.push_authored_node(target, node, None);
+        }
+        self.record_presence(target, self.authored_nodes.len() != start);
     }
 
-    /// Appends routed nodes to one named-slot bucket.
-    pub(crate) fn extend_named_nodes(&mut self, name: StringId, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Named(name));
-        self.named_nodes.entry(name).or_default().extend(nodes);
-    }
-
-    /// Appends routed nodes to one positional-slot bucket.
-    pub(crate) fn extend_positional_nodes(&mut self, index: usize, nodes: Vec<TemplateIrNodeId>) {
-        self.routed_targets.insert(SlotKey::Positional(index));
-        self.positional_nodes
-            .entry(index)
-            .or_default()
-            .extend(nodes);
-    }
-
-    /// Appends routed nodes to the bucket selected by an explicit insert target.
-    ///
-    /// WHAT: dispatches one contribution list to the default, named or positional
-    ///       bucket for `target`.
-    /// WHY: explicit inserts occur both in fill content and inside helper bodies,
-    ///      so one routing step keeps every insert path on the same bucket rules.
-    fn extend_nodes_for_target(&mut self, target: &SlotKey, nodes: Vec<TemplateIrNodeId>) {
-        match target {
-            SlotKey::Default => self.extend_default_nodes(nodes),
-            SlotKey::Named(name) => self.extend_named_nodes(*name, nodes),
-            SlotKey::Positional(index) => self.extend_positional_nodes(*index, nodes),
+    fn record_presence(&mut self, target: &SlotKey, has_content: bool) {
+        if has_content {
+            self.presence.insert(*target, SlotPresence::Content);
+        } else {
+            self.presence.entry(*target).or_default();
         }
     }
 
-    /// Returns whether routing decided this slot key, even when the decision was empty.
-    ///
-    /// WHAT: reports presence independently of rendered content.
-    /// WHY: occurrence defaults fall back only when the slot was never routed. Callers
-    ///      must not infer presence from a nonempty node list, because an explicit empty
-    ///      contribution is still a routed contribution.
+    fn push_authored_node(
+        &mut self,
+        target: &SlotKey,
+        node: TemplateIrNodeId,
+        argument: Option<super::super::RoutedSlotArgument>,
+    ) {
+        self.authored_nodes.push(RoutedPayload {
+            target: Some(*target),
+            argument,
+            node,
+        });
+    }
+
+    fn route_loose_chunk(&mut self, argument: super::super::RoutedSlotArgument, nodes: Vec<usize>) {
+        self.presence.insert(argument.key, SlotPresence::Content);
+        for authored in nodes {
+            self.authored_nodes[authored].target = Some(argument.key);
+            self.authored_nodes[authored].argument = Some(argument);
+        }
+    }
+
     pub(crate) fn slot_has_routed_presence(&self, key: &SlotKey) -> bool {
-        self.routed_targets.contains(key) || !self.nodes_for_slot(key).is_empty()
+        self.presence.contains_key(key)
     }
 
-    /// Returns the routed node IDs for a given slot key.
-    ///
-    /// WHAT: looks up the bucket matching `key`, returning an empty slice when
-    ///       the slot received no contributions.
-    /// WHY: callers (placeholder expansion, runtime plan building) need a
-    ///      uniform view of every slot's content, including empty slots.
-    ///
-    /// An empty slice does not prove the slot was unrouted. Callers deciding
-    /// whether an occurrence default falls back must ask
-    /// [`Self::slot_has_routed_presence`] instead.
-    pub(crate) fn nodes_for_slot(&self, key: &SlotKey) -> &[TemplateIrNodeId] {
-        match key {
-            SlotKey::Default => &self.default_nodes,
-            SlotKey::Named(name) => self
-                .named_nodes
-                .get(name)
-                .map(|nodes| nodes.as_slice())
-                .unwrap_or(&[]),
-            SlotKey::Positional(index) => self
-                .positional_nodes
-                .get(index)
-                .map(|nodes| nodes.as_slice())
-                .unwrap_or(&[]),
+    pub(crate) fn slot_is_routed_empty(&self, key: &SlotKey) -> bool {
+        self.presence.get(key) == Some(&SlotPresence::Empty)
+    }
+
+    pub(crate) fn authored_nodes(&self) -> impl Iterator<Item = (&SlotKey, TemplateIrNodeId)> {
+        // Routing drops layout-only payloads before it publishes the contributions.
+        self.authored_nodes.iter().map(|payload| {
+            (
+                payload
+                    .target
+                    .as_ref()
+                    .expect("a routed payload has a target"),
+                payload.node,
+            )
+        })
+    }
+
+    /// Resolve composition only after each authored group has received its key.
+    pub(super) fn type_arguments(
+        &mut self,
+        store: &mut TemplateIrStore,
+        expressions: &AstExpressionBuilder,
+        environment: &mut TypeEnvironment,
+        scope: &ScopeContext,
+        strings: &StringTable,
+        pending_loop_body: Option<&mut TemplateIrNodeId>,
+    ) -> ContributionResult<Option<(TemplateIrNodeId, super::super::ConstructionOutput)>> {
+        let mut typing = RoutedPayloadTyping {
+            store,
+            expressions,
+            environment,
+            scope,
+            strings,
+            leaves_open_occurrences: false,
+        };
+        let mut type_payload = |node, receiving: RoutedSlotArgument| -> ContributionResult<_> {
+            typing.leaves_open_occurrences = false;
+            let typed = typing.type_node(node, receiving, false)?;
+            // Even a hidden value consumes its source. Only expansion knows
+            // which of the source's open slots survive into the next receiver.
+            self.leaves_open_occurrences |=
+                receiving.consumes_value() && typing.leaves_open_occurrences;
+            Ok(typed)
+        };
+        for payload in &mut self.authored_nodes {
+            let receiving = payload.argument.ok_or_else(|| {
+                internal_infrastructure_failure("An authored payload has no receiving slot.")
+            })?;
+            payload.node = type_payload(payload.node, receiving)?;
         }
+        // A numeric receiver may not have existed while the loop body was
+        // parsed. Its final loose argument is the aggregate marker, not a
+        // scalar contribution in the body. Use its selected slot exactly once.
+        if let Some(body) = pending_loop_body {
+            let aggregate = self.authored_nodes.last().ok_or_else(|| {
+                internal_infrastructure_failure("A routed loop has no aggregate.")
+            })?;
+            let argument = aggregate.argument.ok_or_else(|| {
+                internal_infrastructure_failure("A loop aggregate has no receiving slot.")
+            })?;
+            *body = type_payload(*body, argument)?;
+            return Ok(Some((aggregate.node, argument.output())));
+        }
+        Ok(None)
     }
 
-    /// Drops routed payloads for keys that only `$supplied` guards consume.
-    ///
-    /// WHAT: moves each routed key's node bucket out when the schema records no value
-    ///       consumer for it, keeping the key's routed presence, and returns the moved
-    ///       payload nodes in authored order.
-    /// WHY: a guard tests structural presence, so its body must still emit and later
-    ///      named-only fills must still see the slot was addressed. The payload has no
-    ///      occurrence that can render it, so splicing it into the composed tree or
-    ///      copying it into runtime sources would evaluate work whose output cannot
-    ///      appear. The caller keeps the returned nodes for const validation only. The
-    ///      named bucket keeps an empty entry because named-only fills treat an empty
-    ///      list as an explicit empty contribution, while a missing name means the slot
-    ///      was never addressed.
+    /// Build per-key buckets only for structural expansion. Runtime sites use the
+    /// already-materialized source plan; guards read presence without an index.
+    pub(crate) fn replay_buckets(&self) -> TirSlotReplay<'_> {
+        let mut replay = TirSlotReplay {
+            routes: self,
+            default_nodes: Vec::new(),
+            named_nodes: FxHashMap::default(),
+            positional_nodes: FxHashMap::default(),
+        };
+        for (target, presence) in &self.presence {
+            if let (SlotKey::Named(name), SlotPresence::Empty) = (target, presence) {
+                replay.named_nodes.entry(*name).or_default();
+            }
+        }
+        for (target, node) in self.authored_nodes() {
+            match target {
+                SlotKey::Default => replay.default_nodes.push(node),
+                SlotKey::Named(name) => replay.named_nodes.entry(*name).or_default().push(node),
+                SlotKey::Positional(index) => replay
+                    .positional_nodes
+                    .entry(*index)
+                    .or_default()
+                    .push(node),
+            }
+        }
+        replay
+    }
+
+    /// Keep guard-only presence, but return its payload in authored order for const
+    /// validation rather than evaluating it or splicing it into the composed tree.
     pub(crate) fn discard_presence_only_payloads(
         &mut self,
         schema: &TirSlotSchema,
     ) -> Vec<TemplateIrNodeId> {
-        let mut discarded = Vec::new();
-        // Disjoint field borrows: presence is read while the payload buckets are drained.
-        for key in &self.routed_targets {
-            if schema.has_value_consumer(key) {
-                continue;
-            }
-            match key {
-                SlotKey::Default => discarded.append(&mut self.default_nodes),
-                SlotKey::Named(name) => {
-                    discarded.append(self.named_nodes.entry(*name).or_default());
-                }
-                SlotKey::Positional(index) => {
-                    if let Some(mut nodes) = self.positional_nodes.remove(index) {
-                        discarded.append(&mut nodes);
-                    }
-                }
+        for (key, presence) in &mut self.presence {
+            if !schema.has_value_consumer(key) {
+                *presence = SlotPresence::Empty;
             }
         }
-        // Keys come from a hash set, so their visit order is arbitrary. Node indices follow
-        // parse order, so sorting by index restores the authored order and keeps the first
-        // reported const diagnostic deterministic.
-        discarded.sort_unstable_by_key(|node| node.index());
+        let mut discarded = Vec::new();
+        // The completed route contains only payloads with assigned targets.
+        self.authored_nodes.retain(|payload| {
+            if schema.has_value_consumer(
+                payload
+                    .target
+                    .as_ref()
+                    .expect("a routed payload has a target"),
+            ) {
+                true
+            } else {
+                discarded.push(payload.node);
+                false
+            }
+        });
         discarded
+    }
+}
+
+struct RoutedPayloadTyping<'a> {
+    store: &'a mut TemplateIrStore,
+    expressions: &'a AstExpressionBuilder,
+    environment: &'a mut TypeEnvironment,
+    scope: &'a ScopeContext,
+    strings: &'a StringTable,
+    leaves_open_occurrences: bool,
+}
+
+impl RoutedPayloadTyping<'_> {
+    fn node(&self, id: TemplateIrNodeId) -> ContributionResult<&TemplateIrNode> {
+        self.store
+            .get_node(id)
+            .ok_or_else(|| internal_infrastructure_failure("A routed contribution was absent."))
+    }
+
+    /// Structural controls and guards replay their bodies into the selected key.
+    /// An independent nested value instead keeps its established result type.
+    fn type_node(
+        &mut self,
+        id: TemplateIrNodeId,
+        argument: RoutedSlotArgument,
+        is_guard_body: bool,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let has_open_occurrences = match &self.node(id)?.kind {
+            TemplateIrNodeKind::SuppliedGuard { .. } => true,
+            TemplateIrNodeKind::Slot { placeholder } => !placeholder.closed,
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                let child = self
+                    .store
+                    .get_template(reference.root)
+                    .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?;
+                child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards()
+            }
+            _ => false,
+        };
+        self.leaves_open_occurrences |= has_open_occurrences;
+        let node = self.node(id)?;
+        let contributed = match &node.kind {
+            TemplateIrNodeKind::Sequence { children } => {
+                let mut replacement = None;
+                for index in 0..children.len() {
+                    let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "the routed sequence remains a sequence"
+                        );
+                    };
+                    let child = children[index];
+                    let typed = self.type_node(child, argument, false)?;
+                    if typed != child && replacement.is_none() {
+                        let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
+                            crate::compiler_bug!(
+                                CompilerStage::AstConstruction,
+                                "the routed sequence remains a sequence"
+                            );
+                        };
+                        replacement = Some(children.clone());
+                    }
+                    if let Some(children) = &mut replacement {
+                        children[index] = typed;
+                    }
+                }
+                return if let Some(children) = replacement {
+                    self.replace_kind(id, TemplateIrNodeKind::Sequence { children })
+                } else {
+                    Ok(id)
+                };
+            }
+            TemplateIrNodeKind::SuppliedGuard { key, body } => {
+                let (key, body) = (*key, *body);
+                let typed = self.type_node(body, argument, true)?;
+                return if body == typed {
+                    Ok(id)
+                } else {
+                    self.replace_kind(id, TemplateIrNodeKind::SuppliedGuard { key, body: typed })
+                };
+            }
+            TemplateIrNodeKind::ChildTemplate {
+                reference,
+                occurrence_id,
+            } if node.inherits_slot_contract => {
+                let (reference, occurrence_id) = (*reference, *occurrence_id);
+                let template = self.store.get_template(reference.root).ok_or_else(|| {
+                    internal_infrastructure_failure("A routed control body was absent.")
+                })?;
+                if argument.output().is_ordered()
+                    && let Some(restriction) = template.style.ordered_output_restriction()
+                {
+                    if is_guard_body {
+                        // The formatted guard authors a text operand. Diagnose its
+                        // receiving contract before the general style restriction.
+                        argument.contribution_role(
+                            self.environment.builtins().string,
+                            self.environment,
+                            self.scope,
+                            template.span,
+                        )?;
+                    }
+                    return Err(templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::OrderedConstruction { restriction },
+                        template.span,
+                    )
+                    .into());
+                }
+                let body = template.root;
+                let old_output = template.output;
+                // A routed structural body uses scratch of the selected element
+                // type; only the replaying receiver keeps the destination bound.
+                let scratch = argument.output().unbounded(self.environment);
+                let typed = self.type_node(body, argument, false)?;
+                if typed == body && old_output == scratch {
+                    return Ok(id);
+                }
+                let derived = self.store.push_structurally_derived_template(
+                    reference.root,
+                    typed,
+                    super::super::store::DerivedTemplateMetadata::preserve_source(),
+                )?;
+                if old_output != scratch {
+                    let template = self.store.template_mut(derived)?;
+                    template.output = scratch;
+                    template.capacity_bound = None;
+                }
+                return self.replace_kind(
+                    id,
+                    TemplateIrNodeKind::ChildTemplate {
+                        reference: reference.with_root(derived),
+                        occurrence_id,
+                    },
+                );
+            }
+            TemplateIrNodeKind::Text { text, origin, .. } if argument.output().is_ordered() => {
+                let text = self.strings.resolve(*text);
+                if *origin == TemplateSegmentOrigin::Body
+                    && super::super::construction_output::is_layout_text(text)
+                {
+                    return self.replace_kind(
+                        id,
+                        TemplateIrNodeKind::Sequence {
+                            children: Vec::new(),
+                        },
+                    );
+                }
+                argument.contribution_role(
+                    self.environment.builtins().string,
+                    self.environment,
+                    self.scope,
+                    node.span,
+                )?;
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::OrderedConstruction {
+                        restriction: OrderedConstructionRestriction::RawText,
+                    },
+                    node.span,
+                )
+                .into());
+            }
+            TemplateIrNodeKind::Text { .. } => self.environment.builtins().string,
+            TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                self.expressions.view(*expression)?.value_type_id()?
+            }
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
+                .store
+                .get_template(reference.root)
+                .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
+                .output
+                .result_type(),
+            TemplateIrNodeKind::RetainedNumericIntake(RetainedNumericIntakeRole::Expression {
+                ..
+            }) => {
+                // Retained numeric positions belong to the executing body's
+                // intake records. They cannot already be stored constant values.
+                let TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression {
+                        routed_argument, ..
+                    },
+                ) = &mut self.store.node_mut(id)?.kind
+                else {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "the routed intake kind was just checked"
+                    );
+                };
+                *routed_argument = Some(argument);
+                return Ok(id);
+            }
+            TemplateIrNodeKind::Conditional { .. }
+            | TemplateIrNodeKind::Loop { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                let (body, aggregate) = node.kind.control_roots().unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "non-expression control at {id:?} has no body"
+                    )
+                });
+                let typed = self.type_node(body, argument, false)?;
+                let routed = self.routed_loop_aggregate(aggregate, argument)?;
+                if body == typed && aggregate == routed {
+                    return Ok(id);
+                }
+                let node = self.node(id)?.clone();
+                return super::schema::derive_slot_control(self.store, id, node, typed, routed);
+            }
+            TemplateIrNodeKind::InsertContribution { .. } => {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert,
+                    node.span,
+                )
+                .into());
+            }
+            _ => return Ok(id),
+        };
+        let (span, original_role) = (node.span, node.ordered_role);
+        let role = argument.contribution_role(contributed, self.environment, self.scope, span)?;
+        if role == original_role {
+            return Ok(id);
+        }
+        let mut typed = self.node(id)?.clone();
+        typed.ordered_role = role;
+        Ok(self.store.push_node(typed))
+    }
+
+    /// Ordered loops replay their iteration body directly. Text preparation
+    /// represents a plain loop's identity wrapper as one aggregate marker.
+    fn routed_loop_aggregate(
+        &self,
+        aggregate: Option<TemplateIrNodeId>,
+        argument: RoutedSlotArgument,
+    ) -> ContributionResult<Option<TemplateIrNodeId>> {
+        let Some(wrapper) = aggregate.filter(|_| argument.output().is_ordered()) else {
+            return Ok(aggregate);
+        };
+        let wrapper = self.node(wrapper)?;
+        if let TemplateIrNodeKind::Sequence { children } = &wrapper.kind
+            && let [marker] = children.as_slice()
+            && matches!(
+                self.node(*marker)?.kind,
+                TemplateIrNodeKind::AggregateOutput
+            )
+        {
+            return Ok(None);
+        }
+        // An actual text wrapper is not the identity marker and cannot be
+        // carried into the ordered loop lane (typed control heads are separate).
+        Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: OrderedConstructionRestriction::Wrapper,
+            },
+            wrapper.span,
+        )
+        .into())
+    }
+
+    fn replace_kind(
+        &mut self,
+        id: TemplateIrNodeId,
+        kind: TemplateIrNodeKind,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let node = TemplateIrNode {
+            kind,
+            ..*self.node(id)?
+        };
+        Ok(self.store.push_node(node))
+    }
+}
+
+pub(crate) struct TirSlotReplay<'a> {
+    pub(super) routes: &'a TirSlotContributions,
+    default_nodes: Vec<TemplateIrNodeId>,
+    pub(crate) named_nodes: FxHashMap<StringId, Vec<TemplateIrNodeId>>,
+    pub(crate) positional_nodes: FxHashMap<usize, Vec<TemplateIrNodeId>>,
+}
+
+impl TirSlotReplay<'_> {
+    pub(crate) fn nodes_for_slot(&self, key: &SlotKey) -> &[TemplateIrNodeId] {
+        match key {
+            SlotKey::Default => &self.default_nodes,
+            SlotKey::Named(name) => self.named_nodes.get(name).map_or(&[], Vec::as_slice),
+            SlotKey::Positional(index) => {
+                self.positional_nodes.get(index).map_or(&[], Vec::as_slice)
+            }
+        }
     }
 }
 
@@ -174,7 +524,7 @@ impl TirSlotContributions {
 ///       groups the remaining nodes into loose contribution chunks, and routes
 ///       those chunks to positional slots first, then the default slot.
 ///       Body formatting whitespace around explicit inserts is not routed.
-/// WHY: head-chain composition has already collected the receiver's fill nodes,
+/// WHY: receiver application has already collected the fill nodes,
 ///      so routing consumes that list directly.
 pub(crate) fn route_tir_fill_nodes_against_schema(
     store: &TemplateIrStore,
@@ -224,18 +574,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
                 }
             }
 
-            // Slots in fill content are slot declarations, not contributions.
-            // They would only appear inside a wrapper, so they are ignored here.
-            TemplateIrNodeKind::Slot { .. } => {
-                continue;
-            }
-
-            // All other node kinds are loose content that must be grouped and
-            // routed to positional/default slots.
-            _ => {
-                loose_nodes.push(child_id);
-                continue;
-            }
+            _ => None,
         };
 
         if let Some(insert_template_id) = insert_info {
@@ -244,46 +583,31 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             // Leaving the run pending would merge it with the content after the
             // insert, so `[$in note:] Go` would render both the formatting space
             // and the authored space.
-            discard_trailing_body_whitespace(&mut loose_nodes, store, string_table)?;
+            discard_trailing_body_whitespace(
+                &mut loose_nodes,
+                &contributions.authored_nodes,
+                store,
+                string_table,
+            )?;
 
-            let target_template = store.get_template(insert_template_id).ok_or_else(|| {
-                internal_infrastructure_failure(
-                    "TIR slot routing: slot-insert helper referenced a missing template.",
-                )
-            })?;
-
-            let TemplateType::SlotInsert(target_key) = &target_template.kind else {
-                return Err(internal_infrastructure_failure(
-                    "TIR slot routing: slot-insert helper is not a SlotInsert template.",
-                ));
-            };
-
-            if !schema.accepts_target(target_key) {
-                return Err(
-                    unknown_slot_target_error(target_key, target_template.span.to_owned()).into(),
-                );
-            }
-
-            // The slot-insert helper is a routing marker: its body content fills
-            // the target slot. Expand the helper's root children into the target
-            // bucket so the composed tree contains the actual content, not the
-            // marker node.
-            let contribution_nodes = collect_insert_contribution_content(
+            collect_insert_contribution_content(
                 store,
                 insert_template_id,
+                child_node.span,
                 schema,
                 &mut contributions,
             )?;
-
-            contributions.extend_nodes_for_target(target_key, contribution_nodes);
 
             // The loose run that follows this insert starts at the current end
             // of the loose stream.
             loose_run_start_after_insert = Some(loose_nodes.len());
         } else {
-            // ChildTemplate references that are not slot-insert helpers are
-            // ordinary fill content.
-            loose_nodes.push(child_id);
+            loose_nodes.push(contributions.authored_nodes.len());
+            contributions.authored_nodes.push(RoutedPayload {
+                target: None,
+                argument: None,
+                node: child_id,
+            });
         }
     }
 
@@ -292,17 +616,25 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // backward into the meaningful text before the insert and render an extra
     // space. Classify it here while the insert boundary is still known.
     if let Some(run_start) = loose_run_start_after_insert
-        && tir_nodes_are_body_whitespace_only_text(&loose_nodes[run_start..], store, string_table)?
+        && tir_nodes_are_body_whitespace_only_text(
+            &loose_nodes[run_start..],
+            &contributions.authored_nodes,
+            store,
+            string_table,
+        )?
     {
         loose_nodes.truncate(run_start);
     }
 
-    // Route loose content to positional slots first, then to the default slot.
-    // Keep the closest positional slot receiving the next authored chunk.
-    let loose_chunks = collect_loose_tir_contributions(loose_nodes, store, string_table)?;
-    let ordered_positional_slots = schema.ordered_positional_slots();
-    let mut next_positional_index = 0;
-
+    // Typed positional routing separates adjacent interpolations so each argument
+    // reaches its own contract. Pure text receivers keep an interpolated text run together.
+    let loose_chunks = collect_loose_tir_contributions(
+        loose_nodes,
+        &contributions.authored_nodes,
+        store,
+        string_table,
+        !schema.positional_slots.is_empty() && !schema.is_portable_text(),
+    )?;
     for chunk in loose_chunks {
         // Formatting whitespace around explicit inserts is not an authored loose
         // contribution. Routing it would consume a positional slot or mark the
@@ -310,26 +642,32 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         // addressed. Actual loose content, including explicit whitespace strings,
         // is unaffected.
         if has_explicit_inserts
-            && tir_nodes_are_body_whitespace_only_text(&chunk.nodes, store, string_table)?
+            && tir_nodes_are_body_whitespace_only_text(
+                &chunk.nodes,
+                &contributions.authored_nodes,
+                store,
+                string_table,
+            )?
         {
             continue;
         }
 
-        if let Some(slot_index) = ordered_positional_slots.get(next_positional_index) {
-            next_positional_index += 1;
-            contributions.extend_positional_nodes(*slot_index, chunk.nodes);
-            continue;
-        }
-
-        if schema.has_default_slot {
-            contributions.extend_default_nodes(chunk.nodes);
+        if let Some(argument) =
+            super::head_receiver::LooseSlotCursor::argument_at(schema, chunk.position)
+        {
+            contributions.route_loose_chunk(argument, chunk.nodes);
             continue;
         }
 
         // Formatting whitespace carries no value when the wrapper has nowhere to
         // render loose content. Discard it while preserving diagnostics for every
         // meaningful loose contribution.
-        if tir_nodes_are_body_whitespace_only_text(&chunk.nodes, store, string_table)? {
+        if tir_nodes_are_body_whitespace_only_text(
+            &chunk.nodes,
+            &contributions.authored_nodes,
+            store,
+            string_table,
+        )? {
             continue;
         }
 
@@ -339,74 +677,100 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
 
         return Err(extra_loose_content_without_default_slot_error(fill_span).into());
     }
+    contributions
+        .authored_nodes
+        .retain(|payload| payload.target.is_some());
 
     Ok(contributions)
 }
 
-/// Expands a SlotInsert helper referenced by an `InsertContribution` node into
-/// the node IDs that should fill the helper's target slot.
-///
-/// WHAT: walks the helper's root children. Nested `InsertContribution` nodes are
-///       recursively routed to their own target slots; other nodes become
-///       contributions to the helper's target slot.
-/// WHY: the `InsertContribution` node itself is just a routing marker. The
-///      composed tree must contain the helper's body content, not the marker.
+/// A completed helper has one target. Its body is payload, not another
+/// stream of contributions for this receiver.
 fn collect_insert_contribution_content(
     store: &TemplateIrStore,
     insert_template_id: TemplateIrId,
+    application_site: Option<SourceSpan>,
     schema: &TirSlotSchema,
     contributions: &mut TirSlotContributions,
-) -> ContributionResult<Vec<TemplateIrNodeId>> {
-    let insert_root = root_node_id_for_template(store, insert_template_id)?;
-    let insert_children = children_of_node(store, insert_root)?;
-    let mut target_nodes = Vec::new();
+) -> ContributionResult<()> {
+    let insert_template = |id| {
+        store.get_template(id).ok_or_else(|| {
+            internal_infrastructure_failure(
+                "TIR slot routing: insert helper was not present in the store.",
+            )
+        })
+    };
+    let insert = insert_template(insert_template_id)?;
+    let TemplateType::SlotInsert(target) = &insert.kind else {
+        return Err(internal_infrastructure_failure(
+            "TIR slot routing: insert helper is not a SlotInsert template.",
+        ));
+    };
+    let Some(argument) = schema.routed_argument(*target) else {
+        // Rebuilt helpers may be shared by several uses. Only the current
+        // application identifies which receiver rejected this key.
+        return Err(unknown_slot_target_error(target, application_site.or(insert.span)).into());
+    };
+    let ordered = argument.output().is_ordered();
+    let Some(source) = insert
+        .insert_route_source
+        .for_receiver(insert_template_id, ordered)
+    else {
+        return Err(templates::invalid_template_slot(
+            InvalidTemplateSlotReason::ImportedInsertNonTextOperand,
+            None,
+            None,
+            application_site,
+        )
+        .into());
+    };
+    let insert = if source == insert_template_id {
+        insert
+    } else {
+        insert_template(source)?
+    };
+    if ordered
+        && let Some((restriction, directive_span)) = insert.style.ordered_directive_restriction()
+    {
+        let diagnostic = templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+            directive_span.or(insert.span),
+        );
+        return Err(match application_site {
+            Some(site) => diagnostic.with_label(
+                Some(site),
+                Some(LabelDraftMessage::TemplateInsertApplication),
+            ),
+            None => diagnostic,
+        }
+        .into());
+    }
+    let insert_children = children_of_node(store, &insert.root)?;
+    let mut has_content = false;
 
-    for child_id in insert_children {
+    for &child_id in insert_children {
         let Some(child_node) = store.get_node(child_id) else {
             return Err(internal_infrastructure_failure(
                 "TIR slot routing: insert contribution child node ID was not present in the store.",
             ));
         };
 
-        match &child_node.kind {
-            TemplateIrNodeKind::InsertContribution { template } => {
-                let target_template = store.get_template(*template).ok_or_else(|| {
-                    internal_infrastructure_failure(
-                        "TIR slot routing: nested InsertContribution referenced a missing template.",
-                    )
-                })?;
-
-                let TemplateType::SlotInsert(target_key) = &target_template.kind else {
-                    return Err(internal_infrastructure_failure(
-                        "TIR slot routing: nested InsertContribution referenced a template that is not a SlotInsert helper.",
-                    ));
-                };
-
-                if !schema.accepts_target(target_key) {
-                    return Err(unknown_slot_target_error(
-                        target_key,
-                        target_template.span.to_owned(),
-                    )
-                    .into());
-                }
-
-                let nested_nodes =
-                    collect_insert_contribution_content(store, *template, schema, contributions)?;
-                contributions.extend_nodes_for_target(target_key, nested_nodes);
-            }
-
-            // Slot declarations do not appear inside a SlotInsert helper body.
-            TemplateIrNodeKind::Slot { .. } => {}
-
-            // All other nodes are the helper's body content and fill the helper's
-            // own target slot.
-            _ => {
-                target_nodes.push(child_id);
-            }
+        // A stored text insert's empty colon sentinel supplies the key
+        // without adding an ordered String member.
+        if ordered
+            && matches!(
+                child_node.kind,
+                TemplateIrNodeKind::Text { byte_len: 0, .. }
+            )
+        {
+            continue;
         }
+        contributions.push_authored_node(target, child_id, Some(argument));
+        has_content = true;
     }
+    contributions.record_presence(target, has_content);
 
-    Ok(target_nodes)
+    Ok(())
 }
 
 /// A group of loose TIR node IDs treated as one positional contribution chunk.
@@ -417,7 +781,8 @@ fn collect_insert_contribution_content(
 ///      assigned to positional slots, so body-level whitespace does not consume
 ///      positional slot positions.
 struct LooseTirContribution {
-    nodes: Vec<TemplateIrNodeId>,
+    position: usize,
+    nodes: Vec<usize>,
 }
 
 /// Resolves a loose contribution node, or reports a missing node as an internal failure.
@@ -432,30 +797,27 @@ fn loose_node_or_error(
     })
 }
 
-/// Groups loose TIR node IDs into logical contribution chunks.
-///
-/// WHAT: walks loose nodes in authored order and splits them into chunks.
-///       A `ChildTemplate` node or a `Head`-origin `Text` / `DynamicExpression`
-///       node starts a new logical contribution. Whitespace-only body text
-///       before a new contribution is carried with that contribution; meaningful
-///       body text stays as its own chunk.
-/// WHY: whitespace handling stays local to TIR while preserving the existing
-///      treatment of meaningful body text. In `[row, item: [item]]`, the
-///      separator after `:` belongs to the default body contribution, not the
-///      preceding positional head argument.
+/// Groups loose nodes before assigning positional keys. Layout before a separate
+/// contribution belongs with that contribution. In `[row, item: [item]]`, this
+/// keeps the space after `:` with the body rather than the positional head item.
 fn collect_loose_tir_contributions(
-    loose_nodes: Vec<TemplateIrNodeId>,
+    loose_nodes: Vec<usize>,
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
+    split_body_interpolations: bool,
 ) -> ContributionResult<Vec<LooseTirContribution>> {
     let mut chunks = Vec::new();
     let mut pending_nodes = Vec::new();
+    let mut cursor = super::head_receiver::LooseSlotCursor::default();
+    let mut pending_index = None;
 
-    for node_id in loose_nodes {
-        let node = loose_node_or_error(store, node_id)?;
+    for loose in loose_nodes {
+        let node = loose_node_or_error(store, authored[loose].node)?;
         let starts_new_chunk = matches!(
             &node.kind,
             TemplateIrNodeKind::ChildTemplate { .. }
+                | TemplateIrNodeKind::Slot { .. }
                 | TemplateIrNodeKind::Text {
                     origin: TemplateSegmentOrigin::Head,
                     ..
@@ -464,33 +826,43 @@ fn collect_loose_tir_contributions(
                     origin: TemplateSegmentOrigin::Head,
                     ..
                 }
-        );
+                | TemplateIrNodeKind::RetainedNumericIntake(
+                    RetainedNumericIntakeRole::Expression {
+                        origin: TemplateSegmentOrigin::Head,
+                        ..
+                    }
+                )
+        ) || split_body_interpolations
+            && matches!(
+                &node.kind,
+                TemplateIrNodeKind::DynamicExpression { .. }
+                    | TemplateIrNodeKind::RetainedNumericIntake(
+                        RetainedNumericIntakeRole::Expression { .. }
+                    )
+            );
 
-        if starts_new_chunk {
-            if pending_nodes.is_empty()
-                || tir_nodes_are_body_whitespace_only_text(&pending_nodes, store, string_table)?
-            {
-                pending_nodes.push(node_id);
-                chunks.push(LooseTirContribution {
-                    nodes: std::mem::take(&mut pending_nodes),
-                });
-                continue;
-            }
-
+        use super::SlotContributionPart;
+        let part = if starts_new_chunk {
+            SlotContributionPart::Separate
+        } else if tir_node_is_body_whitespace_only_text(node, string_table) {
+            SlotContributionPart::Layout
+        } else {
+            SlotContributionPart::Run
+        };
+        let index = cursor.select(part);
+        if let Some(pending) = pending_index.filter(|&pending| pending != index) {
             chunks.push(LooseTirContribution {
+                position: pending,
                 nodes: std::mem::take(&mut pending_nodes),
             });
-            chunks.push(LooseTirContribution {
-                nodes: vec![node_id],
-            });
-            continue;
         }
-
-        pending_nodes.push(node_id);
+        pending_index = Some(index);
+        pending_nodes.push(loose);
     }
 
-    if !pending_nodes.is_empty() {
+    if let Some(position) = pending_index {
         chunks.push(LooseTirContribution {
+            position,
             nodes: pending_nodes,
         });
     }
@@ -507,12 +879,13 @@ fn collect_loose_tir_contributions(
 ///      formatting whitespace out of routed content without splitting meaningful
 ///      authored text.
 fn discard_trailing_body_whitespace(
-    loose_nodes: &mut Vec<TemplateIrNodeId>,
+    loose_nodes: &mut Vec<usize>,
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
 ) -> ContributionResult<()> {
-    while let Some(node_id) = loose_nodes.last() {
-        let node = loose_node_or_error(store, *node_id)?;
+    while let Some(loose) = loose_nodes.last() {
+        let node = loose_node_or_error(store, authored[*loose].node)?;
 
         if !tir_node_is_body_whitespace_only_text(node, string_table) {
             break;
@@ -532,7 +905,8 @@ fn discard_trailing_body_whitespace(
 ///      text node came from an authored head expression such as `" "` and is real
 ///      contribution content even when it is blank.
 fn tir_nodes_are_body_whitespace_only_text(
-    nodes: &[TemplateIrNodeId],
+    nodes: &[usize],
+    authored: &[RoutedPayload],
     store: &TemplateIrStore,
     string_table: &StringTable,
 ) -> ContributionResult<bool> {
@@ -540,8 +914,8 @@ fn tir_nodes_are_body_whitespace_only_text(
         return Ok(false);
     }
 
-    for node_id in nodes {
-        let node = loose_node_or_error(store, *node_id)?;
+    for loose in nodes {
+        let node = loose_node_or_error(store, authored[*loose].node)?;
 
         if !tir_node_is_body_whitespace_only_text(node, string_table) {
             return Ok(false);
@@ -560,5 +934,6 @@ fn tir_node_is_body_whitespace_only_text(
         return false;
     };
 
-    *origin == TemplateSegmentOrigin::Body && string_table.resolve(*text).trim().is_empty()
+    *origin == TemplateSegmentOrigin::Body
+        && super::super::is_layout_text(string_table.resolve(*text))
 }

@@ -13,12 +13,12 @@ bound_value = 1 + 2 catch |err|:
     then 0
 ;
 
-three |left I32, right I32| -> I32, DomainError!:
+three {left I32, right I32  -> I32, DomainError!:
     value = 1 + 2 catch:
         then left * right
     ;
     return value
-;
+}
 
 custom_value = three(50000, 50000) catch then 0
 

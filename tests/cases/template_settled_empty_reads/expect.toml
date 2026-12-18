@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<b></b>/<b></b>/<b></b>|<b></b>/<b></b>/<b></b>|//|//|///|///|<b>extra</b>/<b>extra</b>/<b>extra</b>/<b>extra</b>|1111"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<b></b>/<b></b>/<b></b>|<b></b>/<b></b>/<b></b>|//|//|///|///|<b>extra</b>/<b>extra</b>/<b>extra</b>/<b>extra</b>|1111"

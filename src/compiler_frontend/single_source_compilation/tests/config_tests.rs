@@ -1,14 +1,12 @@
 //! Project config compilation service tests.
 //!
-//! WHAT: the service's standalone contract — one authored source in, owned folded declarations,
-//!       authored key-name spans and the live source-span builder out.
-//! WHY:  the config dialect's rejections are owned by the `config_*` integration cases, which run a
-//!       whole build and assert exact diagnostic codes. What those cases cannot show is that config
-//!       compilation is a compiler entry point at all: that it needs no `Config`, no build-system
-//!       state and no filesystem access to produce the values Stage 0 applies, and that its
-//!       dialect rejections happen inside the service before any declaration is handed back.
+//! The service compiles a standalone source to owned folded values and package requests with
+//! authored spans. Unlike the build integration tests, these tests can inspect that handoff
+//! without constructing a project or resolving any packages.
 
-use super::{CompiledConfigSource, ConfigCompilationRequest, compile_config_source};
+use super::{
+    CompiledConfigSource, ConfigCompilationOutcome, ConfigCompilationRequest, compile_config_source,
+};
 use crate::builder_surface::{BuilderSurface, SourceFileKind};
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
@@ -16,11 +14,12 @@ use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::UnknownValueNameView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
-    InvalidConfigCode, InvalidConfigView,
+    InvalidConfigView, InvalidDependencyClauseView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     InvalidNumberLiteralView, NumberLiteralCode,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
@@ -53,10 +52,6 @@ fn compile_project_source(
             binding_packages: &surface.binding_packages,
             build_config_inputs: inputs,
             builder_config_globals: globals,
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     );
@@ -112,13 +107,38 @@ fn assert_config_failure_identity_in_boundary(
 }
 
 #[test]
+fn config_projects_text_completed_through_a_typed_helper() {
+    let (compiled, strings) = compile_project_source(
+        "frame #[8 Char] = [:[$slot]]\nproject #= (name = [:[frame:typed]])\n",
+        &Default::default(),
+        &Default::default(),
+    )
+    .expect("a typed helper projects like any other private constant");
+    let [frame, project] = compiled.declarations.as_slice() else {
+        panic!("the helper and the project declaration should both project");
+    };
+    assert_eq!(strings.resolve(frame.name), "frame");
+    assert_eq!(strings.resolve(project.name), "project");
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("project value should be a record");
+    assert_eq!(fields[0].name, "name");
+    assert_eq!(
+        Some(&fields[0].value),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Text(
+            "typed".into()
+        )))
+    );
+}
+
+#[test]
 fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
     let surface = BuilderSurface::with_mandatory_core();
     let style_directives = StyleDirectiveRegistry::built_ins();
-    let source_code =
-        "project #= (\n    name = \"docs\",\n    entry_root = \"src\",\n)\nhtml #= ()\n";
+    let source_code = "project #= (\n    name = \"docs\",\n    author = \"Docs\",\n)\nhtml #= ()\n";
 
     let outcome = compile_config_source(
         ConfigCompilationRequest {
@@ -131,10 +151,6 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     );
@@ -166,14 +182,10 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
         &source_code[name_range.start() as usize..name_range.end() as usize],
         "project"
     );
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("project value must be a record");
-    };
-    assert_eq!(
-        fields.len(),
-        project.direct_field_spans.len(),
-        "direct field spans must align with folded record fields"
-    );
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("project value must be a record");
     assert_eq!(
         fields
             .iter()
@@ -185,23 +197,23 @@ fn compiles_one_authored_source_to_folded_declarations_and_key_spans() {
                 &PublicFoldedValue::String(OwnedFoldedString::Text("docs".to_owned())),
             ),
             (
-                "entry_root",
-                &PublicFoldedValue::String(OwnedFoldedString::Text("src".to_owned())),
+                "author",
+                &PublicFoldedValue::String(OwnedFoldedString::Text("Docs".to_owned())),
             ),
         ]
     );
     assert_eq!(
-        project
-            .direct_field_spans
+        fields
             .iter()
-            .map(|span| {
-                let range = span
+            .map(|field| {
+                let range = field
+                    .span
                     .expect("each owned field retains its initializer span")
                     .resolve_with(span_builder.resolver_for(outcome.file_id));
                 &source_code[range.start() as usize..range.end() as usize]
             })
             .collect::<Vec<_>>(),
-        ["\"docs\"", "\"src\""]
+        ["\"docs\"", "\"Docs\""]
     );
 }
 
@@ -223,10 +235,6 @@ fn projects_authored_anonymous_const_records() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -238,14 +246,17 @@ fn projects_authored_anonymous_const_records() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "labels")
         .expect("the authored record should reach the folded declarations");
-    let PublicFoldedValue::Record(fields) = &labels.value else {
-        panic!("anonymous const records must project as PublicFoldedValue::Record");
-    };
+    let fields = labels
+        .fields
+        .as_ref()
+        .expect("anonymous const records must project as records");
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].name, "first");
     assert_eq!(
-        fields[0].value,
-        PublicFoldedValue::String(OwnedFoldedString::Text("a".to_owned()))
+        Some(&fields[0].value),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Text(
+            "a".to_owned()
+        )))
     );
 }
 
@@ -360,10 +371,6 @@ fn diagnosed_late_config_stage_retains_tokenizer_span_builder() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     );
@@ -402,10 +409,6 @@ fn rejects_config_local_nominal_values_with_structured_diagnostics() {
             binding_packages: &surface.binding_packages,
             build_config_inputs: &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
             builder_config_globals: &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -440,10 +443,6 @@ fn rejects_authored_plain_bindings_inside_the_service() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -476,10 +475,6 @@ fn start_is_an_ordinary_config_constant_name() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -506,7 +501,7 @@ fn authored_start_function_in_config_uses_the_ordinary_rejection() {
 
     for function_name in ["start", "helper"] {
         let source =
-            format!("{function_name} || -> I32:\n    return 1\n;\n\nentry_root = \"src\"\n");
+            format!("{function_name} {{  -> I32:\n    return 1\n}}\n\nentry_root = \"src\"\n");
         let failure = compile_config_source(
             ConfigCompilationRequest {
                 authored_path: Path::new("project/@config.moth"),
@@ -518,10 +513,6 @@ fn authored_start_function_in_config_uses_the_ordinary_rejection() {
                     &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
                 builder_config_globals:
                     &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-                project_field_config_policies: surface
-                    .config_schemas
-                    .project()
-                    .project_field_config_policies(),
             },
             &mut string_table,
         )
@@ -565,10 +556,6 @@ fn rejects_implicit_sibling_field_reference_inside_a_grouped_project_record() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -614,10 +601,6 @@ fn top_level_config_contract_can_be_referenced_from_a_builder_section_field() {
             ),
             builder_config_globals:
                 &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-            project_field_config_policies: surface
-                .config_schemas
-                .project()
-                .project_field_config_policies(),
         },
         &mut string_table,
     )
@@ -630,9 +613,10 @@ fn top_level_config_contract_can_be_referenced_from_a_builder_section_field() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "html")
         .expect("the builder section should fold");
-    let PublicFoldedValue::Record(fields) = &html.value else {
-        panic!("the builder section should fold to a record");
-    };
+    let fields = html
+        .fields
+        .as_ref()
+        .expect("the builder section should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "origin").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "/docs"
@@ -672,9 +656,10 @@ fn declaration_config_bootstrap_resolves_explicit_input_before_project_fold() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "2.0"
@@ -754,9 +739,10 @@ fn declaration_config_bootstrap_uses_builder_global_and_validates_default() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "builder"
@@ -801,9 +787,10 @@ fn declaration_config_bootstrap_supports_required_omission_and_optional_absence(
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields
             .iter()
@@ -846,9 +833,10 @@ fn declaration_config_bootstrap_resolves_required_omission_and_rejects_missing_i
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "2.0"
@@ -919,9 +907,10 @@ fn declaration_config_bootstrap_tracks_template_fold_provenance() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "aggregate").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == " v-1.2"
@@ -937,29 +926,6 @@ fn declaration_config_bootstrap_tracks_template_fold_provenance() {
         .map(|name| name.as_str())
         .collect::<Vec<_>>();
     assert_eq!(input_names, vec!["release_version"]);
-}
-
-#[test]
-fn declaration_config_bootstrap_rejects_fixed_project_dependence_through_multiple_inputs() {
-    let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
-    let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let Err(messages) = compile_project_source(
-        "$config\nfirst_value #I32 = 1\n\
-         $config\nsecond_value #I32 = 2\n\
-         project #= (\n\
-             name = \"docs\",\n\
-             template_const_loop_iteration_limit = first_value + second_value,\n\
-         )\n",
-        &inputs,
-        &globals,
-    ) else {
-        panic!("fixed-only project fields must reject multiple input dependence");
-    };
-    assert_config_failure_identity(
-        messages,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.config_qualifier_fixed_field"),
-    );
 }
 
 #[test]
@@ -983,34 +949,6 @@ fn declaration_config_bootstrap_rejects_forward_references_in_same_file() {
             .iter_severity(DiagnosticSeverity::Error)
             .next()
             .is_some()
-    );
-}
-
-#[test]
-fn declaration_config_bootstrap_rejects_fixed_project_dependence_through_nested_alias() {
-    let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
-    let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let result = compile_project_source(
-        "$config\nfixed_name #String = \"docs\"\n\
-         helper #= (root = fixed_name,)\n\
-         project #= (\n\
-             name = helper.root,\n\
-         )\n",
-        &inputs,
-        &globals,
-    );
-    let messages = match result {
-        Err(messages) => messages,
-        Ok(_) => {
-            panic!(
-                "fixed-only fields must reject input dependence through aliases and projections"
-            );
-        }
-    };
-    assert_config_failure_identity(
-        messages,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.config_qualifier_fixed_field"),
     );
 }
 
@@ -1047,9 +985,10 @@ fn declaration_config_uses_explicit_typed_input() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "2.0"
@@ -1084,9 +1023,10 @@ fn declaration_config_uses_builder_global_before_default() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "builder"
@@ -1112,9 +1052,10 @@ fn declaration_config_uses_authored_default() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields.iter().find(|field| field.name == "version").map(|field| &field.value),
         Some(PublicFoldedValue::String(OwnedFoldedString::Text(value))) if value == "authored"
@@ -1140,9 +1081,10 @@ fn declaration_config_optional_absence_folds_to_option_none() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields
             .iter()
@@ -1152,78 +1094,62 @@ fn declaration_config_optional_absence_folds_to_option_none() {
     ));
 }
 #[test]
-fn declaration_config_open_metadata_supports_all_primitive_and_optional_contracts() {
+fn declaration_config_keeps_private_input_contract_types() {
     let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
     let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
     let (compiled, string_table) = compile_project_source(
-        "$config\ncustom_string #String = \"text\"\n\
-         $config\ncustom_int #I32 = 7\n\
-         $config\ncustom_float #F64 = 1.25\n\
-         $config\ncustom_bool #Bool = true\n\
-         $config\ncustom_char #Char = 'c'\n\
-         $config\ncustom_string_optional #String? = none\n\
-         $config\ncustom_int_optional #I32? = 9\n\
-         project #= (\n\
-             name = \"docs\",\n\
-             custom_string = custom_string,\n\
-             custom_int = custom_int,\n\
-             custom_float = custom_float,\n\
-             custom_bool = custom_bool,\n\
-             custom_char = custom_char,\n\
-             custom_string_optional = custom_string_optional,\n\
-             custom_int_optional = custom_int_optional,\n\
-         )\n",
+        "$config\nlabel #String = \"text\"\n\
+         $config\ncount #I32 = 7\n\
+         $config\nratio #F64 = 1.25\n\
+         $config\nready #Bool = true\n\
+         $config\nmarker #Char = 'c'\n\
+         $config\noptional_label #String? = none\n\
+         $config\noptional_count #I32? = 9\n\
+         inspected #= (label = label, count = count, ratio = ratio, ready = ready,\n\
+             marker = marker, optional_label = optional_label, optional_count = optional_count)\n",
         &inputs,
         &globals,
     )
-    .expect("open project metadata should accept primitive and optional contracts");
-    let project = compiled
+    .expect("private inputs accept primitive and optional contracts");
+
+    let inspected = compiled
         .declarations
         .iter()
-        .find(|declaration| string_table.resolve(declaration.name) == "project")
-        .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
-
-    let field_value = |name: &str| {
-        fields
+        .find(|declaration| string_table.resolve(declaration.name) == "inspected")
+        .and_then(|declaration| declaration.fields.as_ref())
+        .expect("inspection record");
+    let input_value = |name: &str| {
+        inspected
             .iter()
             .find(|field| field.name == name)
             .map(|field| &field.value)
-            .unwrap_or_else(|| panic!("project field '{name}' should be present"))
+            .unwrap_or_else(|| panic!("input '{name}' should be present"))
     };
 
     assert!(matches!(
-        field_value("custom_string"),
+        input_value("label"),
         PublicFoldedValue::String(OwnedFoldedString::Text(value)) if value == "text"
     ));
     assert_eq!(
-        field_value("custom_int"),
+        input_value("count"),
         &PublicFoldedValue::FixedScalar(
             FixedScalarValue::signed(FixedScalar::I32, 7).expect("I32 literal in range")
         )
     );
     assert_eq!(
-        field_value("custom_float"),
+        input_value("ratio"),
         &PublicFoldedValue::FixedScalar(
             FixedScalarValue::binary_float(FixedScalar::F64, 1.25).expect("1.25 is exact at F64")
         )
     );
-    assert!(matches!(
-        field_value("custom_bool"),
-        PublicFoldedValue::Bool(true)
-    ));
-    assert!(matches!(
-        field_value("custom_char"),
-        PublicFoldedValue::Char('c')
-    ));
-    assert!(matches!(
-        field_value("custom_string_optional"),
-        PublicFoldedValue::OptionNone
-    ));
+    assert_eq!(input_value("ready"), &PublicFoldedValue::Bool(true));
+    assert_eq!(input_value("marker"), &PublicFoldedValue::Char('c'));
     assert_eq!(
-        field_value("custom_int_optional"),
+        input_value("optional_label"),
+        &PublicFoldedValue::OptionNone
+    );
+    assert_eq!(
+        input_value("optional_count"),
         &PublicFoldedValue::OptionSome(Box::new(PublicFoldedValue::FixedScalar(
             FixedScalarValue::signed(FixedScalar::I32, 9).expect("I32 literal in range")
         )))
@@ -1240,19 +1166,25 @@ fn declaration_constants_fold_wide_fixed_scalars_at_their_own_boundaries() {
         "wide #U64 = 18446744073709551615\n\
          small #U8 = 255\n\
          signed_min #I8 = -128\n\
-         mixed #I16 = signed_min + small\n",
+         mixed #I16 = signed_min + small\n\
+         inspected #= (wide = wide, mixed = mixed)\n",
         &inputs,
         &globals,
     )
     .expect("typed wide constants should fold at their declared widths");
 
+    let inspected = compiled
+        .declarations
+        .iter()
+        .find(|declaration| string_table.resolve(declaration.name) == "inspected")
+        .and_then(|declaration| declaration.fields.as_ref())
+        .expect("inspection record");
     let folded_value = |name: &str| {
-        &compiled
-            .declarations
+        inspected
             .iter()
-            .find(|declaration| string_table.resolve(declaration.name) == name)
-            .unwrap_or_else(|| panic!("config declaration '{name}' should be present"))
-            .value
+            .find(|field| field.name == name)
+            .map(|field| &field.value)
+            .unwrap_or_else(|| panic!("config constant '{name}' should be present"))
     };
     assert_eq!(
         folded_value("wide"),
@@ -1292,91 +1224,32 @@ fn declaration_config_required_reports_missing_input() {
 }
 
 #[test]
-fn declaration_config_rejects_fixed_fields() {
+fn declaration_config_rejects_indirect_and_non_text_collection_contract_types() {
     let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
     let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let Err(messages) = compile_project_source(
-        "$config\nname #String = \"override\"\n\
-         project #= (\n\
-             name = name,\n\
-         )\n",
-        &inputs,
-        &globals,
-    ) else {
-        panic!("project identity fields must remain fixed-only");
-    };
-    assert_config_failure_identity(
-        messages,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.config_qualifier_fixed_field"),
-    );
-}
-#[test]
-fn declaration_config_rejects_fixed_name_field() {
-    let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
-    let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let Err(messages) = compile_project_source(
-        "$config\nfixed_name #String = \"docs\"\n\
-         project #= (\n\
-             name = fixed_name,\n\
-         )\n",
-        &inputs,
-        &globals,
-    ) else {
-        panic!("the project name must remain fixed-only");
-    };
-
-    let boundary = config_failure_boundary(messages);
-    let (report, diagnostic) = config_failure_reports(&boundary)
-        .iter_severity(DiagnosticSeverity::Error)
-        .find(|(_, view)| {
-            view.descriptor().code == "MOTH-CONFIG-0001"
-                && view.reason_key() == Some("invalid_config.config_qualifier_fixed_field")
-        })
-        .expect("the project name should produce a typed fixed-field diagnostic");
-    let facts = diagnostic
-        .family_view::<InvalidConfigView>()
-        .expect("fixed-field config diagnostic should retain its typed reason");
-    assert_eq!(facts.reason, InvalidConfigCode::ConfigQualifierFixedField);
-    let key = *diagnostic
-        .string_ids()
-        .last()
-        .expect("fixed-field config diagnostic should retain its authored key");
-    assert_eq!(
-        DiagnosticRenderContext::for_report(report)
-            .string_table
-            .resolve(key),
-        "name"
-    );
-    assert!(
-        matches!(
-            diagnostic.primary_site(),
-            crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef::Local(_)
-        ),
-        "fixed-field diagnostics should retain their authored source span"
-    );
-}
-
-#[test]
-fn declaration_config_rejects_nominal_contract_types() {
-    let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
-    let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let Err(messages) = compile_project_source(
-        "$config\nversion #Version = \"1.0\"\n\
-         project #= (\n\
-             name = \"docs\",\n\
-             version = version,\n\
-         )\n",
-        &inputs,
-        &globals,
-    ) else {
-        panic!("nominal contract types must not enter config resolution");
-    };
-    assert_config_failure_identity(
-        messages,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.config_qualifier_unsupported_type"),
-    );
+    for spelling in [
+        "Version",
+        "provider.String",
+        "[3 Char]",
+        "[I32]",
+        "[String]",
+    ] {
+        let Err(messages) = compile_project_source(
+            &format!(
+                "$config\nversion #{spelling} = \"1.0\"\n\
+                 project #= (name = \"docs\", version = version)\n"
+            ),
+            &inputs,
+            &globals,
+        ) else {
+            panic!("{spelling} must not enter config resolution");
+        };
+        assert_config_failure_identity(
+            messages,
+            "MOTH-CONFIG-0001",
+            Some("invalid_config.config_qualifier_unsupported_type"),
+        );
+    }
 }
 
 #[test]
@@ -1466,7 +1339,7 @@ fn declaration_config_validates_authored_default_before_provider() {
 fn config_source_contract_is_accepted_in_project_config_file() {
     let inputs = crate::compiler_frontend::build_config::BuildConfigInputSet::new();
     let globals = crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new();
-    let (compiled, table) = compile_project_source(
+    let (compiled, _) = compile_project_source(
         "$config\nversion #String = \"source\"\n\
          project #= (\n\
              name = \"docs\",\n\
@@ -1476,13 +1349,14 @@ fn config_source_contract_is_accepted_in_project_config_file() {
     )
     .expect("top-level config declarations are valid bootstrap inputs");
     let version = compiled
-        .declarations
+        .resolution_records
         .iter()
-        .find(|declaration| table.resolve(declaration.name) == "version")
-        .expect("the top-level input declaration should be projected");
+        .find(|record| record.input_name.as_str() == "version")
+        .expect("the top-level input contract should survive bootstrap");
     assert!(matches!(
         &version.value,
-        PublicFoldedValue::String(OwnedFoldedString::Text(value)) if value == "source"
+        Some(crate::compiler_frontend::build_config::PrimitiveBuildValue::String(value))
+            if value == "source"
     ));
 }
 
@@ -1506,9 +1380,10 @@ fn declaration_config_accepts_folded_optional_default() {
         .iter()
         .find(|declaration| string_table.resolve(declaration.name) == "project")
         .expect("the project declaration should be present");
-    let PublicFoldedValue::Record(fields) = &project.value else {
-        panic!("the project declaration should fold to a record");
-    };
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("the project declaration should fold to a record");
     assert!(matches!(
         fields
             .iter()
@@ -1541,7 +1416,7 @@ fn preparation_config_diagnostics_retain_their_original_source_spans() {
             "@assets/logo.svg",
         ),
         (
-            "helper ||:\n;\n",
+            "helper { :\n}\n",
             "invalid_config.function_unsupported",
             "helper",
         ),
@@ -1569,10 +1444,6 @@ fn preparation_config_diagnostics_retain_their_original_source_spans() {
                     &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
                 builder_config_globals:
                     &crate::compiler_frontend::build_config::BuilderConfigGlobalSet::new(),
-                project_field_config_policies: surface
-                    .config_schemas
-                    .project()
-                    .project_field_config_policies(),
             },
             &mut strings,
         );
@@ -1613,5 +1484,353 @@ fn preparation_config_diagnostics_retain_their_original_source_spans() {
             !outcome.span_builder.is_empty(),
             "the original table must retain the long token"
         );
+    }
+}
+
+fn compile_config_dependency_source(
+    source: &str,
+    strings: &mut StringTable,
+) -> ConfigCompilationOutcome {
+    let surface = BuilderSurface::with_mandatory_core();
+    compile_config_source(
+        ConfigCompilationRequest {
+            authored_path: Path::new("@config.moth"),
+            file_id: SourceId::COMPILATION_ROOT,
+            source_code: source,
+            style_directives: &StyleDirectiveRegistry::built_ins(),
+            binding_packages: &surface.binding_packages,
+            build_config_inputs: &Default::default(),
+            builder_config_globals: &Default::default(),
+        },
+        strings,
+    )
+}
+
+fn with_config_dependency_error(
+    source: &str,
+    check: impl FnOnce(
+        DiagnosticRenderContext<'_>,
+        crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView<'_>,
+        &ExtendedSpanBuilder,
+    ),
+) {
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(source, &mut strings);
+    let failure = match outcome.result {
+        Err(failure) => failure,
+        Ok(_) => panic!("expected a dependency diagnostic for {source:?}"),
+    };
+    let boundary = config_failure_boundary(failure);
+    let mut diagnostics =
+        config_failure_reports(&boundary).iter_severity(DiagnosticSeverity::Error);
+    let (report, diagnostic) = diagnostics
+        .next()
+        .expect("expected a dependency diagnostic");
+    assert!(diagnostics.next().is_none(), "{source}");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+    check(
+        DiagnosticRenderContext::for_report(report),
+        diagnostic,
+        &outcome.span_builder,
+    );
+}
+
+fn authored_dependency_text<'source>(
+    source: &'source str,
+    site: SiteRef,
+    spans: &ExtendedSpanBuilder,
+) -> &'source str {
+    let SiteRef::Local(span) = site else {
+        panic!("the diagnostic must point into the config source");
+    };
+    assert_eq!(span.source(), SourceId::COMPILATION_ROOT);
+    let range = span.resolve_with(spans.resolver_for(span.source()));
+    &source[range.start() as usize..range.end() as usize]
+}
+
+fn assert_config_dependency_error(source: &str, reason: &str, text: &str) {
+    let expected_reason = format!("invalid_dependency_clause.{reason}");
+    with_config_dependency_error(source, |_, diagnostic, spans| {
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some(expected_reason.as_str()),
+            "{source}"
+        );
+        assert_eq!(
+            authored_dependency_text(source, diagnostic.primary_site(), spans),
+            text,
+            "{source}"
+        );
+    });
+}
+
+#[test]
+fn hands_off_exact_package_builds_in_authored_order_with_separate_spans() {
+    let source = "\
+@zeta::2027.2-debug as alpha
+@config::2027.2.0-debug as settings
+@alpha::2027.2 as zeta
+@bare::2026.32.0-nightly-- chosen build
+alpha #= \"draft\"
+project #= (
+    version = alpha,
+)
+";
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(source, &mut strings);
+    let compiled_config = outcome
+        .result
+        .expect("exact package requests must not affect config folding");
+    let declarations = &compiled_config.external_package_declarations;
+    let authored_text =
+        |span| authored_dependency_text(source, SiteRef::Local(span), &outcome.span_builder);
+
+    assert_eq!(
+        declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.package_name.as_str(),
+                    declaration.build.as_str(),
+                    authored_text(declaration.path_span),
+                    authored_text(declaration.qualifier_span),
+                    declaration
+                        .alias
+                        .as_ref()
+                        .map(|alias| (alias.name.as_str(), authored_text(alias.span))),
+                )
+            })
+            .collect::<Vec<_>>(),
+        [
+            (
+                "zeta",
+                "2027.2-debug",
+                "@zeta",
+                "2027.2-debug",
+                Some(("alpha", "alpha")),
+            ),
+            (
+                "config",
+                "2027.2-debug",
+                "@config",
+                "2027.2.0-debug",
+                Some(("settings", "settings")),
+            ),
+            (
+                "alpha",
+                "2027.2",
+                "@alpha",
+                "2027.2",
+                Some(("zeta", "zeta")),
+            ),
+            (
+                "bare",
+                "2026.32-nightly",
+                "@bare",
+                "2026.32.0-nightly",
+                None
+            ),
+        ]
+    );
+    assert_eq!(declarations[0].build, declarations[1].build);
+    assert_ne!(declarations[0].build, declarations[2].build);
+
+    let project = compiled_config
+        .declarations
+        .iter()
+        .find(|declaration| strings.resolve(declaration.name) == "project")
+        .expect("the project record must still fold");
+    let fields = project
+        .fields
+        .as_ref()
+        .expect("project value must be a record");
+    assert_eq!(
+        Some(&fields[0].value),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Text(
+            "draft".to_owned()
+        ))),
+    );
+}
+
+#[test]
+fn external_package_alias_does_not_create_a_config_namespace() {
+    let mut strings = StringTable::new();
+    let outcome = compile_config_dependency_source(
+        "@renderer::2027.2 as graphics\nvalue #= graphics.member\n",
+        &mut strings,
+    );
+    let failure = outcome
+        .result
+        .err()
+        .expect("graphics is not a config binding");
+    let boundary = config_failure_boundary(failure);
+    let (report, diagnostic) = config_failure_reports(&boundary)
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-RULE-0034")
+        .expect("the undeclared alias should produce an unknown-value diagnostic");
+    let facts = diagnostic
+        .family_view::<UnknownValueNameView>()
+        .expect("the diagnostic should retain the missing name");
+    assert_eq!(
+        DiagnosticRenderContext::for_report(report)
+            .string_table
+            .resolve(facts.name),
+        "graphics"
+    );
+}
+
+#[test]
+fn unqualified_config_dependency_preserves_its_diagnostic_and_path_span() {
+    assert_config_dependency_error(
+        "@lib module_member\n",
+        "dependency_clause_not_allowed",
+        "@lib",
+    );
+}
+
+#[test]
+fn invalid_obver_reports_the_authored_qualifier() {
+    for (qualifier, reason) in [
+        ("0000.2", "invalid_build_year"),
+        ("2027-13.2", "invalid_build_month"),
+        ("2027-02-29.2", "invalid_build_day"),
+        ("2027.02", "build_counter_leading_zero"),
+        ("2027.2.01", "build_counter_leading_zero"),
+        ("2027.1000000", "build_counter_out_of_range"),
+        ("2027.2.1000000", "build_counter_out_of_range"),
+        ("2027.2-1debug", "invalid_build_label_start"),
+        ("2027.2-deBug", "invalid_build_label_character"),
+        ("2027.2-débug", "invalid_build_label_character"),
+        ("2027.2-debug🦋", "invalid_build_label_character"),
+        ("2027.2-de__bug", "invalid_build_label_underscore"),
+    ] {
+        assert_config_dependency_error(&format!("@renderer::{qualifier}\n"), reason, qualifier);
+    }
+}
+
+#[test]
+fn duplicate_package_names_report_both_exact_builds_and_spans() {
+    for (previous, current, previous_exact, current_exact, aliases) in [
+        ("2026.32.0", "2026.32", "2026.32", "2026.32", ("", "")),
+        (
+            "2027.2",
+            "2027.2-debug",
+            "2027.2",
+            "2027.2-debug",
+            (" as one", " as two"),
+        ),
+    ] {
+        let source = format!(
+            "@renderer::{previous}{}\n@renderer::{current}{}\n",
+            aliases.0, aliases.1
+        );
+        with_config_dependency_error(&source, |context, diagnostic, spans| {
+            assert_eq!(
+                diagnostic.reason_key(),
+                Some("invalid_dependency_clause.duplicate_external_package_name")
+            );
+            let facts = diagnostic
+                .family_view::<InvalidDependencyClauseView>()
+                .unwrap();
+            assert_eq!(
+                context.string_table.resolve(facts.previous_build.unwrap()),
+                previous_exact
+            );
+            assert_eq!(
+                context.string_table.resolve(facts.duplicate_build.unwrap()),
+                current_exact
+            );
+            assert_eq!(
+                authored_dependency_text(&source, diagnostic.primary_site(), spans),
+                current
+            );
+            let first = diagnostic.durable_labels().next().unwrap();
+            assert_eq!(
+                authored_dependency_text(&source, first.site, spans),
+                previous
+            );
+        });
+    }
+}
+
+#[test]
+fn detects_import_root_collisions_after_alias_replacement() {
+    assert_config_dependency_error(
+        "@first::2027.2 as renderer\n@renderer::2027.2-debug\n",
+        "duplicate_external_package_root",
+        "@renderer",
+    );
+    assert_config_dependency_error(
+        "@first::2027.2 as graphics\n@second::2027.2 as Graphics\n",
+        "duplicate_external_package_root",
+        "Graphics",
+    );
+}
+
+#[test]
+fn rejects_case_variants_of_reserved_package_names_and_aliases() {
+    for root in ["CoRe", "BuILder", "ProJect"] {
+        let path = format!("@{root}");
+        assert_config_dependency_error(
+            &format!("{path}::2027.2 as graphics\n"),
+            "reserved_external_package_root",
+            &path,
+        );
+        assert_config_dependency_error(
+            &format!("@renderer::2027.2 as {root}\n"),
+            "reserved_external_package_root",
+            root,
+        );
+    }
+}
+
+#[test]
+fn rejects_reserved_language_names_as_effective_import_roots() {
+    assert_config_dependency_error(
+        "@renderer::2027.2 as _none\n",
+        "reserved_external_package_binding_name",
+        "_none",
+    );
+    assert_config_dependency_error(
+        "@config::2027.2\n",
+        "reserved_external_package_binding_name",
+        "@config",
+    );
+}
+
+#[test]
+fn rejects_unsupported_config_dependency_shapes() {
+    for (source, reason, span) in [
+        (
+            "@renderer/forms::2027.2\n",
+            "external_package_name_required",
+            "@renderer/forms",
+        ),
+        (
+            "@renderer.js::2027.2 as graphics\n",
+            "external_package_name_required",
+            "@renderer.js",
+        ),
+        (
+            "@renderer::2027.2 draw\n",
+            "external_package_selections_not_allowed",
+            "draw",
+        ),
+        (
+            "@renderer::2027.2 as graphics draw\n",
+            "namespace_alias_with_selections",
+            "draw",
+        ),
+        ("@renderer::latest\n", "expected_build_qualifier", "::"),
+        ("@renderer :: latest\n", "expected_build_qualifier", "::"),
+        ("@renderer ::2027.2\n", "expected_build_qualifier", "::"),
+        ("@renderer ::🦋\n", "expected_build_qualifier", "::"),
+        (
+            "renderer #= @renderer::2027.2\n",
+            "build_qualifier_not_allowed",
+            "2027.2",
+        ),
+    ] {
+        assert_config_dependency_error(source, reason, span);
     }
 }

@@ -576,7 +576,6 @@ fn collection_helpers_keep_receiver_parameter_access_modes() {
             external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh)
         );
         assert!(returns.error.is_none());
-        assert!(push.lowerings.wasm.is_none());
     }
 
     assert!(matches!(
@@ -1724,13 +1723,9 @@ fn core_io_console_functions_return_void() {
     }
 }
 
-/// Verifies that every Core IO V1 function is JS-backed and intentionally unsupported on Wasm.
-/// WHAT: backend validation only needs lowering metadata; unsupported targets are represented by
-///       an absent lowering entry rather than a hand-written IO special case.
-/// WHY: external-package support validation depends on this metadata shape so reachable
-///      HTML-Wasm IO calls fail before lowering while HTML-JS continues to emit runtime helpers.
+/// Verifies that every Core IO V1 function uses its matching JS runtime helper.
 #[test]
-fn core_io_functions_have_js_lowerings_and_no_wasm_lowerings() {
+fn core_io_functions_have_matching_js_lowerings() {
     let registry = ExternalPackageRegistry::new();
 
     for function_id in [
@@ -1772,11 +1767,6 @@ fn core_io_functions_have_js_lowerings_and_no_wasm_lowerings() {
                 function_id.name()
             ),
         }
-        assert!(
-            function.lowerings.wasm.is_none(),
-            "{} should rely on backend validation for Wasm rejection",
-            function_id.name()
-        );
     }
 }
 

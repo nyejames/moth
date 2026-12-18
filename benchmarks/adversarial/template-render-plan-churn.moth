@@ -69,23 +69,23 @@ replay_box #= [:
 replay_content #= [$in body: repeated]
 
 -- Runtime template construction.
-build_lines |count I32| -> String:
+build_lines {count I32  -> String:
     output ~= [: <div class="lines">]
     loop 0 to count |i|:
         ~output = [: [output]<div class="line">line [i]</div>]
     ;
     ~output = [: [output]</div>]
     return output
-;
+}
 
-build_rows |count I32| -> String:
+build_rows {count I32  -> String:
     output ~= ""
     loop 0 to count |i|:
         row = [row_template, i, i * 2, i * 3: fallback]
         ~output = [: [output][row]]
     ;
     return output
-;
+}
 
 -- Compile-time template DAG.
 header #= [: <h1>[page_title]</h1> ]
@@ -94,7 +94,7 @@ section_a #= [: <section id="a">[intro][replay_box, replay_content: default]</se
 section_b #= [: <section id="b">[wrap_emphasis: [wrap_strong: [wrap_code: code block]]]</section> ]
 
 -- Entry
-run_template_churn ||:
+run_template_churn { :
     io.line("template render plan churn start")
 
     runtime_lines = build_lines(12)
@@ -110,6 +110,6 @@ run_template_churn ||:
     ])
 
     io.line("template render plan churn complete")
-;
+}
 
 run_template_churn()

@@ -23,9 +23,7 @@ use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
@@ -90,16 +88,13 @@ fn assert_project_context_diagnostic(
     error: ProjectAssemblyError,
     expected_reason: ProjectContextEscapeReason,
 ) {
-    let mut string_table = StringTable::new();
-    let failure = {
-        let diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
-        error.into_prepared_failure(&diagnostic_strings)
-    };
+    let string_table = StringTable::new();
+    let (failure, source) = error.into_prepared_failure(&string_table);
     let PreparedFailure::Diagnosed(batch) = failure else {
         panic!("project-context assembly failure should retain its prepared diagnostic batch");
     };
     let mut accumulator = BoundaryAccumulator::with_root_string_table(string_table);
-    accumulator.append_prepared(batch, None);
+    accumulator.append_prepared(batch, source.map(|source| (source, None)));
     let reports = accumulator
         .finish(InstallMode::Frozen)
         .expect("synthetic assembly diagnostic should freeze");
@@ -397,10 +392,11 @@ fn const_declaration(
         )),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Resource(resource_origin),
             ])),
+            template_sites: Vec::new(),
         }),
     }
 }
@@ -1133,12 +1129,13 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: Vec::new(),
                 return_contract: PublicCallableReturnContract::Returns {
                     success: vec![PublicReturnTypeSlot {
-                        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                        type_identity: CanonicalTypeIdentity::string(),
                     }],
                     error: None,
                 },
@@ -1251,7 +1248,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
 
 /// Regression: a compile-time facade export owns no runtime work.
 ///
-/// WHAT: compiles a real project whose package facade exports `tally #|| -> I32` and records the
+/// WHAT: compiles a real project whose package facade exports `tally #{-> I32: ...}` and records the
 ///       facade's backend function roots during the real assembly path.
 /// WHY: facade root planning used to root every exported function, so a compile-time declaration
 ///      was selected as executable and package assembly failed with a compiler bug.
@@ -1330,7 +1327,7 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
         .expect("should write the page");
     fs::write(
         root.join("@package.moth"),
-        "$export\ntally #|| -> I32:\n    return 7\n;\n",
+        "$export\ntally #{  -> I32:\n    return 7\n}\n",
     )
     .expect("should write the package facade");
 

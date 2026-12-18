@@ -5,6 +5,7 @@ Packages can differ in two ways: who provides them and what backs their implemen
 - Core packages come from the compiler.
 - Builder packages come from the selected project builder.
 - ProjectLocal packages come from your project.
+- Dependency packages come from a package library. You declare the exact build you want in `@config.moth`.
 
 ### Backing
 
@@ -13,4 +14,6 @@ Packages can differ in two ways: who provides them and what backs their implemen
 
 `@core/html` and `@core/css` are source-backed Core packages available under every builder. `@core/collections` and `@core/math` are binding-backed Core packages. `@builder/web/canvas` is a binding-backed Builder package.
 
-Core names live below the reserved `@core` root, Builder names below `@builder`. Neither exact root is importable, and a project-local package cannot claim them. Every registered source package publishes through a directly contained `@package.moth`, and a copied source package becomes an ordinary project-local support package rather than a Core or Builder package.
+Core names live below the reserved `@core` root, Builder names below `@builder`. Neither exact root is importable, and other packages can't claim those roots. Every registered source package publishes through a directly contained `@package.moth`.
+
+For example, put the `renderer` build in `packages/renderer/2027.2-debug/` and declare `@renderer::2027.2-debug as graphics` in `@config.moth`. In your source, import `@graphics` without a version. Moth doesn't download the build or substitute a different one. See @../project-structure/#project-config (Project config).

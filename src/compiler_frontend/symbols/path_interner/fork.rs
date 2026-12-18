@@ -352,15 +352,19 @@ impl PathInternerFork {
         super::render_native_components(components, string_table)
     }
 
+    pub(crate) fn existing_child(&self, parent: PathId, component: StringId) -> Option<PathId> {
+        let key = (parent, component);
+        self.lookup
+            .get(&key)
+            .copied()
+            .or_else(|| self.base.child(&key))
+    }
+
     /// Intern one component below `parent`, reusing an existing child when present.
     ///
     /// `None` reports authored exhaustion of the compact path-node domain.
     pub fn try_intern_child(&mut self, parent: PathId, component: StringId) -> Option<PathId> {
-        if let Some(&existing) = self.lookup.get(&(parent, component)) {
-            return Some(existing);
-        }
-
-        if let Some(existing) = self.base.child(&(parent, component)) {
+        if let Some(existing) = self.existing_child(parent, component) {
             return Some(existing);
         }
         #[cfg(test)]

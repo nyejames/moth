@@ -2,6 +2,6 @@ Point = |
     x I32,
 |
 
-identity |value Point| -> Point:
+identity {value Point  -> Point:
     return value
-;
+}

@@ -1,14 +1,14 @@
 @boracle-reference-solver content as reference_content
 @boracle-operational-oracle content as operational_content
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Boracle"]]
 [$in description:["Moth's permanent slow reference borrow solver, its borrow-analysis laboratory and the operational contract for its bounded oracle."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     Boracle is a developer-facing reference model of borrow legality, not a language feature and not a production fallback. It exists so borrow reasoning can be inspected, compared and extended outside the production checker.
@@ -20,6 +20,6 @@ init_docs_sidebar()!
     @../checked-proof-budget-research (Checked proof-budget research) records how current experiments should preserve room for a future opt-in deep analysis tier without turning Boracle into a public fallback checker.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
-[section, operational_content]
+[section, operational_content:]

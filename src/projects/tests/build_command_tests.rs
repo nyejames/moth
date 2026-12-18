@@ -208,12 +208,12 @@ fn budget_stopped_build_writes_no_output_and_reports_the_cutoff() {
     .expect("should write project config");
     fs::write(
         src.join("first/@entry.moth"),
-        "first || -> I32:\n    return missing_one\n;\n",
+        "first {  -> I32:\n    return missing_one\n}\n",
     )
     .expect("should write first failing module root");
     fs::write(
         src.join("second/@entry.moth"),
-        "second || -> I32:\n    return missing_two\n;\n",
+        "second {  -> I32:\n    return missing_two\n}\n",
     )
     .expect("should write second failing module root");
 

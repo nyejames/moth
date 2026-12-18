@@ -20,7 +20,7 @@ Read `AGENTS.md`, the current developer style, testing and validation guides, co
 
 ## 1. Runtime title
 
-Expose `io.set_title` through the existing Core IO binding and capability path. It accepts one ordinary String-content input, returns no source-visible value and has no recoverable result channel. Use the current native return-slot and canonical String conversion contracts.
+Expose `io.set_title` through the existing Core IO binding and capability path. It accepts one ordinary `String` input, returns no source-visible value and has no recoverable result channel. Use the current native return-slot and canonical text conversion contracts.
 
 Give the operation a stable external function identity and an explicit per-function title-capability requirement. HTML-JS advertises the capability and assigns the current document title for reachable calls. The runtime value does not reapply initial title prefix or postfix, alter routes, rewrite output files or mutate static builder slots.
 

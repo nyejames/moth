@@ -1,15 +1,15 @@
 @style-guide content as style_content
 @testing content as testing_content
 @validation content as validation_content
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
 [$in title:["Codebase development standards"]]
 [$in description:["Rust code style, testing strategy and validation gates for Moth compiler work."]]
 [$in head:[theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     # Codebase development standards
@@ -20,6 +20,6 @@ init_docs_sidebar()!
     All of these must be followed by all contributors to meet the criteria for an acceptable PR.
 ]
 
-[section, style_content]
-[section, testing_content]
-[section, validation_content]
+[section, style_content:]
+[section, testing_content:]
+[section, validation_content:]

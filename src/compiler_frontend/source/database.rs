@@ -289,6 +289,7 @@ impl SourceDatabase {
             registration_index,
             entry_file_path,
             project_path_resolver,
+            true,
         )?;
         rows.sort_by(|(_, _, left), (_, _, right)| {
             // The portable key collapses a literal `\` in a Unix filename to `/`, so distinct
@@ -309,6 +310,7 @@ impl SourceDatabase {
     /// WHY: Stage 0 owns module origin and rootedness, so it is the authority that can order by
     ///      `SourceLogicalIdentity`. The compiler must not re-sort those rows by display logical
     ///      path.
+    #[cfg(test)]
     pub(crate) fn from_ordered_registration_index(
         registration_index: &SourceRegistrationIndex<'_>,
         entry_file_path: &Path,
@@ -341,6 +343,7 @@ impl SourceDatabase {
             registration_index,
             entry_file_path,
             project_path_resolver,
+            false,
         )?;
         self.append_ordered_logical_rows(rows, string_table)
     }
@@ -437,10 +440,10 @@ impl SourceDatabase {
 
     /// Re-intern a registered source's logical path into a caller-owned path fork.
     ///
-    /// Source registration owns its own append-only table while discovery is assembling the
-    /// closure is complete. Tokenization and header preparation may use a different fork, so the
-    /// numeric source path must be walked by components rather than copied as a foreign
-    /// `PathId`. Fork-table exhaustion is the same authored capacity rejection as registration.
+    /// Registration appends to its own path table until discovery has assembled the source
+    /// closure. Tokenization and header preparation may use a different fork, so re-interning
+    /// walks the path components to obtain an identity in that fork. Fork-table exhaustion has
+    /// the same authored capacity diagnostic as registration.
     pub(crate) fn logical_path_in_fork(
         &self,
         source: SourceId,
@@ -734,6 +737,32 @@ impl SourceDatabase {
         self.loaded.get(loaded_index.index())
     }
 
+    /// Opens a loaded source's span table for the diagnostic freeze boundary to append covers.
+    /// Existing token indices do not change. The exclusive boundary restores the table before
+    /// publishing the frozen database.
+    pub(crate) fn take_diagnostic_span_builder(&mut self, id: SourceId) -> ExtendedSpanBuilder {
+        let SourceLoadStatus::Loaded(index) = self.slots[id.index()].load else {
+            crate::compiler_bug!(
+                CompilerStage::DiagnosticReporting,
+                "a pending diagnostic cover must name a loaded source"
+            );
+        };
+        self.loaded[index.index()]
+            .extended_spans
+            .take()
+            .expect("diagnostic cover's source had no installed span table")
+            .into_builder()
+    }
+
+    pub(crate) fn restore_diagnostic_span_builder(
+        &mut self,
+        id: SourceId,
+        builder: ExtendedSpanBuilder,
+    ) {
+        self.install_extended_spans(id, builder.freeze())
+            .expect("the diagnostic boundary restores each loaded span table once");
+    }
+
     /// Resolve the loaded record addressed by a source identity for frozen span consumers.
     ///
     /// The reserved compilation root is not resolved here: its database-backed span resolution
@@ -800,6 +829,7 @@ impl SourceDatabase {
             entry_file_path,
             project_path_resolver,
             kind,
+            false,
         )?;
         let path_id = self
             .path_interner
@@ -1025,9 +1055,6 @@ fn compilation_root_slot() -> SourceSlot {
     }
 }
 
-/// The reserved compilation-root slot keeps no snapshot and never loads. Its database-backed
-/// span resolution accepts only the exact empty range `[0, 0)` and is owned by the span module.
-///
 /// Exclusive source ownership until all preparation and semantic producers have finished.
 ///
 /// Span states use the database's private dense loaded-record index. Registration-only slots
@@ -1226,7 +1253,7 @@ impl SourceDatabaseBuilder {
 
     /// Drop pending span builders for snapshots explicitly rejected by the size policy.
     ///
-    /// WHAT: removes only builders whose source identity is listed by the retention owner.
+    /// WHAT: removes returned builders whose source identity is listed by the retention owner.
     /// WHY: an authored snapshot rejected as too large is an intentional failure outcome; its
     ///      producer-local table has no owner and must not reach the loaded-source adoption
     ///      invariant. Every other pending builder represents a real ownership violation and must
@@ -1235,8 +1262,9 @@ impl SourceDatabaseBuilder {
         &mut self,
         rejected: &[SourceId],
     ) {
-        self.pending_builders
-            .retain(|source, _| !rejected.contains(source));
+        self.pending_builders.retain(|source, builder| {
+            !rejected.contains(source) || matches!(builder, PendingSpanBuilder::CheckedOut)
+        });
     }
 
     /// Move builders collected while discovery was loading selected source text into the
@@ -1663,18 +1691,25 @@ fn physical_source_kind(canonical_path: &Path) -> SourceKind {
 /// Temporary registration spelling, retained only until canonical ordering and interning finish.
 struct LogicalSourcePath {
     path: PathBuf,
-    portable_sort_key: String,
+    portable_sort_key: Option<String>,
 }
 
 fn logical_rows_for_registration_index(
     registration_index: &SourceRegistrationIndex<'_>,
     entry_file_path: &Path,
     project_path_resolver: Option<&ProjectPathResolver>,
+    needs_sort_key: bool,
 ) -> Result<Vec<(PathBuf, SourceKind, LogicalSourcePath)>, InfrastructureFailure> {
     let rows_iter = registration_index.rows();
     let mut rows = Vec::with_capacity(rows_iter.len());
     for (canonical, kind) in rows_iter {
-        let logical = logical_source_path(canonical, entry_file_path, project_path_resolver, kind)?;
+        let logical = logical_source_path(
+            canonical,
+            entry_file_path,
+            project_path_resolver,
+            kind,
+            needs_sort_key,
+        )?;
         rows.push((canonical.to_path_buf(), kind, logical));
     }
 
@@ -1687,6 +1722,7 @@ fn logical_source_path(
     entry_file_path: &Path,
     project_path_resolver: Option<&ProjectPathResolver>,
     kind: SourceKind,
+    needs_sort_key: bool,
 ) -> Result<LogicalSourcePath, InfrastructureFailure> {
     let logical = match project_path_resolver {
         Some(resolver) if kind == SourceKind::ProviderOwned => {
@@ -1702,10 +1738,11 @@ fn logical_source_path(
         }
     };
 
-    let portable_sort_key = logical
+    // Validate every spelling before interning starts, even when the caller supplies the order.
+    let logical_text = logical
         .to_str()
-        .ok_or_else(|| non_utf8_logical_path_error(&logical))?
-        .replace('\\', "/");
+        .ok_or_else(|| non_utf8_logical_path_error(&logical))?;
+    let portable_sort_key = needs_sort_key.then(|| logical_text.replace('\\', "/"));
 
     Ok(LogicalSourcePath {
         path: logical,

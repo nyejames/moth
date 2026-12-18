@@ -44,7 +44,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::type_coercion::parse_context::{CastDestination, ExpectedType};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::block_body::ValueBlockBranchBody;
@@ -236,7 +236,10 @@ fn retained_single_result_type(
         Some(ExpressionRpnItem::PendingNumericCall { call, .. }) => {
             call.single_success_return_type_id()
         }
-        Some(ExpressionRpnItem::PendingNumericCast { target_type_id, .. }) => Some(*target_type_id),
+        Some(ExpressionRpnItem::PendingNumericCast {
+            destination: CastDestination::Concrete { target_type_id, .. },
+            ..
+        }) => Some(*target_type_id),
         _ => None,
     };
     Ok(result)

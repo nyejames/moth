@@ -13,7 +13,6 @@
 //! `ModuleSemanticResult`, `Module`, or a cross-module interface.
 
 use crate::compiler_frontend::ast::module_ast::environment::resolved_public_type_roots::ResolvedPublicTypeRootTable;
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
@@ -58,7 +57,6 @@ pub(crate) struct ResolvedTraitParameterFact {
     pub(crate) name: PathId,
     pub(crate) value_mode: ValueMode,
     pub(crate) type_id: TypeId,
-    pub(crate) contract: ParameterContract,
 }
 
 /// One resolved trait method requirement, location-free and transient.
@@ -286,7 +284,6 @@ fn build_trait_requirement_fact(
             name: parameter.name,
             value_mode: parameter.value_mode,
             type_id: parameter.type_id,
-            contract: parameter.contract,
         })
         .collect();
 

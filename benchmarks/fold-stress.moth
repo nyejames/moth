@@ -234,7 +234,7 @@ deep_template #= [:
 ]
 
 -- Chain verification at runtime
-verify_fold_constants ||:
+verify_fold_constants { :
     io.line("Verifying constant fold values")
     io.line([: a1 = [a1]])
     io.line([: a2 = [a2]])
@@ -269,10 +269,10 @@ verify_fold_constants ||:
     io.line([: power3 = [power3]])
     io.line([: power5 = [power5]])
     io.line("Constant fold verification complete")
-;
+}
 
 -- Stress test entry
-run_fold_stress ||:
+run_fold_stress { :
     io.line("Constant folding stress test starting")
     verify_fold_constants()
     io.line([: [header]])
@@ -283,6 +283,6 @@ run_fold_stress ||:
     io.line([: [values_report]])
     io.line([: [deep_template]])
     io.line("Constant folding stress test complete")
-;
+}
 
 run_fold_stress()

@@ -20,12 +20,22 @@ use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
-use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
-use crate::compiler_frontend::folded_value::{PublicConstTemplate, PublicConstTemplateKind};
-use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalFunctionId, ExternalPackageRegistry,
+};
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
+};
+use crate::compiler_frontend::hir::expression_store::HirProjection;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunctionOrigin, HirFunctionOriginLookup};
 use crate::compiler_frontend::hir::ids::HirValueId;
-use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
+use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::places::HirPlace;
+use crate::compiler_frontend::hir::statements::{
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+};
+use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
@@ -102,12 +112,20 @@ fn fold_test_module_constant(
             ConstTemplateValue,
             crate::compiler_frontend::ast::const_values::store::ConstValueStoreError,
         > {
-            Ok(ConstTemplateValue::Public {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::Wrapper,
+            Ok(ConstTemplateValue::Portable {
+                template: Box::new(ConstTemplatePattern {
+                    kind: TemplatePatternKind::Wrapper,
+                    output: TemplateOutput::Text,
+                    receivers: Vec::new(),
                     pieces: Vec::new(),
                     conditional_child_wrappers: Vec::new(),
-                },
+                    folded_provenance: Default::default(),
+                }),
+                sites: Box::new(crate::compiler_frontend::folded_template::TemplateSites {
+                    declaration: None,
+                    receivers: Box::new([]),
+                    owner: None,
+                }),
                 kind: ConstValueKind::TemplateWrapper,
                 folded: None,
                 provenance:
@@ -115,7 +133,12 @@ fn fold_test_module_constant(
             })
         };
     let value = const_values
-        .ingest_view(view, type_environment, &mut template_builder)
+        .ingest_view(
+            view,
+            type_environment,
+            &mut StringTable::default(),
+            &mut template_builder,
+        )
         .expect("fixture constant folds into the const store");
     const_values
         .bind_module_constant(declaration.id, value)
@@ -223,7 +246,7 @@ fn registers_declarations_and_allocates_the_entry_function() {
 #[test]
 fn authored_start_function_stays_a_normal_function_beside_the_entry() {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        "start || -> I32:\n    return 41\n;\n\nvalue = start()\n~[:Value: [value]]\n",
+        "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n~[:Value: [value]]\n",
     );
     let (module, _) = lower_ast(
         ast,
@@ -303,7 +326,7 @@ fn authored_start_function_stays_a_normal_function_beside_the_entry() {
 #[test]
 fn authored_fn_declaration_and_call_lower_normally() {
     let (ast, mut path_fork, mut string_table) =
-        parse_single_file_ast("fn || -> I32:\n    return 7\n;\n\nvalue = fn()\n");
+        parse_single_file_ast("fn {  -> I32:\n    return 7\n}\n\nvalue = fn()\n");
     let (module, _) = lower_ast(
         ast,
         &mut string_table,
@@ -342,6 +365,214 @@ fn authored_fn_declaration_and_call_lower_normally() {
             })),
         "the entry body must call the authored fn by its FunctionId"
     );
+}
+
+#[test]
+fn linear_fixed_templates_lower_to_fixed_collections() {
+    for (parameter, receiver, body, count) in [
+        ("Char", "[2 Char]", "[:x[c]]", 2),
+        ("Char", "[2 Char]", "[:[c][c]]", 2),
+        ("I32", "[1 [I32]]", "[:[:[c]]]", 1),
+    ] {
+        let source = format!("build {{c {parameter} -> {receiver}:\n    return {body}\n}}\n");
+        let (ast, mut paths, mut strings) = parse_single_file_ast(&source);
+        let (module, types) = lower_ast(
+            ast,
+            &mut strings,
+            &mut paths,
+            &ExternalPackageRegistry::new(),
+        )
+        .unwrap();
+        let build = module
+            .functions
+            .iter()
+            .find(|function| function.params.len() == 1)
+            .unwrap();
+        let entry = module.block(build.entry).unwrap();
+        let HirTerminator::Return(result) = entry.terminator else {
+            panic!("linear construction must return from its entry block");
+        };
+        let &[value] = module.expressions.values(result) else {
+            panic!("expected a single fixed collection result");
+        };
+        let value = module.expressions.expression(value);
+        assert_eq!(types.collection_fixed_capacity(value.ty), Some(count));
+        let HirExpressionKind::Collection(items) = value.kind else {
+            panic!("linear fixed membership must be an ordinary collection");
+        };
+        assert_eq!(module.expressions.values(items).len(), count);
+    }
+}
+
+#[test]
+fn ordered_construction_uses_push_and_collection_loop_before_loading_result() {
+    let (ast, mut paths, mut strings) = parse_single_file_ast(
+        "build {first Bool, rest [Bool] -> [Bool]:\n    return [first:[rest]]\n}\n",
+    );
+    let (module, types) = lower_ast(
+        ast,
+        &mut strings,
+        &mut paths,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect("ordered construction should lower");
+    let build = module
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 2)
+        .expect("the function accepting both contributions");
+    let expressions = &module.expressions;
+    let entry = module.block(build.entry).expect("function entry");
+    let accumulator = entry
+        .statements
+        .iter()
+        .find_map(|statement| match statement.kind {
+            HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                value,
+            } if matches!(
+                expressions.expression(value).kind,
+                HirExpressionKind::Collection(items)
+                    if expressions.values(items).is_empty()
+                        && types.collection_element_type(expressions.expression(value).ty)
+                            == Some(builtin_type_ids::BOOL)
+            ) =>
+            {
+                Some(local)
+            }
+            _ => None,
+        })
+        .expect("a fresh empty [Bool] accumulator");
+    assert!(
+        entry
+            .locals
+            .iter()
+            .any(|local| local.id == accumulator && local.mutable)
+    );
+
+    let pushed_value = |statements: &[HirStatement]| {
+        let mut pushes = statements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| {
+                let HirStatementKind::Call {
+                    target: CallTarget::External(ExternalFunctionId::CollectionPushGrowable),
+                    args,
+                    results,
+                } = &statement.kind
+                else {
+                    return None;
+                };
+                let [receiver, member] = expressions.values(*args) else {
+                    panic!("push must have two operands");
+                };
+                assert!(results.is_empty());
+                let receiver = expressions.expression(*receiver);
+                let HirExpressionKind::Load(place) = receiver.kind else {
+                    panic!("push must load the mutable accumulator as its receiver");
+                };
+                assert_eq!(place, HirPlace::local(accumulator));
+                assert_eq!(receiver.value_kind, ValueKind::Place);
+                assert_eq!(expressions.expression(*member).ty, builtin_type_ids::BOOL);
+                Some((index, *member))
+            });
+        let member = pushes.next().expect("one push in the block");
+        assert!(pushes.next().is_none(), "the member must be pushed once");
+        member
+    };
+    let (push_index, first_member) = pushed_value(&entry.statements);
+    assert!(matches!(
+        expressions.expression(first_member).kind,
+        HirExpressionKind::Load(place) if place == HirPlace::local(build.params[0])
+    ));
+    let mut source_captures =
+        entry
+            .statements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| match statement.kind {
+                HirStatementKind::Write {
+                    target: HirWriteTarget::DefineLocal(local),
+                    value,
+                } if matches!(expressions.expression(value).kind,
+                HirExpressionKind::Load(place) if place == HirPlace::local(build.params[1])) =>
+                {
+                    Some((index, local))
+                }
+                _ => None,
+            });
+    let (capture_index, source) = source_captures.next().expect("capture the splice source");
+    assert!(
+        source_captures.next().is_none(),
+        "capture the source only once"
+    );
+    assert!(
+        push_index < capture_index,
+        "push the head item before the splice"
+    );
+
+    let mut length_calls = entry
+        .statements
+        .iter()
+        .filter_map(|statement| match &statement.kind {
+            HirStatementKind::Call {
+                target: CallTarget::External(ExternalFunctionId::CollectionLength),
+                args,
+                results,
+            } => Some((expressions.values(*args), results.as_slice())),
+            _ => None,
+        });
+    let (length_args, length_results) = length_calls.next().expect("read the splice length");
+    assert!(
+        length_calls.next().is_none(),
+        "snapshot the length only once"
+    );
+    let ([length_source], [HirLocalDestination::Define(length)]) = (length_args, length_results)
+    else {
+        panic!("the length call must take one collection and define one result");
+    };
+    assert!(matches!(
+        expressions.expression(*length_source).kind,
+        HirExpressionKind::Load(place) if place == HirPlace::local(source)
+    ));
+
+    let HirTerminator::Jump { target: header, .. } = entry.terminator else {
+        panic!("splice must enter the collection loop");
+    };
+    let HirTerminator::If {
+        then_block,
+        else_block,
+        condition,
+    } = module.block(header).expect("splice header").terminator
+    else {
+        panic!("splice iteration must be guarded by the loop bound");
+    };
+    assert!(matches!(
+        expressions.expression(condition).kind,
+        HirExpressionKind::BinOp { op: HirBinOp::Lt, right, .. }
+            if matches!(expressions.expression(right).kind,
+                HirExpressionKind::Load(place) if place == HirPlace::local(*length))
+    ));
+    let body = module.block(then_block).expect("splice body");
+    let (_, spliced_member) = pushed_value(&body.statements);
+    assert!(matches!(
+        expressions.expression(spliced_member).kind,
+        HirExpressionKind::Load(place) if place.root == source
+            && matches!(expressions.projections(place.projections), [HirProjection::Index(_)])
+    ));
+    let HirTerminator::Return(values) = module.block(else_block).expect("splice exit").terminator
+    else {
+        panic!("result must be returned on the successful splice continuation");
+    };
+    let [result] = expressions.values(values) else {
+        panic!("the collection is the only success value");
+    };
+    let result = expressions.expression(*result);
+    assert!(matches!(
+        result.kind,
+        HirExpressionKind::Load(place) if place == HirPlace::local(accumulator)
+    ));
+    assert_eq!(result.value_kind, ValueKind::RValue);
 }
 
 #[test]
@@ -444,7 +675,7 @@ fn rejects_an_entry_in_an_api_only_root() {
 
 #[test]
 fn repeated_lowering_and_path_remap_keep_the_entry_identity() {
-    let source = "start || -> I32:\n    return 41\n;\n\nvalue = start()\n";
+    let source = "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n";
 
     let lower = || {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);

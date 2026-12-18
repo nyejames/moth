@@ -1,0 +1,20 @@
+origin #= Point(4)
+
+$export
+Point = |x I32|
+$export
+points #[Point] = [:[$slot 1 = [origin]][Point(2)]]
+$export
+logos #[[String]] = [:[$slot 1 = [[@logo.svg]]][[@logo.svg]]]
+$export
+empties #[[I32]] = [:[$slot 1]]
+$export
+nothing #String = [:[if false:[$slot]]]
+$export
+gate #[I32] = [:[1][$supplied flag:]]
+$export
+numbers #[I32] = [:[0][$slot 1 = [7]]]
+$export
+pair #[I32] = [:[$slot 1][$slot 2]]
+$export
+rows #[[I32]] = [:[[0]][$slot]]

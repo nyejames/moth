@@ -4,17 +4,17 @@
 -- fragments rather than pinning the guard message text.
 @external_float.js overflow_float
 
-read_raw || -> F32:
+read_raw {  -> F32:
     return overflow_float()
-;
+}
 
-checked_float || -> I32, Error!:
+checked_float {  -> I32, Error!:
     value = read_raw()
     if value > 0.0:
         return 1
     ;
     return 0
-;
+}
 
 code ~U32 = 0
 ignored = checked_float() catch |err|:

@@ -1,6 +1,6 @@
-double |value I32| -> I32:
+double {value I32  -> I32:
     return value + 2147483647
-;
+}
 
 span_info ~= ""
 span = double(1) to double(5) catch |span_err|:
@@ -10,13 +10,13 @@ span = double(1) to double(5) catch |span_err|:
 
 span_report = copy span_info
 
-walk |start I32, end I32| -> I32:
+walk {start I32, end I32  -> I32:
     total ~I32 = 0
     loop start to end |value|:
         ~total = total + value
     ;
     return total
-;
+}
 
 loop_info ~= ""
 walked = walk(double(0), double(3)) catch |loop_err|:

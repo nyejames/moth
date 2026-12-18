@@ -1,0 +1,136 @@
+@provider imported_pair, imported_control, imported_literal
+
+Box = |direct [I32], nested [[I32]]|
+Single = |data [I32]|
+card #= [:P[$slot]Q]
+
+observe #{pairs [[I32]] -> I32:
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    original = pairs.get(0) catch then []
+    return sibling.length() * 10 + original.length()
+}
+
+spread #{-> I32:
+    source #[[I32]] = [[4]]
+    pairs #[[I32]] = [:[source][source]]
+    control [[I32]] = [:[source][source]]
+    return observe(pairs) * 100 + observe(control)
+}
+
+template_spread #{-> I32:
+    source #[[I32]] = [:[:[4]]]
+    pairs #[[I32]] = [:[source][source]]
+    control [[I32]] = [:[source][source]]
+    return observe(pairs) * 100 + observe(control)
+}
+
+record_spread #{-> I32:
+    holder #= (data = [[4]], flag = true)
+    pairs #[[I32]] = [:[holder.data][holder.data]]
+    control [[I32]] = [:[holder.data][holder.data]]
+    return observe(pairs) * 100 + observe(control)
+}
+
+record_result_read #{-> I32:
+    row #[I32] = [4]
+    pairs #[[I32]] = [:[row][row]]
+    holder #= (data = pairs, flag = true)
+    return observe(holder.data)
+}
+
+ordered_control #{-> I32:
+    row #[I32] = [4]
+    branch #[[I32]] = [:[if true:[row]][row]]
+    repeated #[[I32]] = [:[loop 0 to 2 |i|:[row]]]
+    return observe(branch) * 100 + observe(repeated)
+}
+
+head_and_body #{-> I32:
+    row #[I32] = [4]
+    pairs #[[I32]] = [row:[row]]
+    control [[I32]] = [row:[row]]
+    return observe(pairs) * 100 + observe(control)
+}
+
+observe_box #{box Box -> I32:
+    owned ~= copy box
+    writer ~= owned.direct
+    ~writer.push(9)
+    sibling = owned.nested.get(0) catch then []
+    return sibling.length() * 10 + box.direct.length()
+}
+
+nominal #{-> I32:
+    row #[I32] = [4]
+    rows #[[I32]] = [:[row]]
+    control [[I32]] = [:[row]]
+    return observe_box(Box(row, rows)) * 100 + observe_box(Box(row, control))
+}
+
+mutable_control #{-> I32:
+    row ~[I32] = [4]
+    writer ~= row
+    ~writer.push(9)
+    pairs [[I32]] = [:[row][row]]
+    first = pairs.get(0) catch then []
+    return first.length()
+}
+
+literal_ordered_parity #{-> I32:
+    row #[I32] = [:[4]]
+    literal #[[I32]] = [row, row]
+    ordered #[[I32]] = [:[row][row]]
+    return observe(literal) * 100 + observe(ordered)
+}
+
+ordinary_local_control #{-> I32:
+    row [I32] = [:[4]]
+    literal [[I32]] = [row, row]
+    ordered [[I32]] = [:[row][row]]
+    return observe(literal) * 100 + observe(ordered)
+}
+
+fresh_spread_parity #{-> I32:
+    row #[I32] = [:[4]]
+    literal #[[I32]] = [row, [..row]]
+    ordered #[[I32]] = [:[row][[..row]]]
+    return observe(literal) * 100 + observe(ordered)
+}
+
+record_projection_parity #{-> I32:
+    row #[I32] = [:[4]]
+    holder #= (wrap = card, data = row)
+    literal #[[I32]] = [holder.data, row]
+    ordered #[[I32]] = [:[holder.data][row]]
+    return observe(literal) * 100 + observe(ordered)
+}
+
+nominal_constructor_parity #{-> I32:
+    literal #[I32] = [4, 5]
+    ordered #[I32] = [:[4][5]]
+    left #= Single(literal)
+    right #= Single(ordered)
+    return left.data.length() * 10 + right.data.length()
+}
+
+spread_result #= spread()
+template_result #= template_spread()
+record_result #= record_spread()
+dependent_record_result #= record_result_read()
+control_result #= ordered_control()
+head_result #= head_and_body()
+nominal_result #= nominal()
+imported_result #= imported_pair()
+imported_plain #= imported_control()
+imported_literal_result #= imported_literal()
+mutation_result #= mutable_control()
+literal_parity #= literal_ordered_parity()
+fresh_parity #= fresh_spread_parity()
+record_parity #= record_projection_parity()
+nominal_parity #= nominal_constructor_parity()
+ordinary_parity #= ordinary_local_control()
+
+~[:[spread_result]/[template_result]/[record_result]/[head_result]/[nominal_result]|[imported_result]/[imported_plain]/[imported_literal_result]|[mutation_result]|[dependent_record_result]/[control_result]|[literal_parity]/[fresh_parity]/[record_parity]/[nominal_parity]/[ordinary_parity]]

@@ -3,7 +3,7 @@
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::numeric_text::store::NumericLiteralStore;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
-use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
+use crate::compiler_frontend::paths::path_syntax::{PathBuildQualifierSyntax, PathSyntaxTable};
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan, SpanCapacityError,
 };
@@ -16,13 +16,12 @@ use super::schema::{TokenShape, TokenTag, numeric_kind_flags};
 use super::storage::{SourceTokensBuilder, TokenEmitError};
 /// Entry policy for one tokenizer invocation.
 ///
-/// `TokenizeMode` remains the current lexical state while tokenization is
-/// running. This type only decides which lexical state the stream starts in and
-/// how the initial frame should behave when the source is a synthetic template
-/// body such as Moth template.
+/// `TokenizeMode` remains the current lexical state. The entry policy also
+/// determines whether source paths may carry config build qualifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenizerEntryMode {
     SourceFile,
+    ProjectConfig,
     TemplateBody {
         initial_close_policy: InitialTemplateClosePolicy,
     },
@@ -31,7 +30,7 @@ pub enum TokenizerEntryMode {
 impl TokenizerEntryMode {
     fn initial_tokenize_mode(self) -> TokenizeMode {
         match self {
-            Self::SourceFile => TokenizeMode::Normal,
+            Self::SourceFile | Self::ProjectConfig => TokenizeMode::Normal,
             Self::TemplateBody { .. } => TokenizeMode::TemplateBody,
         }
     }
@@ -101,9 +100,12 @@ pub struct TokenStream<'a> {
     /// start of that character is the only correct byte start.
     pub last_char_start: u32,
     pub mode: TokenizeMode,
+    pub(crate) allows_path_build_qualifiers: bool,
     // Nested template heads can appear while parsing another template head/body, and parent/child
     // templates can have different style directives.
-    pub template_mode_stack: Vec<TemplateModeFrame>,
+    template_mode_stack: Vec<TemplateModeFrame>,
+    // One scratch stack for all heads; each bracket fences off its own open groups.
+    template_head_group_closers: Vec<char>,
     /// Path syntax rows built while lexing.
     pub path_syntax: PathSyntaxTable,
     /// Numeric literal records staged during lexing.
@@ -123,18 +125,23 @@ pub struct TokenStream<'a> {
 // policy, and ensures nested templates cannot accidentally inherit or overwrite
 // the parent's body behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TemplateModeFrame {
-    pub mode: TokenizeMode,
-    pub body_mode: TemplateBodyMode,
-    pub body_open_square_brackets: usize,
-    pub body_closed_square_brackets: usize,
-    pub initial_close_policy: InitialTemplateClosePolicy,
+struct TemplateModeFrame {
+    mode: TokenizeMode,
+    // Closers below this index belong to ancestor heads.
+    head_group_base: usize,
+    catch: BracketHeadCatch,
+    body_mode: TemplateBodyMode,
+    body_open_square_brackets: usize,
+    body_closed_square_brackets: usize,
+    initial_close_policy: InitialTemplateClosePolicy,
 }
 
 impl TemplateModeFrame {
-    fn new(mode: TokenizeMode) -> Self {
+    fn new(mode: TokenizeMode, head_group_base: usize) -> Self {
         Self {
             mode,
+            head_group_base,
+            catch: BracketHeadCatch::default(),
             body_mode: TemplateBodyMode::Normal,
             body_open_square_brackets: 0,
             body_closed_square_brackets: 0,
@@ -145,8 +152,41 @@ impl TemplateModeFrame {
     fn initial(mode: TokenizeMode, close_policy: InitialTemplateClosePolicy) -> Self {
         Self {
             initial_close_policy: close_policy,
-            ..Self::new(mode)
+            ..Self::new(mode, 0)
         }
+    }
+}
+
+/// Ownership of legacy `catch:` scopes inside a bracket head, independent of
+/// whether AST semantics allow recovery at that receiving position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BracketHeadCatch {
+    header: bool,
+    depth: usize,
+}
+
+impl BracketHeadCatch {
+    /// Observe punctuation or a keyword at the head's own grouping depth.
+    pub(crate) fn observe(&mut self, tag: TokenTag) {
+        match tag {
+            TokenTag::CATCH => self.header = true,
+            TokenTag::THEN | TokenTag::OPEN_CURLY => self.header = false,
+            TokenTag::END => self.depth = self.depth.saturating_sub(1),
+            TokenTag::COMMA if self.depth == 0 => self.header = false,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn owns_colon(&mut self, after_else: bool) -> bool {
+        if !self.header && self.depth == 0 {
+            return false;
+        }
+        // `else:` continues the current handler scope instead of adding another `;` owner.
+        if self.header || !after_else {
+            self.depth += 1;
+        }
+        self.header = false;
+        true
     }
 }
 
@@ -170,7 +210,9 @@ impl<'a> TokenStream<'a> {
     ) -> Self {
         let mode = entry_mode.initial_tokenize_mode();
         let initial_close_policy = match entry_mode {
-            TokenizerEntryMode::SourceFile => InitialTemplateClosePolicy::Allow,
+            TokenizerEntryMode::SourceFile | TokenizerEntryMode::ProjectConfig => {
+                InitialTemplateClosePolicy::Allow
+            }
             TokenizerEntryMode::TemplateBody {
                 initial_close_policy,
             } => initial_close_policy,
@@ -183,7 +225,9 @@ impl<'a> TokenStream<'a> {
             start_byte_offset: 0,
             last_char_start: 0,
             mode,
+            allows_path_build_qualifiers: entry_mode == TokenizerEntryMode::ProjectConfig,
             template_mode_stack: vec![TemplateModeFrame::initial(mode, initial_close_policy)],
+            template_head_group_closers: Vec::new(),
             path_syntax: PathSyntaxTable::with_source(file_id),
             numeric_literals: NumericLiteralStore::with_source(file_id),
             source_tokens_builder: SourceTokensBuilder::with_capacity(file_id, capacity),
@@ -253,6 +297,13 @@ impl<'a> TokenStream<'a> {
         self.source_tokens_builder
             .push_payload(tag, flags, data, span)
             .map_err(TokenEmitError::Build)?;
+        if matches!(
+            tag,
+            TokenTag::CATCH | TokenTag::THEN | TokenTag::END | TokenTag::COMMA
+        ) && let Some(frame) = self.ungrouped_template_head_mut()
+        {
+            frame.catch.observe(tag);
+        }
         self.start_byte_offset = self.byte_offset;
         Ok(tag)
     }
@@ -357,7 +408,11 @@ impl<'a> TokenStream<'a> {
         self.emit_payload(TokenTag::BOOL_LITERAL, 0, u32::from(value))
     }
 
-    pub(crate) fn emit_path(&mut self, root: PathId) -> Result<TokenTag, TokenEmitError> {
+    pub(crate) fn emit_path(
+        &mut self,
+        root: PathId,
+        qualifier: Option<PathBuildQualifierSyntax>,
+    ) -> Result<TokenTag, TokenEmitError> {
         let span = self.current_local_span().map_err(TokenEmitError::Span)?;
         // The token endpoint must be checked before the path row can mutate its dense store.
         self.source_tokens_builder
@@ -367,6 +422,9 @@ impl<'a> TokenStream<'a> {
             .path_syntax
             .try_push_for_source(root, self.file_id, span)
             .map_err(TokenEmitError::Path)?;
+        if let Some(qualifier) = qualifier {
+            self.path_syntax.record_build_qualifier(path_id, qualifier);
+        }
         self.source_tokens_builder
             .push_payload(TokenTag::PATH, 0, path_id.raw(), span)
             .map_err(TokenEmitError::Build)?;
@@ -430,34 +488,79 @@ impl<'a> TokenStream<'a> {
         self.start_byte_offset = self.byte_offset;
     }
 
-    pub fn push_template_mode(&mut self, mode: TokenizeMode) {
-        self.template_mode_stack.push(TemplateModeFrame::new(mode));
+    pub(in crate::compiler_frontend::tokenizer) fn push_template_head(&mut self) {
+        let mode = TokenizeMode::TemplateHead;
+        self.template_mode_stack.push(TemplateModeFrame::new(
+            mode,
+            self.template_head_group_closers.len(),
+        ));
         self.mode = mode;
     }
 
-    pub fn set_current_template_mode(&mut self, mode: TokenizeMode) {
-        // `:` switches the current template from head parsing to body parsing
-        // without closing the template nesting level, so mutate the top frame.
-        if let Some(current_mode) = self.template_mode_stack.last_mut() {
-            current_mode.mode = mode;
-            if mode == TokenizeMode::TemplateBody && current_mode.body_mode.is_balanced_mode() {
-                // Balanced template-body modes terminate only when square brackets are
-                // balanced. The opening `[` that started this template counts as one open.
-                current_mode.body_open_square_brackets = 1;
-                current_mode.body_closed_square_brackets = 0;
-            }
-        } else {
-            self.template_mode_stack.push(TemplateModeFrame::new(mode));
+    pub(in crate::compiler_frontend::tokenizer) fn track_template_head_group(
+        &mut self,
+        delimiter: char,
+    ) {
+        if self.mode != TokenizeMode::TemplateHead {
+            return;
         }
+        let Some(frame) = self.template_mode_stack.last() else {
+            return;
+        };
+        let closers = &mut self.template_head_group_closers;
+        match delimiter {
+            '(' => closers.push(')'),
+            '{' => closers.push('}'),
+            ')' | '}'
+                if closers.len() > frame.head_group_base && closers.last() == Some(&delimiter) =>
+            {
+                closers.pop();
+            }
+            _ => {}
+        }
+    }
 
-        self.mode = mode;
+    fn ungrouped_template_head_mut(&mut self) -> Option<&mut TemplateModeFrame> {
+        self.template_mode_stack.last_mut().filter(|frame| {
+            frame.mode == TokenizeMode::TemplateHead
+                && frame.head_group_base == self.template_head_group_closers.len()
+        })
+    }
+
+    pub(in crate::compiler_frontend::tokenizer) fn note_template_head_brace(&mut self) {
+        if let Some(frame) = self.ungrouped_template_head_mut() {
+            frame.catch.observe(TokenTag::OPEN_CURLY);
+        }
+    }
+
+    pub(in crate::compiler_frontend::tokenizer) fn try_start_template_body(
+        &mut self,
+        previous: Option<TokenTag>,
+    ) -> bool {
+        let Some(frame) = self.ungrouped_template_head_mut() else {
+            return false;
+        };
+        if frame.catch.owns_colon(previous == Some(TokenTag::ELSE)) {
+            return false;
+        }
+        frame.mode = TokenizeMode::TemplateBody;
+        if frame.body_mode.is_balanced_mode() {
+            // Balanced bodies count their own opening `[` as one open.
+            frame.body_open_square_brackets = 1;
+        }
+        self.mode = TokenizeMode::TemplateBody;
+        true
     }
 
     pub fn pop_template_mode(&mut self) {
         // `]` closes exactly one template nesting level. Keep the initial frame so
         // tokenization started in a template mode cannot escape back to normal mode.
-        if self.template_mode_stack.len() > 1 {
-            self.template_mode_stack.pop();
+        if self.template_mode_stack.len() > 1
+            && let Some(frame) = self.template_mode_stack.pop()
+        {
+            // Drop only this head's scratch state; diagnostics still see its tokens.
+            self.template_head_group_closers
+                .truncate(frame.head_group_base);
         }
 
         self.mode = *self
@@ -480,13 +583,12 @@ impl<'a> TokenStream<'a> {
         }
     }
 
-    pub fn mark_current_template_body_mode(&mut self, body_mode: TemplateBodyMode) {
-        if let Some(current_mode) = self.template_mode_stack.last_mut() {
-            current_mode.body_mode = body_mode;
-            if current_mode.mode == TokenizeMode::TemplateBody && body_mode.is_balanced_mode() {
-                current_mode.body_open_square_brackets = 1;
-                current_mode.body_closed_square_brackets = 0;
-            }
+    pub(in crate::compiler_frontend::tokenizer) fn set_pending_template_body_mode(
+        &mut self,
+        body_mode: TemplateBodyMode,
+    ) {
+        if let Some(frame) = self.ungrouped_template_head_mut() {
+            frame.body_mode = body_mode;
         }
     }
 

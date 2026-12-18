@@ -2,13 +2,13 @@ Bucket = |
     level U8,
 |
 
-nudge |box ~Bucket, step U8| -> U8:
+nudge {box ~Bucket, step U8  -> U8:
     ~box.level += step
     return box.level
-;
-safe_nudge |box ~Bucket, step U8| -> U8, Error!:
+}
+safe_nudge {box ~Bucket, step U8  -> U8, Error!:
     return nudge(~box, step)
-;
+}
 failed ~= Bucket(level = 200)
 failed_step U8 = 100
 failed_code ~U32 = 0
@@ -20,13 +20,13 @@ failed_level U8 = copy failed.level
 ok_box ~= Bucket(level = 200)
 ok_result = safe_nudge(~ok_box, 50) catch then 0
 ok_level U8 = copy ok_box.level
-mixed_nudge |box ~Bucket, step U16| -> U8:
+mixed_nudge {box ~Bucket, step U16  -> U8:
     ~box.level += step
     return box.level
-;
-safe_mixed_nudge |box ~Bucket, step U16| -> U8, Error!:
+}
+safe_mixed_nudge {box ~Bucket, step U16  -> U8, Error!:
     return mixed_nudge(~box, step)
-;
+}
 mixed_box ~= Bucket(level = 200)
 mixed_code ~U32 = 0
 mixed_result = safe_mixed_nudge(~mixed_box, 100) catch |mixed_err|:

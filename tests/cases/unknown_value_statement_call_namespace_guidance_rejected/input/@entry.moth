@@ -1,5 +1,5 @@
 @core/math
 
-foo ||:
+foo { :
     sin(1.0)
-;
+}

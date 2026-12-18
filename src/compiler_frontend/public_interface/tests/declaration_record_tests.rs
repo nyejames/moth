@@ -12,9 +12,10 @@
 //! WHY: these are projection invariants owned by `compiler_frontend::public_interface`, so
 //! they own a focused test beside the module rather than an end-to-end case.
 
+use super::super::receiver_projection::{CallableSeedLookup, build_callable_seed_table};
 use super::super::{
     DirectExportSeed, PublicDeclarationRecord, PublicInterfaceDraftBuilder,
-    PublicInterfaceDraftBuilderInput, build_callable_seed_table,
+    PublicInterfaceDraftBuilderInput,
 };
 use super::test_support::{path, receiver_entry, register_struct};
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
@@ -41,8 +42,7 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -139,7 +139,6 @@ fn param_declaration(
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     }
 }
 
@@ -276,16 +275,17 @@ fn register_choice(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
     name: &str,
-    variants: Box<[ChoiceVariantDefinition]>,
+    variants: Box<[CustomVariantDefinition]>,
     generic_parameters: Option<GenericParameterListId>,
     path_fork: &mut PathInternerFork,
 ) -> (NominalTypeId, TypeId) {
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        fields: Box::new([]),
         variants,
         generic_parameters,
     })
@@ -297,20 +297,20 @@ fn register_struct_at_path(
     fields: Box<[FieldDefinition]>,
     generic_parameters: Option<GenericParameterListId>,
 ) -> (NominalTypeId, TypeId) {
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields,
         generic_parameters,
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
-fn unit_variant(name: &str, string_table: &mut StringTable) -> ChoiceVariantDefinition {
-    ChoiceVariantDefinition {
+fn unit_variant(name: &str, string_table: &mut StringTable) -> CustomVariantDefinition {
+    CustomVariantDefinition {
         name: string_table.intern(name),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Unit,
+        payload: Box::new([]),
         span: None,
     }
 }
@@ -319,11 +319,11 @@ fn record_variant(
     name: &str,
     fields: Box<[FieldDefinition]>,
     string_table: &mut StringTable,
-) -> ChoiceVariantDefinition {
-    ChoiceVariantDefinition {
+) -> CustomVariantDefinition {
+    CustomVariantDefinition {
         name: string_table.intern(name),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Record { fields },
+        payload: fields,
         span: None,
     }
 }
@@ -1841,7 +1841,7 @@ fn project_struct_with_receiver_method(
 
     let mut entry = receiver_entry(
         path(method_name, string_table, path_fork),
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         FunctionSignature {
             parameters: vec![receiver_parameter],
             return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
@@ -2002,7 +2002,7 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
                     None,
                 )),
             };
-            receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature)
+            receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature)
         };
     let entry_shapes = make_entry(tick_shapes_path, shapes_path, &mut string_table);
     let entry_imports = make_entry(tick_imports_path, imports_path, &mut string_table);
@@ -2023,8 +2023,11 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     )
     .expect("callable seed table should build");
 
@@ -2101,10 +2104,10 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
     // Two entries with the same exact stable receiver origin and method name.
     let entry_a = receiver_entry(
         method_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature.clone(),
     );
-    let entry_b = receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature);
+    let entry_b = receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature);
 
     let (helper_binding, helper_root) =
         free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
@@ -2120,8 +2123,11 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
@@ -2156,12 +2162,12 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
     };
     let entry_alpha = receiver_entry(
         shared_method_path,
-        ReceiverKey::Struct(alpha_path),
+        ReceiverKey::Custom(alpha_path),
         signature.clone(),
     );
     let entry_beta = receiver_entry(
         shared_method_path,
-        ReceiverKey::Struct(beta_path),
+        ReceiverKey::Custom(beta_path),
         signature,
     );
 
@@ -2184,8 +2190,11 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
@@ -2200,7 +2209,7 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
 }
 
 #[test]
-fn struct_receiver_key_with_choice_origin_is_infrastructure_failure() {
+fn field_only_receiver_with_choice_origin_is_infrastructure_failure() {
     let mut env = TypeEnvironment::new();
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -2208,7 +2217,7 @@ fn struct_receiver_key_with_choice_origin_is_infrastructure_failure() {
 
     let receiver_path = path("Counter", &mut string_table, &mut path_fork);
     // The nominal is registered as a struct so the TypeEnvironment can resolve its path, but the
-    // public nominal origin index names it as a choice: the struct receiver key must disagree.
+    // public nominal origin index names it as a choice: the field-only shape must disagree.
     let (_nominal_id, _) = register_struct(
         &mut env,
         &mut string_table,
@@ -2232,7 +2241,7 @@ fn struct_receiver_key_with_choice_origin_is_infrastructure_failure() {
             None,
         )),
     };
-    let entry = receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature);
+    let entry = receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature);
 
     let (helper_binding, helper_root) =
         free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
@@ -2244,18 +2253,21 @@ fn struct_receiver_key_with_choice_origin_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
-        "a struct receiver key whose resolved nominal origin is a choice must be an InfrastructureFailure \
+        "a field-only receiver whose resolved nominal origin is a choice must be an InfrastructureFailure \
          rather than a silent coercion"
     );
 }
 
 #[test]
-fn choice_receiver_key_with_struct_origin_is_infrastructure_failure() {
+fn variant_bearing_receiver_with_struct_origin_is_infrastructure_failure() {
     let mut env = TypeEnvironment::new();
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -2263,7 +2275,7 @@ fn choice_receiver_key_with_struct_origin_is_infrastructure_failure() {
 
     let receiver_path = path("Counter", &mut string_table, &mut path_fork);
     // The nominal is registered as a choice so the TypeEnvironment can resolve its path, but the
-    // public nominal origin index names it as a struct: the choice receiver key must disagree.
+    // public nominal origin index names it as a struct: the variant-bearing shape must disagree.
     let zero_variant = unit_variant("Zero", &mut string_table);
     let (_nominal_id, _) = register_choice(
         &mut env,
@@ -2288,7 +2300,7 @@ fn choice_receiver_key_with_struct_origin_is_infrastructure_failure() {
             None,
         )),
     };
-    let entry = receiver_entry(method_path, ReceiverKey::Choice(receiver_path), signature);
+    let entry = receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature);
 
     let (helper_binding, helper_root) =
         free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
@@ -2300,12 +2312,15 @@ fn choice_receiver_key_with_struct_origin_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
-        "a choice receiver key whose resolved nominal origin is a struct must be an InfrastructureFailure \
+        "a variant-bearing receiver whose resolved nominal origin is a struct must be an InfrastructureFailure \
          rather than a silent coercion"
     );
 }

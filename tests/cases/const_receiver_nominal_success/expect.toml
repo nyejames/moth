@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "point=624 point=724 projected=375 defaults=824 choice=9 once=151 wide=9294967296 pair=34 produced=924"

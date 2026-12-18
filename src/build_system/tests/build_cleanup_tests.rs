@@ -25,6 +25,7 @@ use crate::build_system::output::manifest::{
     BUILD_MANIFEST_FILENAME, read_build_manifest, remove_manifest_tracked_stale_artifacts,
     validate_directory_output_root_safety, write_build_manifest,
 };
+use crate::compiler_tests::test_diagnostics::assert_output_rejection;
 use crate::compiler_tests::test_fs::{assert_directory, assert_path_missing};
 
 use std::collections::{BTreeSet, HashSet};
@@ -1782,4 +1783,140 @@ fn failed_stale_deletion_remains_owned_in_next_manifest() {
                 && paths.contains(&PathBuf::from("index.html"))
     ));
     assert_directory(&output_root.join("stale.html"));
+}
+
+#[test]
+fn retained_stale_case_variant_rejects_batch_before_writing() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_dir = temp.path().join("project");
+    fs::create_dir(&project_dir).expect("should create project dir");
+    let output_root = project_dir.join("dev");
+    let options = always_write_options(output_root.clone(), Some(project_dir));
+    let initial = html_project(
+        vec![
+            OutputFile::new(PathBuf::from("page.html"), FileKind::Html("old".into())),
+            OutputFile::new(
+                PathBuf::from("removed.html"),
+                FileKind::Html("to be removed".into()),
+            ),
+        ],
+        None,
+    );
+    successful_compilation_value(write_project_outputs(&initial, &options));
+
+    let retained = output_root.join("page.html");
+    let case_variant = output_root.join("PAGE.html");
+    if case_variant.exists() {
+        // This regression requires both spellings to name distinct native destinations.
+        return;
+    }
+    fs::remove_file(&retained).expect("should remove old generated page");
+    fs::create_dir(&retained).expect("should replace the old page with a directory");
+    fs::write(retained.join("manual.txt"), "keep").expect("should populate the directory");
+
+    let replacement = html_project(
+        vec![
+            OutputFile::new(PathBuf::from("first.html"), FileKind::Html("first".into())),
+            OutputFile::new(PathBuf::from("PAGE.html"), FileKind::Html("new".into())),
+        ],
+        None,
+    );
+    let Err(failure) = write_project_outputs(&replacement, &options) else {
+        panic!(
+            "retained path must reject the batch before writing, observed {:?}",
+            read_html_manifest(&output_root)
+        );
+    };
+    assert_output_rejection(&Err(failure), "retained-manifest-path-conflict");
+    assert_path_missing(&output_root.join("first.html"));
+    assert_path_missing(&case_variant);
+    assert_eq!(
+        fs::read(retained.join("manual.txt")).expect("directory contents should remain"),
+        b"keep"
+    );
+    assert_eq!(
+        read_html_manifest(&output_root),
+        valid_manifest(
+            vec![PathBuf::from("page.html"), PathBuf::from("removed.html")],
+            BuildProfile::Dev,
+        )
+    );
+
+    let next = html_project(Vec::new(), None);
+    successful_compilation_value(write_project_outputs(&next, &options));
+    assert_path_missing(&output_root.join("removed.html"));
+    assert_eq!(
+        read_html_manifest(&output_root),
+        valid_manifest(vec![PathBuf::from("page.html")], BuildProfile::Dev)
+    );
+}
+
+#[test]
+fn stale_regular_page_can_change_case() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_dir = temp.path().join("project");
+    fs::create_dir(&project_dir).expect("should create project dir");
+    let output_root = project_dir.join("dev");
+    let options = always_write_options(output_root.clone(), Some(project_dir));
+    let original = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("page.html"),
+            FileKind::Html("old".into()),
+        )],
+        None,
+    );
+    successful_compilation_value(write_project_outputs(&original, &options));
+
+    let replacement_path = output_root.join("PAGE.html");
+    if replacement_path.exists() {
+        // This checks a rename between distinct native destinations.
+        return;
+    }
+    let replacement = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("PAGE.html"),
+            FileKind::Html("new".into()),
+        )],
+        None,
+    );
+    successful_compilation_value(write_project_outputs(&replacement, &options));
+    assert_path_missing(&output_root.join("page.html"));
+    assert_eq!(
+        fs::read(replacement_path).expect("the new page should exist"),
+        b"new"
+    );
+    assert_eq!(
+        read_html_manifest(&output_root),
+        valid_manifest(vec![PathBuf::from("PAGE.html")], BuildProfile::Dev)
+    );
+}
+
+#[test]
+fn manifest_writer_rejects_duplicate_portable_paths_before_replacing_valid_manifest() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let output_root = temp.path();
+    let manifest_path = output_root.join(BUILD_MANIFEST_FILENAME);
+    write_v4_manifest_text(
+        output_root,
+        "html",
+        "dev",
+        ".html,.js,.wasm",
+        &["page.html"],
+    );
+
+    // A post-cleanup path set can contain both spellings if removal failed.
+    let paths = HashSet::from([PathBuf::from("PAGE.html"), PathBuf::from("page.html")]);
+    let error = write_build_manifest(
+        &manifest_path,
+        &paths,
+        &html_owner(BuildProfile::Dev),
+        &html_cleanup_policy(),
+        WriteMode::AlwaysWrite,
+    )
+    .expect_err("portable duplicates must never be persisted");
+    assert_output_rejection(&Err(error.into()), "manifest-path-conflict");
+    assert_eq!(
+        read_html_manifest(output_root),
+        valid_manifest(vec![PathBuf::from("page.html")], BuildProfile::Dev)
+    );
 }

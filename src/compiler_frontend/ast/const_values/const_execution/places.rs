@@ -15,9 +15,12 @@ use super::{
     budget::charge_new_value_text,
     values::{constant_index, fixed_scalar_is_negative, unsupported_error},
 };
-use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
+use crate::compiler_frontend::ast::const_eval::{
+    ConstStringRequirement, ConstantFoldError, concrete_payload_text, unavailable_text_diagnostic,
+};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueField, ConstValueId, ConstValuePayload, ConstValueStore,
+    ConstStringPiece, ConstStringValue, ConstTextCursor, ConstTextScalar, ConstValueField,
+    ConstValueId, ConstValuePayload, ConstValueStore, PlainTextCursor,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, PlaceId,
@@ -33,8 +36,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
     ReadOnlyAccess, read_only_mutable_access,
 };
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticPlace};
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use std::rc::Rc;
 
 fn collection_mutation_arity() -> ConstantFoldError {
@@ -309,6 +314,282 @@ impl ConstInterpreter<'_> {
         self.state.storage.project(value, index)
     }
 
+    pub(super) fn is_live_text(&self, value: LiveValue) -> bool {
+        matches!(
+            self.constants.payload(value.shape),
+            Some(ConstValuePayload::String(_))
+        )
+    }
+
+    pub(super) fn observed_text(
+        &mut self,
+        value: LiveValue,
+        span: Option<SourceSpan>,
+    ) -> Result<StringId, ConstantFoldError> {
+        let shape = self.state.storage.current_shape(value);
+        let payload = self
+            .constants
+            .payload(shape)
+            .ok_or_else(collection_mutation_arity)?;
+        concrete_payload_text(
+            payload,
+            span,
+            ConstStringRequirement::CharacterObservation,
+            self.string_table,
+        )?
+        .ok_or_else(collection_mutation_arity)
+    }
+
+    pub(super) fn live_collection_length(
+        &mut self,
+        value: LiveValue,
+        span: Option<SourceSpan>,
+    ) -> Result<usize, ConstantFoldError> {
+        self.validate_live_value(value, span)?;
+        if self.is_live_text(value) {
+            let mut cursor = ConstTextCursor::default();
+            let mut count = 0;
+            while self.next_text_scalar(value, &mut cursor, span)?.is_some() {
+                count += 1;
+            }
+            return Ok(count);
+        }
+        Ok(value.allocation.map_or(0, |allocation| {
+            self.state.storage.children(allocation).len()
+        }))
+    }
+
+    fn next_text_scalar(
+        &mut self,
+        value: LiveValue,
+        cursor: &mut ConstTextCursor,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<ConstTextScalar>, ConstantFoldError> {
+        let shape = self.state.storage.current_shape(value);
+        let Some(ConstValuePayload::String(text)) = self.constants.payload(shape) else {
+            return Err(collection_mutation_arity());
+        };
+        let selected = cursor.next(text, self.string_table).map_err(|_| {
+            unavailable_text_diagnostic(
+                ConstStringRequirement::CharacterObservation,
+                span,
+                self.string_table,
+            )
+        })?;
+        if selected.is_some() {
+            self.budget.step()?;
+        }
+        Ok(selected)
+    }
+
+    fn text_scalar_at(
+        &mut self,
+        value: LiveValue,
+        index: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<ConstTextScalar>, ConstantFoldError> {
+        let mut cursor = ConstTextCursor::default();
+        for _ in 0..index {
+            if self.next_text_scalar(value, &mut cursor, span)?.is_none() {
+                return Ok(None);
+            }
+        }
+        self.next_text_scalar(value, &mut cursor, span)
+    }
+
+    pub(super) fn live_collection_next_item(
+        &mut self,
+        value: LiveValue,
+        index: usize,
+        text_cursor: &mut ConstTextCursor,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        if !self.is_live_text(value) {
+            return self.live_collection_item(value, index, span);
+        }
+        self.validate_live_value(value, span)?;
+        let selected = self.next_text_scalar(value, text_cursor, span)?;
+        self.project_selected_scalar(value, selected, span)
+    }
+
+    pub(super) fn live_collection_seek_text_item(
+        &mut self,
+        value: LiveValue,
+        index: usize,
+        text: StringId,
+        cursor: &mut PlainTextCursor,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        self.validate_live_value(value, span)?;
+        for _ in 0..=cursor.distance_to(index) {
+            self.budget.step()?;
+        }
+        let Some(scalar) = cursor.seek(self.string_table.resolve(text), index) else {
+            return Ok(None);
+        };
+        let source = self.acquire_shared_value(value, span)?;
+        Ok(Some(
+            source.text_projection(self.insert_char(scalar, span)?),
+        ))
+    }
+
+    fn project_selected_scalar(
+        &mut self,
+        value: LiveValue,
+        selected: Option<ConstTextScalar>,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let source = self.acquire_shared_value(value, span)?;
+        let scalar = self.insert_char(selected.character, span)?;
+        Ok(Some(source.text_projection(scalar)))
+    }
+
+    pub(super) fn insert_char(
+        &mut self,
+        scalar: char,
+        span: Option<SourceSpan>,
+    ) -> Result<ConstValueId, ConstantFoldError> {
+        let count = self.constants.value_count();
+        let value = self.constants.insert_resolved(
+            builtin_type_ids::CHAR,
+            ConstValuePayload::Char(scalar),
+            span,
+        )?;
+        charge_new_value_text(self.constants, self.string_table, count, self.budget)?;
+        Ok(value)
+    }
+
+    pub(super) fn live_collection_item(
+        &mut self,
+        collection: LiveValue,
+        index: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        self.validate_live_value(collection, span)?;
+        if self.is_live_text(collection) {
+            let selected = self.text_scalar_at(collection, index, span)?;
+            return self.project_selected_scalar(collection, selected, span);
+        }
+        let Some(place) = self.state.storage.project(collection, index)? else {
+            return Ok(None);
+        };
+        self.read_place(place, span).map(Some)
+    }
+
+    fn try_edit_text(
+        &mut self,
+        collection: LiveValue,
+        operation: CollectionBuiltinOp,
+        values: [Option<LiveValue>; 2],
+        span: Option<SourceSpan>,
+        bindings: &mut FrameBindings,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        let allocation = collection
+            .allocation
+            .ok_or_else(collection_mutation_arity)?;
+        let old = self.state.storage.current_shape(collection);
+        let Some(ConstValuePayload::String(payload)) = self.constants.payload(old) else {
+            return Err(collection_mutation_arity());
+        };
+        let scalar_operand = |value: Option<LiveValue>| match value
+            .and_then(|value| self.constants.payload(value.shape))
+        {
+            Some(ConstValuePayload::Char(scalar)) => Ok(*scalar),
+            _ => Err(collection_mutation_arity()),
+        };
+        let mut removed = None;
+        let replacement = if operation == CollectionBuiltinOp::PushGrowable {
+            let scalar = scalar_operand(values[0])?;
+            match payload {
+                ConstStringValue::Text(text) => {
+                    let original = self.string_table.resolve(*text);
+                    self.budget
+                        .check_text_bytes(original.len() + scalar.len_utf8(), span)?;
+                    let mut next = String::with_capacity(original.len() + scalar.len_utf8());
+                    next.push_str(original);
+                    next.push(scalar);
+                    ConstStringValue::Text(self.string_table.get_or_intern(next))
+                }
+                ConstStringValue::Pieces(parts) => {
+                    let mut parts = parts.clone();
+                    let scalar = self.string_table.get_or_intern(scalar.to_string());
+                    parts.push(ConstStringPiece::Text(scalar));
+                    ConstStringValue::Pieces(parts)
+                }
+            }
+        } else {
+            let scalar = if operation == CollectionBuiltinOp::Set {
+                Some(scalar_operand(values[1])?)
+            } else {
+                None
+            };
+            let Some(index) =
+                values[0].and_then(|value| constant_index(self.constants, value.shape))
+            else {
+                self.handle_collection_bounds_error(span, bindings)?;
+                return Ok(None);
+            };
+            let Some(selected) = self.text_scalar_at(collection, index, span)? else {
+                self.handle_collection_bounds_error(span, bindings)?;
+                return Ok(None);
+            };
+            let previous = selected.character;
+            if scalar == Some(previous) {
+                let site = self.access_site(span);
+                self.state
+                    .storage
+                    .rewrite_text(allocation, old, site, self.budget)?;
+                return Ok(None);
+            }
+            let source = self.string_table.resolve(selected.text);
+            let offset = selected.offset;
+            let end = offset + previous.len_utf8();
+            let size = source.len() - previous.len_utf8() + scalar.map_or(0, char::len_utf8);
+            self.budget.check_text_bytes(size, span)?;
+            let mut next = String::with_capacity(size);
+            next.push_str(&source[..offset]);
+            if let Some(scalar) = scalar {
+                next.push(scalar);
+            }
+            next.push_str(&source[end..]);
+            let next = self.string_table.get_or_intern(next);
+            let replacement = match self.constants.payload(old) {
+                Some(ConstValuePayload::String(ConstStringValue::Pieces(parts))) => {
+                    let mut parts = parts.clone();
+                    parts[selected.piece] = ConstStringPiece::Text(next);
+                    ConstStringValue::Pieces(parts)
+                }
+                _ => ConstStringValue::Text(next),
+            };
+            if operation == CollectionBuiltinOp::Remove {
+                removed = Some(LiveValue::leaf(
+                    self.insert_char(previous, span)?,
+                    Permission::Writable,
+                ));
+            }
+            replacement
+        };
+        let count = self.constants.value_count();
+        let mut metadata = self
+            .constants
+            .metadata(collection.shape)
+            .ok_or_else(collection_mutation_arity)?
+            .clone();
+        metadata.span = span;
+        let shape = self
+            .constants
+            .insert_value(metadata, ConstValuePayload::String(replacement))?;
+        charge_new_value_text(self.constants, self.string_table, count, self.budget)?;
+        let site = self.access_site(span);
+        self.state
+            .storage
+            .rewrite_text(allocation, shape, site, self.budget)?;
+        Ok(removed)
+    }
+
     pub(super) fn evaluate_collection_read(
         &mut self,
         expression: ExprId,
@@ -342,18 +623,15 @@ impl ConstInterpreter<'_> {
         let Some(collection) = self.evaluate_expression(receiver, bindings)? else {
             return Ok(None);
         };
-        let Some(allocation) = collection.allocation else {
-            return Ok(None);
-        };
+        self.validate_live_value(collection, span)?;
         match operation {
             CollectionBuiltinOp::Length => {
                 let result_type = match self.builder.view(expression)?.success() {
                     SuccessShape::One(type_id) => type_id,
                     _ => return Ok(None),
                 };
-                self.validate_live_value(collection, span)?;
-                let length =
-                    i32::try_from(self.state.storage.children(allocation).len()).map_err(|_| {
+                let length = i32::try_from(self.live_collection_length(collection, span)?)
+                    .map_err(|_| {
                         unsupported_error(labels::COLLECTION_LENGTH, span, self.string_table)
                     })?;
                 let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::signed(
@@ -378,23 +656,22 @@ impl ConstInterpreter<'_> {
                 let Some(value) = self.evaluate_expression(index, bindings)? else {
                     return Ok(None);
                 };
-                self.validate_live_value(collection, span)?;
-                let index = constant_index(self.constants, value.shape);
-                let count = self.state.storage.children(allocation).len();
-                if collection_index_is_out_of_bounds(self.constants, index, value.shape, count) {
-                    self.execute_collection_handler(
-                        BuiltinErrorCode::CollectionIndexOutOfBounds,
-                        bindings,
-                    )?;
-                    return Ok(None);
+                let item = match constant_index(self.constants, value.shape) {
+                    Some(index) => self.live_collection_item(collection, index, span)?,
+                    None => {
+                        // An unusable index still observes the receiver after its effects.
+                        self.validate_live_value(collection, span)?;
+                        None
+                    }
+                };
+                if item.is_some() {
+                    return Ok(item);
                 }
-                let Some(index) = index else {
-                    return Ok(None);
-                };
-                let Some(place) = self.state.storage.project(collection, index)? else {
-                    return Ok(None);
-                };
-                Ok(Some(self.read_place(place, span)?))
+                self.execute_collection_handler(
+                    BuiltinErrorCode::CollectionIndexOutOfBounds,
+                    bindings,
+                )?;
+                Ok(None)
             }
             _ => Ok(None),
         }
@@ -450,6 +727,15 @@ impl ConstInterpreter<'_> {
             return Ok(None);
         };
         self.validate_live_value(collection, span)?;
+        if self.is_live_text(collection) {
+            return self.try_edit_text(
+                collection,
+                CollectionBuiltinOp::Remove,
+                [Some(value), None],
+                span,
+                bindings,
+            );
+        }
         let index = constant_index(self.constants, value.shape);
         let count = self.state.storage.children(allocation).len();
         if collection_index_is_out_of_bounds(self.constants, index, value.shape, count) {
@@ -544,6 +830,10 @@ impl ConstInterpreter<'_> {
         self.validate_live_value(collection, span)?;
         for value in values.into_iter().flatten() {
             self.validate_live_value(value, span)?;
+        }
+        if self.is_live_text(collection) {
+            self.try_edit_text(collection, operation, values, span, bindings)?;
+            return Ok(true);
         }
         let site = self.access_site(span);
         let count = self.state.storage.children(allocation).len();

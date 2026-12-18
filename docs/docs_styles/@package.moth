@@ -11,15 +11,9 @@ docs_font #= [:
     }
 ]
 
-Palette = |
-    red String = [$html:<span style="color: light-dark(hsl(0, 84%, 35%), hsl(0, 73%, 65%));">[$slot]</span>],
-    highlight String = [$html:<span style="color: light-dark(hsl(254, 86%, 42%), hsl(184, 85%, 76%));">[$slot]</span>],
-|
-
-palette_instance #= Palette()
 
 $export
-theme_css #= [docs_font, $css:
+theme_css #= [..docs_font, $css:
     body {
         font-family:
             "Computer Modern Sans",
@@ -180,10 +174,10 @@ theme_css #= [docs_font, $css:
 ]
 
 $export
-red #= palette_instance.red
+red #= [$html:<span style="color: light-dark(hsl(0, 84%, 35%), hsl(0, 73%, 65%));">[$slot]</span>]
 
 $export
-highlight #= palette_instance.highlight
+highlight #= [$html:<span style="color: light-dark(hsl(254, 86%, 42%), hsl(184, 85%, 76%));">[$slot]</span>]
 
 $export
 theme_head #= [$html:
@@ -594,7 +588,10 @@ doc_pager_next #= [$html:
 $export
 @navbar navbar
 $export
-@sidebar sidebar, init_docs_sidebar
+@sidebar sidebar, sidebar_id
+
+$export
+@builder/web/page sync_navigation
 
 $export
 footer #= [$html:

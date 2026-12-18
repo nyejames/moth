@@ -1,53 +1,53 @@
 @core/math atan2
 
-format_float |value F32| -> String:
+format_float {value F32  -> String:
     return cast value
-;
+}
 
-echo_float |value F32| -> F32:
+echo_float {value F32  -> F32:
     return value
-;
+}
 
-echo_optional_float |value F32?| -> F32?:
+echo_optional_float {value F32?  -> F32?:
     return value
-;
+}
 
-matches_negative_decimal |value F32| -> Bool:
+matches_negative_decimal {value F32  -> Bool:
     if value is:
         -1.5 => return true
         else => return false
     ;
-;
+}
 
-matches_negative_exponent |value F32| -> Bool:
+matches_negative_exponent {value F32  -> Bool:
     if value is:
         -15e-1 => return true
         else => return false
     ;
-;
+}
 
-matches_negative_threshold |value F32| -> Bool:
+matches_negative_threshold {value F32  -> Bool:
     if value is:
         >= -1.5 => return true
         else => return false
     ;
-;
+}
 
-matches_optional_negative_decimal |value F32?| -> Bool:
+matches_optional_negative_decimal {value F32?  -> Bool:
     if value is:
         -1.5 => return true
         else => return false
     ;
-;
+}
 
-return_large_float || -> F32:
+return_large_float {  -> F32:
     return 18_446_744_073_709_551_615
-;
-float_add_assign || -> F32:
+}
+float_add_assign {  -> F32:
     value ~F32 = 1.0
     ~value += 18_446_744_073_709_551_615
     return value
-;
+}
 
 Box = |
     value F32,

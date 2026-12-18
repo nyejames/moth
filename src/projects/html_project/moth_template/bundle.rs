@@ -122,7 +122,7 @@ pub(super) fn prepare_file_value_bundle(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     let source_file_kinds = content_source_file_kinds();
-    let path_resolver = ProjectPathResolver::new_with_module_roots(
+    let mut path_resolver = ProjectPathResolver::new_with_module_roots(
         module_root.clone(),
         module_root.clone(),
         PreparedSourcePackageRoots::default(),
@@ -371,6 +371,8 @@ pub(super) fn prepare_file_value_bundle(
                     &mut sources.loaded,
                     &mut queue,
                     &source_file_kinds,
+                    &unit.source_path,
+                    resolver.physical_root(),
                 ) {
                     failure = Some(error);
                     break;
@@ -383,6 +385,27 @@ pub(super) fn prepare_file_value_bundle(
                 None => Ok(resolved_references),
             }
         };
+        // The entry retains its lexical display path. Disk content uses the physical root
+        // already established by the file-reference resolver, including native Windows spelling.
+        // Both discovery and final source registration need these same two identity bases.
+        if let Some(physical_root) = resolver.physical_root()
+            && path_resolver.entry_root() != physical_root
+        {
+            path_resolver = ProjectPathResolver::new_with_module_roots(
+                module_root.clone(),
+                physical_root.to_path_buf(),
+                PreparedSourcePackageRoots::default(),
+                &source_file_kinds,
+                ModuleRootTable::empty(),
+            )
+            .with_direct_template_entry(
+                unit.source_path.clone(),
+                unit.source_path
+                    .strip_prefix(&module_root)
+                    .unwrap_or(&unit.source_path)
+                    .to_path_buf(),
+            );
+        }
         let resolved_references = match resolved_references {
             Ok(resolved_references) => resolved_references,
             Err(error) => {
@@ -454,7 +477,12 @@ pub(super) fn prepare_file_value_bundle(
         };
         let path_syntax = resolved.path_syntax;
         let class = resolved.class;
-        let mut outcome = match resolved_outcome_from_physical(resolved, source_builder.sources()) {
+        let mut outcome = match resolved_outcome_from_physical(
+            resolved,
+            source_builder.sources(),
+            &unit.source_path,
+            resolver.physical_root(),
+        ) {
             Ok(outcome) => outcome,
             Err(error) => {
                 return Err(finish_source_owner(
@@ -914,6 +942,8 @@ fn collect_content_candidate(
     loaded: &mut FxHashMap<PathBuf, Result<String, SourceReadError>>,
     queue: &mut VecDeque<QueuedSource>,
     source_file_kinds: &SourceFileKindRegistry,
+    entry_path: &Path,
+    physical_root: Option<&Path>,
 ) -> Result<(), InfrastructureFailure> {
     match &resolved.outcome {
         SingleFileReferenceOutcome::IdentifiedSourceKind => {
@@ -927,6 +957,7 @@ fn collect_content_candidate(
                 return Err(incompatible_class_error());
             }
 
+            let canonical = template_content_identity(canonical, entry_path, physical_root);
             let kind = if let Some(&kind) = candidates.get(canonical) {
                 kind
             } else {
@@ -940,7 +971,7 @@ fn collect_content_candidate(
                         "resolved supported content target has no supported source kind",
                     ));
                 };
-                candidates.insert(canonical.clone(), kind);
+                candidates.insert(canonical.to_path_buf(), kind);
                 kind
             };
 
@@ -948,10 +979,10 @@ fn collect_content_candidate(
                 // A read failure is recorded against the snapshot rather than returned here. The
                 // reference is still queued so the failure surfaces when this source is popped
                 let snapshot = extract_source_code(canonical);
-                loaded.insert(canonical.clone(), snapshot);
+                loaded.insert(canonical.to_path_buf(), snapshot);
             }
             queue.push_back(QueuedSource::Content {
-                path: canonical.clone(),
+                path: canonical.to_path_buf(),
                 kind,
             });
             Ok(())
@@ -962,11 +993,28 @@ fn collect_content_candidate(
     }
 }
 
+/// A physical reference to the entry's logical filename keeps the supplied in-memory snapshot.
+fn template_content_identity<'a>(
+    path: &'a Path,
+    entry_path: &'a Path,
+    physical_root: Option<&Path>,
+) -> &'a Path {
+    if let (Some(root), Some(name)) = (physical_root, entry_path.file_name())
+        && path == root.join(name)
+    {
+        entry_path
+    } else {
+        path
+    }
+}
+
 /// Map one build-owned physical outcome onto the compiler-facing resolved row using the finished
 /// classified identity table.
 fn resolved_outcome_from_physical(
     resolved: SingleFileResolvedReference,
     source_files: &SourceDatabase,
+    entry_path: &Path,
+    physical_root: Option<&Path>,
 ) -> Result<ResolvedFileReferenceOutcome, InfrastructureFailure> {
     match resolved.outcome {
         SingleFileReferenceOutcome::NoPhysicalTarget => {
@@ -990,7 +1038,7 @@ fn resolved_outcome_from_physical(
         SingleFileReferenceOutcome::Source { canonical } => {
             let source = source_id_for_path(
                 source_files,
-                &canonical,
+                template_content_identity(&canonical, entry_path, physical_root),
                 "has no classified source identity",
             )?;
             Ok(ResolvedFileReferenceOutcome::Target(

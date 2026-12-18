@@ -16,7 +16,7 @@ use crate::compiler_frontend::builtins::error_type::{
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
@@ -315,14 +315,14 @@ fn lower_collection_loop_with_step_fixture(
                     span: field.binding_span,
                 })
                 .collect::<Vec<_>>();
-            let definition = StructTypeDefinition {
+            let definition = CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: error_path,
                 fields: fields.into_boxed_slice(),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             };
-            let (_, error_type_id) = type_environment.register_nominal_struct(definition);
+            let (_, error_type_id) = type_environment.register_nominal_custom(definition);
             type_environment
                 .register_canonical_identity(
                     CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),

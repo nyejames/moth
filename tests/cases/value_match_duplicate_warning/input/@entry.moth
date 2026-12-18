@@ -1,13 +1,13 @@
 Status :: Ready, Busy, Offline;
 
-label_for |current Status| -> String:
+label_for {current Status  -> String:
     return if current is:
         Ready => then "ready"
         Busy => then "busy"
         Ready => then "ready again"
         Offline => then "offline"
     ;
-;
+}
 
 label = label_for(Status::Busy)
 

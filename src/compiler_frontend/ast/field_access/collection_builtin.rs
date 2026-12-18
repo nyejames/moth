@@ -31,10 +31,11 @@ use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeI
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::error_type::resolve_builtin_error_type_typed;
-use crate::compiler_frontend::compiler_messages::InvalidAssignmentTargetReason;
-use crate::compiler_frontend::compiler_messages::InvalidBuiltinCallReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidAssignmentTargetReason, InvalidBuiltinCallReason,
+};
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -84,6 +85,11 @@ pub(super) fn collection_builtin_op_source_name(op: CollectionBuiltinOp) -> &'st
         CollectionBuiltinOp::Get => COLLECTION_GET_NAME,
         CollectionBuiltinOp::Set => COLLECTION_SET_NAME,
         CollectionBuiltinOp::PushGrowable | CollectionBuiltinOp::PushFixed => COLLECTION_PUSH_NAME,
+        // Only the compiler's construction lowerer can produce this operation.
+        CollectionBuiltinOp::AppendProven => crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "construction append has no source member"
+        ),
         CollectionBuiltinOp::Remove => COLLECTION_REMOVE_NAME,
         CollectionBuiltinOp::Length => COLLECTION_LENGTH_NAME,
     }

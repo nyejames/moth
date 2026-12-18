@@ -1,6 +1,6 @@
-is_letter_a |this Char| -> Bool:
+is_letter_a {this Char  -> Bool:
     return this is 'a'
-;
+}
 
 c = 'a'
 d = 'b'

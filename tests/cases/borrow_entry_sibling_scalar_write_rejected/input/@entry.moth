@@ -1,10 +1,10 @@
 Cell = |n I32|
 Pair = |left Cell, right Cell|
-outer |pr ~Pair| -> I32:
+outer {pr ~Pair  -> I32:
     r = pr.right
     ~pr.left.n = 9
     return r.n
-;
+}
 c ~= Cell(1)
 pr ~= Pair(c, c)
 io.line([: [outer(~pr)]])

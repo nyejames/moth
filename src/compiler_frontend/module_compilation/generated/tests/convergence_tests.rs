@@ -38,7 +38,7 @@ use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnCon
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::{
-    HirModuleLinkFacts, collect_module_function_link_facts,
+    HirModuleLinkFacts, ReachableNumericDelivery, collect_module_function_link_facts,
 };
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::{
@@ -1023,6 +1023,7 @@ fn failure_contributor(source: HirBuiltinFailureSource) -> HirBuiltinFailureCont
         }
     };
     HirBuiltinFailureContributor {
+        condition: EquationPredicate::Always,
         source,
         span: None,
         codes,
@@ -1036,6 +1037,7 @@ fn failure_facts(
     HirFunctionFailureFacts {
         span: None,
         boundary,
+        predicates: Vec::new(),
         contributors: sources.into_iter().map(failure_contributor).collect(),
         assertion_message_calls: vec![],
         deferred_custom_catches: vec![],
@@ -1071,6 +1073,85 @@ fn numeric_failure_contributor_rejects_empty_or_non_implicit_catalog_codes() {
             || infer_builtin_failure_summaries(&hir, &mut report),
         );
     }
+}
+
+#[test]
+fn a_handler_gate_stays_closed_in_a_cycle_without_a_failure_origin() {
+    let helper = FunctionId(0);
+    let protected = FunctionId(1);
+    let mut hir = base_hir(
+        &[],
+        &[private_identity("helper"), private_identity("protected")],
+    );
+    let mut handler = failure_facts(
+        HirBuiltinFailureBoundary::InferPrivate,
+        vec![HirBuiltinFailureSource::NumericOperation],
+    );
+    handler.predicates.push(PredicateNode::Call {
+        target: CallTarget::Local(protected),
+        span: None,
+    });
+    handler.contributors[0].condition = EquationPredicate::Node(0);
+    handler.contributors[0].span = Some(failure_witness_span(1));
+    hir.function_failure_facts.insert(helper, handler);
+    hir.function_failure_facts.insert(
+        protected,
+        failure_facts(
+            HirBuiltinFailureBoundary::InferPrivate,
+            vec![HirBuiltinFailureSource::Call(CallTarget::Local(helper))],
+        ),
+    );
+    let mut report = report([(helper, summary()), (protected, summary())]);
+    infer_builtin_failure_summaries(&hir, &mut report);
+    assert!(
+        report
+            .analysis
+            .public_call_summaries
+            .values()
+            .all(|row| !row.escapes_builtin_failure)
+    );
+
+    let facts = hir.function_failure_facts.get_mut(&protected).unwrap();
+    facts.contributors.push(failure_contributor(
+        HirBuiltinFailureSource::NumericOperation,
+    ));
+    infer_builtin_failure_summaries(&hir, &mut report);
+    assert!(
+        report
+            .analysis
+            .public_call_summaries
+            .values()
+            .all(|row| row.escapes_builtin_failure)
+    );
+    assert_eq!(
+        active_builtin_failure_contributor(&hir, &report, helper)
+            .unwrap()
+            .span,
+        Some(failure_witness_span(1))
+    );
+}
+
+#[test]
+fn gate_only_calls_are_required_convergence_dependencies() {
+    let mut hir = base_hir(&[], &[private_identity("helper")]);
+    let mut facts = failure_facts(
+        HirBuiltinFailureBoundary::InferPrivate,
+        vec![HirBuiltinFailureSource::NumericOperation],
+    );
+    let target = CallTarget::Generated(Box::new(generated_identity("protected")));
+    facts.predicates.push(PredicateNode::Call {
+        target: target.clone(),
+        span: None,
+    });
+    facts.contributors[0].condition = EquationPredicate::Node(0);
+    hir.function_failure_facts.insert(FunctionId(0), facts);
+    let targets = deferred_validation_call_targets(&hir);
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].target, target);
+    assert!(matches!(
+        targets[0].summary_requirement,
+        SummaryRequirement::Required
+    ));
 }
 
 #[test]
@@ -1634,6 +1715,55 @@ fn builtin_failure_witness_stops_at_unavailable_call_before_later_origin() {
 }
 
 #[test]
+fn deferred_catch_uses_only_the_first_escaping_candidate() {
+    let targets = [0, 1, 2].map(|index| CallTarget::Local(FunctionId(index)));
+    let candidates = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| HirBuiltinFailureContributor {
+            condition: EquationPredicate::Always,
+            source: HirBuiltinFailureSource::Call(target.clone()),
+            span: Some(failure_witness_span(index as u32 + 2)),
+            codes: Vec::new(),
+        })
+        .collect();
+    let catch = HirDeferredCustomCatchCheck {
+        catch_span: Some(failure_witness_span(0)),
+        error_type_id: crate::compiler_frontend::datatypes::ids::builtin_type_ids::BOOL,
+        typed_producer_span: Some(failure_witness_span(1)),
+        candidates,
+        eligibility_only: false,
+    };
+    let draft =
+        deferred_builtin_failure_diagnostic(std::slice::from_ref(&catch), &[], |candidate, _| {
+            let HirBuiltinFailureSource::Call(target) = &candidate.source else {
+                panic!("fixture candidate is a call")
+            };
+            assert_ne!(
+                target, &targets[2],
+                "later candidates cannot change the witness"
+            );
+            Some(target == &targets[1])
+        })
+        .expect("a custom catch with an escaping private call must be diagnosed");
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = diagnostics.first().expect("the catch diagnostic compacts");
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_fallible_handling.custom_error_mixed_with_implicit_failure"),
+    );
+    let labels = diagnostic.durable_labels().collect::<Vec<_>>();
+    assert!(matches!(
+        labels.as_slice(),
+        [typed, implicit]
+            if matches!(typed.message, DurableLabelMessage::TypedFailureProducer { .. })
+                && matches!(typed.site, SiteRef::Local(span) if span == failure_witness_span(1))
+                && matches!(implicit.message, DurableLabelMessage::ImplicitFailureProducer)
+                && matches!(implicit.site, SiteRef::Local(span) if span == failure_witness_span(3))
+    ));
+}
+
+#[test]
 fn assertion_message_candidates_validate_without_forwarding_failure() {
     let mut hir = base_hir(
         &[],
@@ -1950,7 +2080,7 @@ pub(super) fn fixture_function(fixture: &PreparedHirFixture, name: &str) -> Func
 #[test]
 fn first_call_input_must_fit_the_destination_outcome_before_any_inputs_are_installed() {
     let fixture = PreparedHirFixture::new(
-        "returns_pair |source {I32}| -> I32, {I32}:\n    return 1, source\n;\n",
+        "returns_pair {source [I32]  -> I32, [I32]:\n    return 1, source\n}\n",
     );
     let provider = fixture_function(&fixture, "returns_pair");
     let provider_contract = fixture
@@ -2045,12 +2175,18 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         CallTarget::ModulePrivate(private),
         CallTarget::Generated(Box::new(generated)),
     ] {
-        assert!(call_escapes_builtin_failure(&hir, &report, &target));
+        assert_eq!(retained_call_failure(&hir, &report, &target), Some(true));
     }
+    let missing_local = CallTarget::Local(FunctionId(1));
     assert_compiler_bug(
         CompilerStage::ProjectBuildAssembly,
         "implicit builtin failure contributor has no exact call summary for Local(FunctionId(1))",
-        || call_escapes_builtin_failure(&hir, &report, &CallTarget::Local(FunctionId(1))),
+        || {
+            require_call_failure(
+                &missing_local,
+                retained_call_failure(&hir, &report, &missing_local),
+            )
+        },
     );
     let missing_generated = CallTarget::Generated(Box::new(generated_identity("missing")));
     assert_compiler_bug(
@@ -2058,7 +2194,12 @@ fn builtin_failure_call_resolution_preserves_exact_summary_bits() {
         &format!(
             "implicit builtin failure contributor has no exact call summary for {missing_generated:?}"
         ),
-        || call_escapes_builtin_failure(&hir, &report, &missing_generated),
+        || {
+            require_call_failure(
+                &missing_generated,
+                retained_call_failure(&hir, &report, &missing_generated),
+            )
+        },
     );
 }
 
@@ -2416,6 +2557,110 @@ fn compile_owned_service_fixture(
     (frontend, warning_owner)
 }
 
+#[test]
+fn completed_service_settles_selected_handler_failure_routes() {
+    const COMPUTATION: &str = "
+identity type T {value T  -> T:
+    return value
+}
+
+compute_scaled_identity type T {value T, factor I32  -> T:
+    computed = factor * 2
+    return value
+}
+";
+    for (protected, consumer, escapes) in [
+        ("identity(value)", "helper(value)", false),
+        (
+            "compute_scaled_identity(value, value)",
+            "helper(value) catch then 0",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "{COMPUTATION}
+helper {{value I32  -> I32:
+    comparison = {protected} is identity(value) catch:
+        doubled = value * 2
+        then doubled is 0
+    ;
+    return value
+}}
+
+inspect {{value I32  -> I32:
+    return {consumer}
+}}
+
+~[:[inspect(3)]]
+"
+        );
+        let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+        let frontend = match outcome {
+            CompilationOutcome::Success { value, .. } => value,
+            CompilationOutcome::Diagnosed(reports) => {
+                panic!("the selected handler fixture should compile for {protected}: {reports:?}");
+            }
+        };
+        let module = frontend
+            .project
+            .successful_artefacts_in_module_id_order()
+            .next()
+            .expect("fixture owns a base module");
+        let executable = &module.module.executable;
+        let hir = &executable.hir;
+        let helper = hir
+            .function_ids_by_private_origin
+            .iter()
+            .find(|(origin, _)| origin.defining_name() == "helper")
+            .map(|(_, id)| *id)
+            .expect("helper stays reachable");
+        let function = hir
+            .functions
+            .iter()
+            .find(|function| function.id == helper)
+            .unwrap();
+        assert_eq!(
+            function
+                .return_contract
+                .ordinary()
+                .unwrap()
+                .error()
+                .is_some(),
+            escapes
+        );
+        assert_eq!(
+            executable.borrow_analysis.analysis.public_call_summaries[&helper]
+                .escapes_builtin_failure,
+            escapes
+        );
+        let facts = &hir.function_failure_facts[&helper];
+        assert!(facts.predicates.is_empty());
+        assert_eq!(
+            facts
+                .contributors
+                .iter()
+                .any(|row| matches!(row.source, HirBuiltinFailureSource::NumericOperation)),
+            escapes
+        );
+        let reachable = collect_reachability_from_function_link_facts(
+            &module.module.link_facts.functions,
+            &[helper],
+        )
+        .expect("the completed link facts should select the helper");
+        if escapes {
+            let [numeric] = reachable.reachable_numeric_ops.as_slice() else {
+                panic!("the live handler should emit its one checked operation");
+            };
+            assert_eq!(numeric.delivery, ReachableNumericDelivery::Invoke);
+        } else {
+            assert!(
+                reachable.reachable_numeric_ops.is_empty(),
+                "the dormant handler should emit no numeric operation for the target to validate"
+            );
+        }
+    }
+}
+
 fn assert_final_allocation_facts_match_cold(
     frontend: &ProjectFrontendCompilation,
     strings: &StringTable,
@@ -2587,12 +2832,12 @@ fn assert_final_allocation_facts_match_cold(
 
 #[test]
 fn entry_and_routed_catch_metadata_do_not_requeue_allocation_extraction() {
-    const SOURCE: &str = r#"sample |ready Bool| -> I32, Error!:
+    const SOURCE: &str = r#"sample {ready Bool  -> I32, Error!:
     if ready:
         return 1
     ;
     return! Error("not ready")
-;
+}
 result = sample(true) catch then 0
 ~[:[result]]
 "#;
@@ -2657,9 +2902,9 @@ fn fixed_numeric_range_fixture_converges_through_live_and_backedge_replay() {
 
 #[test]
 fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
-    const SOURCE: &str = "top |value I32| -> I32:\n    return middle(\"tag\", value)\n;\n\
-        middle type T |tag T, value I32| -> I32:\n    return leaf(value)\n;\n\
-        leaf |value I32| -> I32:\n    return value\n;\n\
+    const SOURCE: &str = "top {value I32  -> I32:\n    return middle(\"tag\", value)\n}\n\
+        middle type T {tag T, value I32  -> I32:\n    return leaf(value)\n}\n\
+        leaf {value I32  -> I32:\n    return value\n}\n\
         ~[:[top(7)]]\n";
     let (outcome, _) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
@@ -2732,21 +2977,21 @@ fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
 #[test]
 fn module_and_single_file_results_reconverge_recursive_failure_facts_after_service_exit() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = "helper |value I32, ready Bool| -> I32:\n\
-        if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n;\n\
-        last |value I32, ready Bool| -> I32:\n    return helper(value, ready)\n;\n\
-        inner |value I32, ready Bool| -> I32:\n    return last(value, ready)\n;\n\
-        middle |value I32, ready Bool| -> I32:\n    return inner(value, ready)\n;\n\
-        outer |value I32, ready Bool| -> I32:\n    return middle(value, ready)\n;\n\
-        forward type T |marker T, value I32, ready Bool| -> I32:\n\
-            return outer(value, ready)\n;\n\
+    const SOURCE: &str = "helper {value I32, ready Bool  -> I32:\n\
+        if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n\
+        last {value I32, ready Bool  -> I32:\n    return helper(value, ready)\n}\n\
+        inner {value I32, ready Bool  -> I32:\n    return last(value, ready)\n}\n\
+        middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
+        outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
+        forward type T {marker T, value I32, ready Bool  -> I32:\n\
+            return outer(value, ready)\n}\n\
         Failure = | message String |\n\
-        message type T |value T| -> T:\n    return value\n;\n\
-        check |value String|:\n    assert(true, message(value))\n;\n\
-        operand type T |value T| -> T:\n    return value\n;\n\
-        load |value I32| -> I32, Failure!:\n    return value\n;\n\
-        recover |value I32| -> I32:\n\
-            return load(operand(value)) catch |failure| then 0\n;\n\
+        message type T {value T  -> T:\n    return value\n}\n\
+        check {value String :\n    assert(true, message(value))\n}\n\
+        operand type T {value T  -> T:\n    return value\n}\n\
+        load {value I32  -> I32, Failure!:\n    return value\n}\n\
+        recover {value I32  -> I32:\n\
+            return load(operand(value)) catch |failure| then 0\n}\n\
         check(\"safe\")\n\
         recovered = recover(1)\n\
         result = forward(1, recovered, false) catch then 0\n~[: result=[result]]\n";
@@ -3087,11 +3332,11 @@ fn materialised_generic_sidecar_projects_constraint_boundaries_and_fast_evidence
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "\
 $fast_math
-probe type T |value T| -> U8:
+probe type T {value T  -> U8:
     $safe_math
     marker I32 = 1
     return 200 + 56
-;
+}
 result = probe(1)
 ~[: result=[result]]
 ";
@@ -3191,14 +3436,14 @@ fn generated_body_validates_admitted_alias_entries() {
 #[test]
 fn generated_call_keeps_retained_path_authority() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let source = r#"Box = |items {I32}|
-push |right ~Box|:
+    let source = r#"Box = |items [I32]|
+push {right ~Box :
     ~right.items.push(5)
-;
-forward type T |marker T, right ~Box|:
+}
+forward type T {marker T, right ~Box :
     push(~right)
-;
-items = {0}
+}
+items = [0]
 box ~= Box(items)
 forward(true, ~box)
 io.line([:[items.length()]])
@@ -3242,16 +3487,16 @@ fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
     const SOURCE: &str = r#"Leaf = |item I32|
 Source = |inner Leaf|
 Target = |item I32|
-put type T |dst ~Target, src Source, marker T|:
+put type T {dst ~Target, src Source, marker T :
     ~dst.item = src.inner.item
-;
-relay |dst ~Target, src Source| -> I32:
+}
+relay {dst ~Target, src Source  -> I32:
     put(~dst, src, true)
     return dst.item
-;
-top |dst ~Target, src Source| -> I32:
+}
+top {dst ~Target, src Source  -> I32:
     return relay(~dst, src)
-;
+}
 dst ~= Target(0)
 src = Source(Leaf(17))
 result = top(~dst, src)
@@ -3315,14 +3560,14 @@ result = top(~dst, src)
 #[test]
 fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let assertion_source = "message type T |marker T, value I32| -> String:\n\
-        number = value * 2\n    return \"unused\"\n;\n\
-        check |value String|:\n    assert(true, message(value, 1))\n;\ncheck(\"safe\")\n";
+    let assertion_source = "message type T {marker T, value I32  -> String:\n\
+        number = value * 2\n    return \"unused\"\n}\n\
+        check {value String :\n    assert(true, message(value, 1))\n}\ncheck(\"safe\")\n";
     let catch_source = "Failure = | message String |\n\
-        operand type T |marker T, value I32| -> I32:\n    return value * 2\n;\n\
-        load |value I32| -> I32, Failure!:\n    return value\n;\n\
-        recover |value I32| -> I32:\n\
-            return load(operand(value, value)) catch |failure| then 0\n;\n\
+        operand type T {marker T, value I32  -> I32:\n    return value * 2\n}\n\
+        load {value I32  -> I32, Failure!:\n    return value\n}\n\
+        recover {value I32  -> I32:\n\
+            return load(operand(value, value)) catch |failure| then 0\n}\n\
         recovered = recover(1)\n";
 
     for single_file in [false, true] {
@@ -3443,10 +3688,115 @@ fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites
 }
 
 #[test]
+fn completed_service_keeps_inactive_generic_catch_out_of_executable_facts() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = r#"selected #= false
+
+multiply type T {marker T, operand I32  -> I32:
+    io.line("discarded-generic-runtime-marker")
+    return operand * 2
+}
+
+recover {value I32  -> I32:
+    if selected:
+        return multiply(true, value) catch then -7
+    ;
+    return value
+}
+
+~[: proof:[recover(3)]]
+"#;
+    let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = frontend
+    else {
+        panic!("the discarded catch is valid for the exact concrete multiply body");
+    };
+    let artefacts = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .collect::<Vec<_>>();
+    let [artefact] = artefacts.as_slice() else {
+        panic!("the fixture publishes one base module");
+    };
+    assert!(frontend.project.generated.sidecars().next().is_none());
+
+    let module = &artefact.module;
+    let hir = &module.executable.hir;
+    let recover = hir
+        .function_ids_by_private_origin
+        .iter()
+        .find(|(identity, _)| identity.defining_name() == "recover")
+        .map(|(_, function)| *function)
+        .expect("the real recover callable should survive publication");
+    assert!(
+        hir.function_failure_facts[&recover]
+            .deferred_custom_catches
+            .is_empty()
+    );
+    assert!(hir.generated_call_summaries.is_empty());
+    let discarded_call = |target: &CallTarget| {
+        matches!(
+            target,
+            CallTarget::Generated(_) | CallTarget::External(ExternalFunctionId::IoLine)
+        )
+    };
+    for block in &hir.blocks {
+        for statement in &block.statements {
+            assert!(
+                !matches!(&statement.kind, HirStatementKind::Call { target, .. }
+                if discarded_call(target))
+            );
+        }
+        assert!(!matches!(&block.terminator,
+            HirTerminator::Invoke {
+                operation: HirFallibleOperation::Call { target, .. },
+                ..
+            } | HirTerminator::NeverCall { target, .. } if discarded_call(target)));
+    }
+
+    let links = &module.link_facts.functions;
+    assert!(
+        !links
+            .direct_call_targets()
+            .any(|target| discarded_call(&target))
+    );
+    assert!(
+        links
+            .direct_external_calls()
+            .all(|call| call.function_id != ExternalFunctionId::IoLine)
+    );
+    let io_package = module
+        .link_facts
+        .external_package_registry
+        .resolve_function_package_id(ExternalFunctionId::IoLine)
+        .expect("the fixture resolves the Core IO package");
+    assert!(
+        module
+            .link_facts
+            .external_import_candidates
+            .iter()
+            .all(|candidate| candidate.package_id != io_package)
+    );
+    let entry = hir.start_function.expect("the fixture has an entry");
+    let reachable = collect_reachability_from_function_link_facts(links, &[entry])
+        .expect("the completed link facts should select the entry");
+    assert!(reachable.backend_selection().contains_function(recover));
+    assert!(reachable.reachable_generated_functions.is_empty());
+    assert!(
+        !reachable
+            .reachable_external_functions
+            .contains(&ExternalFunctionId::IoLine)
+    );
+    assert!(reachable.reachable_numeric_ops.is_empty());
+}
+
+#[test]
 fn active_and_inert_generic_message_share_one_completed_service_identity() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = "message type T |value T| -> T:\n    return value\n;\n\
-        check |value String|:\n    assert(true, message(value))\n;\n\
+    const SOURCE: &str = "message type T {value T  -> T:\n    return value\n}\n\
+        check {value String :\n    assert(true, message(value))\n}\n\
         check(\"safe\")\nactive_message = message(\"live\")\n~[: result=[active_message]]\n";
     for single_file in [false, true] {
         let (frontend, _) = compile_owned_service_fixture(SOURCE, single_file, &[]);
@@ -3490,7 +3840,7 @@ fn active_and_inert_generic_message_share_one_completed_service_identity() {
         assert_eq!(message.identity.declaration().defining_name(), "message");
         assert_eq!(
             message.identity.type_arguments(),
-            [CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]
+            [CanonicalTypeIdentity::string()]
         );
         let root = message.module.executable.hir.function_ids_by_generated[&message.identity];
         assert!(
@@ -3555,29 +3905,29 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
     // edge. Convergence must add the handler-only provider once that call becomes an Invoke.
     const SOURCE: &str = "@live.js touch, read, ready\n@dormant.js dormant\n\
         @recovery.js recover\n@active_message.js assertion_message\n\
-        double |value I32| -> I32:\n    return value * 2\n;\n\
-        execute type T |marker T, value I32| -> I32:\n\
+        double {value I32  -> I32:\n    return value * 2\n}\n\
+        execute type T {marker T, value I32  -> I32:\n\
             doubled = double(value)\n    touch()\n    io.line(\"live\")\n\
             observed = read() catch then 0\n\
             recovered = late(value) catch then recover()\n\
-            return doubled + observed + recovered\n;\n\
-        late |value I32| -> I32:\n    return value + 2147483647\n;\n\
-        message type T |marker T| -> String:\n    return dormant()\n;\n\
-        active_message type T |marker T| -> String:\n    return assertion_message()\n;\n\
+            return doubled + observed + recovered\n}\n\
+        late {value I32  -> I32:\n    return value + 2147483647\n}\n\
+        message type T {marker T  -> String:\n    return dormant()\n}\n\
+        active_message type T {marker T  -> String:\n    return assertion_message()\n}\n\
         assert(ready(), active_message(\"active assertion\"))\n\
         assert(true, message(\"checked\"))\n\
         result = execute(\"active\", 2) catch then 0\n~[:[result]]\n";
-    const LIVE: &str = "/** @moth.sig touch || -> */\n\
+    const LIVE: &str = "/** @moth.sig touch {} */\n\
         export function touch() {}\n\
-        /** @moth.sig ready || -> Bool */\n\
+        /** @moth.sig ready {-> Bool} */\n\
         export function ready() { return true; }\n\
-        /** @moth.sig read || -> I32, Error! */\n\
+        /** @moth.sig read {-> I32, Error!} */\n\
         export function read() { return { ok: true, value: 3 }; }\n";
-    const DORMANT: &str = "/** @moth.sig dormant || -> String */\n\
+    const DORMANT: &str = "/** @moth.sig dormant {-> String} */\n\
         export function dormant() { return \"unused\"; }\n";
-    const RECOVERY: &str = "/** @moth.sig recover || -> I32 */\n\
+    const RECOVERY: &str = "/** @moth.sig recover {-> I32} */\n\
         export function recover() { return 0; }\n";
-    const ACTIVE_MESSAGE: &str = "/** @moth.sig assertion_message || -> String */\n\
+    const ACTIVE_MESSAGE: &str = "/** @moth.sig assertion_message {-> String} */\n\
         export function assertion_message() { return \"active assertion provider\"; }\n";
 
     for single_file in [false, true] {
@@ -3817,17 +4167,17 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
 
 #[test]
 fn rewritten_generated_handler_store_reaches_its_base_caller() {
-    const SOURCE: &str = "stash type T |marker T, rows ~{{I32}}, child {I32}| -> I32:\n\
-            ~rows.push(child)\n    return 3\n;\n\
-        forward type T |marker T, rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
+    const SOURCE: &str = "stash type T {marker T, rows ~[[I32]], child [I32]  -> I32:\n\
+            ~rows.push(child)\n    return 3\n}\n\
+        forward type T {marker T, rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
             if again:\n        return relay(~rows, child, value, false)\n    ;\n\
             result = late(value) catch then stash(\"handler\", ~rows, child)\n\
-            return result\n;\n\
-        late |value I32| -> I32:\n    return value + 2147483647\n;\n\
-        relay |rows ~{{I32}}, child {I32}, value I32, again Bool| -> I32:\n\
-            return forward(\"caller\", ~rows, child, value, again)\n;\n\
-        rows ~{{I32}} = {{0}}\n\
-        result = relay(~rows, {1}, 2, true)\n~[:[result]]\n";
+            return result\n}\n\
+        late {value I32  -> I32:\n    return value + 2147483647\n}\n\
+        relay {rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
+            return forward(\"caller\", ~rows, child, value, again)\n}\n\
+        rows ~[[I32]] = [[0]]\n\
+        result = relay(~rows, [1], 2, true)\n~[:[result]]\n";
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
         value: frontend, ..
@@ -3932,18 +4282,18 @@ fn rewritten_generated_handler_store_reaches_its_base_caller() {
 
 #[test]
 fn routed_private_builtin_error_message_store_is_fresh() {
-    const SOURCE: &str = r#"risky_sum |value I32| -> I32:
+    const SOURCE: &str = r#"risky_sum {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-recover |messages ~{String}, value I32| -> I32:
+recover {messages ~[String], value I32  -> I32:
     return risky_sum(value) catch |problem|:
         ~messages.push(problem.message)
         then 0
     ;
-;
+}
 
-messages ~{String} = {}
+messages ~[String] = []
 result = recover(~messages, 2)
 ~[:[result]]
 "#;
@@ -4004,12 +4354,12 @@ fn ordinary_no_success_call_does_not_publish_structural_suffix_writes() {
 }
 
 fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool) {
-    const SOURCE: &str = "stop |value I32| -> I32:\n\
+    const SOURCE: &str = "stop {value I32  -> I32:\n\
             total = TOTAL_EXPRESSION\n\
             assert(false, [:stop [total]])\n\
-            return total\n;\n\
-        probe |rows ~{I32}, value I32|:\n\
-            stop(value)\n    ~rows.push(1)\n;\n\
+            return total\n}\n\
+        probe {rows ~[I32], value I32 :\n\
+            stop(value)\n    ~rows.push(1)\n}\n\
         ~[:ok]\n";
     let source = SOURCE.replace("TOTAL_EXPRESSION", total);
     let (frontend, _) = compile_owned_service_fixture(&source, false, &[]);
@@ -4101,38 +4451,38 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
 
 #[test]
 fn private_lane_refresh_propagates_error_stores_around_local_recursion() {
-    const SOURCE: &str = r#"stop |value I32| -> I32:
+    const SOURCE: &str = r#"stop {value I32  -> I32:
     total = value + 2147483647
     assert(false, [:stop [total]])
     return total
-;
+}
 
-ping |rows ~{{I32}}, child {I32}, again Bool, value I32| -> I32:
+ping {rows ~[[I32]], child [I32], again Bool, value I32  -> I32:
     if again:
         return pong(~rows, child, true, value)
     ;
     return 7
-;
+}
 
-pong |rows ~{{I32}}, child {I32}, fail Bool, value I32| -> I32:
+pong {rows ~[[I32]], child [I32], fail Bool, value I32  -> I32:
     if fail:
         ~rows.push(child)
         return stop(value)
     ;
     return ping(~rows, child, false, value)
-;
+}
 
-pruned |rows ~{{I32}}, child {I32}, value I32| -> Bool:
+pruned {rows ~[[I32]], child [I32], value I32  -> Bool:
     result = calm(value) < calm(1) catch:
         ~rows.push(child)
         return true
     ;
     return result
-;
+}
 
-calm |value I32| -> I32:
+calm {value I32  -> I32:
     return value
-;
+}
 
 ~[:ok]
 "#;
@@ -4247,13 +4597,13 @@ fn private_lane_handler_widens_result_topology_through_generated_caller() {
     use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
-    const DECLARATIONS: &str = r#"Pair = |left {I32}, right {I32}|
+    const DECLARATIONS: &str = r#"Pair = |left [I32], right [I32]|
 
-late |value I32| -> I32:
+late {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
+select {flag Bool, a [I32], b [I32], value I32  -> Pair:
     total = late(value) catch:
         return Pair(a, a)
     ;
@@ -4261,7 +4611,7 @@ select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
         return Pair(a, b)
     ;
     return Pair(b, a)
-;
+}
 "#;
     let has_pair = |facts: &TypedCallAllocationFacts, parameters: [usize; 2]| {
         let a = entry_value(1, &[]);
@@ -4331,9 +4681,9 @@ select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
 
     let source = format!(
         "{DECLARATIONS}\n\
-        relay type T |flag Bool, a {{I32}}, b {{I32}}, value I32, marker T| -> Pair:\n\
-            return select(flag, a, b, value)\n;\n\
-        chosen = relay(true, {{1}}, {{2}}, 2, \"generated\")\n\
+        relay type T {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
+            return select(flag, a, b, value)\n}}\n\
+        chosen = relay(true, [1], [2], 2, \"generated\")\n\
         ~[:[chosen.left.length()]]\n"
     );
     let (frontend, warning_owner) = compile_owned_service_fixture(&source, false, &[]);
@@ -4377,26 +4727,26 @@ select |flag Bool, a {I32}, b {I32}, value I32| -> Pair:
 
 #[test]
 fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
-    const SOURCE: &str = r#"Holder = |items {I32}|
+    const SOURCE: &str = r#"Holder = |items [I32]|
 
-produce |value I32| -> Holder:
+produce {value I32  -> Holder:
     total = value + 2147483647
-    empty {Holder} = {}
+    empty [Holder] = []
     item = empty.get(total) catch:
         assert(false, "empty")
     ;
     return item
-;
+}
 
-recover |holder ~Holder, value I32| -> Holder:
+recover {holder ~Holder, value I32  -> Holder:
     return produce(value) catch then holder
-;
+}
 
-probe |holder ~Holder, value I32| -> {I32}:
+probe {holder ~Holder, value I32  -> [I32]:
     selected ~= recover(~holder, value)
-    ~selected.items = {7}
+    ~selected.items = [7]
     return selected.items
-;
+}
 ~[:ok]
 "#;
     {

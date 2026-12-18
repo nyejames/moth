@@ -1,4 +1,4 @@
 [backends.html]
-mode = "failure"
+mode = "success"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0062"]
+rendered_output_contains_exactly_once = ["result=42; sizes=3"]

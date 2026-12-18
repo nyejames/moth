@@ -1,0 +1,4 @@
+Inner = |text String|
+Outer = |nested Inner|
+record #= Outer(nested = Inner(text = "hello"))
+value = copy record.nested

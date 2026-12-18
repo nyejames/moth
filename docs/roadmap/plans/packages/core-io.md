@@ -19,8 +19,8 @@ accept public API or semantics.
 STATUS: activated; scope and prelude review accepted; Phase 1 snapshot input hardening complete
 CURRENT_SLICE: Phase 2 - portable snapshot additions (candidate selection not started)
 BLOCKERS: Phase 2 needs its candidates chosen with the user; the ordered event queue needs a final
-Moth event value that crosses the binding boundary; scheduling, timers and callbacks need
-structured async and a host-ingress contract
+Moth event value that crosses the binding boundary. Timers and host event delivery need
+the Channels V1 runtime and its host adapters.
 NEXT_ACTION: choose the Phase 2 snapshot additions with the user, then publish and implement them
 ```
 
@@ -38,6 +38,11 @@ names and emitted helper names cannot drift.
 | Lifecycle | `input.new`, `input.update`, `input.close` | `new -> Input, Error!` is the only fallible function; `update` and `close` take `~Input` |
 | Keyboard | `input.key_down`, `input.key_pressed`, `input.key_released`, `input.last_key_pressed`, `input.last_key_released` | shared `Input` plus `String` key `-> Bool`, or `Input -> String?` |
 | Pointer | `input.pointer_down`, `input.pointer_pressed`, `input.pointer_released`, `input.pointer_x`, `input.pointer_y`, `input.last_pointer_pressed`, `input.last_pointer_released` | shared `Input` plus `String` button `-> Bool`, `Input -> F64` or `Input -> String?` |
+
+Keep the `String` and `String?` source signatures at cutover. Resolve
+`String` to `[Char]` and preserve the `StringContent` binding identity.
+Check that the console accepts either text spelling but rejects other
+collections and unformatted values.
 
 The delivered exact numeric cutover gives pointer coordinates F64 contracts.
 Preserve coordinate units, pointer semantics and the existing Wasm rejection.
@@ -137,16 +142,13 @@ backstop. Unreachable IO calls create no requirement.
 - **Final shape or defer for events.** An ordered event queue must return ordinary Moth event
   values. It must not ship as an opaque `Event` handle because the binding ABI cannot yet return
   the right choice or record shape.
-- **Async owns suspension.** Sleep, timeouts, intervals, event waits, fetch, persistent network
-  events and callbacks into Moth need a runtime that suspends work, returns to the host and resumes
-  later. The intended route is host event, runtime host adapter, ordinary Moth value, channel,
-  structured scheduler and waiting coroutine. Structured async and channels must first establish
-  scheduler, suspension, bounded task lifetime and value transfer. A later host-ingress contract must
-  then define how a host callback queues a value, wakes the scheduler, handles re-entry and tears
-  down its registration.
-- **No callback ABI by imitation.** Moth does not adopt JavaScript's callback architecture as its
-  asynchronous model. Design a callback ABI only if channels and structured scheduling demonstrably
-  cannot express an important capability.
+- **Async owns suspension.** Timers, event waits and network completions need the Channels V1
+  scheduler. A trusted host adapter delivers independent Moth values and wakes the waiting task.
+  Its registration belongs to a live invocation or builder lifecycle and ends on cancellation or
+  teardown. The host cannot re-enter a running Moth task. [Channels V1](../../../docs/async/channels.mtf)
+- **Moth callbacks run synchronously.** A closure can consume an event after Moth receives it.
+  Forming or retaining the closure registers no host listener. A closure parameter or field
+  supplies no foreign callback ABI. [Closures V1](../../../docs/closures/closures.mtf)
 
 ## Current work
 
@@ -174,9 +176,8 @@ Chorded mouse buttons that arrive only through `pointermove` record no transitio
 Candidates only. Nothing here is accepted API.
 
 1. **Ordered event value investigation.** Define the final Moth event value first, likely a choice
-   with typed key and button payloads. Registered binding signatures currently carry scalars,
-   `String`, `Char`, `Bool`, options and opaque handles, with no choice, record or collection
-   results. If the value cannot cross cleanly, keep the ordered queue deferred and continue snapshot
+   with typed key and button payloads. The current binding surface supports scalars, text, options and opaque
+   handles. Character collection support alone gives no general aggregate result ABI. If the value cannot cross cleanly, keep the ordered queue deferred and continue snapshot
    polling.
 2. **Ordered pull queue.** Only after the value crosses cleanly: a host queue drained by an explicit
    poll into ordinary Moth values, with its own representation, ordering and overflow contract. The
@@ -188,10 +189,9 @@ Candidates only. Nothing here is accepted API.
 
 ## Longer-term candidates
 
-Behind structured async, channels and the host-ingress contract: general callbacks into Moth,
-listener APIs that run Moth later, timers, intervals, sleep, delay, event waits, network and fetch
-completion, WebSocket and server-sent events, asynchronous file selection, asynchronous image
-loading and any API whose result must wake suspended Moth work. Event-time browser decisions such as
+Timers, intervals, sleep, delay, event waits, network and fetch completion, WebSocket and
+server-sent events, asynchronous file selection and asynchronous image loading need the
+scheduler and host ingress to wake suspended Moth work. Event-time browser decisions such as
 arbitrary `preventDefault` or propagation control also wait unless they can be configured completely
 at registration.
 
@@ -220,7 +220,7 @@ Primary owners:
 | Remaining console helper emission per output lane | `tests/cases/core_io_console_debug_success`, `_warn_success`, `_error_success` |
 | `line` emission and `@core/io as` alias binding | `tests/cases/core_io_dependency_alias_success` |
 | Bare prelude namespace, non-callable namespace, type-clause misuse | `tests/cases/core_io_namespace_binding_success`, `io_callable_rejected`, `core_io_type_dependency_rejected` |
-| String-only console boundary and template coercion | `tests/cases/io_coerce_to_string`, `io_rejects_struct_value`, `io_rejects_collection_value`, `io_rejects_option_value`, `io_rejects_multiple_return_value`, `io_rejects_result_value` |
+| Text-only console boundary and template formatting | `tests/cases/io_coerce_to_string`, `io_rejects_struct_value`, `io_rejects_collection_value`, `io_rejects_option_value`, `io_rejects_multiple_return_value`, `io_rejects_result_value` |
 | `io.input.new` returns `Unsupported` code 1 through Moth recovery | `tests/cases/core_io_input_new_unsupported_host` |
 | Input helper reachability, handle passing and optional reads | `tests/cases/core_io_input_signature_success`, `core_io_input_reads_success`, `core_io_input_last_key_optional_success`, `src/backends/js/tests/prelude.rs` |
 | Snapshot publication, transitions, repeat suppression, coalescing, `last_*` reads, key identity and naming, focus and visibility release, teardown, passive listeners and bounded storage | `src/backends/js/tests/io_input_runtime.rs` |

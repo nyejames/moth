@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
 };
 use crate::compiler_frontend::ast::statements::if_headers::{ParsedIfHeader, parse_if_header};
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_match_arm_header, token_index_has_top_level_fat_arrow,
+    token_index_has_top_level_fat_arrow, token_index_starts_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::match_exhaustiveness::{
     MatchArmCoverageTracker, MatchExhaustivenessCheck, MatchExhaustivenessSubject,
@@ -298,6 +298,7 @@ fn reject_same_line_else_if(token_stream: &AstCursor) -> BranchingResult<()> {
 pub fn create_branch(
     token_stream: &mut AstCursor,
     context: ScopeContext,
+    containing_kind: &ContextKind,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -349,6 +350,7 @@ pub fn create_branch(
                 header_span,
                 token_stream,
                 &context,
+                containing_kind,
                 type_interner,
                 expression_builder,
                 const_values,
@@ -672,6 +674,7 @@ fn create_match_node(
     header_span: Option<SourceSpan>,
     token_stream: &mut AstCursor,
     context: &ScopeContext,
+    containing_kind: &ContextKind,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -684,6 +687,7 @@ fn create_match_node(
         scrutinee,
         token_stream,
         context,
+        containing_kind,
         type_interner,
         expression_builder,
         const_values,
@@ -733,6 +737,7 @@ pub(crate) fn parse_match_block(
     scrutinee: StatementExpression,
     token_stream: &mut AstCursor,
     context: &ScopeContext,
+    containing_kind: &ContextKind,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -792,6 +797,37 @@ pub(crate) fn parse_match_block(
         ),
     };
 
+    let exhaustiveness_subject = match (&scrutinee, &subject) {
+        (StatementExpression::Built(scrutinee), _) => {
+            let scrutinee_view = expression_builder.view(*scrutinee)?;
+            MatchExhaustivenessSubject::Known {
+                type_id: scrutinee_view.value_type_id()?,
+                span: scrutinee_view.span(),
+            }
+        }
+        (StatementExpression::Retained(fragment), MatchSubject::Known(type_id)) => {
+            MatchExhaustivenessSubject::Known {
+                type_id: *type_id,
+                span: fragment.span,
+            }
+        }
+        (StatementExpression::Retained(fragment), MatchSubject::PendingChoice(declared)) => {
+            MatchExhaustivenessSubject::PendingChoice {
+                declared_type_id: declared.declared_type_id,
+                span: fragment.span,
+            }
+        }
+        (StatementExpression::Retained(fragment), MatchSubject::PendingOption { .. }) => {
+            MatchExhaustivenessSubject::PendingOption {
+                span: fragment.span,
+            }
+        }
+        (StatementExpression::Retained(fragment), _) => {
+            MatchExhaustivenessSubject::PendingNumeric {
+                span: fragment.span,
+            }
+        }
+    };
     let mut arms: Vec<ParsedMatchArm> = Vec::new();
     let mut else_block: Option<MatchBody> = None;
     // The authored arm index of the `else` arm, retained so completion can reproduce the
@@ -806,7 +842,7 @@ pub(crate) fn parse_match_block(
     // ----------------------------
     //  Parse match arms
     // ----------------------------
-    loop {
+    let exhaustiveness_result = loop {
         token_stream.skip_newlines();
 
         match token_stream.current_tag() {
@@ -818,11 +854,34 @@ pub(crate) fn parse_match_block(
                             || token_index_has_top_level_fat_arrow(token_stream, index)
                     });
 
+                let exhaustiveness_result =
+                    enforce_match_exhaustiveness(MatchExhaustivenessCheck {
+                        subject: exhaustiveness_subject,
+                        has_default: else_block.is_some(),
+                        facts: coverage_tracker.facts(),
+                        type_environment: type_interner.environment(),
+                    });
                 if semicolon_separates_same_level_arms {
-                    return Err(branching_error(choices_control_flow::invalid_match_arm(
-                        InvalidMatchArmReason::SemicolonDelimiter,
-                        Some(token_stream.current_span()),
-                    )));
+                    // A completed inner match may close before a containing match arm. A bare
+                    // `else` cannot be that arm; only `else =>` belongs to a match.
+                    let enclosing_arm = matches!(containing_kind, ContextKind::MatchArm)
+                        && next.is_some_and(|(index, tag)| {
+                            if tag != TokenTag::ELSE {
+                                return true;
+                            }
+                            let mut walk = token_stream
+                                .subcursor_window(index, token_stream.length())
+                                .expect("outer arm window stays inside the parser view");
+                            walk.advance();
+                            walk.skip_newlines();
+                            walk.current_tag() == TokenTag::FAT_ARROW
+                        });
+                    if !enclosing_arm || exhaustiveness_result.is_err() {
+                        return Err(branching_error(choices_control_flow::invalid_match_arm(
+                            InvalidMatchArmReason::SemicolonDelimiter,
+                            Some(token_stream.current_span()),
+                        )));
+                    }
                 }
                 // The match's `;` is AST-owned. Its effective opening site is the terminal arm's
                 // `=>` when one exists, because that arm introduced the final body.
@@ -832,7 +891,7 @@ pub(crate) fn parse_match_block(
                     return Err(branching_error(diagnostic));
                 }
                 token_stream.advance();
-                break;
+                break exhaustiveness_result;
             }
 
             TokenTag::EOF => {
@@ -886,9 +945,7 @@ pub(crate) fn parse_match_block(
 
             // Normal pattern arm or malformed header — delegate to dedicated parsing.
             _ => {
-                if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                    debug_assert_eq!(candidate.start_index, token_stream.position());
-                    debug_assert!(candidate.arrow_index > candidate.start_index);
+                if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
                     let (parsed, arrow_site) = parse_match_arm(
                         &subject,
                         token_stream,
@@ -931,48 +988,12 @@ pub(crate) fn parse_match_block(
                 )));
             }
         }
-    }
+    };
 
     // ----------------------------
     //  Enforce exhaustiveness and build the payload
     // ----------------------------
-    let exhaustiveness_subject = match (&scrutinee, subject) {
-        (StatementExpression::Built(scrutinee), _) => {
-            let scrutinee_view = expression_builder.view(*scrutinee)?;
-            MatchExhaustivenessSubject::Known {
-                type_id: scrutinee_view.value_type_id()?,
-                span: scrutinee_view.span(),
-            }
-        }
-        (StatementExpression::Retained(fragment), MatchSubject::Known(type_id)) => {
-            MatchExhaustivenessSubject::Known {
-                type_id,
-                span: fragment.span,
-            }
-        }
-        (StatementExpression::Retained(fragment), MatchSubject::PendingChoice(declared)) => {
-            MatchExhaustivenessSubject::PendingChoice {
-                declared_type_id: declared.declared_type_id,
-                span: fragment.span,
-            }
-        }
-        (StatementExpression::Retained(fragment), MatchSubject::PendingOption { .. }) => {
-            MatchExhaustivenessSubject::PendingOption {
-                span: fragment.span,
-            }
-        }
-        (StatementExpression::Retained(fragment), _) => {
-            MatchExhaustivenessSubject::PendingNumeric {
-                span: fragment.span,
-            }
-        }
-    };
-    enforce_match_exhaustiveness(MatchExhaustivenessCheck {
-        subject: exhaustiveness_subject,
-        has_default: else_block.is_some(),
-        facts: coverage_tracker.facts(),
-        type_environment: type_interner.environment(),
-    })?;
+    exhaustiveness_result?;
 
     let exhaustiveness = if else_block.is_some() {
         MatchExhaustiveness::HasDefault

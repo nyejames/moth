@@ -12,6 +12,7 @@ mod typing_error;
 
 #[cfg(test)]
 pub(crate) use crate::compiler_frontend::value_mode::ValueMode;
+pub(crate) use evaluator::complete_required_const_calls;
 pub use evaluator::evaluate_expression;
 #[cfg(test)]
 pub(crate) use evaluator::expression_from_resolved_items;

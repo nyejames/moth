@@ -13,12 +13,10 @@
 //! direct trait binding and reads `remaining_names` to prove every trait root joined.
 
 use super::model::{
-    PublicTraitParameterContract, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
-    PublicTraitRequirementSurface, PublicTraitReturnContract, PublicTraitSemantics,
-    TraitSurfaceTypeIdentity,
+    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
+    PublicTraitReturnContract, PublicTraitSemantics, TraitSurfaceTypeIdentity,
 };
 use super::type_projection::project_trait_source_fact_to_canonical_identity;
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::ast::{
     ResolvedPublicTraitRoot, ResolvedTraitRequirementFact, ResolvedTraitSourceFact,
     TraitReceiverAccessKind,
@@ -72,7 +70,7 @@ impl GenericParameterOriginResolver for TraitRequirementGenericParameterResolver
 
 /// Per-binding direct trait projection state.
 ///
-/// WHAT: indexes the resolved trait roots by public name and projects one direct trait export
+/// WHAT: indexes the resolved trait roots by defining name and projects one direct trait export
 /// binding at a time into its final [`PublicTraitSemantics`]. Each binding joins exactly one
 /// root, validates the root's canonical path resolves through the public source-trait origin
 /// index to the exact binding origin, and projects the requirements and incompatibilities.
@@ -110,10 +108,9 @@ pub(crate) struct DirectTraitProjectionInput<'a> {
 }
 
 impl<'a> DirectTraitProjection<'a> {
-    /// Build the projection state, indexing trait roots by public name.
+    /// Index trait roots by the defining name from their canonical path.
     ///
-    /// A root without a resolvable name is an `InfrastructureFailure`, and two roots sharing a public
-    /// name is a duplicate that is rejected rather than silently overwriting the first.
+    /// Missing or duplicate defining names are infrastructure failures.
     pub(super) fn new(
         input: DirectTraitProjectionInput<'a>,
     ) -> Result<Self, InfrastructureFailure> {
@@ -305,7 +302,7 @@ impl<'a> DirectTraitProjection<'a> {
     }
 }
 
-/// Validate that a trait root's `this_type` is the trait-local synthetic generic
+/// Validate that a trait root's `this_type` is the trait-local synthetic generic.
 fn validate_trait_root_this_type(
     root: &ResolvedPublicTraitRoot,
     type_environment: &TypeEnvironment,
@@ -395,27 +392,10 @@ fn project_trait_requirement(
                 type_environment,
                 context,
             )?;
-            let contract = match parameter.contract {
-                ParameterContract::Value => PublicTraitParameterContract::Value,
-                ParameterContract::Wire => PublicTraitParameterContract::Wire,
-                ParameterContract::Route { input } => PublicTraitParameterContract::Route {
-                    input: input
-                        .map(|type_id| {
-                            project_trait_surface_type_identity(
-                                type_id,
-                                owning_this_type,
-                                type_environment,
-                                context,
-                            )
-                        })
-                        .transpose()?,
-                },
-            };
             Ok(PublicTraitRequirementParameter {
                 name,
                 value_mode: parameter.value_mode,
                 type_identity,
-                contract,
             })
         })
         .collect::<Result<Vec<_>, InfrastructureFailure>>()?;

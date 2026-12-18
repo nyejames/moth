@@ -3,7 +3,7 @@
 //! WHAT: replaces fake `Declaration` values used for struct and choice constructor
 //! validation with lightweight views that carry canonical `TypeId`s and optional folded
 //! default handles, and names the one parse result struct and choice constructors share.
-//! WHY: semantic `FieldDefinition` and `ChoiceVariantDefinition` carry resolved types
+//! WHY: semantic `FieldDefinition` and `CustomVariantDefinition` carry resolved types
 //! but not defaults; constructor validation needs both without reconstructing
 //! synthetic AST declarations with placeholder types.
 

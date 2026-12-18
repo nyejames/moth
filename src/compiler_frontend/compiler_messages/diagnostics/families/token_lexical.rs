@@ -373,6 +373,9 @@ unit_code! {
         EmptyRuntimeAnonymousRecord = 5,
         AnonymousRecordFieldNotNamed = 6,
         NotAfterOperand = 7,
+        MisplacedSpread = 8,
+        SpreadTypo = 9,
+        MissingSpreadOperand = 10,
     }
 }
 
@@ -1159,7 +1162,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Unexpected token",
         facts: [shape: UnexpectedTokenFact],
-        labels: [],
+        labels: [LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE],
         extra: None,
         ctor: manual,
         reason_key: shape,
@@ -1351,7 +1354,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Missing closing delimiter",
         facts: [expected_delimiter: StringFact],
-        labels: [],
+        labels: [LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE],
         extra: None,
         ctor: manual,
         view: MissingClosingDelimiterView,

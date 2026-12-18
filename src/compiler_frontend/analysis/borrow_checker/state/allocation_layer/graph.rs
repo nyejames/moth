@@ -1,4 +1,8 @@
 //! Explicit storage edges, incidence and reachability.
+//!
+//! Map key edges retain their referent but never grant a writable path to it. The
+//! observation rule can find keys through incoming edges after following writable
+//! routes from an edit, including when a sibling field shares the key's allocation.
 
 #[cfg(test)]
 #[path = "tests/graph.rs"]
@@ -13,7 +17,7 @@ use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,6 +146,14 @@ impl EdgeRows {
                 (held, AllocId::MIN, FieldKey::Field(0))..=(held, AllocId::MAX, FieldKey::MapKey),
             )
             .map(|&(_, holder, _)| holder)
+    }
+
+    fn retaining_maps(&self, held: AllocId) -> impl Iterator<Item = AllocId> + '_ {
+        self.incoming
+            .range(
+                (held, AllocId::MIN, FieldKey::Field(0))..=(held, AllocId::MAX, FieldKey::MapKey),
+            )
+            .filter_map(|&(_, holder, key)| (key == FieldKey::MapKey).then_some(holder))
     }
 
     fn index_edge(&mut self, table: &AllocTable, edge: Edge) {
@@ -380,6 +392,9 @@ impl AllocationLayer {
             increment_frontend_counter(FrontendCounter::BorrowOperandReachRows);
         }
         let (parent, key) = table.parent(id)?;
+        if writable_only && key == FieldKey::MapKey {
+            return None;
+        }
         let group = self.edges.group(parent, key);
         (group.is_empty()
             || group
@@ -531,7 +546,10 @@ impl BorrowState {
             if count_incidence {
                 increment_frontend_counter(FrontendCounter::BorrowOperandReachRows);
             }
-            if edge.held != AllocId::EMPTY && (!writable_edges || edge.writable) {
+            // Replacing a map entry cannot mutate the key's referent through the map.
+            if edge.held != AllocId::EMPTY
+                && (!writable_edges || edge.writable && edge.key != FieldKey::MapKey)
+            {
                 push(edge.held, true)?;
             }
         }
@@ -814,6 +832,136 @@ impl BorrowState {
         .then_some(child)
     }
 
+    /// Visit explicit cells on the scoped graph, including cells on covered lazy paths.
+    /// A cell-only lazy holder need not have an outgoing allocation edge.
+    pub(in super::super::super) fn visit_reachable_cell_rows(
+        &self,
+        ids: &[AllocId],
+        mut visit: impl FnMut(CellId, &[ValueAlt]),
+    ) {
+        let table = self.layer.table.borrow();
+        let mut visit_base = |base, reaches: &dyn Fn(AllocId) -> bool| {
+            for &cell in self.layer.cells_by_base.get(&base).into_iter().flatten() {
+                if let CellId::Projected(holder, _) = cell
+                    && table.base(holder) == base
+                    && self
+                        .layer
+                        .any_covered_ancestor(&table, holder, false, reaches)
+                {
+                    visit(cell, self.layer.contents(cell));
+                }
+            }
+        };
+        if let [root] = *ids
+            && !self.layer.edges.has_outgoing(root)
+        {
+            visit_base(table.base(root), &|id| id == root);
+            return;
+        }
+        let mut reached = FxHashSet::default();
+        let mut bases = FxHashSet::default();
+        let _ = self.walk_explicit_allocations(&table, ids, false, false, |table, id| {
+            reached.insert(id);
+            bases.insert(table.base(id));
+            ControlFlow::Continue(())
+        });
+        for base in bases {
+            visit_base(base, &|id| reached.contains(&id));
+        }
+    }
+
+    pub(in super::super::super) fn visit_shared_family_cells(
+        &self,
+        ids: &[AllocId],
+        views: &[AllocId],
+        key: FieldKey,
+        mut visit: impl FnMut(CellId),
+    ) {
+        let table = self.layer.table.borrow();
+        let direct = if views.is_empty() { ids } else { views };
+        for &id in direct {
+            self.layer.visit_sharing_candidates(&table, id, |holder| {
+                if self.layer.views_may_share(&table, id, holder, false) {
+                    visit(CellId::Projected(holder, key));
+                }
+            });
+        }
+    }
+
+    /// Find retained keys through incoming edges rather than walking from the mutation once
+    /// for each map. Scoped call counterparts contribute identity, not their outgoing edges.
+    pub(in super::super::super) fn visit_mutably_reached_map_keys(
+        &self,
+        ids: &[AllocId],
+        views: &[AllocId],
+        deep: bool,
+        mut visit: impl FnMut(CellId, AllocId),
+    ) {
+        let table = self.layer.table.borrow();
+        let mut emit = |id| {
+            for holder in self.layer.edges.retaining_maps(id) {
+                visit(CellId::Projected(holder, FieldKey::MapKey), id);
+            }
+        };
+        let direct = if views.is_empty() { ids } else { views };
+        for &id in direct {
+            self.layer.visit_sharing_candidates(&table, id, |key| {
+                if self.layer.views_may_share(&table, id, key, true) {
+                    emit(key);
+                }
+            });
+        }
+        if !deep {
+            return;
+        }
+
+        // Lazy children indexed at the Held end may be reached even when the key's
+        // incoming edge is their only retained fact. A lazy path through MapKey is
+        // never writable, unlike an independent alias to its referent.
+        let mut pending = ids.to_vec();
+        let mut walked: FxHashSet<_> = ids.iter().copied().collect();
+        let mut routed = Vec::new();
+        let mut routed_seen = FxHashSet::default();
+        while let Some(id) = pending.pop() {
+            if !ids.contains(&id) {
+                emit(id);
+            }
+            routed.extend(table.call_family_counterparts(id));
+            while let Some(counterpart) = routed.pop() {
+                if !routed_seen.insert(counterpart) {
+                    continue;
+                }
+                emit(counterpart);
+                routed.extend(
+                    self.layer
+                        .edges
+                        .children_of(counterpart, EdgeEnd::Held)
+                        .filter(|&child| {
+                            self.layer
+                                .covered_parent(&table, child, true, false)
+                                .is_some()
+                        }),
+                );
+            }
+            let mut enqueue = |child, explicit| {
+                if (explicit
+                    || self
+                        .layer
+                        .covered_parent(&table, child, true, false)
+                        .is_some())
+                    && walked.insert(child)
+                {
+                    pending.push(child);
+                }
+                ControlFlow::Continue(())
+            };
+            let _ = self.visit_forward_links(id, true, false, &mut enqueue);
+            for child in self.layer.edges.children_of(id, EdgeEnd::Held) {
+                let _ = enqueue(child, false);
+            }
+        }
+    }
+
     /// Test typed reach in the given direction, without a coarse provenance precondition.
     pub(in super::super::super) fn alloc_reaches_typed(
         &self,
@@ -948,6 +1096,23 @@ impl BorrowState {
             },
         )
         .is_break()
+    }
+
+    pub(in super::super::super) fn visit_retained_allocations(
+        &self,
+        ids: &[AllocId],
+        mut visit: impl FnMut(AllocId),
+    ) {
+        let _ = self.walk_explicit_allocations(
+            &self.layer.table.borrow(),
+            ids,
+            false,
+            false,
+            |_, id| {
+                visit(id);
+                ControlFlow::Continue(())
+            },
+        );
     }
 
     fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {

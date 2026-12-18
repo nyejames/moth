@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
     ConstantFoldError, ConstantValueFold, FoldRequirement, FoldServices, fold_value_with_constants,
 };
@@ -19,7 +20,8 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplatePreparationMode, TemplateTirPhase, TirView, prepare_tir_view,
+    TemplateIrStore, TemplatePreparation, TemplatePreparationMode, TemplateTirPhase, TirView,
+    prepare_tir_view, prepare_tir_view_with_source_scope_and_bindings,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -264,6 +266,19 @@ impl<'a> ConstValueResolver<'a> {
     }
 }
 
+/// Required argument classification can see source calls retained for scheduling. Other
+/// consumers classify already completed values with their package registry.
+pub(crate) enum ConstTemplateScope<'a> {
+    Value(Option<&'a ExternalPackageRegistry>),
+    Required(&'a ScopeContext),
+}
+
+impl<'a> From<Option<&'a ExternalPackageRegistry>> for ConstTemplateScope<'a> {
+    fn from(registry: Option<&'a ExternalPackageRegistry>) -> Self {
+        Self::Value(registry)
+    }
+}
+
 /// Classifies one template through its module-local effective TIR view.
 ///
 /// WHAT: validates the module-local reference, phase and overlay identity before
@@ -271,12 +286,12 @@ impl<'a> ConstValueResolver<'a> {
 /// WHY: AST const consumers run after composition, so missing or pre-Composed
 ///      identity is a broken phase invariant rather than permission to recover
 ///      semantics outside the exact module-local view.
-pub(crate) fn classify_template_from_effective_tir(
+pub(crate) fn classify_template_from_effective_tir<'a>(
     template: &Template,
     store: &Rc<RefCell<TemplateIrStore>>,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-    external_package_registry: Option<&ExternalPackageRegistry>,
+    scope: impl Into<ConstTemplateScope<'a>>,
 ) -> Result<TemplateConstValueKind, TemplateError> {
     let reference = &template.tir_reference;
     let store = store.borrow();
@@ -287,12 +302,69 @@ pub(crate) fn classify_template_from_effective_tir(
         TemplateTirPhase::Composed,
         reference.context,
     )?;
-    let preparation = prepare_tir_view(
-        &view,
-        expression_builder,
-        const_values,
-        TemplatePreparationMode::Value,
-        external_package_registry,
-    )?;
+    let preparation = match scope.into() {
+        ConstTemplateScope::Value(registry) => prepare_tir_view(
+            &view,
+            expression_builder,
+            const_values,
+            TemplatePreparationMode::Value,
+            registry,
+        )?,
+        ConstTemplateScope::Required(scope) => {
+            let mode = if scope.retains_required_calls() {
+                TemplatePreparationMode::ConstRequired
+            } else {
+                TemplatePreparationMode::Value
+            };
+            let prepared =
+                prepare_required_template(&view, expression_builder, const_values, scope, mode)?;
+            // The selector can itself be a staged call. Validate an otherwise
+            // eligible argument even when selection will skip the callee.
+            if scope.stages_expression_calls()
+                && mode == TemplatePreparationMode::Value
+                && prepared.facts.needs_const_validation
+                && prepared.facts.final_value_kind != TemplateConstValueKind::NonConst
+            {
+                prepare_required_template(
+                    &view,
+                    expression_builder,
+                    const_values,
+                    scope,
+                    TemplatePreparationMode::ConstRequired,
+                )?
+            } else {
+                prepared
+            }
+        }
+    };
     Ok(preparation.facts.final_value_kind)
+}
+
+/// An eager argument can retain typed calls in discarded payloads. Its
+/// caller has executable evidence, but a runtime operand must still reach
+/// the call's nonconstant-argument diagnostic. Scheduled declarations instead
+/// check required shape before all their executables are available.
+pub(super) fn prepare_required_template(
+    view: &TirView<'_>,
+    builder: &AstExpressionBuilder,
+    constants: &ConstValueStore,
+    scope: &ScopeContext,
+    mode: TemplatePreparationMode,
+) -> Result<TemplatePreparation, TemplateError> {
+    let eager = scope.completes_calls_eagerly();
+    let executables = if eager {
+        scope.const_function_executables()
+    } else {
+        None
+    };
+    let prepared = executables.as_ref().map(|rows| rows.borrow());
+    prepare_tir_view_with_source_scope_and_bindings(
+        view,
+        builder,
+        constants,
+        mode,
+        scope,
+        &[],
+        prepared.as_deref(),
+    )
 }

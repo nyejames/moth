@@ -17,7 +17,7 @@
 //! service consumes without preparing again or probing the filesystem. Source collection, scope
 //! policy and output packaging stay with the caller.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::ast::const_values::store::ConstValueVisit;
 use crate::compiler_frontend::ast::{
@@ -657,7 +657,7 @@ fn order_template_headers(
     let bound_headers = bind_module_headers(
         prepared_syntax,
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(path_resolver),
         source_files,

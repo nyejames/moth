@@ -24,6 +24,7 @@ use super::super::{
 use super::test_support::{
     empty_fields, module_origin, path, register_struct, struct_origin, this_type, trait_origin,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
@@ -151,7 +152,7 @@ fn declarations_with_receiver_methods(
     let mut by_receiver_name: FxHashMap<&PathId, String> = FxHashMap::default();
     for (function_path, receiver) in entries {
         let receiver_path = match receiver {
-            ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => path,
+            ReceiverKey::Custom(path) => path,
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 panic!("test helper only supports nominal receivers")
             }
@@ -166,14 +167,15 @@ fn declarations_with_receiver_methods(
             .expect("receiver path must have a defining component");
         let receiver_origin = type_environment
             .nominal_id_for_path(receiver_path)
-            .map(|_| {
+            .and_then(|nominal| type_environment.custom_type_definition(nominal))
+            .map(|definition| {
                 OriginTypeId::new(
                     module_origin(),
                     receiver_name.clone(),
-                    match receiver {
-                        ReceiverKey::Struct(_) => OriginTypeCategory::Struct,
-                        ReceiverKey::Choice(_) => OriginTypeCategory::Choice,
-                        _ => unreachable!("non-nominal receivers rejected above"),
+                    if definition.has_variants() {
+                        OriginTypeCategory::Choice
+                    } else {
+                        OriginTypeCategory::Struct
                     },
                 )
             })
@@ -184,6 +186,7 @@ fn declarations_with_receiver_methods(
             .entry(receiver_path)
             .or_default()
             .push(PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: vec![],
@@ -202,10 +205,11 @@ fn declarations_with_receiver_methods(
                 .get(receiver_path)
                 .cloned()
                 .unwrap_or_default();
-            let category = if entries
-                .iter()
-                .any(|(_, key)| matches!(key, ReceiverKey::Choice(p) if p == receiver_path))
-            {
+            let definition = type_environment
+                .nominal_id_for_path(receiver_path)
+                .and_then(|nominal| type_environment.custom_type_definition(nominal))
+                .expect("receiver nominal must be registered for the test");
+            let category = if definition.has_variants() {
                 OriginTypeCategory::Choice
             } else {
                 OriginTypeCategory::Struct
@@ -313,6 +317,7 @@ fn project_label_display_evidence_with_method_origins(
     let receiver_methods = method_origins
         .into_iter()
         .map(|method_origin| PublicReceiverMethodSemantics {
+            evaluation: CallableEvaluation::Runtime,
             method_origin,
             category: PublicReceiverMethodCategory::ConcreteLocal,
             parameters: vec![],
@@ -476,7 +481,7 @@ fn evidence_identity_stable_across_local_allocations() {
         let declarations = declarations_with_receiver_methods(
             &[(
                 display_path,
-                ReceiverKey::Struct(path("Label", string_table, path_fork)),
+                ReceiverKey::Custom(path("Label", string_table, path_fork)),
             )],
             &env,
             string_table,
@@ -676,8 +681,8 @@ fn evidence_requirement_mappings_preserve_authored_order_and_exact_receiver_orig
     let id_path = path("id", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
         &[
-            (name_path, ReceiverKey::Struct(label_path)),
-            (id_path, ReceiverKey::Struct(label_path)),
+            (name_path, ReceiverKey::Custom(label_path)),
+            (id_path, ReceiverKey::Custom(label_path)),
         ],
         &env,
         &string_table,
@@ -794,10 +799,10 @@ fn evidence_excludes_private_target_and_retains_public_target() {
     let display_private_path = path("display_private", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
         &[
-            (display_path, ReceiverKey::Struct(public_path)),
+            (display_path, ReceiverKey::Custom(public_path)),
             (
                 display_private_path,
-                ReceiverKey::Struct(path("Private", &mut string_table, &mut path_fork)),
+                ReceiverKey::Custom(path("Private", &mut string_table, &mut path_fork)),
             ),
         ],
         &env,
@@ -878,7 +883,7 @@ fn evidence_excludes_private_source_trait() {
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let display_path = path("display", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(display_path, ReceiverKey::Struct(label_path))],
+        &[(display_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,
@@ -997,7 +1002,7 @@ fn evidence_retains_source_canonical_core_trait_evidence() {
 
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(display_path, ReceiverKey::Struct(label_path))],
+        &[(display_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,
@@ -1093,7 +1098,7 @@ fn evidence_rejects_duplicate_stable_keys() {
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let display_path = path("display", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(display_path, ReceiverKey::Struct(label_path))],
+        &[(display_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,
@@ -1182,7 +1187,7 @@ fn evidence_rejects_core_trait_without_classifier() {
 
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(display_path, ReceiverKey::Struct(label_path))],
+        &[(display_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,
@@ -1258,7 +1263,7 @@ fn evidence_rejects_requirement_count_mismatch() {
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let name_path = path("name", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(name_path, ReceiverKey::Struct(label_path))],
+        &[(name_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,
@@ -1400,7 +1405,7 @@ fn evidence_ownership_is_source_canonical_for_direct_drafts() {
     let label_path = path("Label", &mut string_table, &mut path_fork);
     let display_path = path("display", &mut string_table, &mut path_fork);
     let declarations = declarations_with_receiver_methods(
-        &[(display_path, ReceiverKey::Struct(label_path))],
+        &[(display_path, ReceiverKey::Custom(label_path))],
         &env,
         &string_table,
         &path_fork,

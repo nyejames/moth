@@ -4,6 +4,7 @@
 //! WHY: each cast must preserve its source grammar, destination range, exact precision and
 //!      structured error result instead of inheriting JavaScript's implicit conversions.
 
+use super::error_result_source;
 use crate::backends::js::JsEmitter;
 use crate::backends::js::numeric_carrier::{
     JsNumericConversion, JsNumericRuntimeHelper, binary_float_precision_bits,
@@ -851,9 +852,7 @@ impl<'hir> JsEmitter<'hir> {
         let unknown_code = error_code_js(BuiltinErrorCode::UnknownOrUnassigned);
         self.emit_line("function __moth_cast_string_to_error(value) {");
         self.with_indent(|emitter| {
-            emitter.emit_line(&format!(
-                "return __moth_make_error(value, {unknown_code}, null, null);"
-            ));
+            emitter.emit_line(&format!("return __moth_make_error(value, {unknown_code});"));
         });
         self.emit_line("}");
         self.emit_line("");
@@ -876,18 +875,15 @@ impl<'hir> JsEmitter<'hir> {
 
         // Char code points are exactly I32, whose JS carrier is the exact Number carrier: valid
         // code points are 0 through 0x10FFFF excluding the UTF-16 surrogate range 0xD800-0xDFFF.
-        let invalid_codepoint = BuiltinErrorCode::IntCastToCharInvalidCodepoint;
-        let invalid_codepoint_code = error_code_js(invalid_codepoint);
-        let invalid_codepoint_message = invalid_codepoint.default_message();
+        let invalid_codepoint =
+            error_result_source(BuiltinErrorCode::IntCastToCharInvalidCodepoint);
         let validation = "!Number.isInteger(value) || value < 0 || value > 1114111 || (value >= 55296 && value <= 57343)";
 
         self.emit_line("function __moth_cast_int_to_char(value) {");
         self.with_indent(|emitter| {
             emitter.emit_line(&format!("if ({validation}) {{"));
             emitter.with_indent(|em| {
-                em.emit_line(&format!(
-                    "return {{ tag: \"err\", value: __moth_make_error(\"{invalid_codepoint_message}\", {invalid_codepoint_code}, null, null) }};"
-                ));
+                em.emit_line(&format!("return {invalid_codepoint};"));
             });
             emitter.emit_line("}");
             emitter.emit_line("return { tag: \"ok\", value: String.fromCodePoint(value) };");
@@ -900,21 +896,17 @@ impl<'hir> JsEmitter<'hir> {
         if !emitted.insert("__moth_cast_string_to_bool") {
             return;
         }
-        let invalid_format = BuiltinErrorCode::StringParseBoolInvalidFormat;
-        let invalid_format_code = error_code_js(invalid_format);
-        let invalid_format_message = invalid_format.default_message();
+        let invalid_format = error_result_source(BuiltinErrorCode::StringParseBoolInvalidFormat);
         self.emit_line("function __moth_cast_string_to_bool(value) {");
         self.with_indent(|emitter| {
             emitter.emit_line("const normalized = value.trim();");
             emitter.emit_line("if (normalized === \"true\") {");
-            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: true };") );
+            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: true };"));
             emitter.emit_line("}");
             emitter.emit_line("if (normalized === \"false\") {");
-            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: false };") );
+            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: false };"));
             emitter.emit_line("}");
-            emitter.emit_line(&format!(
-                "return {{ tag: \"err\", value: __moth_make_error(\"{invalid_format_message}\", {invalid_format_code}, null, null) }};"
-            ));
+            emitter.emit_line(&format!("return {invalid_format};"));
         });
         self.emit_line("}");
         self.emit_line("");
@@ -924,18 +916,14 @@ impl<'hir> JsEmitter<'hir> {
         if !emitted.insert("__moth_cast_string_to_char") {
             return;
         }
-        let invalid_format = BuiltinErrorCode::StringParseCharInvalidFormat;
-        let invalid_format_code = error_code_js(invalid_format);
-        let invalid_format_message = invalid_format.default_message();
+        let invalid_format = error_result_source(BuiltinErrorCode::StringParseCharInvalidFormat);
         self.emit_line("function __moth_cast_string_to_char(value) {");
         self.with_indent(|emitter| {
             emitter.emit_line("const codePoints = Array.from(value);");
             emitter.emit_line("if (codePoints.length === 1) {");
-            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: codePoints[0] };") );
+            emitter.with_indent(|em| em.emit_line("return { tag: \"ok\", value: codePoints[0] };"));
             emitter.emit_line("}");
-            emitter.emit_line(&format!(
-                "return {{ tag: \"err\", value: __moth_make_error(\"{invalid_format_message}\", {invalid_format_code}, null, null) }};"
-            ));
+            emitter.emit_line(&format!("return {invalid_format};"));
         });
         self.emit_line("}");
         self.emit_line("");

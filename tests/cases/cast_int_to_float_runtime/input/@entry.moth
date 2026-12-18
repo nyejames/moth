@@ -1,6 +1,6 @@
-as_float |source I32| -> F64:
+as_float {source I32  -> F64:
     return cast source
-;
+}
 
 half F64 = as_float(1)
 whole F64 = as_float(10)

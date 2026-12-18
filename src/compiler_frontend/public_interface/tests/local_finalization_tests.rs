@@ -72,7 +72,6 @@ fn public_parameter() -> PublicParameterTypeSlot {
         )),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
-        contract: crate::compiler_frontend::public_interface::PublicParameterContract::Value,
     }
 }
 
@@ -123,6 +122,7 @@ fn receiver_draft_record_with_template(
             generic_parameters: vec![],
             fields: vec![],
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: if is_generic {
                     PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {

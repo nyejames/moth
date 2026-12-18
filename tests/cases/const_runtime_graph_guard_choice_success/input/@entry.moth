@@ -13,17 +13,17 @@ Selector ::
     Test,
 ;
 
-make #|| -> Pair:
+make #{  -> Pair:
     leaf ~= Leaf::Stamped("folded-guard-marker")
     return Pair::Both(leaf, leaf)
-;
+}
 
-judge |subject Selector, candidate Pair| -> String:
+judge {subject Selector, candidate Pair  -> String:
     if subject is:
         Test if candidate is make() => return "hit"
         else => return "miss"
     ;
-;
+}
 
 matching = Pair::Both(Leaf::Stamped("folded-guard-marker"), Leaf::Stamped("folded-guard-marker"))
 different = Pair::Both(Leaf::Empty, Leaf::Empty)

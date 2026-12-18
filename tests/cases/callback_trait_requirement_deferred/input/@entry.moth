@@ -1,0 +1,3 @@
+DISPLAYABLE must:
+    render |This, format {value This -> String}| -> String
+;

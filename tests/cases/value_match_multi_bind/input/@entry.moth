@@ -1,4 +1,4 @@
-values_for |flag Bool| -> I32, String:
+values_for {flag Bool  -> I32, String:
     numeric_value ~= 2
     label ~= "initial"
     ~numeric_value, ~label = if flag is:
@@ -7,7 +7,7 @@ values_for |flag Bool| -> I32, String:
     ;
 
     return numeric_value, label
-;
+}
 
 numeric_value, label = values_for(true)
 io.line([: [numeric_value]])

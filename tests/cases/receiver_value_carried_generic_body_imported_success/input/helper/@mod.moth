@@ -4,10 +4,10 @@ Square = |
 |
 
 $export
-make_square || -> Square:
+make_square {  -> Square:
     return Square(3)
-;
+}
 
-edge |this Square| -> I32:
+edge {this Square  -> I32:
     return this.side
-;
+}

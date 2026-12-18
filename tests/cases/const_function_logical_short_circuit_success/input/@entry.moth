@@ -1,26 +1,26 @@
 -- A short-circuited right operand must not execute its const call, failing assertion or failing
 -- arithmetic, including when the logical operator sits beneath another operator.
 
-verify #|value I32| -> Bool:
+verify #{value I32  -> Bool:
     assert(value > 0, "right operand executed")
     return true
-;
+}
 
-guard #|flag Bool, value I32| -> Bool:
+guard #{flag Bool, value I32  -> Bool:
     return flag and verify(value)
-;
+}
 
-either #|flag Bool, value I32| -> Bool:
+either #{flag Bool, value I32  -> Bool:
     return flag or verify(value)
-;
+}
 
-divides #|flag Bool, value I32, divisor I32| -> Bool:
+divides #{flag Bool, value I32, divisor I32  -> Bool:
     return flag and value // divisor is 0
-;
+}
 
-negated #|flag Bool, value I32, divisor I32| -> Bool:
+negated #{flag Bool, value I32, divisor I32  -> Bool:
     return not (flag or value // divisor is 0)
-;
+}
 
 left #Bool = guard(false, 0)
 right #Bool = either(true, 0)

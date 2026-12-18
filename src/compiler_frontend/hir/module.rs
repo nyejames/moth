@@ -53,16 +53,10 @@ use std::sync::Arc;
 
 /// Lowering-local choice layout entry.
 ///
-/// WHY: HIR expressions and backends reference variants by stable `ChoiceId` and flat
-/// variant/field indices. Semantic type identity (variant names, payload types) lives in the
-/// frontend `TypeEnvironment`; `frontend_type_id` traces this entry back to the canonical type.
+/// The row index in `HirModule::choices` is its `ChoiceId`. `frontend_type_id` identifies the
+/// semantic type in the paired `TypeEnvironment`, not a position in the HIR layout table.
 #[derive(Debug, Clone)]
 pub struct HirChoice {
-    /// The stable `ChoiceId` assigned during HIR lowering.
-    /// WHY: preserved so diagnostics and backend validation can trust the choice
-    ///      layout entry's own identity while walking HIR choices.
-    pub id: crate::compiler_frontend::hir::ids::ChoiceId,
-
     /// Trace to the canonical frontend `TypeId` in `TypeEnvironment`.
     /// WHY: validation and backend checks use this to confirm HIR layout entries
     ///      still map back to canonical frontend type identity.

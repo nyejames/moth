@@ -25,9 +25,11 @@ use crate::build_system::output::{
     BuilderIdentity, CleanupPolicy, OutputOwner, OutputPlan, ValidatedDirectoryOutputSettings,
     ValidatedOutputPlan, WriteMode, WriteOptions, write_project_outputs,
 };
+use crate::build_system::package_libraries::validate_package_libraries;
+use crate::build_system::package_selection::{SelectedSourcePackages, select_source_packages};
 use crate::build_system::path_validation::check_if_valid_path;
 use crate::build_system::project_config::{
-    ProjectConfigFailure, ProjectConfigParseServices, load_project_config,
+    LoadedProjectConfig, ProjectConfigFailure, ProjectConfigParseServices, load_project_config,
 };
 use crate::build_system::resource_unions::{
     ResourceOriginUnion, append_entry_module_resources, append_exported_interface_resources,
@@ -41,6 +43,7 @@ use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureClass, InfrastructureErrors,
     InfrastructureFailure,
 };
+use crate::compiler_frontend::compiler_messages::InvalidConfigReason;
 use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary,
@@ -72,7 +75,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceClass;
 
-use crate::compiler_frontend::source::{SourceDatabase, SourceDatabaseBuilder};
+use crate::compiler_frontend::source::{
+    FrozenIdentityHandle, SourceDatabase, SourceDatabaseBuilder,
+};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::compiler_symbols::CompilerSymbolSet;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -109,7 +114,7 @@ fn finalize_backend_failure(
     mut warnings: BoundaryAccumulator,
     project_source_database: Option<Arc<SourceDatabase>>,
 ) -> Result<DiagnosticReportSet, InfrastructureErrors> {
-    warnings.discard_successful_warnings();
+    warnings.discard_warnings_keep_identity_sources();
     append_prepared_failure(
         &mut warnings,
         backend_failure,
@@ -127,11 +132,16 @@ pub(crate) fn finalize_project_assembly_failure(
     project_source_database: Option<Arc<SourceDatabase>>,
 ) -> Result<DiagnosticReportSet, InfrastructureErrors> {
     warnings.discard_successful_warnings();
-    let failure = {
-        let diagnostic_strings = DiagnosticStringBuilder::new(warnings.string_table_mut());
-        error.into_prepared_failure(&diagnostic_strings)
-    };
-    finalize_backend_failure(failure, warnings, project_source_database)
+    let (failure, sources) = error.into_prepared_failure(warnings.string_table());
+    append_prepared_failure(
+        &mut warnings,
+        failure,
+        sources.or_else(|| project_source_database.clone()),
+    );
+    if let Some(project_source_database) = project_source_database {
+        warnings.set_project_source_database(project_source_database);
+    }
+    warnings.finish(InstallMode::Frozen)
 }
 
 /// Commit project warning batches and freeze only the successful warning lane.
@@ -216,7 +226,10 @@ pub struct ProjectCompilation {
 /// facts are inconsistent or unavailable.
 #[derive(Debug)]
 pub(crate) enum ProjectAssemblyError {
-    Diagnostic(DiagnosticDraft),
+    Diagnostic {
+        draft: DiagnosticDraft,
+        package_sources: Option<Arc<SourceDatabase>>,
+    },
     Infrastructure(InfrastructureFailure),
 }
 
@@ -230,27 +243,46 @@ impl ProjectAssemblyError {
     fn project_context_escape(
         reason: ProjectContextEscapeReason,
         span: Option<crate::compiler_frontend::source::SourceSpan>,
+        package_id: Option<PackageBoundaryId>,
+        source_packages: &CompletedSourcePackageRegistry,
     ) -> Self {
-        Self::Diagnostic(project_config::project_context_escape(reason, span))
+        let package_sources = match (span, package_id) {
+            (Some(_), Some(package_id)) => match source_packages.source_database(package_id) {
+                Some(sources) => Some(Arc::clone(sources)),
+                None => {
+                    return Self::Infrastructure(InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        "source package facade diagnostic has no finalized source owner",
+                    ));
+                }
+            },
+            _ => None,
+        };
+        Self::Diagnostic {
+            draft: project_config::project_context_escape(reason, span),
+            package_sources,
+        }
     }
 
     pub(crate) fn into_prepared_failure(
         self,
-        diagnostic_strings: &DiagnosticStringBuilder<'_>,
-    ) -> PreparedFailure {
+        strings: &StringTable,
+    ) -> (PreparedFailure, Option<Arc<SourceDatabase>>) {
         match self {
-            Self::Diagnostic(diagnostic) => {
-                match PreparedDiagnosticBatch::capture_from_root_string_table(
-                    DiagnosticBag::from(diagnostic),
-                    diagnostic_strings.strings(),
+            Self::Diagnostic {
+                draft,
+                package_sources,
+            } => {
+                let failure = PreparedDiagnosticBatch::capture_from_root_string_table(
+                    DiagnosticBag::from(draft),
+                    strings,
                     None,
                     || None,
-                ) {
-                    Ok(batch) => PreparedFailure::Diagnosed(batch),
-                    Err(error) => PreparedFailure::from(error),
-                }
+                )
+                .map_or_else(PreparedFailure::from, PreparedFailure::Diagnosed);
+                (failure, package_sources)
             }
-            Self::Infrastructure(error) => PreparedFailure::from(error),
+            Self::Infrastructure(error) => (error.into(), None),
         }
     }
 }
@@ -368,16 +400,15 @@ impl ProjectCompilation {
             &mut generated_function_names,
             &mut next_generated_index,
         );
-        // Package name assignment sorts on the stable package prefix, never on registration
-        // order, so reversing package publication order cannot change any boundary's symbols.
+        // Sort by the canonical package instance, not its local alias or publication order.
         let mut sorted_packages = package_generated_owners
             .keys()
             .copied()
             .map(|package_id| {
                 let prefix = source_packages
                     .package(package_id)?
-                    .package_prefix()
-                    .to_owned();
+                    .package_identity
+                    .source_package_key();
                 Ok((prefix, package_id))
             })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
@@ -520,13 +551,25 @@ impl ProjectCompilation {
                 })
                 .collect::<Vec<_>>();
             linked_modules.sort_by_key(|linked| linked.module_ref);
-            let mut resource_union = ResourceOriginUnion::new();
-            append_entry_module_resources(&mut resource_union, module, &reachability)?;
+            let mut resource_union = ResourceOriginUnion::for_entry();
+            append_entry_module_resources(&mut resource_union, module, &reachability, None)?;
             for linked in &linked_modules {
+                let generated_source_owner = generated_source_owner_for_module_ref(
+                    &project,
+                    &source_packages,
+                    linked.module_ref,
+                )?;
+                let authored_source_domain = match generated_source_owner {
+                    Some(donor) => donor.domain(),
+                    None => {
+                        boundary_source_domain_for_module_ref(&source_packages, linked.module_ref)
+                    }
+                };
                 append_reachable_resource_uses(
                     &mut resource_union,
                     module_at(linked.module_ref),
                     &linked.reachability,
+                    authored_source_domain,
                 )?;
             }
 
@@ -650,7 +693,7 @@ impl ProjectCompilation {
             entries.push(ProjectEntry {
                 resource_union: &entry.resource_union,
                 module,
-                source_domain: self.source_domain_for_module_ref(entry.module_ref),
+                source_domain: None,
                 reachability: &entry.reachability,
                 external_imports: &entry.external_imports,
                 linked_modules: entry
@@ -658,7 +701,16 @@ impl ProjectCompilation {
                     .iter()
                     .map(|linked| ProjectLinkedModule {
                         module: self.module_at(linked.module_ref),
-                        source_domain: self.source_domain_for_module_ref(linked.module_ref),
+                        source_domain: boundary_source_domain_for_module_ref(
+                            &self.source_packages,
+                            linked.module_ref,
+                        ),
+                        generated_source_owner: generated_source_owner_for_module_ref(
+                            &self.project,
+                            &self.source_packages,
+                            linked.module_ref,
+                        )
+                        .expect("module refs were validated during construction"),
                         reachability: &linked.reachability,
 
                         generated_function_names: self
@@ -673,28 +725,6 @@ impl ProjectCompilation {
         }
 
         entries
-    }
-
-    /// Resolve the stable source domain for one linked module boundary.
-    ///
-    /// Project modules intentionally return `None`: their backend diagnostics use the
-    /// domain-less project source fallback. Source-package modules return their exact package
-    /// identity so a related package site can only resolve through that package's source row.
-    fn source_domain_for_module_ref(
-        &self,
-        module_ref: CompiledModuleRef,
-    ) -> Option<&StablePackageIdentity> {
-        match module_ref {
-            CompiledModuleRef::Project(_) | CompiledModuleRef::GeneratedProject(_) => None,
-            CompiledModuleRef::SourcePackage { package_id, .. }
-            | CompiledModuleRef::GeneratedSourcePackage { package_id, .. } => Some(
-                &self
-                    .source_packages
-                    .package(package_id)
-                    .expect("validated linked module must reference a retained source package")
-                    .package_identity,
-            ),
-        }
     }
 
     /// Move the build-only resource registry into the output-emission owner.
@@ -985,6 +1015,42 @@ fn generated_owner_for<'a>(
     }
 }
 
+fn boundary_source_domain_for_module_ref(
+    source_packages: &CompletedSourcePackageRegistry,
+    module_ref: CompiledModuleRef,
+) -> Option<&StablePackageIdentity> {
+    match module_ref {
+        CompiledModuleRef::Project(_) | CompiledModuleRef::GeneratedProject(_) => None,
+        CompiledModuleRef::SourcePackage { package_id, .. }
+        | CompiledModuleRef::GeneratedSourcePackage { package_id, .. } => Some(
+            &source_packages
+                .package(package_id)
+                .expect("validated linked module must reference a retained source package")
+                .package_identity,
+        ),
+    }
+}
+
+fn generated_source_owner_for_module_ref<'a>(
+    project: &'a CompiledGraphBoundary,
+    source_packages: &'a CompletedSourcePackageRegistry,
+    module_ref: CompiledModuleRef,
+) -> Result<Option<&'a FrozenIdentityHandle>, InfrastructureFailure> {
+    let sidecar = match module_ref {
+        CompiledModuleRef::GeneratedProject(index) => project.generated.sidecar_at(index)?,
+        CompiledModuleRef::GeneratedSourcePackage {
+            package_id,
+            sidecar_index,
+        } => source_packages
+            .package(package_id)?
+            .boundary
+            .generated
+            .sidecar_at(sidecar_index)?,
+        CompiledModuleRef::Project(_) | CompiledModuleRef::SourcePackage { .. } => return Ok(None),
+    };
+    Ok(Some(sidecar.source_owner()))
+}
+
 /// Build-owned activation record for one compiled module's dormant root work.
 ///
 /// The dense module ref is private to the owning `ProjectCompilation`; backends receive only the
@@ -1050,12 +1116,18 @@ fn assemble_project_package(
 
     let mut resource_union = ResourceOriginUnion::new();
     append_exported_interface_resources(&mut resource_union, facade_interface)?;
-    append_reachable_resource_uses(&mut resource_union, facade_module, &facade_reachability)?;
+    append_reachable_resource_uses(
+        &mut resource_union,
+        facade_module,
+        &facade_reachability,
+        None,
+    )?;
     for linked in &linked_modules {
         append_reachable_resource_uses(
             &mut resource_union,
             boundary_module_at(project, source_packages, linked.module_ref)?,
             &linked.reachability,
+            None,
         )?;
     }
 
@@ -1102,10 +1174,7 @@ fn add_package_receiver_method_roots(
         _ => return Ok(()),
     };
     for method in methods {
-        if matches!(
-            &method.category,
-            crate::compiler_frontend::public_interface::PublicReceiverMethodCategory::GenericTemplate(_)
-        ) {
+        if !method.has_concrete_runtime_body() {
             continue;
         }
         add_package_function_root(
@@ -1230,7 +1299,7 @@ fn plan_project_package_facade(
     let facade_module_ref = CompiledModuleRef::Project(facade_module_id);
     let facade_interface =
         boundary_interface_at(project, source_packages, facade_module_ref, facade_surface)?;
-    validate_facade_declaration_provenance(facade_interface)?;
+    validate_facade_declaration_provenance(facade_interface, None, source_packages)?;
     let FacadeRootPlan {
         selected_base_modules,
         roots_by_module,
@@ -1281,9 +1350,36 @@ fn collect_facade_reachability(
             &roots,
         )?;
         if let Some(offending_function) = reachability.first_project_context_function() {
+            let generated_source_package = |owner: Option<&StablePackageIdentity>| {
+                if owner == project.structure.stable_package_identity() {
+                    return Ok(None);
+                }
+                owner
+                    .and_then(|identity| source_packages.by_identity(identity))
+                    .map(Some)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::ProjectBuildAssembly,
+                            "generated facade diagnostic has no matching source boundary",
+                        )
+                    })
+            };
+            let package_id = match generated_source_owner_for_module_ref(
+                project,
+                source_packages,
+                reachable_module_ref,
+            )? {
+                Some(donor) => generated_source_package(donor.domain())?,
+                None => match reachable_module_ref {
+                    CompiledModuleRef::SourcePackage { package_id, .. } => Some(package_id),
+                    _ => None,
+                },
+            };
             return Err(ProjectAssemblyError::project_context_escape(
                 ProjectContextEscapeReason::ReachableExecutable,
                 offending_function.declaration_span(),
+                package_id,
+                source_packages,
             ));
         }
 
@@ -1361,6 +1457,8 @@ fn collect_facade_reachability(
 
 fn validate_facade_declaration_provenance(
     facade_interface: &PublicSemanticInterface,
+    package_id: Option<PackageBoundaryId>,
+    source_packages: &CompletedSourcePackageRegistry,
 ) -> Result<(), ProjectAssemblyError> {
     for declaration in &facade_interface.declarations {
         if declaration
@@ -1384,6 +1482,8 @@ fn validate_facade_declaration_provenance(
             return Err(ProjectAssemblyError::project_context_escape(
                 ProjectContextEscapeReason::ExportedDeclaration,
                 span,
+                package_id,
+                source_packages,
             ));
         }
     }
@@ -1468,7 +1568,11 @@ fn validate_source_package_facades(
         };
         let facade_interface = package.root_interface()?;
         let label = format!("Source package @{} facade", package.package_prefix());
-        validate_facade_declaration_provenance(facade_interface)?;
+        validate_facade_declaration_provenance(
+            facade_interface,
+            Some(package_id),
+            source_packages,
+        )?;
         let FacadeRootPlan {
             roots_by_module, ..
         } = plan_facade_roots(
@@ -1633,7 +1737,7 @@ impl PackageAssembly {
         )
         .map_err(|error| match error {
             ProjectAssemblyError::Infrastructure(error) => error,
-            ProjectAssemblyError::Diagnostic(_) => InfrastructureFailure::internal(
+            ProjectAssemblyError::Diagnostic { .. } => InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
                 "a selected export reached project-context code that facade assembly accepted",
             ),
@@ -1660,8 +1764,10 @@ impl PackageAssembly {
 #[derive(Clone)]
 pub(crate) struct ProjectLinkedModule<'a> {
     pub(crate) module: &'a Module,
-    /// Stable source-package domain for this linked boundary, or `None` for project modules.
+    /// Stable source-package domain of the consuming graph, or `None` for the project graph.
     pub(crate) source_domain: Option<&'a StablePackageIdentity>,
+    /// Sidecar spans belong to the declaring domain, even when a different graph owns the code.
+    pub(crate) generated_source_owner: Option<&'a FrozenIdentityHandle>,
     pub(crate) reachability: &'a HirReachability,
     /// Generated symbol lookup for the linked module's own boundary.
     pub(crate) generated_function_names: Arc<
@@ -1670,6 +1776,13 @@ pub(crate) struct ProjectLinkedModule<'a> {
             String,
         >,
     >,
+}
+
+impl ProjectLinkedModule<'_> {
+    pub(crate) fn authored_source_domain(&self) -> Option<&StablePackageIdentity> {
+        self.generated_source_owner
+            .map_or(self.source_domain, FrozenIdentityHandle::domain)
+    }
 }
 
 /// Owner-bound view of one entry assembly and its selected compiled module.
@@ -1788,6 +1901,22 @@ pub(crate) enum BootstrapFailure {
 }
 
 impl BootstrapFailure {
+    pub(super) fn from_config(
+        failure: ProjectConfigFailure,
+        source_builder: Option<SourceDatabaseBuilder>,
+        string_table: &mut StringTable,
+    ) -> Self {
+        match failure {
+            ProjectConfigFailure::Prepared(failure) => Self::Prepared {
+                failure,
+                string_table: string_table.take_for_handoff(),
+                project_source_builder: source_builder.map(Box::new),
+            },
+            ProjectConfigFailure::Diagnosed(reports) => Self::Diagnosed(reports),
+            ProjectConfigFailure::Infrastructure(errors) => Self::Infrastructure(errors),
+        }
+    }
+
     pub(crate) fn into_diagnostic_reports(
         self,
     ) -> Result<DiagnosticReportSet, InfrastructureErrors> {
@@ -1839,6 +1968,7 @@ pub(crate) struct BuildBootstrap {
     pub(crate) string_table: StringTable,
     pub(crate) frontend_surface: BuilderSurface,
     pub(crate) validated_directory_output_settings: Option<ValidatedDirectoryOutputSettings>,
+    pub(crate) selected_packages: SelectedSourcePackages,
 
     /// The live project source owner, including the finished config-source table.
     ///
@@ -1945,19 +2075,7 @@ impl BuildResult {
                 Ok(outcome.map_value(|()| self))
             }
             Err(failure) => {
-                self.warning_accumulator.discard_successful_warnings();
-                let source_database = self.source_database.take();
-                append_prepared_failure(
-                    &mut self.warning_accumulator,
-                    failure,
-                    source_database.as_ref().map(Arc::clone),
-                );
-                if let Some(source_database) = source_database {
-                    self.warning_accumulator
-                        .set_project_source_database(source_database);
-                }
-                self.warning_accumulator
-                    .finish(InstallMode::Frozen)
+                finalize_backend_failure(failure, self.warning_accumulator, self.source_database)
                     .map(CompilationOutcome::Diagnosed)
             }
         }
@@ -2114,33 +2232,47 @@ pub(crate) fn build_project<E>(
     discovery_stops: &mut DiagnosticDiscoveryStops,
 ) -> Result<CompilationResult<BuildResult>, E> {
     *discovery_stops = DiagnosticDiscoveryStops::NONE;
-    let build_profile = BuildProfile::from_flags(flags);
+
     let valid_path = match check_if_valid_path(entry_path) {
         Ok(path) => path,
         Err(error) => return Ok(Err(error.into())),
     };
 
-    // --------------------------------------------
-    //   PERFORM THE CORE COMPILER FRONTEND BUILD
-    // --------------------------------------------
+    let bootstrap = match bootstrap_project_build(backend, valid_path, build_config_inputs, None) {
+        Ok(bootstrap) => bootstrap,
+        Err(failure) => {
+            return Ok(failure
+                .into_diagnostic_reports()
+                .map(CompilationOutcome::Diagnosed));
+        }
+    };
+    compile_bootstrapped_project(
+        backend,
+        bootstrap,
+        BuildProfile::from_flags(flags),
+        flags,
+        discovery_stops,
+    )
+}
+
+/// Consume the validated bootstrap in the ordinary frontend and backend pipeline.
+pub(crate) fn compile_bootstrapped_project<E>(
+    backend: &dyn BackendBuilder<Error = E>,
+    bootstrap: BuildBootstrap,
+    build_profile: BuildProfile,
+    flags: &[Flag],
+    discovery_stops: &mut DiagnosticDiscoveryStops,
+) -> Result<CompilationResult<BuildResult>, E> {
     let BuildBootstrap {
         mut config,
         style_directives,
         string_table,
         mut frontend_surface,
         validated_directory_output_settings,
+        selected_packages,
         mut project_source_builder,
         build_config_inputs,
-    } = match bootstrap_project_build(backend, valid_path, build_config_inputs) {
-        Ok(bootstrap) => bootstrap,
-        Err(failure) => {
-            let compiler_result = match failure.into_diagnostic_reports() {
-                Ok(reports) => Ok(CompilationOutcome::Diagnosed(reports)),
-                Err(errors) => Err(errors),
-            };
-            return Ok(compiler_result);
-        }
-    };
+    } = bootstrap;
 
     let mut project_source_files = None;
     let mut warning_accumulator = BoundaryAccumulator::with_root_string_table(string_table);
@@ -2152,6 +2284,7 @@ pub(crate) fn build_project<E>(
         &mut warning_accumulator,
         &mut project_source_files,
         &mut project_source_builder,
+        selected_packages,
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ) {
@@ -2257,6 +2390,9 @@ pub(crate) fn build_project<E>(
     }))
 }
 
+type ValidatedConfigObserver<'a> =
+    dyn FnMut(&Config, Option<&ValidatedDirectoryOutputSettings>) + 'a;
+
 /// Build the shared Stage 0/bootstrap state used by both CLI builds and the dev server.
 ///
 /// WHAT: reuses the single compiler-owned directive set, loads `@config.moth`, and runs
@@ -2266,10 +2402,13 @@ pub(crate) fn build_project<E>(
 /// WHY: directory builds and the dev server must share one bootstrap path so config/output
 /// behavior does not drift between "build" and "serve" flows, and explicit inputs must ride
 /// the same shared state instead of command-local storage.
+/// The dev host observes validated watch facts before exact selection can diagnose. The
+/// observer cannot admit source; compilation receives only a fully selected bootstrap.
 pub(crate) fn bootstrap_project_build<E>(
     backend: &dyn BackendBuilder<Error = E>,
     entry_path: PathBuf,
     build_config_inputs: &BuildConfigInputSet,
+    observe_config: Option<&mut ValidatedConfigObserver<'_>>,
 ) -> Result<BuildBootstrap, BootstrapFailure> {
     timing_scope!(
         timing_guard_build_bootstrap_total,
@@ -2299,27 +2438,19 @@ pub(crate) fn bootstrap_project_build<E>(
         frontend_surface: &frontend_surface,
         build_config_inputs,
     };
-    let validated_directory_output_settings = match load_project_config(
+    let LoadedProjectConfig {
+        outputs: validated_directory_output_settings,
+        declarations,
+        authored_libraries,
+    } = load_project_config(
         &mut config,
         &config_services,
         &mut project_source_builder,
         &mut string_table,
-    ) {
-        Ok(settings) => settings,
-        Err(ProjectConfigFailure::Prepared(failure)) => {
-            return Err(BootstrapFailure::Prepared {
-                failure,
-                string_table,
-                project_source_builder: project_source_builder.map(Box::new),
-            });
-        }
-        Err(ProjectConfigFailure::Diagnosed(reports)) => {
-            return Err(BootstrapFailure::Diagnosed(reports));
-        }
-        Err(ProjectConfigFailure::Infrastructure(errors)) => {
-            return Err(BootstrapFailure::Infrastructure(errors));
-        }
-    };
+    )
+    .map_err(|failure| {
+        BootstrapFailure::from_config(failure, project_source_builder.take(), &mut string_table)
+    })?;
     // WHAT: Validate backend-specific config requirements before compilation.
     // WHY: Backends should reject unsupported settings before frontend compilation does work.
     let validation_result = {
@@ -2335,12 +2466,88 @@ pub(crate) fn bootstrap_project_build<E>(
         });
     }
 
+    let package_selection_root = if project_source_builder.is_some() {
+        let root = std::fs::canonicalize(&config.entry_dir).map_err(|error| {
+            InfrastructureFailure::filesystem(
+                CompilerStage::ProjectBuildAssembly,
+                &config.entry_dir,
+                format!("Failed to canonicalize the project root for package selection: {error}"),
+            )
+        })?;
+        let libraries = validate_package_libraries(
+            &root,
+            authored_libraries.as_deref(),
+            config.setting_span("package_libraries"),
+            validated_directory_output_settings.as_ref(),
+            &mut string_table,
+        )
+        .map_err(|failure| {
+            BootstrapFailure::from_config(
+                failure.into(),
+                project_source_builder.take(),
+                &mut string_table,
+            )
+        })?;
+        if let Some(config_path) = project_source_builder.as_ref().and_then(|owner| {
+            owner
+                .sources()
+                .get(owner.config_source_id()?)?
+                .canonical_os_path
+                .as_deref()
+        }) && libraries
+            .iter()
+            .any(|library| library.contains_path(config_path))
+        {
+            let mut diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
+            let key = diagnostic_strings.intern("package_libraries");
+            let value = diagnostic_strings.intern_path(config_path);
+            let expected = diagnostic_strings
+                .intern("a package library disjoint from the project config source");
+            let diagnostic = project_config::invalid_config_reason(
+                Some(key),
+                InvalidConfigReason::InvalidProjectSettingValue { value, expected },
+                config.setting_span("package_libraries"),
+            );
+            let failure = PreparedDiagnosticBatch::capture_from_root_string_table(
+                DiagnosticBag::from(diagnostic),
+                &string_table,
+                None,
+                || None,
+            )
+            .map_or_else(PreparedFailure::from, PreparedFailure::Diagnosed);
+            return Err(BootstrapFailure::from_config(
+                failure.into(),
+                project_source_builder.take(),
+                &mut string_table,
+            ));
+        }
+        config.validated_package_libraries = libraries;
+        Some(root)
+    } else {
+        None
+    };
+    if let Some(observe) = observe_config {
+        observe(&config, validated_directory_output_settings.as_ref());
+    }
+    let selected_packages = match package_selection_root {
+        Some(root) => select_source_packages(
+            &root,
+            declarations,
+            &config.validated_package_libraries,
+            &config_services,
+            &mut project_source_builder,
+            &mut string_table,
+        )?,
+        None => SelectedSourcePackages::default(),
+    };
+
     Ok(BuildBootstrap {
         config,
         style_directives,
         string_table,
         frontend_surface,
         validated_directory_output_settings,
+        selected_packages,
         project_source_builder,
         build_config_inputs: build_config_inputs.clone(),
     })

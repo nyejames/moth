@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "xxx|xxx|yyy\nxxx|literal|copy|yxyxyx|fallback|relay"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_not_contain = [" = __moth_retained_text_binding(", " = __moth_cell_parameter("]

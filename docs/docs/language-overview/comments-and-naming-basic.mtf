@@ -11,23 +11,28 @@ are text rather than source comments. To discard template content, use
 comments in Moth code. `$doc` and `$todo` attach to following source constructs
 rather than commenting out template bodies.
 
-Use `regular_snake_case` for values and functions:
+Use `snake_case` for values, constants and functions:
 
 [codeblock, $code "moth":
     player_score = 10
 
-    double_score |score I32| -> I32:
+    double_score {
+        score I32 -> I32
+    :
         return score * 2
-    ;
+    }
 ]
 
 Use `PascalCase` for named types:
 
 [codeblock, $code "moth":
-    PlayerScore = |
+    PlayerScore = (
         value I32,
-    |
+    )
 ]
+
+Variants, type aliases and generic parameters also use `PascalCase`. Traits use
+`UPPER_CASE`. These are required naming rules, including for imported aliases.
 
 Clear names beat short names. `player_score` is easier to understand than
 `ps`, especially when the code grows.

@@ -31,7 +31,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOp, OwnedExpr, PlaceId,
+    AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr, PlaceId,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, FallibleExpressionHandling, FallibleHandling,
@@ -82,9 +82,15 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, ensure_pattern_compatible_with_subject, finish_pending_option_pattern,
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
-use crate::compiler_frontend::ast::templates::template_head_parser::validate_template_head_value_type;
+use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
+use crate::compiler_frontend::ast::templates::template_head_parser::{
+    validate_head_spread, validate_text_head_element, with_spread_witness,
+};
 use crate::compiler_frontend::ast::templates::tir::{
-    NumericTemplateIntakePosition, RangeOperandSlot, TemplateIrNodeId,
+    CapacityProofMode, ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
+    NumericTemplateIntakeSiteId, PendingNumericTemplateIntake, RangeOperandSlot,
+    RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase, TirView,
+    prove_fixed_template_capacity,
 };
 
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -103,12 +109,15 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastDestination, ExpectedType, cast_destination_for_context, cast_target_context_for_type_id,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// One resolved pending binding: its selected type, the metadata later uses need, and the
@@ -264,12 +273,165 @@ pub(crate) fn complete_numeric_body(
     result
 }
 
+/// Validate the result and assign the role at the authored position, regardless of how it typed.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the completed result and receiving position carry separate facts"
+)]
+pub(crate) fn install_template_contribution_role(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    node: TemplateIrNodeId,
+    type_id: TypeId,
+    output: ConstructionOutput,
+    position: ContributionPosition,
+    span: Option<SourceSpan>,
+    spread_witness: Option<SourceSpan>,
+    text_body_interpolation: bool,
+) -> Result<(), ExpressionParseError> {
+    let witness = spread_witness.filter(|prior| Some(*prior) != span);
+    let role = if position == ContributionPosition::Spread {
+        validate_head_spread(type_id, output, environment, context, span, witness)?
+    } else if output.is_ordered() {
+        Some(
+            output
+                .contribution_role(type_id, position, environment, context, span)
+                .map_err(|error| with_spread_witness(error, witness))?,
+        )
+    } else {
+        if text_body_interpolation {
+            crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value(
+                type_id, span, environment,
+            )?;
+        } else {
+            validate_text_head_element(type_id, span, environment, witness)?;
+        }
+        None
+    };
+    if let Some(role) = role {
+        context
+            .template_ir_store
+            .borrow_mut()
+            .set_ordered_role(node, role)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn install_completed_template_expression(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression: ExpressionView<'_>,
+    node_id: TemplateIrNodeId,
+    site: NumericTemplateIntakeSiteId,
+) -> Result<(), ExpressionParseError> {
+    let (span, role, authored_spread) = {
+        let store = context.template_ir_store.borrow();
+        let node = store.get_node(node_id).ok_or_else(|| {
+            invalid_template_intake("retained expression position was missing from its store")
+        })?;
+        let TemplateIrNodeKind::RetainedNumericIntake(role) = node.kind else {
+            return Err(invalid_template_intake(
+                "retained expression position was already completed",
+            ));
+        };
+        (node.span, role, node.authored_spread)
+    };
+    let RetainedNumericIntakeRole::Expression {
+        output,
+        origin,
+        routed_argument,
+        receiver_witness,
+        text_body_interpolation,
+        ..
+    } = role
+    else {
+        return Err(invalid_template_intake(
+            "retained expression intake had a non-expression role",
+        ));
+    };
+    let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+    if let Some(argument) = routed_argument {
+        if let Some(role) = argument.contribution_role(type_id, environment, context, span)? {
+            context
+                .template_ir_store
+                .borrow_mut()
+                .set_ordered_role(node_id, role)?;
+        }
+    } else {
+        let output = output.ok_or_else(|| {
+            invalid_template_intake(
+                "numeric completion received an unresolved template contribution",
+            )
+        })?;
+        let position = if authored_spread {
+            ContributionPosition::Spread
+        } else if origin == TemplateSegmentOrigin::Head {
+            ContributionPosition::Head
+        } else {
+            ContributionPosition::Body
+        };
+        install_template_contribution_role(
+            context,
+            environment,
+            node_id,
+            type_id,
+            output,
+            position,
+            span,
+            receiver_witness,
+            text_body_interpolation,
+        )?;
+    }
+    context
+        .template_ir_store
+        .borrow_mut()
+        .install_completed_numeric_intake(site, expression.id(), None)?;
+    Ok(())
+}
+
+fn invalid_template_intake(message: &str) -> ExpressionParseError {
+    InfrastructureFailure::internal(CompilerStage::AstConstruction, message).into()
+}
+
 impl Completion<'_, '_> {
     fn run(&mut self, draft: BodyDraft) -> Result<Vec<AstNode>, ExpressionParseError> {
         self.link_alias_classes()?;
+        self.state
+            .borrow_mut()
+            .apply_template_literal_constraints(self.type_interner.environment());
         self.resolve_bindings()?;
         self.complete_template_intakes()?;
-        self.resolve_draft(draft)
+        let nodes = self.resolve_draft(draft)?;
+        // Keep operand diagnostics from replay ahead of any whole-construction bound error.
+        let pending = self.state.borrow_mut().take_capacity_proofs();
+        for reference in pending {
+            let bound = {
+                let store = self.context.template_ir_store.borrow();
+                let view = TirView::with_minimum_phase(
+                    &store,
+                    reference.root,
+                    reference.phase,
+                    TemplateTirPhase::Composed,
+                    reference.context,
+                )?;
+                prove_fixed_template_capacity(
+                    &view,
+                    self.type_interner.environment(),
+                    self.expression_builder,
+                    self.const_values,
+                    self.string_table,
+                    CapacityProofMode::Complete,
+                )?
+                .root_bound
+            };
+            if let Some(bound) = bound {
+                self.context
+                    .template_ir_store
+                    .borrow_mut()
+                    .set_capacity_bound(reference.root, bound)?;
+            }
+        }
+        Ok(nodes)
     }
 
     /// Splice the root body's draft in authored order, pulling each retained position on demand.
@@ -327,7 +489,13 @@ impl Completion<'_, '_> {
             .template_ir_store
             .borrow_mut()
             .take_pending_numeric_intakes(domain);
+        self.complete_template_intake_batch(intakes)
+    }
 
+    fn complete_template_intake_batch(
+        &mut self,
+        intakes: Vec<PendingNumericTemplateIntake>,
+    ) -> Result<(), ExpressionParseError> {
         // Dense body-local groups arrive in first-operand registration order. Their store row
         // handles let installation address exactly this header and its at-most-three intake sites.
         // Every operand of one header captures the loop statement's set, so the first operand's
@@ -342,47 +510,81 @@ impl Completion<'_, '_> {
             // enclosing set. Re-activate the set captured at registration for the whole intake,
             // including header installation and selector capture.
             let context = self.context;
-            let _constraint_scope = context.enter_source_constraints(intake.source_constraints);
-            if let Some(slot) = intake.position.range_operand_slot() {
-                // Range slots are registered with their containing header and group. Bounds
-                // complete before the step, so a retained step takes the literal context their
-                // completed or parse-time-built operands select.
-                let (header, group) = intake.range_header.expect("retained range operand handle");
+            let _policy = context.enter_numeric_policy(intake.policy);
+            let mut operand = context
+                .template_ir_store
+                .borrow_mut()
+                .claim_numeric_template_operand(intake.source)?;
+            if let Some((header, group)) = intake.range_header {
                 if group == range_headers.len() {
                     range_headers.push((
                         header,
                         [None, None, None],
-                        intake.source_constraints.fast_math_active(),
+                        intake.policy.constraints.fast_math_active(),
                     ));
                 }
-                let expected = match slot {
-                    RangeOperandSlot::Start | RangeOperandSlot::End => intake.expected,
-                    RangeOperandSlot::Step => {
-                        let built = {
-                            let store = self.context.template_ir_store.borrow();
-                            store.retained_range_header_built_operands(header)
-                        };
-                        let operands = &range_headers[group].1;
-                        let start = operands[0].or_else(|| built.and_then(|built| built[0]));
-                        let end = operands[1].or_else(|| built.and_then(|built| built[1]));
-                        match end {
-                            Some(end) => range_step_literal_destination(
-                                start,
-                                end,
-                                self.expression_builder,
-                                self.type_interner.environment(),
-                            )?,
-                            None => ExpectedType::Infer,
-                        }
-                    }
-                };
-                let value = self.complete_items_with_suffix(
-                    intake.items,
-                    expected,
-                    &intake.value_mode,
-                    intake.suffix,
-                )?;
-                validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
+                // Start and end precede the step. Only the first demand needs
+                // their literal destination; all copies have the same bounds.
+                if let StatementExpression::Retained(fragment) = &mut operand
+                    && matches!(
+                        intake.position.range_operand_slot(),
+                        Some(RangeOperandSlot::Step)
+                    )
+                {
+                    let built = context
+                        .template_ir_store
+                        .borrow()
+                        .retained_range_header_built_operands(header);
+                    let operands = &range_headers[group].1;
+                    let start = operands[0].or_else(|| built.and_then(|built| built[0]));
+                    let end = operands[1].or_else(|| built.and_then(|built| built[1]));
+                    fragment.expected = match end {
+                        Some(end) => range_step_literal_destination(
+                            start,
+                            end,
+                            self.expression_builder,
+                            self.type_interner.environment(),
+                        )?,
+                        None => ExpectedType::Infer,
+                    };
+                }
+            } else if let Some(group) = intake.collection_header {
+                let node = intake.position.node_id();
+                if group == collection_headers.len() {
+                    collection_headers.push((node, [None, None]));
+                    self.install_pending_collection_item(node)?;
+                }
+                if let StatementExpression::Retained(fragment) = &mut operand {
+                    fragment.expected = ExpectedType::Infer;
+                }
+            }
+
+            let value = match operand {
+                StatementExpression::Built(value) => self.expression_builder.own(value),
+                StatementExpression::Retained(fragment) => {
+                    let value = self.complete_items_with_suffix(
+                        fragment.items,
+                        fragment.expected,
+                        &fragment.value_mode,
+                        fragment.suffix,
+                    )?;
+                    context
+                        .template_ir_store
+                        .borrow_mut()
+                        .complete_numeric_template_operand(intake.source, value.id())?;
+                    value
+                }
+            };
+            let expression = self.expression_builder.view_owned(value)?;
+            if !self.protected_typed_errors {
+                validate_completed_typed_errors(expression)?;
+            }
+            if let Some((_, group)) = intake.range_header {
+                let slot = intake.position.range_operand_slot().ok_or_else(|| {
+                    invalid_template_intake(
+                        "a range header grouped a position that is not one of its operands",
+                    )
+                })?;
                 let operands = &mut range_headers[group].1;
                 let operand = match slot {
                     RangeOperandSlot::Start => &mut operands[0],
@@ -393,19 +595,6 @@ impl Completion<'_, '_> {
                 continue;
             }
             if let Some(group) = intake.collection_header {
-                let node = intake.position.node_id();
-                if group == collection_headers.len() {
-                    collection_headers.push((node, [None, None]));
-                    // The item resolves in the binding pass, before any template intake completes.
-                    self.install_pending_collection_item(node)?;
-                }
-                let value = self.complete_items_with_suffix(
-                    intake.items,
-                    ExpectedType::Infer,
-                    &intake.value_mode,
-                    intake.suffix,
-                )?;
-                validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
                 let slot = match intake.position {
                     NumericTemplateIntakePosition::LoopCollectionIterable(_) => 0,
                     NumericTemplateIntakePosition::LoopCollectionStep(_) => 1,
@@ -420,37 +609,15 @@ impl Completion<'_, '_> {
                 collection_headers[group].1[slot] = Some(value.id());
                 continue;
             }
-
-            // A retained collection header's pending item installs before its iterable completes,
-            // so the header's bindings are final when the collection completion takes them.
-            self.install_pending_collection_item(intake.position.node_id())?;
-            let value = self.complete_items_with_suffix(
-                intake.items,
-                intake.expected,
-                &intake.value_mode,
-                intake.suffix,
-            )?;
-            validate_completed_typed_errors(self.expression_builder.view_owned(value)?)?;
-            if let NumericTemplateIntakePosition::HeadExpression(node_id) = intake.position {
-                // A head is a formatting consumer: its completed value must be renderable text.
-                // Template values take the head's own template path, not this scalar check.
-                if !matches!(
-                    self.expression_builder.view_owned(value)?.operation_id(),
-                    ExpressionOp::Template(_)
-                ) {
-                    let span = self
-                        .context
-                        .template_ir_store
-                        .borrow()
-                        .get_node(node_id)
-                        .and_then(|node| node.span);
-                    validate_template_head_value_type(
-                        self.expression_builder.view_owned(value)?,
-                        span,
-                        self.type_interner.environment(),
-                    )
-                    .map_err(ExpressionParseError::from)?;
-                }
+            if let NumericTemplateIntakePosition::Expression(node_id) = intake.position {
+                install_completed_template_expression(
+                    self.context,
+                    self.type_interner.environment(),
+                    expression,
+                    node_id,
+                    intake.site,
+                )?;
+                continue;
             }
             // An option-present selector finishes its deferred capture pattern against the
             // completed subject's type here, outside the store borrow, because finishing a
@@ -580,7 +747,7 @@ impl Completion<'_, '_> {
             // set. Re-activate the set captured with the recipe for every nested resolution this
             // binding performs; the guard restores the caller's set on every exit path.
             let context = self.context;
-            let _constraint_scope = context.enter_source_constraints(row.source_constraints);
+            let _policy = context.enter_numeric_policy(row.policy);
             let resolved = match recipe {
                 NumericRecipe::Raw { items, family } => {
                     let recipe_span = items
@@ -679,7 +846,20 @@ impl Completion<'_, '_> {
                     // here in the binding pass, before any later row that reads it, and never by
                     // resuming the loop construct (its body may read the counter).
                     let recipe_span = range.span.or(row.binding_span);
-                    let spec = self.complete_range_spec(*range)?;
+                    // This binding computes the header's types, not the error boundary of its owning template.
+                    let deferred_owner = self
+                        .context
+                        .template_ir_store
+                        .borrow()
+                        .deferred_template_owns_counter_errors(
+                            self.context.numeric_domain_id(),
+                            binding,
+                        );
+                    let previous = self.protected_typed_errors;
+                    self.protected_typed_errors |= deferred_owner;
+                    let spec = self.complete_range_spec(*range);
+                    self.protected_typed_errors = previous;
+                    let spec = spec?;
                     let computed =
                         crate::compiler_frontend::ast::statements::loop_headers::range_binding_type(
                             &spec,
@@ -698,7 +878,9 @@ impl Completion<'_, '_> {
                     // A template range header bound to this counter installs its finished spec
                     // right here: its operands live in this recipe, which already ran the shared
                     // range policy exactly once.
-                    self.install_bound_template_range_headers(binding, &resolved)?;
+                    if !deferred_owner {
+                        self.install_bound_template_range_headers(binding, &resolved)?;
+                    }
                     resolved
                 }
                 NumericRecipe::MultiBindSlot { producers, .. } => {
@@ -732,39 +914,12 @@ impl Completion<'_, '_> {
                         self.expression_builder,
                     )?
                 }
-                NumericRecipe::CollectionElement { element } => {
-                    // A collection-element loop item has no initializer of its own; its loop
-                    // supplies the value. Its type is the source element shape materialised to a
-                    // `TypeId`; a numeric element shares its leaf class with the source literal.
-                    self.settle_forward_producers(element)?;
-                    let type_id = {
-                        let mut state = self.state.borrow_mut();
-                        materialise_known_shape(
-                            &mut state,
-                            self.type_interner.environment_mut_for_derived_types(),
-                            element,
-                        )?
-                    };
-                    ResolvedBinding::new(
-                        type_id,
-                        absent_declaration(&row, type_id),
-                        self.expression_builder,
-                    )?
-                }
-                NumericRecipe::CaughtError { shape } | NumericRecipe::PatternPayload { shape } => {
-                    // A pending handler's error or pattern payload capture has no initializer: the
-                    // protected call or the matched subject supplies the value. Its type is the shape
-                    // materialised once its forward producers settle, so the binding reads the
-                    // producer's concrete type exactly once.
-                    self.settle_forward_producers(shape)?;
-                    let type_id = {
-                        let mut state = self.state.borrow_mut();
-                        materialise_known_shape(
-                            &mut state,
-                            self.type_interner.environment_mut_for_derived_types(),
-                            shape,
-                        )?
-                    };
+                NumericRecipe::CollectionElement { element: shape }
+                | NumericRecipe::CaughtError { shape }
+                | NumericRecipe::PatternPayload { shape } => {
+                    // The loop, protected call or matched subject supplies the value.
+                    // The binding owns its type but has no initializer to execute.
+                    let type_id = self.materialise_shape(shape)?;
                     ResolvedBinding::new(
                         type_id,
                         absent_declaration(&row, type_id),
@@ -932,12 +1087,12 @@ impl Completion<'_, '_> {
         // A nested `then` producer can complete directly during slot resolution, bypassing the
         // continuation guard in `resolve_continuation`. Restore the producing statement's captured
         // mode around its expression completion just as the ordinary continuation path does.
-        let producer_constraints = self
+        let policy = self
             .state
             .borrow()
-            .continuation_source_constraints(producer.continuation)?;
+            .continuation_policy(producer.continuation)?;
         let context = self.context;
-        let _constraint_scope = context.enter_source_constraints(producer_constraints);
+        let _policy = context.enter_numeric_policy(policy);
         let expression = {
             let mut state = self.state.borrow_mut();
             state.take_then_value(producer.continuation, producer.value_index)?
@@ -1100,7 +1255,7 @@ impl Completion<'_, '_> {
             .into());
         };
         let context = self.context;
-        let _constraint_scope = context.enter_source_constraints(retained.source_constraints);
+        let _policy = context.enter_numeric_policy(retained.policy);
         let nodes = match retained.continuation {
             NumericContinuation::Binding(continuation) => self.resume_binding(continuation)?,
             NumericContinuation::Assignment(continuation) => {
@@ -1375,7 +1530,7 @@ impl Completion<'_, '_> {
             }
         }
         let value = match deferred_value {
-            DeferredMultiBindValue::Call(call) => self.finish_deferred_call(call)?.into_value()?,
+            DeferredMultiBindValue::Call(call) => self.complete_deferred_expression(*call)?,
             DeferredMultiBindValue::Catch {
                 handler,
                 success_slot_count,
@@ -1883,7 +2038,7 @@ impl Completion<'_, '_> {
     ///      shares the same counter, so every waiting node completes; each loop binds its own
     ///      declaration copy while the take-once memo stays for the single owning loop.
     fn install_bound_template_range_headers(
-        &mut self,
+        &self,
         counter: NumericBindingId,
         resolved: &ResolvedBinding,
     ) -> Result<(), ExpressionParseError> {
@@ -1936,6 +2091,7 @@ impl Completion<'_, '_> {
         let Some(item) = pending else {
             return Ok(());
         };
+        self.ensure_binding_resolved(item)?;
         let declaration = self
             .resolved_entry(item)?
             .declaration
@@ -1977,7 +2133,7 @@ impl Completion<'_, '_> {
                     ..
                 } = deferred;
                 match self.complete_items_inner_outcome(items, expected, &value_mode)? {
-                    CompletedExpression::NeverCall(never_call) => {
+                    CompletedExpression::NeverCall(mut never_call) => {
                         if !matches!(suffix, DeferredExpressionSuffix::None) {
                             return Err(calls_data::invalid_call_shape(
                                 InvalidCallShapeReason::NeverCallHandled,
@@ -1986,6 +2142,14 @@ impl Completion<'_, '_> {
                             )
                             .into());
                         }
+                        never_call.complete_operand_calls(
+                            self.context,
+                            self.type_interner.environment(),
+                            self.expression_builder,
+                            self.const_values,
+                            self.string_table,
+                            self.path_fork,
+                        )?;
                         // Completion rebuilt the call outside the parse-time boundary, so its
                         // now-ready receiver and arguments must close their typed-error
                         // boundary here unless an enclosing catch owns that recovery.
@@ -2036,7 +2200,9 @@ impl Completion<'_, '_> {
     ) -> Result<OwnedExpr, ExpressionParseError> {
         match step {
             StatementExpression::Built(built) => {
-                validate_completed_typed_errors(self.expression_builder.view(built)?)?;
+                if !self.protected_typed_errors {
+                    validate_completed_typed_errors(self.expression_builder.view(built)?)?;
+                }
                 Ok(self.expression_builder.own(built))
             }
             StatementExpression::Retained(mut deferred) => {
@@ -2254,7 +2420,15 @@ impl Completion<'_, '_> {
     ) -> Result<CompletedExpression, ExpressionParseError> {
         let items = self.substitute_bindings(items)?;
         let literal_destination = expected.known_type_id();
-        let mut items = self.complete_fragment_items(items, value_mode, literal_destination)?;
+        // A later retained argument must not execute before an earlier
+        // already typed one. Rebuild all children, then rewrite the root.
+        let mut items = {
+            let context = self.context;
+            let mut policy = context.numeric_policy.get();
+            policy.staging_operands = context.completes_calls_eagerly();
+            let _policy = context.enter_numeric_policy(policy);
+            self.complete_fragment_items(items, value_mode, literal_destination)?
+        };
         if matches!(items.as_slice(), [ExpressionRpnItem::NeverCall(_)]) {
             let Some(ExpressionRpnItem::NeverCall(never_call)) = items.pop() else {
                 unreachable!("the fragment is exactly one Never call");
@@ -2573,13 +2747,35 @@ impl Completion<'_, '_> {
     ) -> Result<(), ExpressionParseError> {
         match item {
             ExpressionRpnItem::PendingNumericCast {
-                target_type_id,
-                target,
-                requires_optional_wrap_after_cast,
+                destination,
                 handling,
                 source,
                 span,
             } => {
+                let destination = match destination {
+                    CastDestination::PendingOrderedEntry(shape) => {
+                        let type_id = self.materialise_shape(shape)?;
+                        let context = cast_target_context_for_type_id(
+                            type_id,
+                            self.type_interner.environment(),
+                            self.string_table,
+                            self.path_fork,
+                        );
+                        cast_destination_for_context(context, span)?
+                    }
+                    concrete => concrete,
+                };
+                let CastDestination::Concrete {
+                    target_type_id,
+                    target,
+                    requires_optional_wrap_after_cast,
+                } = destination
+                else {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "a concrete receiving type supplied a deferred entry"
+                    )
+                };
                 let source_value = self.complete_items(source, ExpectedType::Infer, value_mode)?;
                 let cast = resolve_cast_expression(CastResolutionInput {
                     source: source_value,
@@ -2632,6 +2828,9 @@ impl Completion<'_, '_> {
                     }
                     DeferredExpression::Collection(literal) => {
                         crate::compiler_frontend::ast::statements::collections::complete_deferred_collection(*literal, literal_destination, self)?
+                    }
+                    DeferredExpression::Template(template) => {
+                        crate::compiler_frontend::ast::templates::create_template_node::complete_deferred_template(&template, *value_mode, self)?
                     }
                     DeferredExpression::Map(literal) => {
                         crate::compiler_frontend::ast::statements::collections::complete_deferred_map(*literal, literal_destination, self)?
@@ -2747,7 +2946,7 @@ impl Completion<'_, '_> {
         )?;
         if evaluation == CallableEvaluation::Const {
             validate_const_call_arguments(
-                &args,
+                args.iter().map(|argument| argument.value),
                 &function_path,
                 call_span,
                 self.context,
@@ -2980,6 +3179,39 @@ impl<'a, 'env> DeferredExpressionCompletion<'env> for Completion<'a, 'env> {
         result
     }
 
+    fn resolve_template_intake_positions(
+        &mut self,
+        nodes: &[TemplateIrNodeId],
+    ) -> Result<(), ExpressionParseError> {
+        for &node in nodes {
+            let counter = self
+                .context
+                .template_ir_store
+                .borrow()
+                .pending_range_counter(node);
+            if let Some(counter) = counter {
+                self.ensure_binding_resolved(counter)?;
+                self.install_bound_template_range_headers(counter, self.resolved_entry(counter)?)?;
+            }
+        }
+        let intakes = self
+            .context
+            .template_ir_store
+            .borrow_mut()
+            .take_pending_template_node_intakes(nodes);
+        self.complete_template_intake_batch(intakes)
+    }
+
+    fn resolve_template_operand(
+        &mut self,
+        expression: DeferredNumericExpression,
+        policy: crate::compiler_frontend::ast::numeric_construction::NumericPolicy,
+    ) -> Result<OwnedExpr, ExpressionParseError> {
+        let context = self.context;
+        let _policy = context.enter_numeric_policy(policy);
+        self.complete_statement_expression(StatementExpression::Retained(expression))
+    }
+
     fn resolve_statement_expression(
         &mut self,
         expression: StatementExpression,
@@ -3016,6 +3248,15 @@ impl<'a, 'env> DeferredExpressionCompletion<'env> for Completion<'a, 'env> {
 
     fn typed_errors_are_protected(&self) -> bool {
         self.protected_typed_errors
+    }
+
+    fn materialise_shape(&mut self, shape: KnownShapeId) -> Result<TypeId, ExpressionParseError> {
+        self.settle_forward_producers(shape)?;
+        materialise_known_shape(
+            &mut self.state.borrow_mut(),
+            self.type_interner.environment_mut_for_derived_types(),
+            shape,
+        )
     }
 
     fn settle_forward_producers(

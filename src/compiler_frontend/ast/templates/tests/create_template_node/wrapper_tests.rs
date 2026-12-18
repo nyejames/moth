@@ -60,7 +60,6 @@ fn docs_style_data_wrapper_keeps_tir_node_count_bounded_for_many_rows() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -101,7 +100,7 @@ fn docs_style_table_and_data_declarations(
         .expect("test path fits");
 
     let header_row_file_tokens = template_tokens_from_source(
-        "[$before [:\n            <th style=\"border: 1px solid; padding: 0.5em; text-align: left;\">], $after [:</th>\n        ]:[$slot]]",
+        "[$raw, $before [:\n            <th style=\"border: 1px solid; padding: 0.5em; text-align: left;\">], $after [:</th>\n        ]:[$slot]]",
         string_table,
         span_builder,
         path_fork,
@@ -124,7 +123,6 @@ fn docs_style_table_and_data_declarations(
         &header_row_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -154,14 +152,13 @@ fn docs_style_table_and_data_declarations(
         &table_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
     .expect("docs-style table wrapper should parse");
 
     let data_file_tokens = template_tokens_from_source(
-        "[$before [: <td style=\"padding: 0.2em 0.5em;\">], $after [:</td>]:\n    [$slot]\n]",
+        "[$raw, $before [: <td style=\"padding: 0.2em 0.5em;\">], $after [:</td>]:\n    [$slot]\n]",
         string_table,
         span_builder,
         path_fork,
@@ -184,7 +181,6 @@ fn docs_style_table_and_data_declarations(
         &data_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -259,7 +255,6 @@ fn child_wrapper_composition_marks_template_tir_reference_composed() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

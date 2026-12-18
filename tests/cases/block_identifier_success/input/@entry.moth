@@ -1,14 +1,14 @@
-block || -> I32:
+block {  -> I32:
     return 39
-;
+}
 
-group || -> I32:
+group {  -> I32:
     return 1
-;
+}
 
-region || -> I32:
+region {  -> I32:
     return 2
-;
+}
 
 block_value = block() + group() + region()
 ~[:block_identifier_success value=[block_value]]

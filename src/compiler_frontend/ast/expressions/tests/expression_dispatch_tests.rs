@@ -21,6 +21,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -161,6 +162,10 @@ fn hash_in_expression_position_rejected() {
     let mut const_values = ConstValueStore::default();
     let mut group_frames = Vec::new();
     let mut state = ExpressionDispatchState {
+        construction_receiver: None,
+        head_construction: None,
+        ordered_literal_receiver: None,
+        structural_insert: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,
@@ -173,7 +178,7 @@ fn hash_in_expression_position_rejected() {
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
-        route_argument_context: None,
+        stored_template_use: StoredTemplateUse::ORDINARY,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -210,64 +215,6 @@ fn hash_in_expression_position_rejected() {
 }
 
 #[test]
-fn hash_before_template_head_allowed() {
-    let mut string_table = StringTable::default();
-    let (_scope, context, mut path_fork) = test_scope(&mut string_table);
-    let mut builder = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT);
-    static_token(&mut builder, TokenTag::HASH);
-    static_token(&mut builder, TokenTag::TEMPLATE_HEAD);
-    static_token(&mut builder, TokenTag::EOF);
-    let owner = builder
-        .finish()
-        .expect("canonical fixture tokens should build");
-    let range = owner
-        .full_range()
-        .expect("test token stream must expose a checked full range");
-    let mut stream = AstCursor::from_source_tokens(&owner, range)
-        .expect("test token stream must expose an AST cursor");
-    let mut expression = vec![];
-    let mut expected_type = ExpectedType::Infer;
-    let mut next_number_negative = false;
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let mut group_frames = Vec::new();
-    let mut state = ExpressionDispatchState {
-        expected_type: &mut expected_type,
-        cast_target_context: &mut CastTargetContext::None,
-        value_mode: &ValueMode::ImmutableOwned,
-        consume_closing_parenthesis: false,
-        allow_boundary_catch: true,
-        allow_expected_result_evidence: true,
-        expression: &mut expression,
-        next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
-        expression_builder: &mut expression_builder,
-        const_values: &mut const_values,
-        group_frames: &mut group_frames,
-        route_argument_context: None,
-        mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
-        stop_at_adjacent_operand: false,
-    };
-    let mut type_environment = TypeEnvironment::new();
-    let mut compatibility_cache = TypeCompatibilityCache::new();
-    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
-
-    let result = dispatch_expression_token(
-        TokenTag::HASH,
-        &mut stream,
-        &context,
-        &mut type_interner,
-        &mut state,
-        &mut string_table,
-        &mut path_fork,
-    );
-    assert!(
-        result.is_ok(),
-        "Expected Hash before TemplateHead to advance"
-    );
-}
-
-#[test]
 fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut string_table = StringTable::default();
     let (_scope, context, mut path_fork) = test_scope(&mut string_table);
@@ -293,6 +240,10 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
     let mut const_values = ConstValueStore::default();
     let mut group_frames = Vec::new();
     let mut state = ExpressionDispatchState {
+        construction_receiver: None,
+        head_construction: None,
+        ordered_literal_receiver: None,
+        structural_insert: None,
         expected_type: &mut expected_type,
         cast_target_context: &mut CastTargetContext::None,
         value_mode: &ValueMode::ImmutableOwned,
@@ -305,7 +256,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
-        route_argument_context: None,
+        stored_template_use: StoredTemplateUse::ORDINARY,
         mismatch_context: crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
         stop_at_adjacent_operand: false,
     };
@@ -515,7 +466,7 @@ fn constant_identifier_uses_module_store_tir() {
     let mut expected_type = ExpectedType::Infer;
 
     let mut cast_target_context = CastTargetContext::None;
-    let parsed = create_expression_with_trailing_newline_policy(ExpressionParseInput::ordinary(
+    let mut input = ExpressionParseInput::ordinary(
         ExpressionParseResources {
             token_stream: &mut token_stream,
             scope_context: &context,
@@ -529,8 +480,11 @@ fn constant_identifier_uses_module_store_tir() {
             path_fork: &mut path_fork,
         },
         false,
-    ))
-    .expect("module-store constant reference should inline through effective TIR");
+    );
+    input.stored_template_use =
+        crate::compiler_frontend::ast::field_access::StoredTemplateUse::CONSTANT_COMPOSITION;
+    let parsed = create_expression_with_trailing_newline_policy(input)
+        .expect("module-store constant reference should inline through effective TIR");
 
     let ExpressionOperationView::Template(parsed_template) = expression_builder
         .view_owned(parsed)
@@ -611,8 +565,8 @@ fn adjacent_value_templates_report_missing_operator_at_second_template() {
 }
 
 #[test]
-fn adjacent_curly_literal_reports_missing_operator_at_second_operand() {
-    assert_missing_operator_at("value = 1 {1}", "{1}");
+fn adjacent_bracket_literal_reports_missing_operator_at_second_operand() {
+    assert_missing_operator_at("value = 1 [1]", "[1]");
 }
 
 #[test]
@@ -671,13 +625,13 @@ fn note_mutable_reassignment_is_rejected() {
 
 #[test]
 fn note_return_value_is_rejected() {
-    assert_note_rejected_at_directive("produce || -> String:\n    return [$note: hi]\n;\n");
+    assert_note_rejected_at_directive("produce {  -> String:\n    return [$note: hi]\n}\n");
 }
 
 #[test]
 fn note_second_return_value_is_rejected() {
     assert_note_rejected_at_directive(
-        "pair || -> String, String:\n    return \"first\", [$note: hi]\n;\n",
+        "pair {  -> String, String:\n    return \"first\", [$note: hi]\n}\n",
     );
 }
 
@@ -696,20 +650,20 @@ fn note_match_subject_is_rejected() {
 #[test]
 fn note_loop_condition_is_rejected() {
     assert_note_rejected_at_directive(
-        "run ||:\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n;\n",
+        "run { :\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n}\n",
     );
 }
 
 #[test]
 fn note_template_control_flow_conditions_are_rejected() {
     assert_note_rejected_at_directive("flag = true\nvalue = [if [$note: hi]: shown]\n");
-    assert_note_rejected_at_directive("items = {1, 2}\nvalue = [loop [$note: hi] |item|: shown]\n");
+    assert_note_rejected_at_directive("items = [1, 2]\nvalue = [loop [$note: hi] |item|: shown]\n");
 }
 
 #[test]
 fn note_call_argument_is_rejected() {
     assert_note_rejected_at_directive(
-        "identity |value String| -> String:\n    return value\n;\nresult = identity([$note: hi])\n",
+        "identity {value String  -> String:\n    return value\n}\nresult = identity([$note: hi])\n",
     );
 }
 
@@ -720,8 +674,8 @@ fn note_parenthesised_value_is_rejected() {
 
 #[test]
 fn note_collection_items_are_rejected() {
-    assert_note_rejected_at_directive("value = {1, [$note: hi]}\n");
-    assert_note_rejected_at_directive("value = {[$note: hi]}\n");
+    assert_note_rejected_at_directive("value = [1, [$note: hi]]\n");
+    assert_note_rejected_at_directive("value = [[$note: hi]]\n");
 }
 
 #[test]
@@ -766,7 +720,7 @@ fn wrapper_head_operand_note_is_rejected_in_source() {
 
 #[test]
 fn note_as_a_slot_default_operand_is_rejected() {
-    assert_note_rejected_at_directive("content = [:[$slot title = [$note: hi]]]\n");
+    assert_note_rejected_at_directive("content String = [:[$slot title = [$note: hi]]]\n");
 }
 
 // ----------------------------------
@@ -787,9 +741,9 @@ fn cast_operand_ends_at_statement_boundary_before_later_catch() {
 octet U8 = 7
 value ~U64 = 0
 ~value = cast octet
-parse_int |text String| -> I32, Error!:
+parse_int {text String  -> I32, Error!:
     return cast text
-;
+}
 maybe String = "not an integer"
 recovered = parse_int(maybe) catch then 0
 assert(value is 7)

@@ -8,9 +8,9 @@
 -- use of `count` in this body, so a skipped witness would report the literal's I32 range
 -- or the defaulted receiver instead.
 
-render_count |value U64| -> String:
+render_count {value U64  -> String:
     return cast value
-;
+}
 
 count = 4_294_967_296
 result = count.unsupported.next(render_count(count))

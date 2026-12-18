@@ -1,8 +1,12 @@
-//! Diagnostic render boundary.
+//! Renders structured diagnostics for terminal, terse and dev-server views.
 //!
-//! WHAT: owns user-visible text generation for typed diagnostics.
-//! WHY: frontend stages emit facts; this module is the only normal place where those facts become
-//! prose, terminal output, terse records, or dev-server HTML.
+//! `subject` exposes a record view and dispatches its family schema row to a renderer;
+//! family renderers produce a shared payload before the output views format it. `context`
+//! resolves retained identities and labels and also renders some families. `paths` handles
+//! path presentation, and `suggestions` ranks names. Family prose also lives in this file
+//! and the family-named files, including `payload`; unit fallible-handling reasons still
+//! supply prose from diagnostics. `infrastructure` presents `InfrastructureErrors`, including
+//! operational and compiler-defect classifications, in a separate failure lane.
 
 pub(crate) mod dev_server;
 pub(crate) mod infrastructure;
@@ -66,8 +70,8 @@ use crate::compiler_frontend::compiler_messages::diagnostic_types::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     IncompatibleChoiceComparisonCode, IncompatibleChoiceComparisonView, InvalidConstAccessView,
-    InvalidRouteOutputView, UnsupportedBackendFeatureView, UnsupportedExternalFunctionView,
-    UnsupportedOperatorTypesView, incompatible_choice_comparison_field_name,
+    UnsupportedBackendFeatureView, UnsupportedExternalFunctionView, UnsupportedOperatorTypesView,
+    incompatible_choice_comparison_field_name,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -79,20 +83,17 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidDependencyClauseReason, InvalidExportRouteReason, InvalidExpressionReason,
     InvalidExternalModuleReason, InvalidGenericParameterReason, InvalidHtmlSlotContributionReason,
     InvalidImportPathReason, InvalidLoopOperandReason, InvalidMapLiteralReason,
-    InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidRouteOutputReason,
-    InvalidTemplateDirectiveReason, LoopOperandKind, MalformedTemplateReason, NameNamespace,
-    NamespaceTypeValueMisuseKind, PathKind, SourceSpanCapacityResource,
-    UnsupportedBackendFeatureReason,
+    InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidTemplateDirectiveReason,
+    LoopOperandKind, MalformedTemplateReason, NameNamespace, NamespaceTypeValueMisuseKind,
+    PathKind, SourceSpanCapacityResource, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticToken, TokenDescriptorPayload};
 use crate::compiler_frontend::datatypes::display::{
     BOOL_TYPE_SPELLING, TypeDisplayShape, TypeDisplayView,
 };
 use crate::compiler_frontend::datatypes::numeric_operators::common_fixed_integer;
-use crate::compiler_frontend::source_packages::root_file::file_name_is_config_file;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
-use crate::projects::settings::CONFIG_FILE_NAME;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 
 pub(crate) fn malformed_template_message(
@@ -127,8 +128,6 @@ pub(crate) fn render_malformed_css_template(
     }
 }
 
-/// WHAT: renders a compact HTML-template warning through `malformed_template_message`.
-/// WHY: each HTML warning is fully represented by its one-word reason code.
 pub(crate) fn render_malformed_html_template(
     _diagnostic: &crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView<
         '_,
@@ -229,8 +228,6 @@ pub(crate) fn invalid_generic_application_message(
     }
 }
 
-/// WHAT: renders an invalid generic application from its unit reason.
-/// WHY: the compact row stores the reason `invalid_generic_application_message` consumes.
 pub(crate) fn render_invalid_generic_application(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidGenericApplicationView,
@@ -242,13 +239,13 @@ pub(crate) fn render_invalid_generic_application(
     }
 }
 
-pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> &'static str {
+fn invalid_collection_type_message(reason: InvalidCollectionTypeReason) -> String {
     match reason {
         InvalidCollectionTypeReason::NegativeCapacity => {
             "Fixed collection capacity must be greater than zero."
         }
         InvalidCollectionTypeReason::ShorthandCapacityNotAllowed => {
-            "Capacity-only shorthand is not allowed in type signatures, aliases, fields, or return types."
+            "A fixed collection type requires both a capacity and an element type."
         }
         InvalidCollectionTypeReason::ZeroCapacity => {
             "Fixed collection capacity must be greater than zero."
@@ -258,19 +255,25 @@ pub(crate) fn invalid_collection_type_message(reason: InvalidCollectionTypeReaso
             "Collection capacity must be a positive integer literal or the bare name of a visible compile-time integer constant."
         }
         InvalidCollectionTypeReason::CapacityOverflow => "Collection capacity is too large.",
-        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { .. } => {
-            "Collection literal has more items than the fixed collection capacity allows."
-        }
         InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
             "Immutable binding initialized with an empty fixed collection literal is not allowed."
         }
-        InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred."
-        }
-        InvalidCollectionTypeReason::ShorthandNonLiteralRhs => {
-            "Capacity-only shorthand requires a collection literal initializer."
-        }
-    }
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: Some(length),
+        } => return format!(
+            "Collection construction has an upper bound of {length} elements, exceeding fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
+            capacity,
+            length: None,
+        } => return format!(
+            "Collection construction bound overflows and exceeds fixed capacity {capacity}."
+        ),
+        InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity } => return format!(
+            "Collection construction has no proven bound for fixed capacity {capacity}."
+        ),
+    }.to_owned()
 }
 
 /// WHAT: renders collection-type diagnostics from a typed reason code and its details.
@@ -283,7 +286,7 @@ pub(crate) fn render_invalid_collection_type(
 ) -> RenderedPayload {
     let reason = view.reason.to_reason(view.capacity, view.length);
     RenderedPayload {
-        message: invalid_collection_type_message(reason).to_owned(),
+        message: invalid_collection_type_message(reason),
         guidance: Vec::new(),
     }
 }
@@ -351,13 +354,17 @@ pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> St
         InvalidMapLiteralReason::MissingKeyExpression => {
             "Map literal entry is missing a key expression before '='.".to_owned()
         }
+        InvalidMapLiteralReason::BodyNotAllowed => {
+            "A map literal cannot have a template body.".to_owned()
+        }
+        InvalidMapLiteralReason::SpreadNotAllowed => {
+            "A map literal cannot spread entries, keys or values. Use `key = value` for each entry.".to_owned()
+        }
         InvalidMapLiteralReason::MissingValueExpression => {
             "Map literal entry is missing a value expression after '='.".to_owned()
         }
     }
 }
-/// WHAT: renders a map-literal diagnostic from its unit reason.
-/// WHY: the compact row stores the reason `invalid_map_literal_message` consumes.
 pub(crate) fn render_invalid_map_literal(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidMapLiteralView,
@@ -528,6 +535,9 @@ pub(crate) fn invalid_template_directive_message(
         InvalidTemplateDirectiveReason::InvalidSlotDefault => {
             "A `$slot` default must be a compile-time `String` value.\n                 Use `$slot title = \"Untitled\"`.".to_owned()
         }
+        InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+            "A `$slot` default must be a completed compile-time value of the slot's receiving type.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
             "`$supplied` accepts no target, a name, or a positive whole-number position.\n                 Use `$supplied: ...`, `$supplied title: ...`, or `$supplied 1: ...`.".to_owned()
         }
@@ -535,7 +545,20 @@ pub(crate) fn invalid_template_directive_message(
             "`$supplied` does not accept a slot default. Remove the `= ...` assignment; the guard's body is selected by routed presence.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingSuppliedBody => {
-            "`$supplied` requires a `:` body. Add `: ...` after the directive.".to_owned()
+            "`$supplied` requires a `:` body. Add `:` before `]`, as in `[$supplied title:]`.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::MissingDirectiveBody => match name {
+            "in" => "`$in` requires a `:` body. Add `:` before `]`, as in `[$in title:]`.".to_owned(),
+            _ => format!("`${name}` requires a `:` body. Add `:` before `]`, as in `[${name} x:]`."),
+        },
+        InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
+            format!("`${name}` needs a `:` body. Add `:` and supply body content.")
+        }
+        InvalidTemplateDirectiveReason::MissingFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `\"\"` for empty text.")
+        }
+        InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+            format!("`${name}` requires a `:` body. Use `[:[\"\"]]` for an empty entry fragment.")
         }
         InvalidTemplateDirectiveReason::InvalidInsertTarget => {
             "`$in` requires a slot name.\n                 Use `$in title: ...`.".to_owned()
@@ -551,6 +574,9 @@ pub(crate) fn invalid_template_directive_message(
                 "`${name}` requires one bare compile-time `String` or constant template wrapper."
             ),
         },
+        InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
+            format!("`${name}` requires one compatible compile-time element or collection.")
+        }
         InvalidTemplateDirectiveReason::WrongContext => match name {
             "config" => {
                 "`$config` is a source modifier and cannot appear in a template head.".to_owned()
@@ -566,6 +592,9 @@ pub(crate) fn invalid_template_directive_message(
             }
             "note" => {
                 "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
+            }
+            "in" => {
+                "Move `[$in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
             }
             "supplied" => {
                 "`$supplied` is only allowed as a child template in a template body. Write `[$supplied title: ...]` inside the template body.".to_owned()
@@ -761,7 +790,6 @@ pub(crate) fn unsupported_operator_types_message(
     }
 }
 
-/// Renders operator failure from its typed operator and type-display facts.
 pub(crate) fn render_unsupported_operator_types(
     diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedOperatorTypesView,
@@ -869,7 +897,7 @@ fn exactly_one_operand_is_plain_string(
 }
 
 fn is_plain_string(types: &TypeDisplaySnapshot, type_id: TypeDisplayId) -> bool {
-    matches!(types.shape(type_id), TypeDisplayShape::String)
+    crate::compiler_frontend::datatypes::display::is_text_type(types, type_id)
 }
 
 /// The generic parameter an operand names, if its captured type snapshot records one.
@@ -925,7 +953,6 @@ pub(crate) fn unsupported_external_function_message(
     }
 }
 
-/// Renders an unsupported external function from its name, optional package and backend facts.
 pub(crate) fn render_unsupported_external_function(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedExternalFunctionView,
@@ -954,7 +981,6 @@ fn unsupported_backend_feature_message(
     )
 }
 
-/// Renders a backend limitation from its backend and reason facts.
 pub(crate) fn render_unsupported_backend_feature(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBackendFeatureView,
@@ -1129,30 +1155,6 @@ pub(crate) fn render_incompatible_choice_comparison(
     }
 }
 
-pub(crate) fn invalid_route_output_message(
-    reason: InvalidRouteOutputReason,
-    output_name: &str,
-) -> String {
-    match reason {
-        InvalidRouteOutputReason::NotChoiceOrGeneric => format!(
-            "`Route` output type '{output_name}' must be a choice type or a generic parameter."
-        ),
-    }
-}
-
-/// Renders an invalid route output from its reason and type-display facts.
-pub(crate) fn render_invalid_route_output(
-    diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidRouteOutputView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let output_name = diagnostic_type_display_name(diagnostic.types(), facts.output, context);
-    RenderedPayload {
-        message: invalid_route_output_message(facts.reason, &output_name),
-        guidance: Vec::new(),
-    }
-}
-
 pub(crate) fn deferred_feature_message(
     reason: &DeferredFeatureReason,
     string_table: &dyn StringTableResolver,
@@ -1209,6 +1211,7 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::AsyncBlock => {
             "`async:` blocks are reserved for future language support, but are not implemented yet."
         }
+        DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::RuntimeAnonymousRecord => {
             "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }
@@ -1271,8 +1274,6 @@ pub(crate) fn unsupported_builder_package_message(
          Use a builder that exposes this core package or remove the dependency clause."
     )
 }
-/// WHAT: renders an unsupported builder package from its compact path fact.
-/// WHY: the package path is the message's only variable data.
 pub(crate) fn render_unsupported_builder_package(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedBuilderPackageView,
@@ -1308,8 +1309,6 @@ pub(crate) fn invalid_html_slot_contribution_message(
         ),
     }
 }
-/// WHAT: renders one invalid HTML builder slot contribution from its slot and reason facts.
-/// WHY: `invalid_html_slot_contribution_message` owns both substitutions.
 pub(crate) fn render_invalid_html_slot_contribution(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidHtmlSlotContributionView,
@@ -1348,28 +1347,16 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         InvalidExpressionReason::NotAfterOperand => {
             "`not` negates the value after it, so it cannot follow a value. Write `not value`, or `left is not right` to compare.".to_owned()
         }
+        InvalidExpressionReason::MisplacedSpread => {
+            "Spread `..` is only valid as an ordinary collection head item.".to_owned()
+        }
+        InvalidExpressionReason::SpreadTypo => {
+            "Use two dots (`..`), not three (`...`), to spread a collection head item.".to_owned()
+        }
+        InvalidExpressionReason::MissingSpreadOperand => {
+            "Spread `..` must be followed by the collection or text to spread.".to_owned()
+        }
     }
-}
-
-/// Determine which special file name is referenced by a dependency path.
-///
-/// WHAT: checks the last component for the reserved build-only config filename.
-/// WHY: the direct-special-file diagnostic covers `@config.moth`, and renderers should name that
-/// file when possible so the author knows which spelling to stop binding directly. Ordinary `@`
-/// root references are caught earlier by the path parser's `LeadingAtInPathComponent` rejection.
-pub(crate) fn special_file_name_from_path(
-    path: PathId,
-    context: DiagnosticRenderContext<'_>,
-) -> &'static str {
-    let path_text = context.render_path(path);
-    if path_text
-        .rsplit('/')
-        .next()
-        .is_some_and(file_name_is_config_file)
-    {
-        return CONFIG_FILE_NAME;
-    }
-    "special file"
 }
 
 fn named_value_or_default(
@@ -1379,12 +1366,4 @@ fn named_value_or_default(
 ) -> String {
     name.map(|name| format!("'{}'", string_table.resolve(name)))
         .unwrap_or_else(|| fallback.to_string())
-}
-
-pub(crate) fn display_line_number(raw_line: i32) -> i32 {
-    raw_line.saturating_add(1).max(1)
-}
-
-pub(crate) fn display_column_number(raw_column: i32) -> i32 {
-    raw_column.saturating_add(1).max(1)
 }

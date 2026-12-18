@@ -1,0 +1,24 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 1
+count = 1
+
+[backends.html_wasm]
+mode = "failure"
+flags = ["release"]
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 1
+count = 1

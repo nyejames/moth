@@ -21,11 +21,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 
-pub(crate) struct MatchArmHeaderCandidate {
-    pub(crate) start_index: usize,
-    pub(crate) arrow_index: usize,
-}
-
 /// Returns true when the token at `index` is the first real token of a logical line.
 ///
 /// A token starts a logical line when:
@@ -53,21 +48,19 @@ pub(crate) fn token_index_has_top_level_fat_arrow(
     token_stream: &AstCursor,
     start_index: usize,
 ) -> bool {
-    find_top_level_match_arm_separator(token_stream, start_index, false).is_some()
+    has_top_level_match_arm_separator(token_stream, start_index, false)
 }
 
-/// Finds the top-level arm separator, optionally accepting `->` as a candidate.
+/// Tests for a top-level separator before the header's end, optionally accepting `->`.
 ///
-/// WHAT: returns the index of `=>`, or of `->` when `accept_arrow` is set, before the header's
-///       end. A guarded header accepts a separator only once the guard expression has started.
-/// WHY: a line-initial `<pattern> ->` must reach `parse_match_arm` so the parser reports the
-///      authored arrow mistake. Treating it as a malformed header would hide the reason behind
-///      the generic expected-header diagnostic.
-fn find_top_level_match_arm_separator(
+/// A guarded header accepts a separator only once the guard expression has started.
+/// A line-initial `<pattern> ->` must reach `parse_match_arm` so the parser reports the
+/// authored arrow mistake instead of the generic expected-header diagnostic.
+fn has_top_level_match_arm_separator(
     token_stream: &AstCursor,
     start_index: usize,
     accept_arrow: bool,
-) -> Option<usize> {
+) -> bool {
     let mut walk = token_stream
         .subcursor_window(start_index, token_stream.length())
         .expect("match-arm window stays inside the active parser view");
@@ -89,10 +82,7 @@ fn find_top_level_match_arm_separator(
             TokenTag::FAT_ARROW | TokenTag::ARROW
                 if nesting_depth.is_top_level() && (tag == TokenTag::FAT_ARROW || accept_arrow) =>
             {
-                if !guard_started || guard_expression_started {
-                    return Some(walk.position());
-                }
-                break;
+                return !guard_started || guard_expression_started;
             }
             TokenTag::IF if nesting_depth.is_top_level() && !guard_started => {
                 guard_started = true;
@@ -107,49 +97,23 @@ fn find_top_level_match_arm_separator(
         walk.advance();
     }
 
-    None
+    false
 }
 
-/// Check whether the current token starts a line-initial match arm header.
-///
-/// Returns `Some(candidate)` when:
-/// - the current token is line-initial;
-/// - the token is not `Else` or punctuation that cannot start a normal arm;
-/// - the match header contains a top-level `=>`, with only the parser-supported
-///   newline exception after a guard `if`.
-pub(crate) fn current_token_starts_match_arm_header(
-    token_stream: &AstCursor,
-) -> Option<MatchArmHeaderCandidate> {
-    token_index_starts_match_arm_header(token_stream, token_stream.position(), None)
-}
-
-/// Check whether the token at `start_index` begins a match arm header.
+/// Tests whether the token at `start_index` begins a line-initial normal arm.
+/// The match parser handles `else` separately.
 pub(crate) fn token_index_starts_match_arm_header(
     token_stream: &AstCursor,
     start_index: usize,
-    _required_column: Option<i32>,
-) -> Option<MatchArmHeaderCandidate> {
-    if !token_is_line_initial(token_stream, start_index) {
-        return None;
-    }
-
-    let start_tag = token_stream
-        .token_ref_at(start_index)
-        .map(|token| token.tag())?;
-    // `else` is handled separately by the match parser.
-    if matches!(
-        start_tag,
-        TokenTag::ELSE | TokenTag::FAT_ARROW | TokenTag::ARROW | TokenTag::COLON
-    ) {
-        return None;
-    }
-
-    let arrow_index = find_top_level_match_arm_separator(token_stream, start_index, true)?;
-
-    Some(MatchArmHeaderCandidate {
-        start_index,
-        arrow_index,
-    })
+) -> bool {
+    token_is_line_initial(token_stream, start_index)
+        && token_stream.token_ref_at(start_index).is_some_and(|token| {
+            !matches!(
+                token.tag(),
+                TokenTag::ELSE | TokenTag::FAT_ARROW | TokenTag::ARROW | TokenTag::COLON
+            )
+        })
+        && has_top_level_match_arm_separator(token_stream, start_index, true)
 }
 
 /// Check whether the current token starts a line-initial arm header with a region colon.

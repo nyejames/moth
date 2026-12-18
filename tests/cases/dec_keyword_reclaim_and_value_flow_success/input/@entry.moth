@@ -23,9 +23,9 @@ token_same = token is token_peer
 number Dec2 = 1.25
 
 whole Dec = 42
-echo_zero |value Dec0| -> Dec0:
+echo_zero {value Dec0  -> Dec0:
     return value
-;
+}
 alias_value = echo_zero(whole)
 
 scaled Dec3 = 1.235

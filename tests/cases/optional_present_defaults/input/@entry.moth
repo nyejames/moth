@@ -1,19 +1,19 @@
-show |value String?| -> String:
+show {value String?  -> String:
     label = if value is:
         none => then "ABSENT"
         "" => then "EMPTY"
         |text| => then text
     ;
     return label
-;
+}
 
-greet |name String? = "guest", title String = "friend"| -> String:
+greet {name String? = "guest", title String = "friend"  -> String:
     return show(name)
-;
+}
 
-quiet |name String? = none| -> String:
+quiet {name String? = none  -> String:
     return show(name)
-;
+}
 
 Outer = |
     name String? = "guest",

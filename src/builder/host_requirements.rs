@@ -28,7 +28,7 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
     PublicCallableReturnContract, PublicDeclarationSemantics, PublicFunctionCategory,
-    PublicFunctionSemantics, PublicParameterContract, PublicSemanticInterface,
+    PublicFunctionSemantics, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
 use moth_host::{
@@ -299,20 +299,6 @@ fn export_signature(
 
     let mut signature = HostSignature::new();
     for (index, parameter) in function.parameters.iter().enumerate() {
-        match &parameter.contract {
-            PublicParameterContract::Value => {}
-            PublicParameterContract::Wire => {
-                return Err(reject(format!(
-                    "parameter {index} is a wire, which the V1 host ABI cannot carry"
-                )));
-            }
-            PublicParameterContract::Route { .. } => {
-                return Err(reject(format!(
-                    "parameter {index} is a routing constructor parameter, which the V1 host ABI \
-                     cannot carry"
-                )));
-            }
-        }
         if parameter.access != PublicCallParameterAccess::Shared {
             return Err(reject(format!(
                 "parameter {index} takes a mutable value, but the V1 host ABI passes shared reads \

@@ -1,7 +1,7 @@
 @helpers identity
 
-run |value String|:
+run {value String :
     io.line([: [value]])
-;
+}
 
 run(identity)

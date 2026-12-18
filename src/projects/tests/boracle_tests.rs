@@ -416,7 +416,7 @@ fn assert_mutable_reassignment_access_order(source: &str) {
 #[test]
 fn boracle_source_differential_replays_shared_collection_alias() {
     let source = r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 result = shared
 "#;
@@ -485,11 +485,11 @@ result = shared
 #[test]
 fn boracle_source_differential_replays_mutable_parameter_return() {
     let source = r#"
-measure |items ~{I32}| -> I32:
+measure {items ~[I32]  -> I32:
     shared = items
-    ~items = {2}
+    ~items = [2]
     return shared.length()
-;
+}
 "#;
     assert_mutable_parameter_is_write_through(source);
     let report = solve_source(source);
@@ -542,7 +542,7 @@ measure |items ~{I32}| -> I32:
 #[test]
 fn boracle_source_differential_replays_if_branch() {
     let source = r#"
-choose |seed Bool| -> I32:
+choose {seed Bool  -> I32:
     condition ~= seed
     value ~= 0
     if condition:
@@ -551,7 +551,7 @@ choose |seed Bool| -> I32:
         ~value = 2
     ;
     return value
-;
+}
 "#;
     let report = solve_source(source);
     let function = report
@@ -681,9 +681,9 @@ choose |seed Bool| -> I32:
 #[test]
 fn boracle_source_differential_replays_short_circuit_jump_arguments() {
     let source = r#"
-choose |left Bool, right Bool| -> Bool:
+choose {left Bool, right Bool  -> Bool:
     return left and right
-;
+}
 "#;
     let report = solve_source(source);
     let function = report
@@ -981,7 +981,7 @@ fn boracle_default_report_uses_reference_rule_set_without_experiments() {
 #[test]
 fn boracle_source_relations_and_precision_dumps_are_focused() {
     let source = r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 result = shared
 "#;
@@ -1000,7 +1000,7 @@ result = shared
 fn boracle_source_shared_alias_conflict_uses_derived_loan() {
     let output = run_source_dump(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 ~items.push("b")
 result = shared
@@ -1018,7 +1018,7 @@ result = shared
 fn boracle_source_shared_alias_final_use_allows_mutation() {
     let output = run_source_dump(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 result = shared
 ~items.push("b")
@@ -1036,7 +1036,7 @@ result = shared
 fn boracle_source_mutable_alias_issue_checks_existing_shared_alias() {
     let output = run_source_dump(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 writer ~= items
 result = shared
@@ -1054,7 +1054,7 @@ result = shared
 fn boracle_source_copy_is_independent_from_source_alias() {
     let output = run_source_dump(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 snapshot ~= copy items
 ~snapshot.push("b")
@@ -1073,7 +1073,7 @@ result = shared
 fn boracle_source_copy_report_keeps_origins_independent() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 shared = items
 snapshot ~= copy items
 ~snapshot.push(2)
@@ -1133,10 +1133,10 @@ result = shared
 fn boracle_source_copy_through_alias_stays_write_through_without_path_join() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 writer ~= items
 ~items.push(2)
-payload ~= {3}
+payload ~= [3]
 ~writer = copy payload
 "#,
     );
@@ -1210,9 +1210,9 @@ payload ~= {3}
 fn boracle_source_rebind_separates_old_alias_origin() {
     let output = run_source_dump(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
-~items = {"b"}
+~items = ["b"]
 ~items.push("c")
 result = shared
 "#,
@@ -1229,9 +1229,9 @@ result = shared
 fn boracle_source_rebind_report_separates_old_and_new_generations() {
     let report = solve_source(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
-~items = {"b"}
+~items = ["b"]
 ~items.push("c")
 result = shared
 "#,
@@ -1332,11 +1332,11 @@ result = shared
 #[test]
 fn boracle_source_self_update_preserves_slot_before_a_different_place_update() {
     let source = r#"
-source ~= {"source"}
-slot ~= {"slot"}
+source ~= ["source"]
+slot ~= ["slot"]
 ~slot = slot
 ~slot = source
-~slot = {"replacement"}
+~slot = ["replacement"]
 result = source
 "#;
     let report = solve_source(source);
@@ -1467,11 +1467,11 @@ result = source
 #[test]
 fn boracle_source_push_requires_collection_store_effects() {
     let source = r#"
-source ~= {"source"}
-slot ~= {"slot"}
+source ~= ["source"]
+slot ~= ["slot"]
 ~slot = slot
 ~slot = source
-~slot = {"replacement"}
+~slot = ["replacement"]
 ~slot.push("changed")
 result = source
 "#;
@@ -1484,11 +1484,11 @@ result = source
 fn boracle_source_place_update_aliases_and_later_update_writes_through() {
     let report = solve_source(
         r#"
-source ~= {"source"}
-slot ~= {"slot"}
+source ~= ["source"]
+slot ~= ["slot"]
 ~slot = source
 survivor = slot
-~slot = {"new"}
+~slot = ["new"]
 ~slot.push("changed")
 result = survivor
 "#,
@@ -1646,10 +1646,10 @@ result = survivor
 fn boracle_source_write_through_keeps_alias_loan_live_before_overlap() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 writer ~= items
 ~items.push(2)
-~writer = {3}
+~writer = [3]
 "#,
     );
     let function = report
@@ -1679,7 +1679,7 @@ writer ~= items
 fn boracle_source_alias_valued_write_through_is_not_a_new_loan() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 writer ~= items
 ~writer = items
 result = items
@@ -1717,13 +1717,13 @@ result = items
 fn boracle_source_call_result_write_through_is_a_holder_use() {
     let report = solve_source(
         r#"
-observe |value {I32}| -> {I32}:
+observe {value [I32]  -> [I32]:
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 writer ~= items
-other ~= {2}
+other ~= [2]
 ~writer = observe(value = other)
 result = writer
 "#,
@@ -1828,10 +1828,10 @@ result = writer
 fn boracle_source_local_mutable_parameter_is_exclusive() {
     let output = run_source_dump(
         r#"
-increment |value ~I32| -> I32:
+increment {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 x ~= 10
 result = increment(value = ~x)
@@ -1849,10 +1849,10 @@ result = increment(value = ~x)
 fn boracle_source_local_mutable_parameter_report_is_exclusive() {
     let report = solve_source(
         r#"
-increment |value ~I32| -> I32:
+increment {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 x ~= 10
 result = increment(value = ~x)
@@ -1884,14 +1884,14 @@ result = increment(value = ~x)
 fn boracle_source_mutable_parameter_existing_place_is_write_through_in_callee() {
     assert_mutable_parameter_is_write_through(
         r#"
-mutate |value ~{I32}| -> {I32}:
+mutate {value ~[I32]  -> [I32]:
     shared = value
-    ~value = {2}
+    ~value = [2]
     result = shared
     return result
-;
+}
 
-items ~= {1}
+items ~= [1]
 result = mutate(value = ~items)
 "#,
     );
@@ -1901,14 +1901,14 @@ result = mutate(value = ~items)
 fn boracle_source_mutable_parameter_fresh_rvalue_is_write_through_in_callee() {
     assert_mutable_parameter_is_write_through(
         r#"
-mutate |value ~{I32}| -> {I32}:
+mutate {value ~[I32]  -> [I32]:
     shared = value
-    ~value = {2}
+    ~value = [2]
     result = shared
     return result
-;
+}
 
-result = mutate(value = {1})
+result = mutate(value = [1])
 "#,
     );
 }
@@ -1917,11 +1917,11 @@ result = mutate(value = {1})
 fn boracle_source_unknown_result_does_not_prove_independence() {
     let output = run_source_dump(
         r#"
-keep_values |value {I32}| -> {I32}:
+keep_values {value [I32]  -> [I32]:
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 shared = items
 unknown ~= keep_values(value = items)
 ~unknown.push(2)
@@ -1940,11 +1940,11 @@ result = shared
 fn boracle_source_unknown_result_report_keeps_conservative_overlap() {
     let report = solve_source(
         r#"
-keep_values |value {I32}| -> {I32}:
+keep_values {value [I32]  -> [I32]:
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 shared = items
 unknown ~= keep_values(value = items)
 ~unknown.push(2)
@@ -2000,9 +2000,9 @@ result = shared
 fn boracle_source_generic_call_exposes_generated_typed_boundary() {
     let report = solve_source(
         r#"
-wrap type T |value T| -> {T}:
-    return {value}
-;
+wrap type T {value T  -> [T]:
+    return [value]
+}
 
 item = 1
 result = wrap(value = item)
@@ -2059,19 +2059,19 @@ result = wrap(value = item)
 fn boracle_source_fallible_paths_keep_success_result_loan_out_of_error_handler() {
     let report = solve_source(
         r#"
-load_values |value {I32}, fail Bool| -> {I32}, Error!:
+load_values {value [I32], fail Bool  -> [I32], Error!:
     if fail:
         return! Error("failed")
     ;
 
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 should_fail ~= false
 loaded = load_values(value = items, fail = should_fail) catch:
     ~items.push(2)
-    then {0}
+    then [0]
 ;
 observed = loaded
 "#,
@@ -2180,11 +2180,11 @@ fn boracle_source_aggregate_field_keeps_stored_alias_live() {
     let output = run_source_dump(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-items ~= {1}
+items ~= [1]
 pair ~= Pair(items, items)
 alias = pair.first
 ~items.push(2)
@@ -2204,11 +2204,11 @@ fn boracle_source_aggregate_field_report_keeps_typed_origin_lineage() {
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-items ~= {1}
+items ~= [1]
 pair ~= Pair(items, items)
 alias = pair.first
 ~items.push(2)
@@ -2289,13 +2289,13 @@ fn boracle_source_projected_write_is_not_a_binding_definition() {
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-pair ~= Pair({1}, {2})
+pair ~= Pair([1], [2])
 shared = pair
-~pair.first = {3}
+~pair.first = [3]
 result = shared
 "#,
     );
@@ -2320,14 +2320,14 @@ fn boracle_source_projected_rebind_separates_old_projection_origin() {
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-pair ~= Pair({1}, {2})
+pair ~= Pair([1], [2])
 old = pair.first
-~pair = Pair({3}, {4})
-~pair.first = {5}
+~pair = Pair([3], [4])
+~pair.first = [5]
 result = old
 "#,
     );
@@ -2348,15 +2348,15 @@ fn boracle_source_projected_alias_through_intermediate_alias_keeps_old_origin() 
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-pair ~= Pair({1}, {2})
+pair ~= Pair([1], [2])
 view = pair
 old = view.first
-~pair = Pair({3}, {4})
-~pair.first = {5}
+~pair = Pair([3], [4])
+~pair.first = [5]
 result = old
 "#,
     );
@@ -2377,13 +2377,13 @@ fn boracle_source_distinct_projected_fields_remain_disjoint() {
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-pair ~= Pair({1}, {2})
+pair ~= Pair([1], [2])
 first = pair.first
-~pair.second = {3}
+~pair.second = [3]
 result = first
 "#,
     );
@@ -2404,14 +2404,14 @@ fn boracle_source_base_alias_protects_fresh_projected_storage() {
     let report = solve_source(
         r#"
 Pair = |
-    first {I32},
-    second {I32},
+    first [I32],
+    second [I32],
 |
 
-pair ~= Pair({1}, {2})
-~pair.first = {3}
+pair ~= Pair([1], [2])
+~pair.first = [3]
 shared = pair
-~pair.first = {4}
+~pair.first = [4]
 result = shared
 "#,
     );
@@ -2430,11 +2430,11 @@ result = shared
 fn boracle_source_alias_used_only_as_call_argument_stays_live() {
     let report = solve_source(
         r#"
-observe |value {I32}| -> {I32}:
+observe {value [I32]  -> [I32]:
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 shared = items
 ~items.push(2)
 result = observe(value = shared)
@@ -2465,7 +2465,7 @@ result = observe(value = shared)
 fn boracle_source_mutable_alias_used_only_as_mutable_call_stays_live() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 writer ~= items
 ~items.push(2)
 ~writer.push(3)
@@ -2492,10 +2492,10 @@ result = items
 fn boracle_source_mutable_alias_write_through_conflicts_with_shared_alias() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 shared = items
 writer ~= items
-~writer = {2}
+~writer = [2]
 result = shared
 "#,
     );
@@ -2514,11 +2514,11 @@ result = shared
 fn boracle_source_write_through_remains_live_after_an_earlier_write() {
     let report = solve_source(
         r#"
-items ~= {1}
+items ~= [1]
 writer ~= items
-~writer = {2}
+~writer = [2]
 shared = items
-~writer = {3}
+~writer = [3]
 result = shared
 "#,
     );
@@ -2551,11 +2551,11 @@ result = shared
 fn boracle_source_branch_separates_typed_use_and_mutation() {
     let report = solve_source(
         r#"
-observe |value {I32}| -> {I32}:
+observe {value [I32]  -> [I32]:
     return value
-;
+}
 
-items ~= {1}
+items ~= [1]
 shared = items
 condition = true
 if condition:
@@ -2606,11 +2606,11 @@ result = 0
 #[test]
 fn boracle_source_loop_alias_rebind_reaches_a_deterministic_typed_fixpoint() {
     let source = r#"
-items ~= {1}
+items ~= [1]
 counter ~= 0
 loop counter < 2:
     old = items
-    ~items = {2}
+    ~items = [2]
     ~items.push(3)
     result = old
     ~counter = counter + 1
@@ -2720,7 +2720,7 @@ loop counter < 2:
 fn boracle_source_typed_report_connects_origins_loans_and_conflicts() {
     let report = solve_source(
         r#"
-items ~= {"a"}
+items ~= ["a"]
 shared = items
 ~items.push("b")
 result = shared
@@ -2755,7 +2755,7 @@ result = shared
 fn boracle_source_map_get_keeps_receiver_protected_while_live() {
     let output = run_source_dump(
         r#"
-scores ~{String = I32} = {"Priya" = 10}
+scores ~[String = I32] = ["Priya" = 10]
 score = scores.get("Priya") catch:
     then 0
 ;
@@ -2776,7 +2776,7 @@ result = score
 fn boracle_source_map_get_report_keeps_receiver_loan_live() {
     let report = solve_source(
         r#"
-scores ~{String = I32} = {"Priya" = 10}
+scores ~[String = I32] = ["Priya" = 10]
 score = scores.get("Priya") catch:
     then 0
 ;
@@ -2808,7 +2808,7 @@ result = score
 fn boracle_source_map_remove_is_not_fresh_provenance() {
     let output = run_source_dump(
         r#"
-scores ~{String = I32} = {"Priya" = 10}
+scores ~[String = I32] = ["Priya" = 10]
 removed = ~scores.remove("Priya") catch:
     then 0
 ;
@@ -2827,7 +2827,7 @@ result = removed
 fn boracle_source_map_remove_report_is_unknown_not_fresh() {
     let report = solve_source(
         r#"
-scores ~{String = I32} = {"Priya" = 10}
+scores ~[String = I32] = ["Priya" = 10]
 removed = ~scores.remove("Priya") catch:
     then 0
 ;
@@ -2893,9 +2893,9 @@ fn boracle_source_loop_copy_keeps_independent_roots() {
 fn boracle_source_resultless_scalar_mutation_is_representable() {
     let differential = assert_source_differential_replay(
         r#"
-put |value ~I32|:
+put {value ~I32 :
     ~value = 2
-;
+}
 
 value ~I32 = 1
 put(~value)
@@ -2951,13 +2951,13 @@ fn boracle_source_unsupported_scalar_call_binding_effects_are_inconclusive() {
 #[test]
 fn boracle_source_never_call_records_arguments_before_terminal_exit() {
     let source = r#"
-fatal |first String, second ~String| -> !:
+fatal {first String, second ~String  -> !:
     assert(false, first)
-;
+}
 
-wrapper |first String, second ~String| -> !:
+wrapper {first String, second ~String  -> !:
     fatal(first, ~second)
-;
+}
 "#;
     let report = solve_source(source);
     let wrapper = report
@@ -3052,15 +3052,15 @@ wrapper |first String, second ~String| -> !:
 #[test]
 fn boracle_source_never_call_mutable_argument_conflicts_with_live_shared_alias() {
     let source = r#"
-fatal |value ~String, shared String| -> !:
+fatal {value ~String, shared String  -> !:
     assert(false, shared)
-;
+}
 
-wrapper || -> !:
+wrapper {  -> !:
     value ~= "a"
     shared = value
     fatal(~value, shared)
-;
+}
 "#;
     let report = solve_source(source);
     let wrapper = report

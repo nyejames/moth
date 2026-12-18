@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "RD/RD|<p>P</p>X<p>Q</p>/<p>P</p>X<p>Q</p>/<p>P</p>X<p>Q</p>"

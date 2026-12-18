@@ -148,7 +148,7 @@ Code paths in the table are relative to `src/compiler_frontend/`.
 | `DiagnosticToken` | 8 bytes | `compiler_messages/diagnostic_token.rs` |
 | `DiagnosticTypeRecord` | 12 bytes | `compiler_messages/diagnostic_types/type_display_snapshot.rs` |
 | `ExtraDataRef` | 12 bytes | `compiler_messages/diagnostics/extras.rs` |
-| `DiagnosticExtraRecord` | 28 bytes | `compiler_messages/diagnostics/extras.rs` |
+| `DiagnosticExtraRecord` | 32 bytes | `compiler_messages/diagnostics/extras.rs` |
 | `ForeignSiteRecord` | 8 bytes | `compiler_messages/diagnostics/foreign.rs` |
 | `GenericSubstitutionRecord` | 8 bytes | `compiler_messages/diagnostics/labels.rs` |
 | `SecondaryDiagnosticLabel` | 12 bytes | `compiler_messages/diagnostics/labels.rs` |
@@ -655,6 +655,27 @@ Payload policy:
 - numeric details and other complex lexical facts use a typed source-local side-store ID
 - adding a new token family may not widen `TokenShape`
 
+The syntax migration preserves exact spans for an opening brace or bracket,
+its matching closer and the arm or bracket-head colon in its own lexical
+context. Retained token ranges distinguish code from quoted and raw content.
+Keep the resolved construction kind, slot types and branch scopes with the
+semantic owners. Punctuation carries no inferred type in `TokenShape`.
+
+Custom Type shells retain exact spans for their parentheses and common/variant
+separator colon. Braced callable forms retain exact spans for their opening
+brace, matching closer and executable body colon. Contextual loop, pattern
+and catch capture pipes retain their own spans. One declaration-shell owner
+classifies the source and retains its ranges. Neither token storage nor
+diagnostic rendering reparses a member list to decide whether it is a type,
+signature or value. This adds no common token payload or layout change.
+
+External control headers and their body braces retain separate bounded ranges
+through the existing owners. Source `$region` attachment retains one bare label
+and its authored span in the directive operand data. The label is not a constant
+expression or a token-level lifetime identity. AST resolves its body-local
+declared-region identities, and diagnostics retain the annotation as their
+shared source site without duplicating the directive for every alternative.
+
 ### Source-owned token store
 
 ```rust
@@ -1051,6 +1072,7 @@ pub(super) struct DiagnosticExtraRecord {
     pub(super) labels: DiagnosticListRange,         // start: u32, len: u32
     pub(super) foreign_sites: DiagnosticListRange,  // start: u32, len: u32
     pub(super) data: ExtraDataRef,                  // kind: u32, then a DiagnosticListRange
+    pub(super) primary_label: LabelWord,            // packed message for the primary span
 }
 ```
 
@@ -1066,9 +1088,10 @@ data, not permission to preserve bloated payloads unchanged.
 
 ### Primary and secondary labels
 
-The primary source span is `DiagnosticRecord::primary`. It is not duplicated as a label.
-A label may carry a source span, a message, both or neither. A diagnostic with no secondary labels
-has no label allocation.
+`DiagnosticRecord::primary` holds the primary source span. Its optional message is stored in
+`DiagnosticExtraRecord::primary_label`, with `NONE` denoting no message. This word reuses the
+secondary label's packed message layout. A secondary label may carry a source span, a message, both
+or neither. The primary message does not allocate a secondary label row.
 
 ```rust
 #[derive(Clone, Copy, Debug)]
@@ -1220,10 +1243,10 @@ The schema generates or validates:
 Direct construction of `DiagnosticRecord`, raw fact indexing and direct renderer matches on storage
 bits are prohibited outside the diagnostic storage/schema modules.
 
-Compaction treats a secondary label whose role the family row does not declare as a compiler bug and
-panics, naming the family and the role. Four roles are universal and need no declaration: `NONE` for a
-message-less label, and the three generic-instantiation roles, which the generic-function machinery
-appends to any diagnostic.
+Compaction treats a label whose role the family row does not declare as a compiler bug and panics,
+naming the family and the role. `NONE`, the three generic-instantiation roles and `CONST_CALL_SITE`
+are universal. The generic-instantiation and const-execution owners can append their context to
+diagnostics from any family.
 
 A procedural generator remains deferred unless the declarative schema becomes demonstrably
 unmanageable. “More convenient” is not sufficient evidence.
@@ -1255,18 +1278,23 @@ pub(super) struct DiagnosticTypeRecord {
 }
 ```
 
-Typed side ranges supply variable arguments and choice-variant summaries.
+Typed side ranges supply variable arguments and Custom Type member and variant summaries.
 
 The store and its record layout live in `diagnostic_types/type_display_snapshot.rs`, and the builder
 lives in `diagnostic_types/type_display_snapshot_builder.rs`. One formatter in
 `datatypes/display.rs` renders spellings for both the live and snapshot paths, so user-visible
 text stays identical.
 
-The store must represent every current user-visible type spelling:
+Both paths render a growable collection of `Char` as `String`, including
+nested forms such as `[String]` and `[String = I32]`. A fixed collection
+retains its capacity, as in `[64 Char]`. The formatter uses the collection
+shape and its element type. It needs no distinct text tag or alias record.
+
+The compact record stays the same size. The store captures the following shapes without retaining complete semantic definitions.
 
 - builtins
-- structs and const records
-- choices, including variant names and whether a variant has payload
+- named and hidden nominal Custom Types, with useful declaration or literal-origin context
+- common fields and optional variant summaries, including whether a selected value has fields
 - options
 - growable and fixed collections
 - ordered maps
@@ -1281,6 +1309,14 @@ Callable result shape is a signature fact, not a synthetic tuple or fallible-car
 Display records preserve slot order, arity and each slot's type separately from the error channel.
 They must not reconstruct removed transport types merely to render a diagnostic. Genuine aggregate
 types still use their normal type-display records.
+
+A hidden origin remains nominal even when two diagnostics render the same
+field shape. A useful mismatch retains each origin's display context and
+relevant source site without exposing a local numeric ID as a public type
+name. Constness and access are separate diagnostic facts, never alternate
+Custom Type display families. Nested default, runtime-eligibility and capture
+errors retain typed member-path and related-site facts through the existing
+compact schema and cold stores.
 
 ### Snapshot algorithm
 
@@ -1449,7 +1485,7 @@ them into an owned path segment or error detail, and this includes rejected
 names: a reserved label, qualifier or variant, or a reserved schema field,
 reports `DecodedBudget` instead of copying a spelling that exceeds the remaining
 budget. Borrowed name recognition that copies nothing is not charged.
-When completion succeeds, programmatic records and choices reuse the one
+When completion succeeds, programmatic records and variant values reuse the one
 charged name copy from the validation path in the completed value.
 Reader and schema validation share one allocation-free borrowed effective-scale
 rule; each path keeps its own span, error code and detail context. These are
@@ -1467,6 +1503,16 @@ source. The local decoder adds no source-language change.
 
 ### Immutable prepared schema and owned result
 
+The accepted nominal schema has one Custom Type shape with ordered common
+fields, optional variants and an optional qualifier. Preparation stores common
+fields once and creates the borrowed merged view used by the reader,
+programmatic validator, default completion and writer. It validates every
+possible field before a value selects a variant. This semantic cutover leaves
+the codec's input, numeric, span, error and bounded-allocation owners intact.
+A separate data-record schema and the physical `Value::Record` form still
+serve literal records and document roots. They are not another Moth source
+type family.
+
 The caller builds an immutable `Schema` once and shares the validated
 `PreparedSchema` across calls. Preparation validates the static schema and its
 prevalidated default data before any document is processed; schema misuse is a
@@ -1477,6 +1523,14 @@ no deep merge and no replacement of a supplied `none`. Typed encoding emits all
 completed fields in schema declaration order. Public `encode_document` and
 `encode_value` emit compact output; pretty formatting is private to writer tests,
 not a public mode.
+
+A host-declared required field remains required even when its child's fields
+all have defaults. Source-derived inline defaults arrive as completed schema
+values through a future compiler extraction boundary. The standalone codec
+never evaluates Moth expressions, derives a parent default from a child shape
+or chooses a default variant. Completion and encoding use common fields then
+active payload fields in declaration order, with the total selected field
+count governing constructor parentheses.
 
 Results are owned trees with no alias or allocation-identity promise: repeated
 shared source values encode at each occurrence, and decoding preserves no alias

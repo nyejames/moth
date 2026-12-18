@@ -28,10 +28,8 @@
 //! resolution phases that produce them.
 //!
 
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_lowercase_with_underscores_name;
@@ -47,7 +45,6 @@ use moth_lexical::numeric::parse::{
     parse_numeric_literal,
 };
 
-use crate::builder_surface::config_schema::ProjectFieldConfigPolicy;
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::cell::RefCell;
@@ -915,28 +912,24 @@ pub(crate) struct ConfigResolutionRecord {
     pub(crate) value_location: Option<BuildConfigValueLocation>,
 }
 
-/// Folded value paired with the receiving project field at the compiler/build boundary.
+/// Input provenance for a receiving project field.
 ///
-/// The compiler service owns this join while field type identities, values and spans remain
-/// available. Build validation receives only these owned records.
+/// The compiler service owns the dependency join during folding. The build system validates
+/// the receiving field's schema and publishes the resulting typed value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FoldedConfigProjectFieldDependency {
     pub(crate) field_name: StringId,
     pub(crate) input_names: Vec<BuildInputName>,
-    pub(crate) type_identity: CanonicalTypeIdentity,
-    pub(crate) value: PublicFoldedValue,
     pub(crate) span: Option<SourceSpan>,
 }
 
 /// Compiler-owned inputs used while config constants are folded.
 ///
-/// The service owns resolution; this carrier only snapshots typed inputs, builder globals and the
-/// schema-derived project-field policy. It deliberately contains no build `Config`, target or
-/// platform identity.
+/// The service snapshots typed inputs and builder globals, without owning
+/// the schemas that validate the resulting settings.
 pub(crate) struct ConfigResolutionServices {
     explicit_inputs: BuildConfigInputSet,
     builder_globals: BuilderConfigGlobalSet,
-    project_field_policies: crate::builder_surface::config_schema::ProjectFieldConfigPolicies,
     records: RefCell<Vec<ConfigResolutionRecord>>,
     input_provenances: RefCell<
         FxHashMap<
@@ -950,12 +943,10 @@ impl ConfigResolutionServices {
     pub(crate) fn new(
         explicit_inputs: &BuildConfigInputSet,
         builder_globals: &BuilderConfigGlobalSet,
-        project_field_policies: crate::builder_surface::config_schema::ProjectFieldConfigPolicies,
     ) -> Rc<Self> {
         Rc::new(Self {
             explicit_inputs: explicit_inputs.clone(),
             builder_globals: builder_globals.clone(),
-            project_field_policies,
             records: RefCell::new(Vec::new()),
             input_provenances: RefCell::new(FxHashMap::default()),
         })
@@ -967,10 +958,6 @@ impl ConfigResolutionServices {
 
     pub(crate) fn builder_global(&self, name: &BuildInputName) -> Option<&PrimitiveBuildValue> {
         self.builder_globals.get(name)
-    }
-
-    pub(crate) fn project_field_policy(&self, field_name: &str) -> ProjectFieldConfigPolicy {
-        self.project_field_policies.policy_for(field_name)
     }
 
     pub(crate) fn record(&self, record: ConfigResolutionRecord) {
@@ -1619,11 +1606,10 @@ fn collect_transient_source_facts<'a>(
 
 /// Resolve all known build-config contracts for one project or package boundary.
 ///
-/// Fact slices are already selected by the build-system barrier. Source facts are checked in the
-/// supplied source order so the first conflicting declaration is stable; the resulting value map
-/// is always name ordered. Fixed project fields are authoritative, declaration-owned config
-/// contracts are resolved before source-only contracts, and unknown explicit inputs are checked
-/// only after all known facts have been validated and resolved.
+/// Source facts are checked in supplied order so the first conflict is stable. The result is
+/// ordered by name, and unknown explicit inputs are checked after known facts are resolved.
+/// Production supplies declaration-owned and source contracts without fixed project facts.
+/// Tests can supply a fixed fact to exercise its precedence for a matching source contract.
 pub(crate) fn resolve_build_config_values(
     source_facts: &[BuildConfigContractFact],
     fixed_project_facts: &[BuildConfigContractFact],

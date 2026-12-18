@@ -10,17 +10,22 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+
 use super::draft::DiagnosticDraft;
+use super::families::token_lexical;
 use super::foreign::{ForeignSiteDraft, ForeignSlot};
 use super::report::{DiagnosticReport, DiagnosticReportSet, DiagnosticRun};
 use super::resource::DiagnosticLimits;
 use super::store::DiagnosticStore;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::SourceSpanCapacityResource;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayCapacityError;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot::TypeDisplaySnapshot;
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::source::{
-    FrozenIdentityContext, FrozenSourceDatabase, SourceDatabase,
+    ExtendedSpanBuilder, FrozenIdentityContext, FrozenSourceDatabase, LocalSpan, SourceDatabase,
+    SourceId, SourceSpan, SpanJoinError,
 };
 use crate::compiler_frontend::symbols::path_interner::PathTable;
 use crate::compiler_frontend::symbols::string_interning::FrozenStringTable;
@@ -166,7 +171,11 @@ impl PendingDiagnostics {
         limits: DiagnosticLimits,
         install: InstallMode,
     ) -> DiagnosticReportSet {
-        let Self { domains, drafts } = self;
+        let Self {
+            mut domains,
+            mut drafts,
+        } = self;
+        encode_diagnostic_span_covers(&mut domains, &mut drafts);
         let shared = Arc::new(strings);
 
         let mut identities = Vec::with_capacity(domains.len());
@@ -233,6 +242,53 @@ impl PendingDiagnostics {
             })
             .collect();
         DiagnosticReportSet::new(reports, runs)
+    }
+}
+
+/// Finalize the uncommon diagnostic ranges before lending out frozen identity contexts.
+/// Reopen each affected source table once, preserving all previously published indices.
+fn encode_diagnostic_span_covers(domains: &mut [DomainAccumulator], drafts: &mut [PendingDraft]) {
+    let mut builders = FxHashMap::<(u32, SourceId), ExtendedSpanBuilder>::default();
+    for pending in drafts {
+        let encoded = pending.draft.encode_local_span_covers(|start, end| {
+            let mut owner = pending.domain;
+            while let DomainSource::Shares(earlier) = &domains[owner as usize].source {
+                owner = *earlier;
+            }
+            let DomainSource::Sources(database) = &mut domains[owner as usize].source else {
+                // With no source records, neither endpoint can render a position.
+                return Ok(start);
+            };
+            let source = start.source();
+            let builder = builders
+                .entry((owner, source))
+                .or_insert_with(|| database.take_diagnostic_span_builder(source));
+            start.join(end, builder)
+        });
+        match encoded {
+            Ok(()) => {}
+            Err((source, SpanJoinError::Capacity(error)))
+                if error.reason().reports_as_source_diagnostic() =>
+            {
+                pending.draft = token_lexical::source_span_capacity(
+                    error.start(),
+                    error.length(),
+                    SourceSpanCapacityResource::ExtendedSpan,
+                    Some(SourceSpan::new(source, LocalSpan::source_start())),
+                );
+            }
+            Err((_, error)) => crate::compiler_bug!(
+                CompilerStage::DiagnosticReporting,
+                "invalid diagnostic span cover: {error:?}"
+            ),
+        }
+    }
+    for ((domain, source), builder) in builders {
+        let DomainSource::Sources(database) = &mut domains[domain as usize].source else {
+            // Builders are taken only from owned source domains, which stay owned here.
+            unreachable!("a span builder belongs to its source database")
+        };
+        database.restore_diagnostic_span_builder(source, builder);
     }
 }
 

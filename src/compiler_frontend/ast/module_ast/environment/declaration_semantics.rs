@@ -138,8 +138,10 @@ fn classify_declaration(
 
     if let Some(type_id) = nominal_type_ids_by_path.get(&declaration.id) {
         return Ok(match type_environment.get(*type_id) {
-            Some(TypeDefinition::Struct(..)) => DeclarationSemanticKind::Struct,
-            Some(TypeDefinition::Choice(..)) => DeclarationSemanticKind::Choice,
+            Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                DeclarationSemanticKind::Choice
+            }
+            Some(TypeDefinition::Custom(_)) => DeclarationSemanticKind::Struct,
             _ => DeclarationSemanticKind::Value,
         });
     }

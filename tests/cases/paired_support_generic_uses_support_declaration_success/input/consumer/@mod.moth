@@ -1,5 +1,5 @@
 @pkg Box, show
 $export
-render || -> String:
+render {  -> String:
     return show(Box("ok"))
-;
+}

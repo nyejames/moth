@@ -1,0 +1,36 @@
+@vendor/drawing.js as drawing
+@project as project_values
+DISPLAY_LIMIT #= 8
+
+DISPLAY_TEXT must {
+    display |This, fallback String| -> String
+}
+Label = | title String? = none |
+Card type Content = | payload Content, heading String = "Café 🦋" |
+
+display |this Label, fallback String| -> String {
+    if this.title is |caption| {
+        $todo "Localise café 🦋"
+        return caption
+    else
+        return fallback
+    }
+}
+Label must DISPLAY_TEXT
+
+render type Item is DISPLAY_TEXT |item Item| -> String {
+    return item.display(fallback = "Café 🦋")
+}
+
+$export @cards/demo $doc [$md:**Cards**]
+show_card |label Label, ready Bool| -> String?, Error! {
+    assert(ready)
+    if ready {
+        icon = @vendor/drawing.js
+        home = @/
+        return [$html:<article data-icon="[icon]"><a href="[home]">[render(label)]</a>[$md:**Details**][$raw:-- return fake_call() 🦋]</article>]
+    else
+        return none
+    }
+}
+healthy = true

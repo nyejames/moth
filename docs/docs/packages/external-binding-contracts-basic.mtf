@@ -1,6 +1,6 @@
 External binding packages give you typed functions, constants and opaque types
 from code written outside Moth. The HTML builder supports annotated JavaScript
-imports. WIT component imports remain deferred.
+imports.
 
 ### Annotated JavaScript
 
@@ -52,7 +52,7 @@ Moth values that cross into JavaScript go by value. JavaScript can't hold
 references into Moth storage. Opaque handles represent foreign identities,
 not Moth references.
 
-### WIT is deferred
+### Wasm components
 
-Future Wasm component imports will use a value-only WIT profile. WIT resources,
-callbacks, async and streams remain deferred. See @#external-binding-contracts (External binding contracts advanced) for the full contract and deferred surface.
+Precompiled, general-purpose Wasm components use a value-only WIT interface.
+See @#external-binding-contracts (External binding contracts advanced).

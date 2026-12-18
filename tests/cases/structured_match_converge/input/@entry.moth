@@ -1,6 +1,6 @@
 -- Acyclic match with converging arms that must stay structured.
 
-classify |n I32| -> String:
+classify {n I32  -> String:
     label ~= ""
     if n is:
         0 => ~label = "zero"
@@ -9,7 +9,7 @@ classify |n I32| -> String:
         else => ~label = "many"
     ;
     return label
-;
+}
 
 result = classify(5)
 ~[:structured_match_converge result=[result]]

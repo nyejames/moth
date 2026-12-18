@@ -35,11 +35,10 @@ use std::sync::Arc;
 
 /// Frontend output for one module root ready for backend lowering.
 ///
-/// WHAT: a lane container with exactly an executable lane (typed HIR, its paired resource table,
-///       type environment and borrow facts), a link-facts lane (per-function runtime facts,
-///       fragments, root activity and docs).
-/// WHY: backends consume one stable module payload shape regardless of project type, with explicit
-///      ownership keeping HIR/type/borrow/resource pairing obvious at call sites.
+/// Executable state pairs typed HIR with its resources, types and borrow facts. Link facts carry
+/// runtime import candidates and per-function facts. Compiler metadata owns const entry fragments,
+/// root activity, documentation and materialisation context. These lanes let backends consume the
+/// same module payload across project types.
 pub(crate) struct Module {
     pub(crate) executable: ModuleExecutable,
     pub(crate) link_facts: ModuleLinkFacts,

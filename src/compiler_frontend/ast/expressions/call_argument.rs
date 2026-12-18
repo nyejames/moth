@@ -7,7 +7,6 @@
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -91,14 +90,6 @@ pub(crate) struct CallArgument<E = ExprId> {
     pub(crate) parameter_slot: Option<ParameterSlot>,
     /// One-based authored argument order, independent of the routed parameter slot.
     pub(crate) authored_ordinal: Option<std::num::NonZeroU32>,
-
-    /// Future input carried by a forwarded Route argument for immediate generic inference.
-    ///
-    /// WHAT: retains the input side of a Route reference, whose ordinary expression type only
-    ///       carries the output choice.
-    /// WHY: a nested generic call can infer its route input from the enclosing Route contract
-    ///      without inspecting either callable body.
-    pub(crate) route_future_input_type: Option<TypeId>,
 }
 
 impl<E> CallArgument<E> {
@@ -127,7 +118,6 @@ impl<E> CallArgument<E> {
             following_separator_span: None,
             parameter_slot: None,
             authored_ordinal: None,
-            route_future_input_type: None,
         }
     }
     /// Build a named call argument with the default passing mode derived from `access_mode`.
@@ -149,7 +139,6 @@ impl<E> CallArgument<E> {
             following_separator_span: None,
             parameter_slot: None,
             authored_ordinal: None,
-            route_future_input_type: None,
         }
     }
 
@@ -183,15 +172,6 @@ impl<E> CallArgument<E> {
         self
     }
 
-    /// Retain the future input selected by Route forwarding.
-    ///
-    /// WHY: the expression's ordinary type carries only the output choice, so generic inference
-    ///      needs this parse-time contract fact to recover the forwarded input.
-    pub(crate) fn with_route_future_input_type(mut self, input_type: TypeId) -> Self {
-        self.route_future_input_type = Some(input_type);
-        self
-    }
-
     /// Change only the expression edge when entering or leaving construction.
     pub(crate) fn map_value<T>(self, map: impl FnOnce(E) -> T) -> CallArgument<T> {
         CallArgument {
@@ -205,7 +185,6 @@ impl<E> CallArgument<E> {
             following_separator_span: self.following_separator_span,
             parameter_slot: self.parameter_slot,
             authored_ordinal: self.authored_ordinal,
-            route_future_input_type: self.route_future_input_type,
         }
     }
 }

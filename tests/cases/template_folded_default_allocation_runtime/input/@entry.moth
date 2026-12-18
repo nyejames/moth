@@ -1,0 +1,11 @@
+Holder = |data [I32] = [4]|
+Outer = |inner Holder = Holder()|
+
+trial {-> I32:
+    a ~= Outer()
+    b = Outer()
+    ~a.inner.data.push(9)
+    return b.inner.data.length() * 10 + a.inner.data.length()
+}
+
+~[:[trial()]]

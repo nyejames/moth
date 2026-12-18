@@ -19,6 +19,7 @@ fn parsed_type_ref_named_remaps_name_without_changing_span() {
     let mut parsed = ParsedTypeRef::Named {
         name: name_local,
         span,
+        local_binding: None,
     };
 
     global.intern("preexisting");
@@ -26,7 +27,9 @@ fn parsed_type_ref_named_remaps_name_without_changing_span() {
     parsed.remap_string_ids(&remap);
 
     match parsed {
-        ParsedTypeRef::Named { name, span: actual } => {
+        ParsedTypeRef::Named {
+            name, span: actual, ..
+        } => {
             assert_eq!(global.resolve(name), "MyType");
             assert_eq!(actual, span);
         }
@@ -44,10 +47,12 @@ fn parsed_type_ref_applied_remaps_nested_names() {
         base: Box::new(ParsedTypeRef::Named {
             name: box_name,
             span: Some(authored_span()),
+            local_binding: None,
         }),
         arguments: vec![ParsedTypeRef::Named {
             name: string_name,
             span: Some(authored_span()),
+            local_binding: None,
         }],
         span: Some(authored_span()),
     };
@@ -80,12 +85,14 @@ fn parsed_type_ref_collection_remaps_element_and_capacity_name() {
         element: Box::new(ParsedTypeRef::Named {
             name: element_name,
             span: Some(authored_span()),
+            local_binding: None,
         }),
         span: Some(authored_span()),
         fixed_capacity: Some(
             crate::compiler_frontend::datatypes::parsed::ParsedCollectionCapacity::BareConstant {
                 name: capacity_name,
                 span: Some(authored_span()),
+                local_binding: None,
             },
         ),
     };
@@ -119,6 +126,7 @@ fn parsed_type_ref_optional_remaps_inner_name() {
         inner: Box::new(ParsedTypeRef::Named {
             name: bool_name,
             span: Some(authored_span()),
+            local_binding: None,
         }),
         span: Some(authored_span()),
     };
@@ -145,10 +153,12 @@ fn parsed_type_ref_map_and_qualified_names_remap_recursively() {
         key: Box::new(ParsedTypeRef::Named {
             name: key_name,
             span: Some(authored_span()),
+            local_binding: None,
         }),
         value: Box::new(ParsedTypeRef::Qualified {
             path,
             span: Some(authored_span()),
+            local_binding: None,
         }),
         span: Some(authored_span()),
     };

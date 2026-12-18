@@ -42,7 +42,8 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
-use crate::compiler_frontend::datatypes::definitions::{ChoiceTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -1777,8 +1778,7 @@ fn lowers_receiver_method_call_with_receiver_as_first_argument() {
 
     builder.test_register_function_name(method_path, FunctionId(22));
 
-    let receiver_type_id =
-        builder.test_register_nominal_struct_type(receiver_struct, vec![], false);
+    let receiver_type_id = builder.test_register_nominal_struct_type(receiver_struct, vec![]);
     builder.test_register_struct_with_fields(
         StructId(21),
         receiver_struct,
@@ -1806,6 +1806,7 @@ fn lowers_receiver_method_call_with_receiver_as_first_argument() {
         .method_call_with_typed_arguments(
             (expressions.own(receiver), CallAccessMode::Mutable),
             method_path,
+            CallableEvaluation::Runtime,
             vec![CallArgument::positional(
                 expressions.own(seven),
                 CallAccessMode::Shared,
@@ -1876,6 +1877,7 @@ fn lowers_builtin_scalar_receiver_method_call_with_receiver_as_first_argument() 
         .method_call_with_typed_arguments(
             (expressions.own(receiver), CallAccessMode::Shared),
             method_path,
+            CallableEvaluation::Runtime,
             vec![],
             vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
             span,
@@ -2152,19 +2154,19 @@ fn named_call_stages_pins_and_values_in_authored_order_but_passes_abi_slots() {
     let fixture = PreparedHirFixture::new(
         r"Leaf = |item I32|
 Holder = |inner Leaf|
-mark || -> I32:
+mark {  -> I32:
     return 3
-;
-later || -> I32:
+}
+later {  -> I32:
     return 4
-;
-consume |marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot {I32}, tail I32, link ~I32|:
+}
+consume {marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot [I32], tail I32, link ~I32 :
     ~fixed = marker
-;
-probe |holder ~Holder, slot ~I32, list {I32}, owner ~I32|:
+}
+probe {holder ~Holder, slot ~I32, list [I32], owner ~I32 :
     alias ~= owner
     consume(fixed = ~holder.inner.item, slot = ~slot, link = ~alias, snapshot = copy list, fresh = 7, marker = mark(), tail = later())
-;
+}
 ",
     );
     let module = &fixture.hir;
@@ -2362,19 +2364,19 @@ fn fallible_source_method_acquires_receiver_before_authored_arguments() {
         let source = format!(
             r#"Pair = |left I32, right I32|
 Holder = |pair Pair|
-use_pair |this {mode}Pair, amount I32, spare I32 = 0| -> I32, Error!:
+use_pair {{this {mode}Pair, amount I32, spare I32 = 0  -> I32, Error!:
     return this.left + amount + spare
-;
-change |target ~{change_type}| -> I32{error_slot}:
+}}
+change {{target ~{change_type}  -> I32{error_slot}:
     ~target = {replacement}
     {later_return}
-;
-probe || -> I32:
+}}
+probe {{  -> I32:
     bucket ~= {initial}
     other ~= {initial}
     result = {receiver}.use_pair(amount = change(~{changed})) catch then 0
     return result + {read}
-;
+}}
 ~[:[probe()]]
 "#
         );
@@ -3790,11 +3792,8 @@ fn nominal_struct_identity_uses_field_parent_path() {
         vec![(FieldId(3), field_path, int_type)],
     );
 
-    let struct_type_id = builder.test_register_nominal_struct_type(
-        struct_path,
-        vec![(field_path, int_type, span)],
-        false,
-    );
+    let struct_type_id =
+        builder.test_register_nominal_struct_type(struct_path, vec![(field_path, int_type, span)]);
 
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let value = int_expr(&mut expressions, &mut builder.module_const_values, 42, span);
@@ -3845,7 +3844,6 @@ fn rejects_const_record_struct_instance_runtime_lowering() {
     let const_record_type_id = builder.test_register_nominal_struct_type(
         struct_path,
         vec![(field_path, builtin_type_ids::STRING, span)],
-        true,
     );
 
     let mut expressions = AstExpressionBuilder::new().unwrap();
@@ -3975,7 +3973,7 @@ fn field_access_uses_base_struct_identity_not_global_leaf_lookup() {
     );
 
     let local_struct_type_id =
-        builder.test_register_nominal_struct_type(struct_a, vec![(field_a, int_type, span)], false);
+        builder.test_register_nominal_struct_type(struct_a, vec![(field_a, int_type, span)]);
     register_local(
         &mut builder,
         local_name,
@@ -4050,7 +4048,6 @@ fn field_access_from_module_constant_base_materializes_temp_place() {
     let format_type_id = builder.test_register_nominal_struct_type(
         format_struct,
         vec![(center_field, builtin_type_ids::STRING, span)],
-        false,
     );
 
     let center_constant = constants
@@ -4146,7 +4143,6 @@ fn const_record_module_constant_field_access_lowers_field_value_without_struct_c
     let palette_type_id = builder.test_register_nominal_struct_type(
         palette_struct,
         vec![(red_field, builtin_type_ids::STRING, span)],
-        true,
     );
 
     let red_constant = constants
@@ -4743,7 +4739,7 @@ fn lowers_choice_variant_expression_to_hir_variant_construct() {
     assert!(
         matches!(
             hir_type,
-            Some(TypeDefinition::Choice(ChoiceTypeDefinition {
+            Some(TypeDefinition::Custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 ..
             }))

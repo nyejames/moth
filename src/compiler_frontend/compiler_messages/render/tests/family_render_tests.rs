@@ -54,7 +54,7 @@ use crate::compiler_frontend::compiler_messages::{
     NamespaceTypeValueMisuseKind, PathKind, ReceiverCallKind, TypeAnnotationContext,
     TypeMismatchContext, UnknownTypeNameSite, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, builtin_type_ids};
@@ -1044,11 +1044,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
             calls_data::invalid_collection_type(
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
                     capacity: 2,
-                    length: 3,
+                    length: Some(3),
                 },
                 None,
             ),
-            "Collection literal has more items than the fixed collection capacity allows.",
+            "Collection construction has an upper bound of 3 elements, exceeding fixed capacity 2.",
             "InitializerExceedsFixedCapacity",
         ),
         (
@@ -1061,19 +1061,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
+                InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
                 None,
             ),
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred.",
-            "ShorthandEmptyLiteralAmbiguous",
-        ),
-        (
-            calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                None,
-            ),
-            "Capacity-only shorthand requires a collection literal initializer.",
-            "ShorthandNonLiteralRhs",
+            "A fixed collection type requires both a capacity and an element type.",
+            "ShorthandCapacityNotAllowed",
         ),
         (
             generics_traits_api::invalid_generic_parameter(
@@ -1428,22 +1420,22 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     let error_path = path_fork
         .try_intern_portable_path("ParseFailure", &mut string_table)
         .expect("type path fits");
-    let (_, produced_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, produced_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let entry_error_path = path_fork
         .try_intern_portable_path("Error", &mut string_table)
         .expect("entry type path fits");
-    let (_, entry_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, entry_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: entry_error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let path_table = path_fork.snapshot_table();
     for count in [2, 5] {
@@ -1494,17 +1486,17 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     assert_eq!(
         view.types()
             .shape(facts.first_error_type.expect("produced error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: error_path,
-            const_record: false
+            has_variants: false
         }
     );
     assert_eq!(
         view.types()
             .shape(facts.second_error_type.expect("entry error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: entry_error_path,
-            const_record: false
+            has_variants: false,
         }
     );
     let context = DiagnosticRenderContext::new(&string_table).with_path_table(&path_table);
@@ -1705,6 +1697,104 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             "expected source-language text '{expected}' in: {rendered}"
         );
     }
+}
+
+#[test]
+fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
+    use InvalidTemplateStructureReason as Reason;
+    let mut types = TypeEnvironment::new();
+    let numbers = types.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
+    let strings = StringTable::new();
+    let paths = PathInternerFork::empty().snapshot_table();
+    let cases = [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            "invalid_template_structure.spread_requires_collection",
+            "A spread needs a non-optional ordered collection or String. Found Bool.",
+        ),
+        (
+            Reason::SpreadRequiresString { type_id: numbers },
+            "invalid_template_structure.spread_requires_string",
+            "A spread into text needs a String. Found [I32].",
+        ),
+        (
+            Reason::SpreadInSlotArgument,
+            "invalid_template_structure.spread_in_slot_argument",
+            "Pass the value as one argument, as in `[img, logo:Alt]`.",
+        ),
+        (
+            Reason::SpreadRequiresCompletedValue,
+            "invalid_template_structure.spread_requires_completed_value",
+            "Apply the wrapper first, as in `[card:]`.",
+        ),
+    ];
+    for (reason, key, message) in cases {
+        let report = compact_bag_for_test(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            Some(&types),
+        );
+        let view = report.first().unwrap();
+        assert_eq!(view.reason_key(), Some(key));
+        let context = DiagnosticRenderContext::new(&strings).with_path_table(&paths);
+        let terminal = terminal::format_guidance_view(view, context).join("\n");
+        let terse = terse::format_terse_diagnostic_view(view, context);
+        assert!(terminal.contains(message), "{terminal}");
+        assert!(terse.contains(message), "{terse}");
+    }
+}
+
+#[test]
+fn const_loop_step_diagnostics_use_a_heading_shared_by_statements_and_templates() {
+    for (reason, title) in [
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepIsZero,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNoProgress,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNotConst,
+            "Invalid template structure",
+        ),
+    ] {
+        let prepared = PreparedDiagnosticBatch::capture_from_bag(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            StringTable::new(),
+            None,
+            None,
+        );
+        let failure = finish_prepared_batch(prepared, StringTable::new());
+        let html = dev_server::render_compilation_result_html(&failure, Path::new("/tmp"));
+        assert!(
+            html.contains(&format!(r#"<span class="kind">{title}</span>"#)),
+            "wrong heading for {reason:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn direct_config_import_diagnostic_names_the_config_and_preserves_the_extensionless_alias() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let alias = path_fork
+        .try_intern_portable_path("input/config_alias", &mut string_table)
+        .expect("test path fits");
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from(imports::direct_special_file_import(alias, None)),
+        None,
+    );
+    let view = compact.first().expect("direct config import diagnostic");
+    let context = DiagnosticRenderContext::new(&string_table).with_path_fork(&path_fork);
+
+    assert_eq!(view.descriptor().code, "MOTH-IMPORT-0008");
+    assert_eq!(
+        terse::format_terse_diagnostic_view(view, context),
+        "E|MOTH-IMPORT-0008|||Cannot depend directly on '@config.moth' via 'input/config_alias'. `@config.moth` is a build-only source and is not importable."
+    );
 }
 
 #[test]

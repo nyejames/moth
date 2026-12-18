@@ -1,0 +1,6 @@
+build {flag Bool -> [1 String]:
+    return [loop "abc" |c|:[if flag:]]
+}
+
+consume {values [1 String] -> String: return "OK"}
+~[:[consume(build(true))]]

@@ -1,6 +1,6 @@
 //! Local finalization: the completed direct-interface phase after borrow validation.
 //!
-//! WHAT: owns [`PublicInterfaceDraft::finalize_after_borrow_validation`], which joins each
+//! WHAT: owns [`PublicInterfaceDraft::finalize_after_borrow_validation_with_allowed_origins`], which joins each
 //! exported concrete free function and receiver method to exactly one stable origin/local
 //! `FunctionId` mapping and retains the matching complete local [`PublicCallSummary`] as one
 //! [`ConcreteCallSummaryRecord`] in the completed [`LocalPublicInterface`].
@@ -31,17 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 impl PublicInterfaceDraft {
-    /// Finalize direct callable declaration records after borrow validation.
-    ///
-    /// WHAT: joins each exported concrete free function and receiver method to exactly one
-    /// stable origin/local `FunctionId` mapping and retains the matching complete local
-    /// [`PublicCallSummary`] as one [`ConcreteCallSummaryRecord`] in the completed phase.
-    /// Generic declarations never enter that table.
-    /// WHY: AST owns the public signature and declared parameter access while borrow validation
-    /// owns mutation, transfer and return-alias effects. This is the sole production
-    /// join point, so private functions and the entry remain ordinary local summaries and
-    /// never become consumer-visible public records. This consumes the pre-HIR draft and returns
-    /// the completed [`LocalPublicInterface`]; the draft cannot be finalized twice.
+    /// Finalize a draft in tests without sibling origins or ordered descriptors.
     #[cfg(test)]
     pub(crate) fn finalize_after_borrow_validation(
         self,
@@ -56,7 +46,19 @@ impl PublicInterfaceDraft {
         )
     }
 
-    /// Finalize while tolerating public origins published only by a sibling surface.
+    /// Finalize direct callable declaration records after borrow validation.
+    ///
+    /// Join each exported concrete runtime free function and receiver method to its stable origin,
+    /// local `FunctionId` and complete [`PublicCallSummary`]. Retain any ordered descriptor for
+    /// that callable as well. Const callables have no runtime body, so they keep their signatures
+    /// in the draft and module compilation freezes their executable artefacts separately. Generic
+    /// declarations do not enter the summary table.
+    ///
+    /// AST owns signatures and declared access; borrow validation owns mutation, transfer and
+    /// return-alias effects. This production join consumes the draft, leaving private functions
+    /// and the entry as local summaries rather than consumer-visible records.
+    ///
+    /// Public origins published only by a sibling surface are tolerated.
     ///
     /// A paired structural module shares one HIR owner across two interfaces. A helper callable
     /// exported by only one surface therefore appears in the shared HIR origin map but is not a
@@ -218,6 +220,9 @@ fn finalize_receiver_method_summaries(
                     method_receiver, receiver_origin
                 ),
             ));
+        }
+        if !method.evaluation.has_runtime_body() {
+            continue;
         }
         match method.category {
             PublicReceiverMethodCategory::ConcreteLocal => {

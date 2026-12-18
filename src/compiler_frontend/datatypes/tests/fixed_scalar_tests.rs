@@ -12,7 +12,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     intern_canonical_builtin,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::{StructTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::{
     BuiltinTypeKey as BridgeBuiltinTypeKey, GenericInstantiationKey, TypeIdentityKey,
@@ -109,12 +109,12 @@ fn generic_instances_of_different_fixed_scalars_are_distinct_identities() {
     let mut path_builder = PathInternerBuilder::new();
     let box_path = test_path(&mut path_builder, &mut string_table, "Box");
 
-    let (nominal_id, _) = environment.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0), // overwritten by `register_nominal_struct`
+    let (nominal_id, _) = environment.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
     let box_of_u8 = environment.intern_generic_instance(

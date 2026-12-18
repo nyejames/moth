@@ -1,8 +1,19 @@
-val #= Box()
+val #= DefaultPair()
+omitted #= Box(z = 30, y = 20)
+supplied #= Box(z = 90, x = 70, y = 80)
 
-Box = |
+DefaultPair = |
     x I32 = 1,
     y I32 = 2,
 |
+
+Box = |x I32 = 1, y I32, z I32|
+
+assert(omitted.x is 1)
+assert(omitted.y is 20)
+assert(omitted.z is 30)
+assert(supplied.x is 70)
+assert(supplied.y is 80)
+assert(supplied.z is 90)
 
 ~[:struct_default_pending_constructor x=[val.x] y=[val.y]]

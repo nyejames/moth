@@ -1,7 +1,7 @@
 $export
-wrap_message #|label String| -> String:
+wrap_message #{label String  -> String:
     return [:shape:[label]]
-;
+}
 
 $export
 Shape = |
@@ -9,9 +9,9 @@ Shape = |
     height I32,
 |
 
-area |this Shape| -> I32:
+area {this Shape  -> I32:
     return this.width * this.height catch then 0
-;
+}
 
 $export
 UNIT #= 7

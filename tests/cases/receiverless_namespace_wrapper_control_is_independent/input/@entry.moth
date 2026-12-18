@@ -1,0 +1,4 @@
+@helpers as helpers
+imported {flag Bool, n I32:
+    out = [:[helpers.lead, if flag:word][n]]
+}

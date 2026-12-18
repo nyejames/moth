@@ -33,7 +33,7 @@ pub(crate) enum WasmAbiType {
     F32,
     F64,
     Handle,
-    /// Explicit "no value" marker used for unit-return functions.
+    /// Internal marker for Unit-typed locals; unit returns have an empty ABI result list.
     Void,
 }
 

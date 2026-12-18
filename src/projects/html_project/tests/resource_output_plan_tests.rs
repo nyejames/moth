@@ -27,13 +27,13 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableProviderResourceOwnerId,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
+    ExactPackageBuild, ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId, SourceSpan,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -797,10 +797,15 @@ fn live_resource_use_spans_override_intern_span() {
             span: Some(second_live_span),
         });
 
-    let mut spans = HashMap::new();
-    record_reachable_resource_spans(&mut spans, &module, None, &reachability).unwrap();
-    let mut union = ResourceOriginUnion::new();
-    union.insert(origin);
+    let mut union = ResourceOriginUnion::for_entry();
+    crate::build_system::resource_unions::append_reachable_resource_uses(
+        &mut union,
+        &module,
+        &reachability,
+        None,
+    )
+    .unwrap();
+    let spans = HashMap::new();
     let mut plan = HtmlResourceOutputPlan::new("app");
     plan.plan_union(
         &union,
@@ -844,11 +849,7 @@ fn later_live_use_replaces_intern_fallback_span() {
     let mut fallback_spans = HashMap::new();
     fallback_spans.insert(
         origin.clone(),
-        OriginAuthoredSpans {
-            executable: Vec::new(),
-            metadata: Vec::new(),
-            fallback: Some(ResourceDiagnosticSite::project(intern_span)),
-        },
+        Some(ResourceDiagnosticSite::project(intern_span)),
     );
     plan.plan_union(
         &union,
@@ -862,20 +863,12 @@ fn later_live_use_replaces_intern_fallback_span() {
         Some(ResourceDiagnosticSite::project(intern_span))
     );
 
-    let mut live_spans = HashMap::new();
-    live_spans.insert(
+    plan.plan_origin(
         origin,
-        OriginAuthoredSpans {
-            executable: vec![Some(ResourceDiagnosticSite::project(live_span))],
-            metadata: Vec::new(),
-            fallback: Some(ResourceDiagnosticSite::project(intern_span)),
-        },
-    );
-    plan.plan_union(
-        &union,
-        &live_spans,
+        Some(ResourceDiagnosticSite::project(live_span)),
         context,
         &mut DiagnosticStringBuilder::new(&mut string_table),
+        ResourceUseKind::Executable,
     )
     .unwrap();
 
@@ -926,12 +919,61 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
             owner: FunctionId(0),
             span: Some(live_span),
         });
-    let mut spans = HashMap::new();
-    record_reachable_resource_spans(&mut spans, &module, None, &reachability).unwrap();
-    record_const_fragment_resource_spans(&mut spans, &module, None);
-
-    let mut union = ResourceOriginUnion::new();
-    union.insert(origin.clone());
+    let mut union = ResourceOriginUnion::for_entry();
+    crate::build_system::resource_unions::append_entry_module_resources(
+        &mut union,
+        &module,
+        &reachability,
+        None,
+    )
+    .unwrap();
+    let package_domain = StablePackageIdentity::source_package(PackageOrigin::Dependency, "linked");
+    let mut linked = crate::projects::html_project::tests::test_support::create_test_module(
+        PathBuf::from("linked/@mod.moth"),
+        &mut string_table,
+    );
+    let linked_id = linked
+        .executable
+        .resource_table
+        .intern_origin(origin.clone(), None);
+    let linked_span = authored_span(8);
+    let mut linked_reachability = HirReachability::default();
+    for span in [Some(linked_span), None] {
+        linked_reachability
+            .reachable_resource_uses
+            .push(ReachableResourceUse {
+                resource_id: linked_id,
+                owner: FunctionId(0),
+                span,
+            });
+    }
+    crate::build_system::resource_unions::append_reachable_resource_uses(
+        &mut union,
+        &linked,
+        &linked_reachability,
+        Some(&package_domain),
+    )
+    .unwrap();
+    let uses = &union.occurrences().unwrap()[&origin];
+    assert_eq!(
+        uses.executable
+            .iter()
+            .map(|site| (site.span, site.source_domain.clone()))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some(live_span), None),
+            (Some(linked_span), Some(package_domain)),
+            (
+                None,
+                Some(StablePackageIdentity::source_package(
+                    PackageOrigin::Dependency,
+                    "linked"
+                ))
+            ),
+        ]
+    );
+    assert_eq!(uses.metadata[0].span, Some(fragment_span));
+    let spans = HashMap::new();
     let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
     let mut plan = HtmlResourceOutputPlan::new("app");
     plan.plan_origin(
@@ -964,12 +1006,50 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
         Some(ResourceDiagnosticSite::project(live_span))
     );
     assert!(record.has_executable_use);
+    assert_eq!(
+        record
+            .uses
+            .iter()
+            .map(|use_record| use_record.authored_span.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            Some(ResourceDiagnosticSite::project(metadata_span)),
+            Some(ResourceDiagnosticSite::project(fragment_span)),
+            Some(ResourceDiagnosticSite::project(live_span)),
+            Some(ResourceDiagnosticSite {
+                span: linked_span,
+                source_domain: Some(StablePackageIdentity::source_package(
+                    PackageOrigin::Dependency,
+                    "linked"
+                ))
+            }),
+            None,
+        ]
+    );
     assert!(record.uses.iter().any(|use_record| {
         use_record.authored_span == Some(ResourceDiagnosticSite::project(fragment_span))
     }));
     assert!(record.uses.iter().any(|use_record| {
         use_record.authored_span == Some(ResourceDiagnosticSite::project(metadata_span))
     }));
+}
+
+#[test]
+fn missing_and_spanless_fallbacks_are_infrastructure_failures() {
+    let mut strings = StringTable::new();
+    let origin = module_resource_origin("app", "", "assets/missing.svg");
+    let mut union = ResourceOriginUnion::new();
+    union.insert(origin.clone());
+    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
+    for fallback in [HashMap::new(), HashMap::from([(origin.clone(), None)])] {
+        let result = HtmlResourceOutputPlan::new("app").plan_union(
+            &union,
+            &fallback,
+            context.clone(),
+            &mut DiagnosticStringBuilder::new(&mut strings),
+        );
+        assert!(matches!(result, Err(PreparedFailure::Infrastructure(_))));
+    }
 }
 
 #[test]
@@ -1067,6 +1147,45 @@ fn project_local_origin_preserves_entry_root_relative_path() {
         plan.records[0].output_path,
         PathBuf::from("docs/getting-started/assets/logo.svg")
     );
+}
+
+#[test]
+fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() {
+    let mut string_table = StringTable::new();
+    let mut plan = HtmlResourceOutputPlan::new("app");
+    let context = ResourceUrlContext::page_document(Path::new("index.html")).unwrap();
+    let mut outputs = HashSet::new();
+
+    let long_label = format!("2027.2-{}", "a".repeat(120));
+    for build in ["2027.2", "2027.2-debug", "2027.3", &long_label] {
+        let package = StablePackageIdentity::external_package(
+            "renderer".to_owned(),
+            ExactPackageBuild::parse(build).unwrap(),
+        );
+        let origin = module_resource_origin_with_identity(
+            package,
+            "widgets",
+            ModuleRootRole::Support,
+            "assets/logo.svg",
+        );
+        plan.plan_origin(
+            origin.clone(),
+            None,
+            context.clone(),
+            &mut DiagnosticStringBuilder::new(&mut string_table),
+            ResourceUseKind::Executable,
+        )
+        .expect("same-path resources from independent builds must not collide");
+        let output = &plan.record_for_origin(&origin).unwrap().output_path;
+        assert!(output.starts_with("_moth/packages"));
+        assert!(
+            output
+                .components()
+                .all(|component| component.as_os_str().len() <= 255)
+        );
+        assert!(output.ends_with("widgets/assets/logo.svg"));
+        assert!(outputs.insert(output.clone()), "{build} reused {output:?}");
+    }
 }
 
 #[test]

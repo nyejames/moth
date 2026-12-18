@@ -29,7 +29,7 @@ Canonical authorities:
 
 Investigate a richer borrow-level call boundary for Boracle.
 
-Moth calls are statically resolved. Generated generics are concrete before borrow validation. There are no trait objects, general function values, closures or unsafe pointers. Boracle should exploit those restrictions rather than reducing every call to one parameter-access list and one unioned return-alias fact.
+This experiment targets statically resolved calls, including concrete generic instances. For an opaque callback invocation, account conservatively for aliases reachable through both the invocation arguments and the captured environment. A zero-argument callback can return borrowed data. If the normalized problem cannot represent those sources, record the case as unsupported in the experiment. [Closures V1](../../../docs/closures/closures.mtf)
 
 This package explores:
 
@@ -293,7 +293,7 @@ Fallible control flow already has separate success and error edges. Borrow summa
 
 ### Summary and reasoning
 
-Static calls make recursive summary convergence practical. Use a small finite lattice before exposing any new cross-module contract.
+Statically resolved calls identify the edges for recursive summary convergence. Use a small finite lattice before exposing any new cross-module contract.
 
 ### Work
 
@@ -333,10 +333,10 @@ exclusive access at dispatch. Projected mutable arguments and receivers hold
 their captured cells exclusively from their written positions. Reproduce
 this baseline in future Boracle replay before comparing alternatives.
 
-**Question:** Can one call-access rule reserve both whole and projected places
-at their authored evaluation positions and activate exclusivity at dispatch?
-The BC-06 closeout doesn't implement projected two-phase reservation, and
-broader Boracle implementation stays inactive.
+**Question:** Can whole and projected places use the same reservation rule
+for direct calls with known argument order and effects? BC-06 does not
+implement projected two-phase reservation. An opaque callback supplies no
+direct-callee proof for this experiment. Boracle implementation remains inactive.
 
 Any candidate must preserve captured location identity, mutation permissions,
 receiver stability and authored evaluation order. Evaluate the base and

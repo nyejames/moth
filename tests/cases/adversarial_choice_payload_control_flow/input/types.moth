@@ -10,10 +10,10 @@ TaskResult ::
     Pending,
 ;
 
-format_task |t TaskResult| -> String:
+format_task {t TaskResult  -> String:
     if t is:
         Success(value, label) => return "ok"
         Failure(reason, code) => return "err"
         Pending => return "pending"
     ;
-;
+}

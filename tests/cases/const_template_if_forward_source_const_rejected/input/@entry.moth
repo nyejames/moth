@@ -2,4 +2,12 @@
     Forward source const visible
 ]
 
+[if false:
+    [loop 0 to limit by stride |index|:[index]]
+    [loop palette |colour|:[colour]]
+]
+
 show_banner #= true
+limit #I32 = 3
+stride #I32 = 1
+palette #[String] = ["red"]

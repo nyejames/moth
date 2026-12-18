@@ -1,4 +1,4 @@
-parse |text String| -> I32:
+parse {text String  -> I32:
     value I32 = cast text catch |err|:
         code I32 = cast err.code catch:
             then 0
@@ -7,7 +7,7 @@ parse |text String| -> I32:
     ;
 
     return value
-;
+}
 
 ok = parse("42")
 underscore = parse("1_000")

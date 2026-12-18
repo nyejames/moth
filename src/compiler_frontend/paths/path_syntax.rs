@@ -101,10 +101,20 @@ pub struct PathSyntax {
     pub span: LocalSpan,
 }
 
+/// Lossless, source-local syntax present only on qualified config paths.
+#[derive(Clone, Debug)]
+pub(crate) struct PathBuildQualifierSyntax {
+    pub(crate) spelling: Box<str>,
+    pub(crate) span: LocalSpan,
+    pub(crate) path_span: LocalSpan,
+}
+
 /// Dense source-owned store of authored path rows.
 #[derive(Clone, Debug, Default)]
 pub struct PathSyntaxTable {
     paths: Vec<PathSyntax>,
+    // Sparse by design: ordinary paths do not pay for the config-only payload.
+    build_qualifiers: Vec<(PathSyntaxId, PathBuildQualifierSyntax)>,
     owner_source: Option<SourceId>,
     frozen: bool,
 }
@@ -118,6 +128,7 @@ impl PathSyntaxTable {
     pub fn with_source(source: SourceId) -> Self {
         Self {
             paths: Vec::new(),
+            build_qualifiers: Vec::new(),
             owner_source: Some(source),
             frozen: false,
         }
@@ -170,6 +181,29 @@ impl PathSyntaxTable {
             .iter()
             .enumerate()
             .filter_map(|(index, path)| Some((PathSyntaxId::from_index(index)?, path)))
+    }
+
+    pub(crate) fn build_qualifier(&self, path: PathSyntaxId) -> Option<&PathBuildQualifierSyntax> {
+        let index = self
+            .build_qualifiers
+            .binary_search_by_key(&path, |(id, _)| *id)
+            .ok()?;
+        Some(&self.build_qualifiers[index].1)
+    }
+
+    pub(crate) fn build_qualifiers(&self) -> &[(PathSyntaxId, PathBuildQualifierSyntax)] {
+        &self.build_qualifiers
+    }
+
+    /// Attach syntax as part of the lexer's append of a fresh row.
+    pub(crate) fn record_build_qualifier(
+        &mut self,
+        path: PathSyntaxId,
+        qualifier: PathBuildQualifierSyntax,
+    ) {
+        debug_assert!(!self.frozen);
+        debug_assert_eq!(path.index(), self.paths.len().checked_sub(1));
+        self.build_qualifiers.push((path, qualifier));
     }
 
     /// Read one path row through a fallible boundary.

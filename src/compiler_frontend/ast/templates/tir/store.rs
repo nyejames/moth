@@ -25,8 +25,13 @@ mod store_support;
 
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::ConstValueId;
-use crate::compiler_frontend::ast::templates::template::{SlotPlaceholder, TemplateType};
+use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::template::{
+    StoredTemplateKind, TemplateSegmentOrigin, TemplateType,
+};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ChildTemplateOccurrenceId, ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId,
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
@@ -43,16 +48,19 @@ use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirExpressionOverlay, TirSlotResolutionOverlay, TirWrapperContextOverlay,
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
+use crate::compiler_frontend::ast::templates::tir::refs::{
+    TemplateTirChildReference, TemplateTirReference,
+};
 use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
 };
-use crate::compiler_frontend::ast::templates::tir::wrapper_sets::wrapper_sets_are_equivalent;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 pub(crate) use control_flow::ControlFlowBodyKind;
 #[cfg(test)]
@@ -76,11 +84,25 @@ pub(crate) struct TemplateWrapperSet {
     pub(crate) wrappers: Vec<TemplateWrapperReference>,
 }
 
+/// The application owns the prefix. Inherited wrapper arguments follow it
+/// for replay but do not acquire the application's scheduling obligations.
+#[derive(Clone, Debug)]
+struct SlotFoldSources {
+    nodes: Rc<[TemplateIrNodeId]>,
+    retained_count: usize,
+}
+
 /// Half-open range of one template's entries in `presence_only_payload_nodes`.
 #[derive(Clone, Copy, Debug)]
 struct PresenceOnlyPayloadRange {
     start: usize,
     end: usize,
+}
+
+#[derive(Debug, Default)]
+struct InlineTemplateOccurrence {
+    skipped_fold: bool,
+    root: Option<TemplateIrId>,
 }
 
 // -------------------------
@@ -104,6 +126,10 @@ pub(crate) struct TemplateIrStore {
     next_numeric_template_intake: u32,
 
     templates: Vec<TemplateIr>,
+    completed_slot_schemas: FxHashMap<
+        (TemplateIrId, super::overlays::TemplateViewContext),
+        Rc<super::slot_layout::TirSlotSchema>,
+    >,
     nodes: Vec<TemplateIrNode>,
     wrapper_sets: Vec<TemplateWrapperSet>,
     slot_plans: Vec<SlotPlanSlot>,
@@ -133,6 +159,14 @@ pub(crate) struct TemplateIrStore {
     /// WHY: every reference to one constant must share one TIR root, so the rebuild runs once per
     ///      `ConstValueId` per module build instead of once per reference.
     rebuilt_const_template_roots: FxHashMap<ConstValueId, TemplateIrId>,
+    /// Donors of the imported template sites rebuilt roots carry. Scope contexts on this store
+    /// share the handle so a diagnostic can label a site while the store is borrowed.
+    site_owners: Rc<super::slot_layout::TemplateSiteOwners>,
+    /// Only structural values need an entry, keyed by their exact prepared view.
+    stored_template_kinds: FxHashMap<TemplateTirReference, StoredTemplateKind>,
+    /// Facts tied to the authored use. A binding read or function result has
+    /// its own expression identity and does not inherit an inline boundary.
+    inline_template_occurrences: FxHashMap<ExprId, InlineTemplateOccurrence>,
     /// Authored name of an `$in` contribution that came from a named constant.
     ///
     /// WHAT: maps one `InsertContribution` node to the source-visible name the author wrote.
@@ -152,13 +186,35 @@ pub(crate) struct TemplateIrStore {
     /// WHAT: maps one template to its range of discarded payload nodes in
     ///       `presence_only_payload_nodes`. Every derived version of a template shares
     ///       its source's range.
-    /// WHY: the payload never renders, so it stays out of the composed tree, yet a
-    ///      const-required template must still validate it. Const preparation reads the
-    ///      payload here with the walked template's view and loop bindings; nothing else
-    ///      consumes it, so it never reaches folding, runtime planning or HIR. A derived
-    ///      version replaces its source's reference, so it must keep the obligation.
+    /// WHY: preparation needs retained numeric positions and, when required,
+    ///      const eligibility. Capacity proof still checks independent fixed
+    ///      receivers. Neither reader evaluates these payloads or contributes
+    ///      them to runtime plans or HIR.
     presence_only_payloads: FxHashMap<TemplateIrId, PresenceOnlyPayloadRange>,
     presence_only_payload_nodes: Vec<TemplateIrNodeId>,
+    // Ordered contributions retain authored source order even when the composed
+    // tree repeats or reorders their occurrences.
+    ordered_slot_fold_sources: FxHashMap<TemplateIrId, SlotFoldSources>,
+    // Only shared loop receivers need a separate aggregate contract. The
+    // authored source prefix executes on first entry; inherited sources replay
+    // later, when the aggregate exists.
+    loop_heads: FxHashMap<TemplateIrId, LoopHeadContract>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LoopHeadContract {
+    marker: TemplateIrNodeId,
+    aggregate: ConstructionOutput,
+    source_count: usize,
+}
+
+pub(super) struct LoopHead<'a> {
+    pub(super) prefix: &'a [TemplateIrNodeId],
+    pub(super) receiver: TemplateIrNodeId,
+    pub(super) marker: TemplateIrNodeId,
+    pub(super) reference: super::refs::TemplateTirChildReference,
+    pub(super) aggregate: ConstructionOutput,
+    pub(super) sources: &'a [TemplateIrNodeId],
 }
 
 impl TemplateIrStore {
@@ -169,6 +225,7 @@ impl TemplateIrStore {
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::new(),
+            completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
             wrapper_sets: Vec::new(),
             slot_plans: Vec::new(),
@@ -181,10 +238,15 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            site_owners: Rc::default(),
+            stored_template_kinds: FxHashMap::default(),
+            inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
+            ordered_slot_fold_sources: FxHashMap::default(),
+            loop_heads: FxHashMap::default(),
         }
     }
 
@@ -202,6 +264,7 @@ impl TemplateIrStore {
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::with_capacity(template_capacity),
+            completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
             wrapper_sets: Vec::with_capacity(side_capacity),
             slot_plans: Vec::with_capacity(side_capacity),
@@ -214,16 +277,91 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            site_owners: Rc::default(),
+            stored_template_kinds: FxHashMap::default(),
+            inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
             slot_insert_directive_spans: FxHashMap::default(),
             presence_only_payloads: FxHashMap::default(),
             presence_only_payload_nodes: Vec::new(),
+            ordered_slot_fold_sources: FxHashMap::default(),
+            loop_heads: FxHashMap::default(),
         }
     }
 
+    pub(crate) fn record_skipped_inline_fold(&mut self, expression: ExprId) {
+        self.inline_template_occurrences
+            .entry(expression)
+            .or_default()
+            .skipped_fold = true;
+    }
+
+    pub(crate) fn is_skipped_inline_fold(&self, expression: ExprId) -> bool {
+        self.inline_template_occurrences
+            .get(&expression)
+            .is_some_and(|facts| facts.skipped_fold)
+    }
+
+    pub(crate) fn record_inline_template_root(&mut self, expression: ExprId, root: TemplateIrId) {
+        self.inline_template_occurrences
+            .entry(expression)
+            .or_default()
+            .root = Some(root);
+    }
+
+    pub(super) fn renders_inline(&self, node: &TemplateIrNode, expression: ExprId) -> bool {
+        node.ordered_role != Some(OrderedContributionRole::StoreOne)
+            || (!node.ordinary_head_item
+                && self
+                    .inline_template_root(expression)
+                    .is_some_and(|template| template.is_receiver_application))
+    }
+
+    pub(super) fn inline_template_root(&self, expression: ExprId) -> Option<&TemplateIr> {
+        let root = self.inline_template_occurrences.get(&expression)?.root?;
+        self.get_template(root)
+    }
+
+    pub(crate) fn completed_slot_schema(
+        &self,
+        root: TemplateIrId,
+        context: super::overlays::TemplateViewContext,
+    ) -> Option<&Rc<super::slot_layout::TirSlotSchema>> {
+        self.completed_slot_schemas.get(&(root, context))
+    }
+
+    pub(crate) fn remember_completed_slot_schema(
+        &mut self,
+        reference: TemplateTirReference,
+        schema: Rc<super::slot_layout::TirSlotSchema>,
+    ) {
+        self.completed_slot_schemas
+            .insert((reference.root, reference.context), schema);
+    }
+
     /// Returns the TIR root already rebuilt for one imported const-template constant.
+    pub(crate) fn site_owners(&self) -> &Rc<super::slot_layout::TemplateSiteOwners> {
+        &self.site_owners
+    }
+
     pub(crate) fn rebuilt_const_template_root(&self, value: ConstValueId) -> Option<TemplateIrId> {
         self.rebuilt_const_template_roots.get(&value).copied()
+    }
+
+    /// Records the structural verdict for the exact prepared value view.
+    pub(crate) fn remember_stored_template_kind(
+        &mut self,
+        reference: TemplateTirReference,
+        kind: StoredTemplateKind,
+    ) {
+        self.stored_template_kinds.insert(reference, kind);
+    }
+
+    pub(crate) fn stored_template_kind(
+        &self,
+        reference: TemplateTirReference,
+    ) -> Option<StoredTemplateKind> {
+        self.stored_template_kinds.get(&reference).copied()
     }
 
     /// Records the TIR root rebuilt for one imported const-template constant.
@@ -451,10 +589,15 @@ impl TemplateIrStore {
             root: new_root,
             style: source_template.style.clone(),
             kind: source_template.kind.clone(),
+            insert_route_source: source_template.insert_route_source,
             summary,
             span: source_template.span,
+            declaration_site: source_template.declaration_site,
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
+            output: source_template.output,
+            is_receiver_application: source_template.is_receiver_application,
+            capacity_bound: source_template.capacity_bound,
         })
     }
 
@@ -474,10 +617,25 @@ impl TemplateIrStore {
         if let Some(range) = self.presence_only_payloads.get(&source).copied() {
             self.presence_only_payloads.insert(template_id, range);
         }
+        if let Some(contract) = self.loop_heads.get(&source).copied() {
+            self.loop_heads.insert(template_id, contract);
+        }
+        if let Some(sources) = self.ordered_slot_fold_sources.get(&source) {
+            self.ordered_slot_fold_sources
+                .insert(template_id, sources.clone());
+        }
         if let Some(span) = self.slot_insert_directive_spans.get(&source).copied() {
             self.slot_insert_directive_spans.insert(template_id, span);
         }
         template_id
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn mark_receiver_application(
+        &mut self,
+        id: TemplateIrId,
+    ) -> Result<(), InfrastructureFailure> {
+        self.template_mut(id)?.is_receiver_application = true;
+        Ok(())
     }
 
     pub(crate) fn set_template_kind(
@@ -487,6 +645,15 @@ impl TemplateIrStore {
     ) -> Result<(), InfrastructureFailure> {
         let template = self.template_mut(id)?;
         template.kind = kind;
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast) fn set_capacity_bound(
+        &mut self,
+        id: TemplateIrId,
+        bound: usize,
+    ) -> Result<(), InfrastructureFailure> {
+        self.template_mut(id)?.capacity_bound = Some(bound);
         Ok(())
     }
 
@@ -601,13 +768,105 @@ impl TemplateIrStore {
         self.presence_only_payloads.insert(template, range);
     }
 
-    /// Returns the presence-only payload nodes one template owes const validation for.
     pub(crate) fn presence_only_payloads(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
         self.presence_only_payloads
             .get(&template)
             .map_or(&[], |range| {
                 &self.presence_only_payload_nodes[range.start..range.end]
             })
+    }
+
+    pub(super) fn record_loop_head(
+        &mut self,
+        receiver: TemplateIrId,
+        marker: TemplateIrNodeId,
+        aggregate: ConstructionOutput,
+        source_count: usize,
+    ) {
+        self.loop_heads.insert(
+            receiver,
+            LoopHeadContract {
+                marker,
+                aggregate,
+                source_count,
+            },
+        );
+    }
+
+    /// A composed head ends in its receiver, after the ordinary prefix.
+    pub(super) fn loop_head(&self, root: TemplateIrNodeId) -> Option<LoopHead<'_>> {
+        let TemplateIrNodeKind::Sequence { children } = &self.get_node(root)?.kind else {
+            return None;
+        };
+        let (&receiver, prefix) = children.split_last()?;
+        let TemplateIrNodeKind::ChildTemplate { reference, .. } = &self.get_node(receiver)?.kind
+        else {
+            return None;
+        };
+        let contract = self.loop_heads.get(&reference.root)?;
+        Some(LoopHead {
+            prefix,
+            receiver,
+            reference: *reference,
+            marker: contract.marker,
+            aggregate: contract.aggregate,
+            sources: &self.ordered_slot_fold_sources(reference.root)[..contract.source_count],
+        })
+    }
+
+    pub(crate) fn record_ordered_slot_fold_sources(
+        &mut self,
+        template: TemplateIrId,
+        mut sources: Vec<TemplateIrNodeId>,
+        retain_sources: bool,
+    ) {
+        if !sources.is_empty() {
+            let retained_count = if retain_sources { sources.len() } else { 0 };
+            // An outer application evaluates its arguments before replaying any
+            // sources owned by the wrapper it applies.
+            if let Some(inherited) = self.ordered_slot_fold_sources.get(&template) {
+                sources.extend_from_slice(&inherited.nodes);
+            }
+            self.ordered_slot_fold_sources.insert(
+                template,
+                SlotFoldSources {
+                    nodes: sources.into(),
+                    retained_count,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn ordered_slot_fold_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
+        self.ordered_slot_fold_sources
+            .get(&template)
+            .map_or(&[], |sources| &sources.nodes)
+    }
+
+    /// Preparation and dependency discovery must see consumed sources even if no replay survives.
+    pub(super) fn retained_slot_sources(&self, template: TemplateIrId) -> &[TemplateIrNodeId] {
+        self.ordered_slot_fold_sources
+            .get(&template)
+            .map_or(&[], |sources| &sources.nodes[..sources.retained_count])
+    }
+
+    pub(crate) fn remap_ordered_slot_fold_sources(
+        &mut self,
+        template: TemplateIrId,
+        remapped: &FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
+    ) {
+        if let Some(sources) = self.ordered_slot_fold_sources.get_mut(&template)
+            && sources
+                .nodes
+                .iter()
+                .any(|node| remapped.get(node).is_some_and(|copy| copy != node))
+        {
+            for node in Rc::make_mut(&mut sources.nodes) {
+                if let Some(&copy) = remapped.get(node) {
+                    *node = copy;
+                }
+            }
+        }
     }
 
     pub(crate) fn push_wrapper_set(
@@ -624,7 +883,7 @@ impl TemplateIrStore {
         wrappers: &[TemplateWrapperReference],
     ) -> TemplateWrapperSetId {
         for (index, existing) in self.wrapper_sets.iter().enumerate() {
-            if wrapper_sets_are_equivalent(&existing.wrappers, wrappers) {
+            if existing.wrappers == wrappers {
                 increment_ast_counter(AstCounter::TirWrapperSetReuseHits);
                 return TemplateWrapperSetId::new(index);
             }
@@ -634,37 +893,6 @@ impl TemplateIrStore {
         self.push_wrapper_set(TemplateWrapperSet {
             wrappers: wrappers.to_vec(),
         })
-    }
-
-    fn push_or_reuse_optional_wrapper_set(
-        &mut self,
-        wrappers: &[TemplateWrapperReference],
-    ) -> Option<TemplateWrapperSetId> {
-        if wrappers.is_empty() {
-            return None;
-        }
-
-        Some(self.push_or_reuse_wrapper_set(wrappers))
-    }
-
-    pub(crate) fn tir_slot_placeholder_from_ast(
-        &mut self,
-        placeholder: &SlotPlaceholder,
-    ) -> TirSlotPlaceholder {
-        let occurrence_id = self.next_slot_occurrence_id();
-        let applied_child_wrapper_set =
-            self.push_or_reuse_optional_wrapper_set(&placeholder.applied_child_wrappers);
-        let child_wrapper_set =
-            self.push_or_reuse_optional_wrapper_set(&placeholder.child_wrappers);
-
-        TirSlotPlaceholder::with_wrapper_sets(
-            placeholder.key.to_owned(),
-            occurrence_id,
-            placeholder.default,
-            applied_child_wrapper_set,
-            child_wrapper_set,
-            placeholder.skip_parent_child_wrappers,
-        )
     }
 
     pub(crate) fn get_template(&self, id: TemplateIrId) -> Option<&TemplateIr> {
@@ -692,6 +920,27 @@ impl TemplateIrStore {
         self.nodes.get(id.index())
     }
 
+    /// Borrow the children of a required sequence. Unlike slot routing, a leaf
+    /// here cannot stand in for a sequence of one.
+    pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
+        &self,
+        node_id: TemplateIrNodeId,
+    ) -> Result<&[TemplateIrNodeId], InfrastructureFailure> {
+        let node = self.get_node(node_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("TIR sequence-children lookup: node {node_id} was missing from the store."),
+            )
+        })?;
+        match &node.kind {
+            TemplateIrNodeKind::Sequence { children } => Ok(children),
+            _ => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("TIR sequence-children lookup: node {node_id} was not a Sequence root."),
+            )),
+        }
+    }
+
     pub(crate) fn replace_child_template_reference(
         &mut self,
         node_id: TemplateIrNodeId,
@@ -708,6 +957,84 @@ impl TemplateIrStore {
         Ok(())
     }
 
+    pub(super) fn child_template_kind(
+        &mut self,
+        child: &TemplateTirReference,
+    ) -> TemplateIrNodeKind {
+        TemplateIrNodeKind::ChildTemplate {
+            reference: TemplateTirChildReference::new(child.root, child.phase, child.context),
+            occurrence_id: self.next_child_template_occurrence_id(),
+        }
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_expression(
+        &mut self,
+        node: TemplateIrNodeId,
+        origin: TemplateSegmentOrigin,
+        expression: ExprId,
+    ) -> Result<(), InfrastructureFailure> {
+        let site_id = self.next_expression_site_id();
+        let row = self.node_mut(node)?;
+        row.kind = TemplateIrNodeKind::DynamicExpression {
+            expression,
+            origin,
+            site_id,
+        };
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_child(
+        &mut self,
+        node: TemplateIrNodeId,
+        child: &TemplateTirReference,
+        carrier: bool,
+    ) -> Result<(), InfrastructureFailure> {
+        let kind = match self.get_template(child.root).map(|root| &root.kind) {
+            _ if carrier => {
+                // Intake proved one whole inline insert under transparent brackets.
+                let contributions = super::stored_insert_contribution_templates(self, child.root)?;
+                let Some([insert]) = contributions.as_deref() else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "A transparent insert lost its sole contribution during completion.",
+                    ));
+                };
+                self.node_mut(node)?.span = insert.span;
+                if let Some(name) = insert.authored_name {
+                    self.insert_contribution_names.insert(node, name);
+                }
+                TemplateIrNodeKind::InsertContribution {
+                    template: insert.template,
+                }
+            }
+            Some(TemplateType::SlotInsert(_)) => TemplateIrNodeKind::InsertContribution {
+                template: child.root,
+            },
+            Some(TemplateType::Supplied(_)) => {
+                self.set_template_kind(child.root, TemplateType::StringFunction)?;
+                self.child_template_kind(child)
+            }
+            _ => self.child_template_kind(child),
+        };
+        self.node_mut(node)?.kind = kind;
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn install_slot_default(
+        &mut self,
+        node: TemplateIrNodeId,
+        value: ConstValueId,
+    ) -> Result<(), InfrastructureFailure> {
+        let TemplateIrNodeKind::Slot { placeholder } = &mut self.node_mut(node)?.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Retained fallback did not belong to a slot.",
+            ));
+        };
+        placeholder.default = Some(value);
+        Ok(())
+    }
+
     pub(super) fn node_mut(
         &mut self,
         id: TemplateIrNodeId,
@@ -718,6 +1045,15 @@ impl TemplateIrStore {
                 format!("TIR store has no node {id}."),
             )
         })
+    }
+
+    pub(crate) fn set_ordered_role(
+        &mut self,
+        node_id: TemplateIrNodeId,
+        role: OrderedContributionRole,
+    ) -> Result<(), InfrastructureFailure> {
+        self.node_mut(node_id)?.ordered_role = Some(role);
+        Ok(())
     }
 
     pub(crate) fn get_wrapper_set(&self, id: TemplateWrapperSetId) -> Option<&TemplateWrapperSet> {

@@ -1,0 +1,2 @@
+f #{ value String -> String: return value }
+text #= [f("arg": "inner"):outer]

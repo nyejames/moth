@@ -27,18 +27,17 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use rustc_hash::FxHashMap;
 
 use self::types::RuntimeSlotContributionSourceDraft;
-use super::RuntimeSlotPlanningServices;
 pub(in crate::compiler_frontend::ast::templates) use sources::tir_contributions_need_runtime;
 pub(crate) use types::{RuntimeSlotContributionSourceId, RuntimeSlotSiteId};
 
 /// Materializes a TIR-native runtime slot plan from routed TIR contributions.
 ///
-/// WHAT: when the TIR-native head-chain composition detects that a wrapper's
+/// WHAT: when a wrapper application detects that the receiving wrapper's
 ///       fill content is non-const-evaluable (runtime), this function produces a
 ///       new TIR template entry whose `runtime_slot_plan` carries the
 ///       contribution sources and slot sites, starting from already-routed
@@ -65,11 +64,17 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     wrapper_view_context: TemplateViewContext,
     schema: &TirSlotSchema,
     routed: &TirSlotContributions,
-    services: &RuntimeSlotPlanningServices<'_>,
+    string_table: &StringTable,
 ) -> Result<(TemplateIrId, TemplateViewContext), TemplateError> {
-    let (wrapper_root, retained_template_wrapper_set) = store
+    let (wrapper_root, output, retained_template_wrapper_set) = store
         .get_template(wrapper_template_id)
-        .map(|template| (template.root, template.conditional_child_wrapper_set))
+        .map(|template| {
+            (
+                template.root,
+                template.output,
+                template.conditional_child_wrapper_set,
+            )
+        })
         .ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -94,7 +99,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             const_values,
             wrapper_root,
             routed,
-            services.string_table,
+            string_table,
         )?
     } else {
         wrapper_root
@@ -104,7 +109,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     let mut scratch_copy_state = TirCopyState::new();
 
     // Copy the wrapper's TIR root as a scratch tree. No active slot plan is
-    // passed so Slot nodes stay as Slot nodes for site-draft collection, then
+    // passed so Slot nodes stay as Slot nodes for slot-site planning, then
     // get converted to RuntimeSlotSite nodes after the site plan is built.
     // The receiver's view context is rebased in the same pass: its occurrence
     // keys name the source root's children, and the scratch root mints fresh
@@ -125,48 +130,32 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     let sources = sources::build_tir_native_contribution_sources(
         schema,
         routed,
-        services,
+        string_table,
         store,
-        expressions,
-        const_values,
         &mut copy_state,
     )?;
 
-    // One plan-qualified marker per named source is shared by every overlay that
-    // replays this application's named content. Reusing the node IDs keeps the
-    // plan's evaluate-once contract while matching the structural expansion path,
-    // which also reuses one routed named node at every occurrence. Structural
-    // occurrences are served by site planning's own markers, so marker creation
-    // and the context fill only run when the layout saw an inherited wrapper
-    // context that could replay a name. The common undecorated application pays
-    // for neither.
-    let named_markers = if schema.has_inherited_wrapper_contexts {
+    // All child overlays and conditional sets replay the same plan-qualified
+    // marker per source. Empty fills must also close unprovided defaults.
+    let fill_child_contexts = schema.has_child_wrapper_contexts && !schema.named_slots.is_empty();
+    let named_markers = if fill_child_contexts {
         push_named_source_markers(store, slot_plan_id, &sources, schema)
     } else {
         FxHashMap::default()
     };
 
-    // A fixed child inside the receiver root keeps its decorators in the child
-    // reference's wrapper-context overlay rather than in the root's structural
-    // nodes. The structural path fills those overlays while expanding slots; the
-    // runtime handoff store is read-only, so resolve the same markers into the
-    // copied root before site planning and publication. Without this, a named
-    // contribution accepted by the context-aware receiver schema would be routed
-    // but never reach the decorator that declares it. The fill stops at a nested
-    // child that owns its own runtime plan, matching the schema boundary that keeps
-    // that child's names out of this receiver's addressable set.
-    let scratch_tir_root = if named_markers.is_empty() {
-        scratch_tir_root
-    } else {
+    let scratch_tir_root = if fill_child_contexts {
         fill_wrapper_tree_named_contexts(
             store,
             expressions,
             const_values,
             scratch_tir_root,
             &named_markers,
-            services.string_table,
+            string_table,
         )?
         .unwrap_or(scratch_tir_root)
+    } else {
+        scratch_tir_root
     };
 
     let slot_sites = sites::RuntimeWrapperSitePlanBuilder {
@@ -176,10 +165,11 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         copy_state: &mut copy_state,
         expressions,
         const_values,
-        string_table: services.string_table,
+        string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(scratch_tir_root)?;
+    .build_slot_sites(scratch_tir_root, output)?;
 
     // The receiver's own occurrence overlay sits outside the copied root, so its
     // inherited wrapper sets need the same markers directly. A receiver schema with
@@ -194,7 +184,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
             const_values,
             scratch_view_context,
             &named_markers,
-            services,
+            string_table,
         )?
     };
 
@@ -221,6 +211,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
         slot_plan_id,
         crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
     )?;
+    store.remap_ordered_slot_fold_sources(template_id, &scratch_copy_state.ordered_capture_remaps);
     record_tir_copy_counters(store, templates_before, nodes_before, &copy_state);
     add_ast_counter(AstCounter::RuntimeSlotHandoffsMaterialized, 1);
 
@@ -229,7 +220,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
 
 /// Pushes one plan source marker per named routed contribution the schema accepts.
 ///
-/// WHAT: emits a `RuntimeSlotContributionSource` node for every named source draft
+/// WHAT: emits a `RuntimeSlotContributionSource` node for every named source
 ///       declared by `schema`, including a routed target whose content is explicitly
 ///       empty, keyed by the declared slot name in source order.
 /// WHY: receiver and child-edge overlays replay the same plan sources, and wrapper
@@ -282,7 +273,7 @@ fn fill_receiver_direct_child_names_with_markers(
     const_values: &ConstValueStore,
     context: TemplateViewContext,
     named_markers: &FxHashMap<StringId, Vec<TemplateIrNodeId>>,
-    services: &RuntimeSlotPlanningServices<'_>,
+    string_table: &StringTable,
 ) -> Result<TemplateViewContext, TemplateError> {
     if context.wrapper_context.is_none() {
         return Ok(context);
@@ -297,7 +288,7 @@ fn fill_receiver_direct_child_names_with_markers(
         const_values,
         context,
         named_markers,
-        services.string_table,
+        string_table,
     )
 }
 

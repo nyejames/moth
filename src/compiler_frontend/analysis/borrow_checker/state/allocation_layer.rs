@@ -149,6 +149,7 @@ pub(super) struct AllocationLayer {
     /// Exceptional contents, by cell; dependency-free allocation edges stay compact.
     contents: BTreeMap<CellId, ValueAlternatives>,
     dependency_cells: usize,
+    retained_key_cells: usize,
     extras: AllocationExtras,
     cells_by_base: FxHashMap<AllocBase, BTreeSet<CellId>>,
     wrappers: Vec<BindingRow>,
@@ -208,6 +209,7 @@ impl AllocationLayer {
             bound_by_base: BTreeSet::new(),
             contents: BTreeMap::new(),
             dependency_cells: 0,
+            retained_key_cells: 0,
             extras: AllocationExtras::None,
             cells_by_base: FxHashMap::default(),
             wrappers: Vec::new(),

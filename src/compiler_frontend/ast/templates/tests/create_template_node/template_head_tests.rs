@@ -15,10 +15,51 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidExpressionReason, InvalidTemplateStructureReason, TemplateHeadConflictOwner,
     TemplateHeadConflictReason, TemplateHeadItemKind,
 };
-use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+#[test]
+fn matched_template_head_in_callable_reports_its_unexpected_brace() {
+    let source = "render { count I32 -> String:\n    return [$md, count } :text]\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the template head brace's source site");
+    };
+    let range = span.local().inline_range().expect("brace range");
+    let bad_brace = source.find('}').expect("fixture has a template head brace");
+    assert_eq!(range.start() as usize, bad_brace);
+    assert_eq!(range.end() as usize, bad_brace + 1);
+}
+
+#[test]
+fn unrouted_scalar_head_is_rejected_at_the_scalar() {
+    let assert_scalar_span = |site: SiteRef<'_>, source: &str, scalar: &str| {
+        let SiteRef::Local(span) = site else {
+            panic!("expected the unrouted scalar's source site");
+        };
+        let range = span.local().inline_range().expect("scalar range");
+        let start = source.find(scalar).expect("fixture has a scalar");
+        assert_eq!(range.start() as usize, start);
+        assert_eq!(range.end() as usize, start + scalar.len());
+    };
+    const UNSUPPORTED: &str = "invalid_template_structure.unsupported_type_in_template_head";
+
+    for (template, scalar) in [
+        ("[42: body]", "42"),
+        ("[42, $md:Body]", "42"),
+        ("[1, $md:\n# Hello\n]", "1"),
+    ] {
+        let source = format!("text String = {template}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(UNSUPPORTED));
+        assert_scalar_span(diagnostic.primary_site(), &source, scalar);
+    }
+}
 
 #[test]
 fn template_head_rejects_source_modifier_directive() {
@@ -70,7 +111,6 @@ fn template_head_unknown_symbol_reports_unknown_value_name_not_unexpected_token(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -178,6 +218,8 @@ fn template_head_expression_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,
@@ -267,6 +309,8 @@ fn template_head_path_lookup_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,
@@ -295,7 +339,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[@docs/intro.mtf]",
+        r#"[$html, ..@docs/intro.mtf:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -391,7 +435,6 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -491,7 +534,6 @@ fn template_head_extensionless_path_retains_exact_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -543,11 +585,8 @@ fn single_item_template_head_with_close_is_foldable() {
         .push_static(TokenTag::TEMPLATE_HEAD, LocalSpan::source_start())
         .expect("template-head fixture token should be valid");
     builder
-        .push_numeric(
-            NumericLiteralToken::test_new("3", &mut string_table),
-            LocalSpan::source_start(),
-        )
-        .expect("numeric fixture token should be valid");
+        .push_char(TokenTag::CHAR_LITERAL, '3', LocalSpan::source_start())
+        .expect("Char fixture token should be valid");
     builder
         .push_static(TokenTag::TEMPLATE_CLOSE, LocalSpan::source_start())
         .expect("template-close fixture token should be valid");
@@ -578,7 +617,6 @@ fn single_item_template_head_with_close_is_foldable() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -629,7 +667,6 @@ fn parsed_template_tir_reference_carries_empty_view_context() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -676,7 +713,6 @@ fn template_control_flow_suffix_requires_comma_after_head_items() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -748,7 +784,6 @@ fn template_if_suffix_separator_retains_exact_multibyte_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -842,7 +877,6 @@ fn parse_template_failure(
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -1070,7 +1104,7 @@ fn required_absent_conflict_labels_the_earlier_expression() {
 
 #[test]
 fn compatible_head_items_still_parse_together() {
-    assert_eq!(folded_template_output("[$fresh, \"x\"]"), "x");
+    assert_eq!(folded_template_output("[$fresh, ..\"x\"]"), "x");
 }
 
 #[test]

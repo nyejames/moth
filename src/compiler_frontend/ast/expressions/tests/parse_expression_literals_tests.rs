@@ -254,6 +254,7 @@ fn parse_numeric_token(
     {
         let mut literal_state = LiteralParseState {
             expected_type: &expected_type,
+            construction_receiver: None,
             value_mode: &value_mode,
             expression: &mut expression,
             next_number_negative: &mut next_number_negative,

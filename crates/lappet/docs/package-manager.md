@@ -1,14 +1,15 @@
 # Lappet package-manager design
 
-> Accepted policy direction with explicit design gates. The initial crate has
-> no package acquisition, resolver implementation or security assessor. The
-> [roadmap](../roadmap.md) owns delivery. Registry protocols, manifest syntax,
-> thresholds and assessment algorithms require later review.
+> Accepted policy direction with explicit design gates. The compiler resolves
+> locally installed source builds. Lappet has no package acquisition,
+> admission or security assessor. The [roadmap](../roadmap.md) owns delivery.
+> Registry protocols, manifest syntax, thresholds and assessment algorithms
+> require later review.
 
-The official package manager manages Moth-source dependencies through the `moth`
-CLI. Its library is usable without the Lappet runtime or Wasmtime. It deliberately
-adds friction to dependency selection: uncertain security evidence or excessive
-complexity causes rejection rather than an optimistic installation.
+The future official package manager will manage Moth-source dependencies
+through the `moth` CLI. Its library won't require the Lappet runtime or
+Wasmtime. Uncertain security evidence or excessive complexity causes rejection
+rather than an optimistic installation.
 
 ## Ownership
 
@@ -23,10 +24,11 @@ the future registry direction. It replaces the former package-manager
 foundations work item and the roadmap's exploratory package-manager notes.
 Retirement transfers that work. It does not claim the old plan was implemented.
 
-The manager resolves and obtains explicitly declared dependencies, then supplies
-the canonical build-system catalog. It consumes compiler-produced compatibility
-facts rather than parsing Moth clauses, guessing types or maintaining another
-semantic resolver. Source clauses bind available roots and never download code.
+The manager consumes compiler-owned exact package declarations and compatibility
+facts. It will obtain and admit the requested builds without reparsing Moth
+clauses, guessing compatibility or maintaining another resolver. Ordinary
+source clauses bind available roots and never download code.
+`@config.moth` declarations request exact builds but bind nothing in config.
 
 ## Dependency categories
 
@@ -99,11 +101,16 @@ They keep canonical Core meanings and reserved names, including `io`. This
 never grants permission to acquire Core-dependent packages through the official
 manager. Perfect API coverage and Wasmtime presence are not certification.
 
-The official builder catalogue and its trust mechanism need a reviewed design.
-A public Rust setter, free-form builder name or package metadata claim must not
-be sufficient to select the official admission path. Extending the official set
-requires an explicit Moth project decision, Core conformance evidence and a
-published support matrix.
+The official build/CLI distribution owns a maintained, trusted first-party
+builder catalogue. Managed-package admission receives the certified environment
+from that trusted selection path, never from a public Rust setter, free-form
+builder name, package metadata or a claimed set of installed bindings. The
+existing reserved builder identities protect output ownership. They are not
+certification tokens and their spelling is not an admission test. Extending the
+certified set requires an explicit Moth project decision, complete applicable
+Core conformance evidence and a published capability/support matrix. The
+internal catalogue representation and its build-system handoff belong to the
+implementation checkpoint.
 
 The compiler still validates local code against the actual selected builder.
 Manual dependency arrangements are outside the manager's admission guarantee,
@@ -263,26 +270,68 @@ listing does not exempt the selected closure from inspection when a user adds
 it. Dependency tiers can be public metadata. Lead packages remain eligible for
 review rather than facing an automatic depth-only ban.
 
-## Foundations retained from the retired plan
+## Compiler-owned package foundations
 
-Permanent declaration, namespace and resolver invariants now live in
-[Project and package topology](../../../docs/build-system-design.md#project-and-package-topology).
-In particular, declarations stay separate from file-local clauses, aliases never
-change canonical identity and each source dependency owns an isolated immutable
-compilation boundary. Acquisition never moves into source binding.
+The Moth compiler and build system own package declarations, source indexing,
+package libraries, exact build selection and graph resolution. See
+[Project dependency declarations and resolver input](../../../docs/build-system-design.md#project-dependency-declarations-and-resolver-input).
+Bootstrap hands Stage 0 a typed, immutable catalogue of exact selected builds
+and boundary-local direct bindings. Lappet's future manager consumes the
+compiler's catalogue and compatibility facts. It never parses config clauses,
+infers source topology or acquires packages during source binding.
 
-The first foundations work is a local or programmatic resolved catalog, not a
-remote installer. Before implementing it, review the declaration carrier,
-canonical name grammar, alias replacement rules, allowed local source and exact
-catalog handoff. Preserve the rejection of config import preambles, implicit
-`/lib` or `package_folders` discovery and fallback namespace probing.
+The local V1 foundation uses the project's `@config.moth`:
 
-The roadmap retains the old plan's producer/consumer sequence and acceptance
-obligations. They include duplicate rejection before resolution, direct-only
-visibility, private project globals, exact numeric/ABI compatibility, immutable
-publication and resource identity independent of aliases. The new work must
-consume current delivered compiler contracts rather than restoring historical
-numeric profiles or old source grammar.
+```moth
+@cool_package::2026.32.5
+@renderer::2027.2-debug as graphics
+```
+
+These declarations name exact ObVer builds without binding any symbols in
+config. The optional `as` replaces the source-visible package root, not its
+canonical identity. Ordinary project sources import the selected root or its
+explicit public export routes without a build qualifier. V1 supports `::` only
+on external dependency declarations in config. Selecting variants of ordinary
+project modules is deferred.
+
+The compiler's sole default library is `<project root>/packages/`. Each
+installation uses `<library>/<package name>/<canonical ObVer>/`. Its
+`@config.moth` must declare matching name and version metadata, and a directly
+contained `@package.moth` publishes the facade. Fixed `project.package_libraries`
+settings replace the default. An explicit empty collection disables lookup:
+the compiler diagnoses declarations without probing for installations or
+falling back. There is no global library or automatic directory creation.
+
+The resolver checks only declared exact builds. V1 requires permission to list
+the immediate parent of each found entry whose stored spelling it checks.
+Failure to list is an operational filesystem error, not a missing build.
+Spelling checks do not discover sibling packages or versions. Duplicate exact
+matches are errors, not search-root precedence.
+
+Registered libraries stay outside the consuming project's normal source index.
+An installation compiles in its own graph and config boundary, using the
+active builder's rules without changing the consumer's builder settings. Its
+dependencies use the invoking project's fixed libraries. Package config cannot
+replace those libraries, and transitive packages never become direct imports
+of the consumer.
+
+Local builds work without Lappet, Wasmtime or manager admission. Manually
+supplied packages still undergo ordinary compiler legality, namespace,
+capability and target checks. The separate managed workflow applies its
+acquisition and admission policies when the manager adds or authorises packages.
+
+The [canonical ObVer specification](../../../docs/docs/packages/obver.mtf)
+defines exact build identity, including the optional label, without SemVer
+prerelease precedence. Neither aliases nor physical paths change that identity.
+The local resolver chooses no latest version, solves no ranges, reads no
+lockfile and downloads nothing.
+
+The legacy package-manager foundations plan remains retired. The build-system
+and language authorities own duplicate/collision rejection, canonical immutable
+interfaces, private project globals, exact numeric and ABI compatibility,
+deterministic graphs and resource identity independent of aliases. The Lappet
+roadmap retains catalogue consumption, Core eligibility, admission and future
+acquisition.
 
 ## Later design
 

@@ -1,23 +1,23 @@
-`@core/text` provides helper functions for `String` values. It belongs to the binding-backed Core package family with no prelude alias, so it requires an explicit dependency clause.
-
-`@core/text` carries Core origin with ExternalBinding backing. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
+Use `@core/text` to search a `String` or test a prefix or suffix. Any
+growable collection of characters works directly because `String` is an
+alias for `["[Char]"]`. Import the package explicitly.
 
 ### Dependency roots
 
-Bind individual symbols or the whole namespace:
+Select a function with `@core/text contains` or bind the namespace.
 
 [codeblock, $code "moth":
-    @core/text length, contains
-
     @core/text
 
-    name = "Priya"
-    count = text.length(name)
+    letters [Char] = ['M', 'o', 't', 'h']
+    found = text.contains(letters, "oth")  -- true
+    count = letters.length()               -- 4
 ]
 
 ### Functions
 
-All functions take `String` parameters with shared access. Parameters stay positional-only. Named arguments lack support because binding-backed packages do not expose source-function features.
+Pass arguments by position. Each function reads its `String` parameters
+through shared access.
 
 [table:
     [th:
@@ -57,27 +57,19 @@ All functions take `String` parameters with shared access. Parameters stay posit
     ]
 ]
 
-All functions stay infallible at the Moth level. They do not return through `Error!`.
-
-### Access and return contracts
-
-All parameters use shared access. No function requires mutable access. `length` returns a fresh `I32`. The predicate functions return fresh `Bool` values.
+All five functions are infallible. Each returns a fresh value.
 
 ### Length unit
 
 `text.length` returns the number of Unicode scalar values in the string. A Unicode scalar value is a Unicode code point excluding surrogate code points. This is the same unit `Char` represents.
 
-A string of N `Char` values reports `text.length` of N. Surrogate pairs in the runtime encoding do not inflate the count.
-
-HTML-JS implements this contract with scalar-value iteration, so BMP and
-non-BMP characters each contribute one count. The return type is `I32`
-and the package stays infallible. HTML-Wasm still lacks a runtime lowering
-for this package; see @../../../progress (progress matrix) for current target
-availability.
+`text.length(letters)` and the collection method `letters.length()` count
+the same Unicode scalars. Surrogate pairs in the runtime encoding do not inflate the count.
 
 ### Compile-time evaluation
 
-All five functions evaluate at compile time when every argument is a compile-time `String` with known content. The compiler evaluates them with the same contract as the runtime helpers, including the scalar-value length unit.
+When every argument is a constant string with known content, these
+functions evaluate at compile time with the same results as at runtime.
 
 [codeblock, $code "moth":
     @core/text
@@ -89,21 +81,14 @@ All five functions evaluate at compile time when every argument is a compile-tim
 
 Folding applies wherever a constant value is accepted or available: `#` constants, operator operands, parameter defaults, static `if` conditions and template interpolation. A call with a runtime argument stays a runtime call. It is rejected where a constant is required, such as a `#` constant initialiser.
 
-A fully folded call needs no runtime helper, so it also builds on HTML-Wasm. A call that remains at runtime still needs the target lowering. Exported constants publish their computed values, and importing modules use those values directly.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/text/length` face rejection. Use direct selections or a namespace clause.
 - Named arguments lack support. Binding-backed calls stay positional-only.
 - The package does not expose receiver methods, opaque types or `Error!` channels.
-- Receiver-method forms on `String` values remain deferred. Use the free functions.
-
-### Deferred surfaces
-
-Deferred text surfaces include receiver-method forms, string splitting and joining, case conversion, trimming, replacement, regular expressions, character iteration, Unicode normalisation and non-JS lowerings. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 
 - For package origin and backing see @../../#package-origins-and-backing (Package origins and backing).
 - For dependency-path rules see @../../#dependency-paths (Dependency paths).
-- For `String` language semantics see @../../../language-overview/#strings-and-characters (Strings and characters).
+- For string semantics see @../../../language-overview/#strings-and-characters (Strings and characters).

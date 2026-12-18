@@ -2,20 +2,20 @@
 -- Each operand logs when evaluated; the final line pins iteration count,
 -- index and total alongside the mandated evaluation order.
 
-range_source_start || -> U32:
+range_source_start {  -> U32:
     io.line([: uint-range source-start])
     return 1
-;
+}
 
-range_source_end || -> U32:
+range_source_end {  -> U32:
     io.line([: uint-range source-end])
     return 4
-;
+}
 
-range_source_step || -> I32:
+range_source_step {  -> I32:
     io.line([: uint-range source-step])
     return 2
-;
+}
 
 source_order_total ~U32 = 0
 source_order_count ~= 0

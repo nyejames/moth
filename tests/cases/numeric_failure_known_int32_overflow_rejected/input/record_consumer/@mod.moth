@@ -1,5 +1,5 @@
 @provider counts
 
-overflow || -> I32:
+overflow {  -> I32:
     return counts.top + 1
-;
+}

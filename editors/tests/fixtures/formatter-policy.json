@@ -1,0 +1,160 @@
+[
+  {
+    "name": "supplied-inherits-markdown", "language": "mtf", "source": "[$supplied summary:**Guarded** [:**Guard child**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[50,51]],"content":[[50,51]]},
+      {"language":"moth-markdown","included":[[19,31],[31,32]],"content":[[19,31]]},
+      {"language":"moth-markdown","included":[[33,48]],"content":[[33,48]]}
+    ]
+  },
+  {
+    "name": "supplied-with-formatter", "language": "mtf", "source": "[$supplied summary, $html:<b>Guard</b> [:**Opaque**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[53,54]],"content":[[53,54]]},
+      {"language":"html","included":[[26,39]],"content":[[26,39]]},
+      {"language":"moth-markdown","included":[[41,51]],"content":[[41,51]]}
+    ]
+  },
+  {
+    "name": "fresh-inherits-markdown", "language": "mtf", "source": "[p:[$fresh:**Fresh** [:**Fresh child**]][:**Ordinary child**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[62,63]],"content":[[62,63]]},
+      {"language":"moth-markdown","included":[[3,4],[40,41]],"content":[]},
+      {"language":"moth-markdown","included":[[11,21],[21,22]],"content":[[11,21]]},
+      {"language":"moth-markdown","included":[[23,38]],"content":[[23,38]]},
+      {"language":"moth-markdown","included":[[42,60]],"content":[[42,60]]}
+    ]
+  },
+  {
+    "name": "fresh-with-formatter", "language": "mtf", "source": "[p:[$fresh, $html:<b>Fresh</b>]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[32,33]],"content":[[32,33]]},
+      {"language":"moth-markdown","included":[[3,4]],"content":[]},
+      {"language":"html","included":[[18,30]],"content":[[18,30]]}
+    ]
+  },
+  {
+    "name": "fresh-documentation-operand", "language": "moth", "source": "$doc [$fresh:**Docs**]\nhealthy = true\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[13,21]],"content":[[13,21]]}
+    ]
+  },
+  {
+    "name": "explicit-overrides-nest", "language": "mtf", "source": "[$escape_html:<b>Escaped</b> [:**Escaped child**]] [$raw:**Raw** [:**Raw child**]] [$md:**Markdown** [:**Markdown child**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[50,51],[51,52],[82,83],[83,84],[123,124]],"content":[[50,51],[82,83],[123,124]]},
+      {"language":"moth-markdown","included":[[31,48]],"content":[[31,48]]},
+      {"language":"moth-markdown","included":[[67,80]],"content":[[67,80]]},
+      {"language":"moth-markdown","included":[[88,101],[101,102]],"content":[[88,101]]},
+      {"language":"moth-markdown","included":[[103,121]],"content":[[103,121]]}
+    ]
+  },
+  {
+    "name": "listing-and-note", "language": "mtf", "source": "[$code \"html\":<b title=\"[literal]\">Listed</b>] [$note:[$md:**Discarded**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[46,47],[47,48],[74,75]],"content":[[46,47],[74,75]]},
+      {"language":"html","included":[[14,45]],"content":[[14,45]]}
+    ]
+  },
+  {
+    "name": "expression-versus-opaque", "language": "mtf", "source": "[$md:`a [([:child])] b [show([:arg])] c [name]`]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[48,49]],"content":[[48,49]]},
+      {"language":"moth-markdown","included":[[5,8],[8,9],[20,23],[23,24],[36,37],[37,40],[40,41],[45,46],[46,47]],"content":[[5,8],[20,23],[37,40],[46,47]]},
+      {"language":"moth-markdown","included":[[12,17]],"content":[[12,17]]},
+      {"language":"moth-markdown","included":[[31,34]],"content":[[31,34]]}
+    ]
+  },
+  {
+    "name": "grouped-documentation-operand", "language": "moth", "source": "$doc ((([:`a [([(\"Priya\")])] b [show([:arg])] c [name]`])))\nhealthy = true\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[10,13],[13,14],[27,28],[28,31],[31,32],[44,45],[45,48],[48,49],[53,54],[54,55]],"content":[[10,13],[28,31],[45,48],[54,55]]}
+    ]
+  },
+  {
+    "name": "not-a-documentation-operand", "language": "moth", "source": "$doc wrap((([:**Nested call**])))\nplain = ((([:**Not documentation**])))\nhealthy = true\n", "error": false,
+    "units": [
+
+    ]
+  },
+  {
+    "name": "malformed-head-sibling", "language": "mtf", "source": "[$html !:<i>Bad</i>] [$html:<b>Sibling</b>]\n", "error": true,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[20,21],[21,22],[43,44]],"content":[[20,21],[43,44]]},
+      {"language":"html","included":[[28,42]],"content":[[28,42]]}
+    ]
+  },
+  {
+    "name": "malformed-nested-opaque", "language": "mtf", "source": "[$md:`before [([([$html !:<i>Bad</i>])])] after`] [$html:<b>Sibling</b>]\n", "error": true,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[49,50],[50,51],[72,73]],"content":[[49,50],[72,73]]},
+      {"language":"moth-markdown","included":[[5,13],[13,14],[41,48]],"content":[[5,13],[41,48]]},
+      {"language":"html","included":[[57,71]],"content":[[57,71]]}
+    ]
+  },
+  {
+    "name": "malformed-root", "language": "mtf", "source": "] [: **Sibling**]\n", "error": true,
+    "units": [
+      {"language":"moth-markdown","included":[[4,16]],"content":[[4,16]]}
+    ]
+  },
+  {
+    "name": "malformed-root-prefix", "language": "mtf", "source": "# Safe prefix\n[$md:`before [([([$html !:<i>Malformed head</i>])])] after`]\n] **Do not join suffix** [:**Implicit survivor**] [$html:<b>Explicit survivor</b>]\n", "error": true,
+    "units": [
+      {"language":"moth-markdown","included":[[0,14],[14,15],[74,75]],"content":[[0,14],[74,75]]},
+      {"language":"moth-markdown","included":[[19,27],[27,28],[66,73]],"content":[[19,27],[66,73]]},
+      {"language":"moth-markdown","included":[[102,123]],"content":[[102,123]]},
+      {"language":"html","included":[[132,156]],"content":[[132,156]]}
+    ]
+  },
+  {
+    "name": "unterminated-open-bracket", "language": "mtf", "source": "[", "error": true,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1]],"content":[]}
+    ]
+  },
+  {
+    "name": "astral-shift", "language": "mtf", "source": "# Café 🦋 prefix\n[$html:<b>🦋 [name]</b>] [$md:**Sibling**]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,20],[20,21],[46,47],[47,48],[64,65]],"content":[[0,20],[46,47],[64,65]]},
+      {"language":"html","included":[[27,35],[41,45]],"content":[[27,35],[41,45]]},
+      {"language":"moth-markdown","included":[[52,63]],"content":[[52,63]]}
+    ]
+  },
+  {
+    "name": "mixed-templates-fixture", "language": "mtf", "file": "mixed-templates.mtf", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,28],[28,29],[181,182],[182,183],[237,238],[238,239],[311,312],[312,313],[387,388],[388,389],[515,516],[516,517],[527,528],[535,536],[536,537],[567,568]],"content":[[0,28],[181,182],[237,238],[311,312],[387,388],[515,516],[535,536],[567,568]]},
+      {"language":"html","included":[[35,51],[63,81],[88,97],[104,109],[170,180]],"content":[[35,51],[63,81],[88,97],[104,109],[170,180]]},
+      {"language":"moth-markdown","included":[[114,169]],"content":[[114,169]]},
+      {"language":"html","included":[[189,236]],"content":[[189,236]]},
+      {"language":"css","included":[[244,260],[268,280],[287,310]],"content":[[244,260],[268,280],[287,310]]},
+      {"language":"css","included":[[327,335],[343,372],[379,386]],"content":[[327,335],[343,372],[379,386]]},
+      {"language":"html","included":[[395,404],[504,514]],"content":[[395,404],[504,514]]},
+      {"language":"html","included":[[468,503]],"content":[[468,503]]},
+      {"language":"html","included":[[523,526]],"content":[[523,526]]},
+      {"language":"html","included":[[543,551],[557,566]],"content":[[543,551],[557,566]]}
+    ]
+  },
+  {
+    "name": "moth-markdown-fixture", "language": "mtf", "file": "moth-markdown.mtf", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,684],[684,685],[695,696],[696,903],[903,904],[914,915],[915,916],[916,917],[928,929],[929,946],[946,947],[974,975],[975,993],[993,994],[1007,1033],[1033,1034],[1049,1070],[1070,1071],[1088,1123],[1123,1124],[1135,1136],[1136,1165],[1165,1166],[1180,1190],[1190,1191],[1279,1281],[1281,1282],[1350,1351]],"content":[[0,684],[696,903],[915,916],[929,946],[975,993],[1007,1033],[1049,1070],[1088,1123],[1136,1165],[1180,1190],[1279,1281],[1350,1351]]},
+      {"language":"moth-markdown","included":[[995,1006]],"content":[[995,1006]]},
+      {"language":"moth-markdown","included":[[1035,1048]],"content":[[1035,1048]]},
+      {"language":"moth-markdown","included":[[1072,1087]],"content":[[1072,1087]]},
+      {"language":"moth-markdown","included":[[1167,1179]],"content":[[1167,1179]]},
+      {"language":"html","included":[[1197,1221],[1233,1241]],"content":[[1197,1221],[1233,1241]]},
+      {"language":"moth-markdown","included":[[1243,1259],[1259,1260],[1276,1277]],"content":[[1243,1259]]},
+      {"language":"moth-markdown","included":[[1318,1331],[1331,1332],[1347,1348]],"content":[[1318,1331]]}
+    ]
+  },
+  {
+    "name": "source-structure-fixture", "language": "moth", "file": "source-structure.moth", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[597,606]],"content":[[597,606]]},
+      {"language":"html","included":[[772,792],[798,809],[815,817],[832,836],[886,896]],"content":[[772,792],[798,809],[815,817],[832,836],[886,896]]},
+      {"language":"moth-markdown","included":[[841,852]],"content":[[841,852]]}
+    ]
+  }
+]

@@ -46,6 +46,13 @@ pub(crate) fn emit_helper_function(
     if helper == WasmRuntimeHelper::StringFromFloat {
         return super::float_format::emit_string_from_float(plan, alloc_index);
     }
+    match helper {
+        WasmRuntimeHelper::StringFromChar => {
+            return Ok(super::text_helpers::from_char(alloc_index));
+        }
+        WasmRuntimeHelper::StringScan => return Ok(super::text_helpers::scan()),
+        _ => {}
+    }
 
     // Vec-handle helpers have their own focused emitter.
     if matches!(
@@ -116,6 +123,8 @@ pub(crate) fn emit_helper_function(
         | WasmRuntimeHelper::F32ToF16Bits
         | WasmRuntimeHelper::F16BitsToF32
         | WasmRuntimeHelper::FloatToDecimal
+        | WasmRuntimeHelper::StringFromChar
+        | WasmRuntimeHelper::StringScan
         | WasmRuntimeHelper::StringFromFloat => {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -708,6 +717,8 @@ pub(crate) fn emit_helper_function(
         | WasmRuntimeHelper::F32ToF16Bits
         | WasmRuntimeHelper::F16BitsToF32
         | WasmRuntimeHelper::FloatToDecimal
+        | WasmRuntimeHelper::StringFromChar
+        | WasmRuntimeHelper::StringScan
         | WasmRuntimeHelper::StringFromFloat => {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -814,7 +825,7 @@ fn emit_string_from_u64(
     Ok(())
 }
 
-fn memarg(offset: u64) -> MemArg {
+pub(super) fn memarg(offset: u64) -> MemArg {
     // WHAT: all helper runtime memory accesses target memory index 0 with 4-byte alignment.
     // WHY: uses one internal 32-bit linear memory and i32 load/store fields.
     MemArg {

@@ -1,0 +1,10 @@
+frame #[8 Char] = [:[$slot]]
+$config
+chosen #Bool = true
+held #= (value = chosen)
+html #= (html_lang = frame)
+project #= (
+    name = held.value,
+    metadata = frame,
+    author = false,
+)

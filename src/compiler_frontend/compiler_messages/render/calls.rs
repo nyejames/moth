@@ -107,24 +107,6 @@ pub(crate) fn invalid_call_shape_message(
         InvalidCallShapeReason::NamedArgumentsNotSupported => {
             "Named arguments are not supported for this call. Use positional arguments only.".to_string()
         }
-        InvalidCallShapeReason::WireArgumentOrigin => {
-            format!("{prefix} requires an unprojected named local binding or an unchanged compatible `Wire` parameter.")
-        }
-        InvalidCallShapeReason::WireArgumentMutableMarker => {
-            format!("{prefix} does not accept the `~` mutable-access marker for a `Wire` parameter.")
-        }
-        InvalidCallShapeReason::RouteArgumentNotDirect => {
-            "A `Route` argument must be a direct choice variant constructor or an unchanged compatible `Route` parameter.".to_owned()
-        }
-        InvalidCallShapeReason::RouteForwardingContractMismatch => {
-            "A route parameter can only be forwarded to a `Route` parameter with exactly matching input and output types.".to_owned()
-        }
-        InvalidCallShapeReason::RouteParameterRead => {
-            "A `Route` parameter is not an ordinary value and can only be forwarded unchanged to a matching `Route` parameter.".to_owned()
-        }
-        InvalidCallShapeReason::RouteInputFieldMismatch => {
-            "The trailing choice payload field must exactly match the route's future input type, and a payload field must remain for that input.".to_owned()
-        }
         InvalidCallShapeReason::MutableAccessRequired {
             parameter_name,
             parameter_index,
@@ -503,8 +485,6 @@ pub(crate) fn invalid_builtin_call_message(
     }
 }
 
-/// WHAT: renders an invalid builtin call from its typed facts.
-/// WHY: the reason and optional builtin name are the complete inputs to `invalid_builtin_call_message`.
 pub(crate) fn render_invalid_builtin_call(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidBuiltinCallView,
@@ -621,6 +601,9 @@ pub(crate) fn invalid_receiver_call_message(
                 "Const records are data-only and do not support runtime method calls like {method_text}."
             )
         }
+        InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => {
+            format!("Const method {method_text} has a signature whose compile-time dependencies are still unresolved.")
+        }
         InvalidReceiverCallReason::MutableReceiverMissingMarker => {
             let method = backtick_name(method_name, string_table, "this method");
             match receiver_kind {
@@ -695,8 +678,6 @@ pub(crate) fn invalid_receiver_call_message(
     }
 }
 
-/// WHAT: renders an invalid receiver call from its compact facts and optional binding name.
-/// WHY: `invalid_receiver_call_message` consumes these receiver-specific facts.
 pub(crate) fn render_invalid_receiver_call(
     diagnostic: &DiagnosticView<'_>,
     view: &InvalidReceiverCallView,
@@ -862,8 +843,6 @@ pub(crate) fn invalid_copy_target_message(reason: InvalidCopyTargetReason) -> St
     }
 }
 
-/// WHAT: renders an invalid copy target from its unit reason.
-/// WHY: the reason alone selects the message from `invalid_copy_target_message`.
 pub(crate) fn render_invalid_copy_target(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidCopyTargetView,

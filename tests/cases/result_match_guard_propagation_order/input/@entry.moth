@@ -1,14 +1,14 @@
-guard_skip || -> Bool, Error!:
+guard_skip {  -> Bool, Error!:
     io.line("skipped-guard")
     return true
-;
+}
 
-guard_fail || -> Bool, Error!:
+guard_fail {  -> Bool, Error!:
     io.line("failing-guard")
     return! Error("guard failed")
-;
+}
 
-compute |subject I32| -> String, Error!:
+compute {subject I32  -> String, Error!:
     result ~= "unset"
 
     if subject is:
@@ -18,7 +18,7 @@ compute |subject I32| -> String, Error!:
     ;
 
     return result
-;
+}
 
 value = compute(2) catch:
 

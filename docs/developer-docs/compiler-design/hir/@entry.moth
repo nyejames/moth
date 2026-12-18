@@ -1,20 +1,20 @@
 @hir content as reference_content
-@docs_styles navbar, section, theme_css, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
 
 [$in title:["11. HIR"]]
 [$in description:["How typed meaning becomes explicit backend-facing control flow."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     HIR linearises evaluation order, records link facts and becomes the first backend-facing semantic IR.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../diagnostics (Previous) / @../memory-management-and-gc (Next)

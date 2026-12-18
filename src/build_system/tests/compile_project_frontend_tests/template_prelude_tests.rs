@@ -41,7 +41,7 @@ const PARITY_ERROR_FILES: &[(&str, &str)] = &[
     ("src/docs/intro.mtf", "[@settings runtime_name()]"),
     (
         "src/docs/settings.moth",
-        "runtime_name || -> String:\n    return \"runtime\"\n;\n",
+        "runtime_name {  -> String:\n    return \"runtime\"\n}\n",
     ),
 ];
 
@@ -299,6 +299,7 @@ fn check_only_template_input_binds_both_prelude_packages() {
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
         FrontendCompilationMode::Check,
     ));

@@ -26,19 +26,19 @@ You lose some "I can invent any abstraction" flexibility. You gain fewer competi
 
 Many ecosystems treat the language and the package tool as strangers. Moth grows them from the same root system.
 
-**Source-backed Builder packages** and **binding-backed platform packages** arrive through the command's capability surface. The active builder declares which source kinds and external interfaces a project may see. Directives stay compiler-owned, so no builder can add or remove them.
+**Source-backed Builder packages** and **binding-backed platform packages** arrive through the command's capability surface. The active builder declares the optional source kinds and external interfaces a project can use. Directives stay compiler-owned, so no builder can add or remove them.
 
 **Command-selected capabilities** mean `moth build` does not discover the universe and hope. It selects a builder, a profile, tooling overlays and target intent before config validation begins.
 
-The greeting project needs a builder before source discovery. Without that choice, the tool cannot know which source kinds and entry kinds the project supports.
+The greeting project selects the HTML builder before source discovery. That choice makes the HTML packages and entry destinations available.
 
 This coupling feels strange if you expect `package.json` scripts or a free-form `build.rs`. It keeps the project contract visible and bounded before the graph exists.
 
 ## Templates and static evidence
 
-Templates are first-class. They are not string soup with a helper library. The compiler tracks structure through a temporary **Template IR (TIR)** while AST work runs, then hands either a folded string or neutral runtime data to later stages.
+A body can route a slot, wrap a group of children or choose output lazily. The AST keeps this structure in a temporary **Template IR (TIR)**. Text is a collection of characters, so the same rules work for a paragraph and a list of rows. A simple list or map needs only ordinary typed construction.
 
-**Static traits**, **choices** and **concrete generated requests** push another bias: resolve what you can before HIR. A generic call becomes a request for a concrete function. Trait bounds become evidence and a concrete call target. HIR never carries trait objects or erased dispatch.
+**Static traits**, **Custom Type variants** and **concrete generated requests** push another bias: resolve what you can before HIR. A generic call becomes a request for a concrete function. Trait bounds become evidence and a concrete call target. HIR never carries trait objects or erased dispatch.
 
 Contrast a general macro system or a trait-object heavy design. Those keep doors open at runtime. Moth settles structure early so backends inherit fewer open questions.
 
@@ -60,17 +60,19 @@ The memory articles later unpack the model. Here only the design bet matters: sa
 
 Some absences are features, not unfinished homework.
 
-Accepted boundaries or outside-scope families include:
+Moth limits what code can do implicitly. Its boundaries include the following.
 
 - no shadowing of user-visible names
 - no source-visible lifetimes or reference categories
-- no general closures or anonymous function values as a broad higher-order system
+- no general-purpose function values
 - no inheritance
 - no trait objects or erased runtime dispatch
 - no broad reflection or runtime type inspection
 - no general-purpose macro language inside the language
 
-If a feature would force solver-heavy reasoning, implicit behaviour or backend leakage into source, the design tends to refuse it. Deferred work still fits the model. Outside-scope work would need an explicit design change first.
+A constrained closure takes its signature from a callback parameter or declared Custom Type field. This lets a library ask its caller for a particular operation.
+
+Each restriction keeps a decision local. For example, a caller can see the signature a closure must satisfy in the receiving parameter or field.
 
 Do not call those refusals "missing features" as if every language must collect the same stamps.
 
@@ -83,7 +85,7 @@ Do not call those refusals "missing features" as if every language must collect 
             [$in href: ./]
             [$in eyebrow: Given up]
             [$in title: Source-surface power]
-            Macros, reflection, trait objects, general closures, source-visible lifetimes and shadowing.
+            Macros, reflection, trait objects, first-class function types, source-visible lifetimes and shadowing.
         ]
     ]
 
@@ -130,12 +132,6 @@ Do not call those refusals "missing features" as if every language must collect 
     ]
 ]
 
-## What can fail in this article's framing
-
-A draft can accidentally present deferred syntax as current. A comparison can imply Moth wins for every language and every domain. Later pages must keep **accepted syntax** and **current syntax** on separate labels when they diverge.
-
-When you propose an example, ask whether the progress matrix already supports it. Teaching may still show accepted end-state architecture. It must say so.
-
 ## Why Moth does it this way
 
 **Alternative:** expose more general source mechanisms and move complexity into users and libraries.
@@ -146,13 +142,6 @@ When you propose an example, ask whether the progress matrix already supports it
 
 **Cost:** less metaprogramming flexibility and fewer familiar escape hatches.
 
-## Roadmap and current status
-
-- **Accepted design:** design-scope, compiler and memory authorities agree on the bias above.
-- **Current implementation:** the progress matrix reports syntax and backend coverage without rewriting the bias. Grouped config, typed build values, explicit `@project`, fixed root roles and presence-based entries are implemented.
-- **Queued work:** mixed backend plans, the accepted general-directive/config migration and capability-checked runtime title mutation remain labelled by plan status.
-- **Deferred or outside scope:** rejected language families stay outside scope even when a neighbouring language loves them.
-
 ## Exit state
 
-You leave with a design lens and a status vocabulary. Next: what the build command must decide before `@entry.moth` even enters the compiler.
+The next step is deciding which builder, configuration and packages apply before the compiler reads `@entry.moth`.

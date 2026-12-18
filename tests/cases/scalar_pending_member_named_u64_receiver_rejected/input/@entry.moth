@@ -10,9 +10,9 @@
 -- The whole `4_294_967_296` does not fit I32, so the diagnostic must report the resolved
 -- U64 receiver rather than the literal's range or the defaulted receiver.
 
-render_count |value U64| -> String:
+render_count {value U64  -> String:
     return cast value
-;
+}
 
 count = 4_294_967_296
 result = count.unsupported(value = render_count(count))

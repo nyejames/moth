@@ -124,6 +124,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             target_origin.clone(),
         );
         methods.push(PublicReceiverMethodSemantics {
+            evaluation: CallableEvaluation::Runtime,
             method_origin: method_origin.clone(),
             category: PublicReceiverMethodCategory::ConcreteLocal,
             parameters: vec![PublicParameterTypeSlot {
@@ -131,8 +132,6 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
                 type_identity: CanonicalTypeIdentity::SourceNominal(target_origin.clone()),
                 access: PublicCallParameterAccess::Shared,
                 folded_default: None,
-                contract:
-                    crate::compiler_frontend::public_interface::PublicParameterContract::Value,
             }],
             return_contract: PublicCallableReturnContract::Returns {
                 success: Vec::new(),
@@ -713,6 +712,7 @@ fn rejects_missing_concrete_receiver_summary() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: Vec::new(),
@@ -732,6 +732,111 @@ fn rejects_missing_concrete_receiver_summary() {
     .expect_err("receiver surfaces require their concrete summary closure");
 
     assert!(error.message.contains("missing concrete call summary"));
+}
+
+#[test]
+fn validates_const_receiver_contracts_without_runtime_summaries() {
+    let mut interface = evidence_interface(&["value"]);
+    interface.reusable_evidence.clear();
+    interface.concrete_call_summaries.clear();
+    let PublicDeclarationSemantics::Struct(target) = &mut interface.declarations[0].semantics
+    else {
+        panic!("expected the receiver fixture");
+    };
+    let method = &mut target.receiver_methods[0];
+    method.evaluation = CallableEvaluation::Const;
+    method.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: CanonicalTypeIdentity::string(),
+        }],
+        error: None,
+    };
+    interface
+        .validate_for_publication()
+        .expect("valid const receiver");
+
+    let reject = |mutate: fn(&mut Vec<PublicReceiverMethodSemantics>), reason: &str| {
+        let mut invalid = interface.clone();
+        let PublicDeclarationSemantics::Struct(target) = &mut invalid.declarations[0].semantics
+        else {
+            unreachable!("receiver fixture");
+        };
+        mutate(&mut target.receiver_methods);
+        for result in [
+            invalid.validate_closure_input(),
+            invalid.validate_for_publication(),
+        ] {
+            let error = result.expect_err("invalid const receiver must fail before import");
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+    };
+    reject(
+        |methods| methods.push(methods[0].clone()),
+        "duplicate receiver method",
+    );
+    reject(
+        |methods| {
+            methods[0].method_origin = OriginFunctionId::new_receiver(
+                provider_module_origin(),
+                "value".to_owned(),
+                struct_origin("Widget"),
+            );
+        },
+        "incompatible receiver",
+    );
+    reject(
+        |methods| {
+            let mut same_origin = methods[0].clone();
+            same_origin.evaluation = CallableEvaluation::Runtime;
+            methods.push(same_origin);
+        },
+        "duplicate receiver method",
+    );
+    reject(
+        |methods| {
+            methods[0].category =
+                PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
+                    generic_parameters: Vec::new(),
+                })
+        },
+        "generic const receiver",
+    );
+    reject(
+        |methods| methods[0].parameters.clear(),
+        "receiver parameter",
+    );
+    reject(
+        |methods| methods[0].parameters[0].type_identity = CanonicalTypeIdentity::string(),
+        "receiver parameter",
+    );
+    reject(
+        |methods| methods[0].parameters[0].access = PublicCallParameterAccess::Mutable,
+        "shared value parameters",
+    );
+    reject(
+        |methods| methods[0].return_contract = PublicCallableReturnContract::Never,
+        "success results",
+    );
+    reject(
+        |methods| {
+            methods[0].return_contract = PublicCallableReturnContract::Returns {
+                success: Vec::new(),
+                error: None,
+            }
+        },
+        "success results",
+    );
+    reject(
+        |methods| {
+            let PublicCallableReturnContract::Returns { error, .. } =
+                &mut methods[0].return_contract
+            else {
+                unreachable!("fixture has ordinary results");
+            };
+            *error = Some(CanonicalTypeIdentity::string());
+        },
+        "success results",
+    );
 }
 
 #[test]
@@ -765,7 +870,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
     let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
         unreachable!("function declaration fixture");
     };
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     function.parameters.push(PublicParameterTypeSlot {
         name: None,
         type_identity: CanonicalTypeIdentity::GenericInstance {
@@ -777,7 +882,6 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         },
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
-        contract: super::super::model::PublicParameterContract::Value,
     });
     function.return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
@@ -891,7 +995,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         "Hidden".to_owned(),
         OriginTypeCategory::Struct,
     );
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     let layout = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(hidden.clone()),
         synthetic_interface_provenance: Default::default(),
@@ -922,7 +1026,6 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
             type_identity,
             access: PublicCallParameterAccess::Shared,
             folded_default: None,
-            contract: super::super::model::PublicParameterContract::Value,
         }),
     );
     function.return_contract = PublicCallableReturnContract::Returns {
@@ -1107,7 +1210,6 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
                 type_identity: CanonicalTypeIdentity::SourceNominal(origin),
                 access: PublicCallParameterAccess::Mutable,
                 folded_default: None,
-                contract: super::super::model::PublicParameterContract::Value,
             }),
         );
     let new_direct = |allocation, fields| {
@@ -1328,7 +1430,7 @@ fn scalar_result_cannot_publish_an_allocation_source() {
     };
     let mut interface = evidence_interface(&[]);
     interface.declarations.push(declaration);
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
+    let string = CanonicalTypeIdentity::string();
     let allocation = result_object();
     interface
         .concrete_call_summaries
@@ -1377,10 +1479,9 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
     };
     function.parameters.push(PublicParameterTypeSlot {
         name: None,
-        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        type_identity: CanonicalTypeIdentity::string(),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
-        contract: super::super::model::PublicParameterContract::Value,
     });
     let mut interface = evidence_interface(&[]);
     interface.declarations.push(declaration);
@@ -1453,7 +1554,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "text".to_owned(),
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_default: None,
             }],
             receiver_methods: Vec::new(),
@@ -1623,7 +1724,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
     };
     target.receiver_methods[0].return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
         }],
         error: None,
     };
@@ -1632,10 +1733,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
         FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
             success: returning_post(Post {
                 results: vec![(0, value(ValueSource::Allocation(result.clone())))],
-                retained: vec![(
-                    result,
-                    Some(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
-                )],
+                retained: vec![(result, Some(CanonicalTypeIdentity::string()))],
                 ..Default::default()
             }),
             support_count: 1,
@@ -1796,6 +1894,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                evaluation: CallableEvaluation::Runtime,
                 method_origin: other_method_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: vec![PublicParameterTypeSlot {
@@ -1803,8 +1902,6 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
                     type_identity: CanonicalTypeIdentity::SourceNominal(other_origin),
                     access: PublicCallParameterAccess::Shared,
                     folded_default: None,
-                    contract:
-                        crate::compiler_frontend::public_interface::PublicParameterContract::Value,
                 }],
                 return_contract: PublicCallableReturnContract::Returns {
                     success: Vec::new(),

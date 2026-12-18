@@ -1,11 +1,11 @@
-guard_check || -> Bool, Error!:
+guard_check {  -> Bool, Error!:
     return true
-;
-probe || -> Bool:
+}
+probe {  -> Bool:
     io.line("ordinary guard ran")
     return true
-;
-judge |subject I32| -> I32, Error!:
+}
+judge {subject I32  -> I32, Error!:
     out ~= 0
     if subject is:
         1 if guard_check()! => ~out = 2
@@ -13,7 +13,7 @@ judge |subject I32| -> I32, Error!:
         else => ~out = 4
     ;
     return out
-;
+}
 value = judge(2) catch:
     then 0
 ;

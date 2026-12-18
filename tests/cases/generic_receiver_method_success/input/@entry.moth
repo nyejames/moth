@@ -2,10 +2,10 @@ Box type A = |
     value A,
 |
 
-combine type A |this Box of A
-, first I32, second I32| -> I32:
+combine type A {this Box of A
+, first I32, second I32  -> I32:
     return first + second
-;
+}
 
 boxed = Box(42)
 

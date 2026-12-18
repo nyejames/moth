@@ -1,15 +1,15 @@
-inner || -> I32, Error!:
+inner {  -> I32, Error!:
     return 1
-;
+}
 
-outer || -> I32, Error!:
+outer {  -> I32, Error!:
     return 2
-;
+}
 
-recover || -> I32:
+recover {  -> I32:
     return outer() catch:
         then inner()
     ;
-;
+}
 
 io.line([: [recover()]])

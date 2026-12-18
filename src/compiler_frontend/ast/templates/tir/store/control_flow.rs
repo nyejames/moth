@@ -92,7 +92,7 @@ impl TemplateIrStore {
                     }
                 }
 
-                // Runtime slot/head-chain composition can produce a forwarding
+                // Runtime slot composition can produce a forwarding
                 // template whose root sequence contains only one child-template
                 // reference. In that narrow shape, the referenced child is the
                 // owner's control-flow tree, not arbitrary nested content.

@@ -16,14 +16,14 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         value: HirValueId,
     ) -> Result<LocalId, HirConstructionFailure> {
-        let value = self.materialize_short_circuit_result_value(value)?;
+        let value = self.read_operand_value(value)?;
         let value_type = self.module.expressions.expression(value).ty;
         let local = self.allocate_temp_local(value_type, None)?;
         self.emit_write_statement(HirWriteTarget::DefineLocal(local), value)?;
         Ok(local)
     }
 
-    fn materialize_short_circuit_result_value(
+    pub(in crate::compiler_frontend::hir::hir_expression) fn read_operand_value(
         &mut self,
         value: HirValueId,
     ) -> Result<HirValueId, HirConstructionFailure> {

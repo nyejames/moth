@@ -17,7 +17,7 @@ No dependency clauses, no declarations, no frontmatter. Content only.
 [codeblock, $code "moth":
     @docs/intro content as intro
 
-    [: [intro] ]
+    [..intro]
 ]
 
 The `content` constant is the only thing a `.mtf` file exports.

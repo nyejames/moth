@@ -1,11 +1,14 @@
+use super::create_project_modules_tests::diagnosed_reports;
 use super::*;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::PreparedFailure;
+use crate::build_system::build::build_project;
+use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
-use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::CircularDependencyView;
-use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
-use crate::compiler_frontend::compiler_messages::render::{DiagnosticRenderContext, terse};
+use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticDiscoveryStops};
+use crate::compiler_frontend::semantic_identity::{ExactPackageBuild, StablePackageIdentity};
+use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
+
 fn assert_compiler_bug(payload: Box<dyn std::any::Any + Send>, expected_message: &str) {
     let report = payload
         .downcast::<CompilerBugReport>()
@@ -116,54 +119,85 @@ fn package_ordering_orders_diamond_dependencies_once() {
 }
 
 #[test]
-fn package_ordering_reports_dependency_cycles_as_diagnosed_failures() {
-    let prefixes = vec!["a".to_owned(), "b".to_owned()];
-    let dependencies = dependency_prefixes(&[&["b"], &["a"]]);
-    let error = super::compilation::order_packages_by_dependency(&prefixes, &dependencies)
-        .expect_err("package dependency cycles are diagnosed");
-    let PreparedFailure::Diagnosed(batch) = error else {
-        panic!("package cycles must be diagnosed, not infrastructure: {error:?}");
-    };
-    let mut accumulator = BoundaryAccumulator::new();
-    accumulator.append_prepared(batch, None);
-    let reports = accumulator
-        .finish(InstallMode::Unfrozen)
-        .expect("circular-dependency diagnostics should freeze");
+fn config_only_package_cycle_points_to_its_installed_declaration() {
+    let directory = tempfile::tempdir().expect("create a project directory");
+    let root = directory
+        .path()
+        .canonicalize()
+        .expect("canonical project root");
+    fs::write(
+        root.join("@config.moth"),
+        "@a_bystander::2027.2\nproject #= (name = \"cycle_app\")\n",
+    )
+    .expect("write app config");
+    fs::write(root.join("@entry.moth"), "[:site]\n").expect("write a dependency-free entry");
+    let installations = [
+        ("a_bystander", "@cycle_a::2027.2 as blocked", "blocked"),
+        (
+            "cycle_a",
+            "@cycle_b::2027.2 as step_forward",
+            "step_forward",
+        ),
+        ("cycle_b", "@cycle_a::2027.2 as step_back", "step_back"),
+    ];
+    let installation_root = root.join("packages");
+    for (name, declaration, _) in installations {
+        let package = installation_root.join(name).join("2027.2");
+        fs::create_dir_all(&package).expect("create installed package");
+        fs::write(
+            package.join("@config.moth"),
+            format!("{declaration}\nproject #= (name = \"{name}\", version = \"2027.2\")\n"),
+        )
+        .expect("write package config");
+        fs::write(package.join("@package.moth"), "$export\nvalue #= 1\n")
+            .expect("write a dependency-free package facade");
+    }
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("UTF-8 project root"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let reports = diagnosed_reports(&result);
     assert_eq!(reports.counts().errors, 1);
-    assert!(
-        reports
-            .iter()
-            .any(|(_, diagnostic)| diagnostic.family_view::<CircularDependencyView>().is_some()),
-        "package cycles must use the circular-dependency family"
+    let (report, diagnostic) = reports.iter().next().expect("expected package cycle");
+    let facts = diagnostic
+        .family_view::<CircularDependencyView>()
+        .expect("config-only cycle must use the circular dependency family");
+    let context = DiagnosticRenderContext::for_report(report);
+    let position = context
+        .site_position(diagnostic.primary_site())
+        .expect("cycle should resolve an authored dependency declaration");
+    let (config_path, expected_line, alias) = installations[1..]
+        .iter()
+        .find_map(|(name, declaration, alias)| {
+            let path = installation_root.join(name).join("2027.2/@config.moth");
+            (position.host_path == Some(path.as_path())).then_some((path, *declaration, *alias))
+        })
+        .expect("primary site must belong to a cycle member's installed config");
+    assert_eq!(position.line, expected_line);
+    assert_eq!(context.render_path(facts.path), alias);
+    let config = fs::read_to_string(config_path).expect("read the diagnosed config");
+    assert_eq!(
+        &config[position.byte_range.start as usize..position.byte_range.end as usize],
+        alias,
+        "the diagnostic must underline the authored alias on the cycle edge"
     );
 }
 
 #[test]
-fn package_ordering_names_a_cycle_member_not_a_blocked_bystander() {
-    // "a" only depends on the "b" <-> "c" cycle, and it precedes that cycle by index.
+fn package_ordering_returns_a_cycle_edge_not_a_blocked_bystander() {
     let prefixes = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
     let dependencies = dependency_prefixes(&[&["b"], &["c"], &["b"]]);
-    let error = super::compilation::order_packages_by_dependency(&prefixes, &dependencies)
-        .expect_err("package dependency cycles are diagnosed");
-    let PreparedFailure::Diagnosed(batch) = error else {
-        panic!("package cycles must be diagnosed, not infrastructure: {error:?}");
-    };
-    let mut accumulator = BoundaryAccumulator::new();
-    accumulator.append_prepared(batch, None);
-    let reports = accumulator
-        .finish(InstallMode::Unfrozen)
-        .expect("circular-dependency diagnostics should freeze");
-    assert_eq!(reports.counts().errors, 1);
-    let (report, view) = reports
-        .iter()
-        .next()
-        .expect("the cycle should retain one diagnostic");
-    let rendered =
-        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::for_report(report));
+    let edge = super::compilation::order_packages_by_dependency(&prefixes, &dependencies)
+        .expect_err("the package dependency cycle must stall ordering");
     assert!(
-        rendered.contains("Circular dependency at 'b'")
-            || rendered.contains("Circular dependency at 'c'"),
-        "the reported package must lie on the cycle, not the blocked bystander: {rendered}"
+        matches!((edge.consumer, edge.provider), (1, 2) | (2, 1)),
+        "witness must belong to b <-> c, not the blocked bystander: {edge:?}"
     );
 }
 
@@ -178,6 +212,50 @@ fn completed_package_registry_rejects_duplicate_prefix() {
         .publish(compiled_package("markdown"), &[])
         .expect_err("one prefix must index exactly one completed package");
     assert!(error.message.contains("completed more than once"));
+}
+
+#[test]
+fn completed_package_registry_distinguishes_exact_builds_of_one_package() {
+    let renderer = |build| {
+        compiled_package_with_identity(StablePackageIdentity::external_package(
+            "renderer".to_owned(),
+            ExactPackageBuild::parse(build).unwrap(),
+        ))
+    };
+    let mut registry = CompletedSourcePackageRegistry::new();
+    let shared = registry
+        .publish(compiled_package("renderer::2027.2"), &[])
+        .unwrap();
+    let wrong_origin = StablePackageIdentity::source_package(
+        crate::builder_surface::PackageOrigin::Dependency,
+        "renderer::2027.2",
+    );
+    assert_eq!(registry.by_identity(&wrong_origin), None);
+    let release = registry.publish(renderer("2027.2"), &[]).unwrap();
+    let debug = registry.publish(renderer("2027.2-debug"), &[]).unwrap();
+    let consumer = registry
+        .publish(
+            compiled_package("site"),
+            &["#renderer::2027.2-debug".to_owned()],
+        )
+        .unwrap();
+
+    assert_eq!(registry.by_prefix("renderer::2027.2"), Some(shared));
+    assert_eq!(registry.by_prefix("#renderer::2027.2"), Some(release));
+    assert_eq!(registry.by_prefix("#renderer::2027.2-debug"), Some(debug));
+    assert_eq!(registry.by_prefix("renderer"), None);
+    assert_eq!(
+        registry.package(debug).unwrap().package_prefix(),
+        "renderer"
+    );
+    assert_eq!(registry.provider_packages(consumer).unwrap(), &[debug]);
+    assert!(
+        registry
+            .publish(renderer("2027.2.0-debug"), &[])
+            .expect_err("the normalised request names the already published exact build")
+            .message
+            .contains("renderer::2027.2-debug completed more than once")
+    );
 }
 
 #[test]

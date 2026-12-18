@@ -11,8 +11,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CommonSyntaxMistakeReason, CompilerStage};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax;
-use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDependency;
 use crate::compiler_frontend::headers::dependency_clause_syntax::RetainedDependencyPath;
 use crate::compiler_frontend::headers::dependency_paths::validate_dependency_path;
 use crate::compiler_frontend::headers::dependency_target::{
@@ -511,8 +510,7 @@ pub(crate) fn push_header_expression_ranges(
         ranges.push(HeaderExpressionRange::expression(header_index, range));
     }
 
-    push_const_required_expression_ranges(header, header_index, ranges);
-    Ok(())
+    push_const_required_expression_ranges(header, header_index, canonical, ranges)
 }
 
 /// Append the token ranges whose values fold before their declaring shell is prepared.
@@ -522,17 +520,29 @@ pub(crate) fn push_header_expression_ranges(
 ///       parameter, struct field and choice variant record field defaults.
 /// WHY: content-source ordering and qualified-reference ordering must recognise one eligibility
 ///      policy. A const-required expression is semantically bound before ordinary body emission,
-///      so it can require a declaration-ordering edge; a runtime body never can. Trait requirement
-///      defaults are absent because signature parsing rejects them (MOTH-RULE-0028), so they are
-///      never folded or prepared.
+///      so it can require a declaration-ordering edge; a runtime body never can. Nested callback
+///      input defaults participate even in traits, whose direct requirement parameters cannot default.
 pub(crate) fn push_const_required_expression_ranges(
     header: &Header,
     header_index: usize,
+    source: &SourceTokens,
     ranges: &mut Vec<HeaderExpressionRange>,
-) {
+) -> Result<(), InfrastructureFailure> {
     let mut push = |range: TokenRange| {
         ranges.push(HeaderExpressionRange::const_required(header_index, range));
     };
+
+    header.kind.visit_member_lists(|members| {
+        for member in members {
+            member.visit_dependencies(&mut |dependency| {
+                if let SignatureDependency::Default(default) = dependency {
+                    push(default.view(source)?.source_extent());
+                }
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+        Ok::<_, InfrastructureFailure>(())
+    })?;
 
     match &header.kind {
         HeaderKind::Constant { declaration } => {
@@ -560,7 +570,6 @@ pub(crate) fn push_const_required_expression_ranges(
             }
         }
         HeaderKind::Function { signature, .. } => {
-            push_signature_default_ranges(&signature.parameters, &mut push);
             // A const function body executes in the compiler. Its qualified provider selections
             // and direct content-source paths are declaration-ordering dependencies exactly like
             // a constant initializer, while an ordinary runtime body stays ordering-neutral.
@@ -568,18 +577,9 @@ pub(crate) fn push_const_required_expression_ranges(
                 push(header.tokens);
             }
         }
-        HeaderKind::Struct { fields, .. } => {
-            push_signature_default_ranges(fields, &mut push);
-        }
-        HeaderKind::Choice { variants, .. } => {
-            for variant in variants {
-                let ChoiceVariantPayloadSyntax::Record { fields } = &variant.payload else {
-                    continue;
-                };
-                push_signature_default_ranges(fields, &mut push);
-            }
-        }
-        HeaderKind::StartFunction
+        HeaderKind::Struct { .. }
+        | HeaderKind::Choice { .. }
+        | HeaderKind::StartFunction
         | HeaderKind::TypeAlias { .. }
         | HeaderKind::Trait { .. }
         | HeaderKind::TraitConformance { .. }
@@ -595,15 +595,5 @@ pub(crate) fn push_const_required_expression_ranges(
             push(operand);
         }
     }
-}
-
-fn push_signature_default_ranges(
-    members: &[SignatureMemberSyntax],
-    push: &mut impl FnMut(TokenRange),
-) {
-    for member in members {
-        if let Some(range) = member.default_range {
-            push(range);
-        }
-    }
+    Ok(())
 }

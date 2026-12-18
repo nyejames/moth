@@ -58,7 +58,6 @@ fn truncated_template_head_stream_returns_missing_closing_delimiter() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     );
@@ -76,7 +75,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[html_defaults.color]",
+        r#"[$html, ..html_defaults.color:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -103,7 +102,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
     let field_path = path_fork
         .try_intern_child(struct_path, field_name)
         .expect("test path fits");
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: vec![FieldDefinition {
@@ -113,7 +112,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
         }]
         .into_boxed_slice(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let field_value = expression_builder
@@ -159,7 +158,8 @@ fn const_required_template_head_folds_const_record_instance_field() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -179,7 +179,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
 #[test]
 fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
     let error = parse_control_flow_template_after_composition_error(
-        "[if true:
+        "[$html, if true:
             [$in style: color: red;]
         ]",
     );
@@ -193,7 +193,7 @@ fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
 #[test]
 fn runtime_template_loop_rejects_insert_leaking_from_body() {
     let error = parse_control_flow_template_after_composition_error(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
             [$in row: [i]]
         ]",
     );
@@ -217,14 +217,14 @@ fn runtime_template_if_allows_unresolved_slot_receiver() {
     );
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("receiver $slot markers may remain inside runtime control flow");
 }
 
 #[test]
 fn runtime_template_if_rejects_unresolved_insert() {
     let diagnostic = parse_template_error(
-        "[if true:
+        "[$html, if true:
             [$in style: color: red;]
         ]",
     );
@@ -240,7 +240,7 @@ fn const_required_template_if_allows_unresolved_slot_wrapper() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_const_required_template(
-        "[if true:
+        "[$raw, if true:
             [$slot]
         ]",
         &mut expression_builder,
@@ -324,7 +324,6 @@ fn const_required_template_if_inlines_same_file_source_const_bool() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -388,7 +387,6 @@ fn const_required_template_if_inlines_imported_source_const_bool() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -438,7 +436,6 @@ fn const_required_template_if_false_without_else_skips_shared_head_output() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -488,7 +485,6 @@ fn const_required_template_if_false_without_else_skips_shared_head_output() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -611,7 +607,7 @@ fn const_required_template_loop_allows_nested_if_to_use_iteration_binding() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
             [if true:
                 [i]
             ]
@@ -692,7 +688,7 @@ fn const_required_template_loop_body_if_can_use_source_const_condition() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[loop 0 to 2 |i|:
+        "[$html, loop 0 to 2 |i|:
         [if show_item:
             [i]
         ]
@@ -733,7 +729,6 @@ fn const_required_template_loop_body_if_can_use_source_const_condition() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -755,7 +750,7 @@ fn const_required_template_collection_loop_folds_iteration_bindings() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop {\"Ada\", \"Bo\"} |name, index|:
+        "[loop [\"Ada\", \"Bo\"] |name, index|:
             [index]-[name];
         ]",
         &mut expression_builder,
@@ -805,7 +800,7 @@ fn const_required_template_collection_loop_follows_signed_steps() {
     ] {
         let authored_step = step.map_or_else(String::new, |step| format!(" {step}"));
         let source = format!(
-            "[loop {{\"a\", \"b\", \"c\", \"d\", \"e\"}}{authored_step} |item, index|:
+            "[loop [\"a\", \"b\", \"c\", \"d\", \"e\"]{authored_step} |item, index|:
                 [index]:[item];
             ]"
         );
@@ -823,7 +818,7 @@ fn const_required_template_collection_loop_folds_numeric_literal_source() {
     // from the body root before const folding can visit it.
     assert_eq!(
         fold_const_required_template(
-            "[loop {10, 20} |item, index|:
+            "[loop [10, 20] |item, index|:
                 [index]:[item];
             ]"
         ),
@@ -831,7 +826,7 @@ fn const_required_template_collection_loop_folds_numeric_literal_source() {
     );
     assert_eq!(
         fold_const_required_template(
-            "[loop {10, 20, 30, 40} by 2 |item, index|:
+            "[loop [10, 20, 30, 40] by 2 |item, index|:
                 [index]:[item];
             ]"
         ),
@@ -873,7 +868,6 @@ fn const_required_template_zero_iteration_loop_skips_shared_head_output() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -920,7 +914,6 @@ fn const_required_template_zero_iteration_loop_skips_shared_head_output() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -972,7 +965,6 @@ fn const_required_template_loop_wraps_aggregate_once() {
         &card_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1018,7 +1010,6 @@ fn const_required_template_loop_wraps_aggregate_once() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1127,7 +1118,8 @@ fn const_required_template_conditional_loop_reports_runtime_condition() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1196,7 +1188,8 @@ fn const_required_template_loop_reports_non_const_collection_source() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1219,7 +1212,7 @@ fn const_required_template_parent_joined_context_keeps_retained_collection_rejec
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[loop {10, 20} |item|:
+        "[loop [10, 20] |item|:
         [item]
     ]",
         &mut string_table,
@@ -1244,7 +1237,6 @@ fn const_required_template_parent_joined_context_keeps_retained_collection_rejec
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1311,7 +1303,8 @@ fn const_required_template_loop_reports_non_const_body() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1405,7 +1398,6 @@ fn const_required_construction_preparation_is_reused_by_folding() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1686,7 +1678,8 @@ fn const_required_template_option_capture_inlines_present_source_const() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1753,7 +1746,8 @@ fn const_required_template_option_capture_reports_runtime_scrutinee_diagnostic()
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
+        TemplatePosition::Value,
+        crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::infer(),
         &mut string_table,
         &mut path_fork,
     )
@@ -1813,7 +1807,6 @@ fn const_required_template_if_rejects_runtime_local_condition() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2109,7 +2102,7 @@ fn runtime_template_if_allows_unresolved_slot_through_tir_view() {
     );
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("receiver $slot markers may remain inside runtime control flow");
 }
 
@@ -2127,8 +2120,12 @@ fn runtime_template_if_rejects_unresolved_insert_through_tir_view() {
     let expected_span = find_first_conditional_span(&template, &store)
         .expect("runtime conditional should have a stable source span");
 
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("TirView path should report the escaped insert in the conditional body");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("TirView path should report the escaped insert in the conditional body");
 
     let TemplateError::Diagnostic(diagnostic) = error else {
         panic!("unresolved runtime insert should remain a source diagnostic");
@@ -2162,12 +2159,12 @@ fn runtime_template_if_allows_resolved_slot_through_tir_view_overlay() {
         &mut template,
         &mut store,
         occurrence_id,
-        TirSlotResolution::missing(key.clone()),
+        TirSlotResolution::missing(key),
     );
 
     drop(store);
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&template, &store)
+    validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
         .expect("resolved slot overlay should suppress the unresolved-slot artifact");
 }
 
@@ -2225,8 +2222,12 @@ fn runtime_validation_uses_nested_child_overlay_identity() {
     };
 
     let store = context.template_ir_store.borrow();
-    validate_runtime_template_control_flow_slot_artifacts(&parent_template, &store)
-        .expect("nested child validation should use the child's resolved-slot overlay");
+    validate_runtime_template_control_flow_slot_artifacts(
+        &parent_template,
+        &store,
+        &expression_builder,
+    )
+    .expect("nested child validation should use the child's resolved-slot overlay");
 }
 
 #[test]
@@ -2253,8 +2254,12 @@ fn runtime_validation_reports_missing_root_node_as_internal_error() {
     template.tir_reference.root = malformed_template_id;
 
     let store = context.template_ir_store.borrow();
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("missing root node should be an internal error");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("missing root node should be an internal error");
 
     assert_internal_template_error_contains(error, "does not exist in the store");
 }
@@ -2274,8 +2279,12 @@ fn runtime_validation_reports_missing_view_context_as_internal_error() {
     };
 
     let store = context.template_ir_store.borrow();
-    let error = validate_runtime_template_control_flow_slot_artifacts(&template, &store)
-        .expect_err("missing view context should be an internal error");
+    let error = validate_runtime_template_control_flow_slot_artifacts(
+        &template,
+        &store,
+        &expression_builder,
+    )
+    .expect_err("missing view context should be an internal error");
 
     assert_internal_template_error_contains(error, "expression overlay");
 }

@@ -3,9 +3,9 @@
 
 Packet type T = |value T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 base = 1
 doubled = base + base

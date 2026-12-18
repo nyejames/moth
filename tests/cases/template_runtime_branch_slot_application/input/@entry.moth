@@ -1,4 +1,4 @@
-card = [:
+card #= [:
     <section>
         <h1>[$slot title]</h1>
         <div>[$slot]</div>

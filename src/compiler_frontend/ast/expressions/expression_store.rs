@@ -241,7 +241,7 @@ pub(crate) struct ConstructorField<E = ExprId> {
     pub authored_ordinal: Option<std::num::NonZeroU32>,
     pub value: E,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MapEntry<E = ExprId> {
     pub key: E,
     pub value: E,
@@ -390,11 +390,6 @@ pub(crate) enum ExpressionOp<E = ExprId> {
         tag: u32,
         fields: ConstructorFieldRange,
     },
-    RouteConstruct {
-        tag: u32,
-        fields: ConstructorFieldRange,
-        future_input: bool,
-    },
     ValueBlock(ValueBlockId),
     RuntimeTemplate(RuntimeTemplateId),
     RuntimeSlotApplication(RuntimeSlotApplicationId),
@@ -471,15 +466,6 @@ impl<E> ExpressionOp<E> {
             Self::Collection(range) => ExpressionOp::Collection(range),
             Self::Map(range) => ExpressionOp::Map(range),
             Self::Struct { fields } => ExpressionOp::Struct { fields },
-            Self::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            } => ExpressionOp::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            },
             Self::Choice { tag, fields } => ExpressionOp::Choice { tag, fields },
             Self::ValueBlock(block) => ExpressionOp::ValueBlock(block),
             Self::RuntimeTemplate(template) => ExpressionOp::RuntimeTemplate(template),
@@ -519,7 +505,6 @@ impl<E: Copy> ExpressionOp<E> {
             | Self::Map(_)
             | Self::Struct { .. }
             | Self::Choice { .. }
-            | Self::RouteConstruct { .. }
             | Self::ValueBlock(_)
             | Self::RuntimeTemplate(_)
             | Self::RuntimeSlotApplication(_)
@@ -1491,9 +1476,7 @@ impl ExpressionStore {
                     visit(entry.value);
                 }
             }
-            ExpressionOp::Struct { fields }
-            | ExpressionOp::Choice { fields, .. }
-            | ExpressionOp::RouteConstruct { fields, .. } => {
+            ExpressionOp::Struct { fields } | ExpressionOp::Choice { fields, .. } => {
                 for field in
                     &self.constructor_fields[fields.bounds(self.constructor_fields.len())?]
                 {

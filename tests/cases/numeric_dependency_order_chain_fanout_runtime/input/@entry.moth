@@ -1,20 +1,20 @@
-render_u64 |value U64| -> String:
+render_u64 {value U64  -> String:
     return cast value
-;
+}
 
-before || -> String:
+before {  -> String:
     origin = 4_294_967_296
     selected U64 = origin
     next_value = origin + origin
     return [:[render_u64(selected)]/[render_u64(next_value)]]
-;
+}
 
-after || -> String:
+after {  -> String:
     origin = 4_294_967_296
     next_value = origin + origin
     selected U64 = origin
     return [:[render_u64(selected)]/[render_u64(next_value)]]
-;
+}
 
 chain_origin = 18_446_744_073_709_551_615
 chain_1 = copy chain_origin

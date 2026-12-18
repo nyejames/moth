@@ -7,9 +7,9 @@ huge U64 = 18446744073709551615
 above_signed U64 = 9223372036854775808
 max_signed I64 = 9223372036854775807
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 Box type T = |
     value T,

@@ -17,7 +17,7 @@ use crate::compiler_frontend::style_directives::specs::{
     FAST_MATH_DIRECTIVE_NAME, INFALLIBLE_DIRECTIVE_NAME, INSERT_DIRECTIVE_NAME,
     SAFE_MATH_DIRECTIVE_NAME, SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, SourceDirectiveKind,
     SourceModifierOperand, StyleDirectiveArgumentType, StyleDirectiveHandlerSpec,
-    StyleDirectiveSpec, TODO_DIRECTIVE_NAME,
+    StyleDirectiveSpec, TODO_DIRECTIVE_NAME, TemplateOutputRequirement,
 };
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 
@@ -36,6 +36,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 TemplateHeadConflictReason::DuplicateExclusiveDirective,
             ),
             CoreStyleDirectiveKind::Before,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             "after",
@@ -45,6 +46,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 TemplateHeadConflictReason::DuplicateExclusiveDirective,
             ),
             CoreStyleDirectiveKind::After,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             "fresh",
@@ -54,6 +56,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 TemplateHeadConflictReason::DuplicateExclusiveDirective,
             ),
             CoreStyleDirectiveKind::Fresh,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             SLOT_DIRECTIVE_NAME,
@@ -65,6 +68,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 conflict_reason: Some(TemplateHeadConflictReason::SlotDirectiveMustBeExclusive),
             },
             CoreStyleDirectiveKind::Slot,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             SUPPLIED_DIRECTIVE_NAME,
@@ -94,6 +98,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 conflict_reason: Some(TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive),
             },
             CoreStyleDirectiveKind::Supplied,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             INSERT_DIRECTIVE_NAME,
@@ -103,6 +108,7 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 TemplateHeadConflictReason::DuplicateExclusiveDirective,
             ),
             CoreStyleDirectiveKind::In,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             "note",
@@ -117,12 +123,14 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
                 ),
             },
             CoreStyleDirectiveKind::Note,
+            TemplateOutputRequirement::Any,
         ),
         StyleDirectiveSpec::core(
             "raw",
             Some(TemplateBodyMode::Normal),
             formatter_compatibility,
             CoreStyleDirectiveKind::Raw,
+            TemplateOutputRequirement::Character,
         ),
         StyleDirectiveSpec::handler(
             "md",

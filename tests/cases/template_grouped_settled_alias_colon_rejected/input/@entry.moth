@@ -1,0 +1,24 @@
+@facade/provider as imported
+@facade as forwarded
+
+local_grouped { -> String:
+    a = closed
+    b = a
+    return [(b):]
+}
+
+imported_grouped { -> String:
+    a = imported.closed
+    b = a
+    return [((b)):]
+}
+
+forwarded_grouped { -> String:
+    a = forwarded.closed
+    b = a
+    return [(((b))):]
+}
+
+card #String = [:[$slot = "Draft"]]
+closed #= [card:]
+[:done]

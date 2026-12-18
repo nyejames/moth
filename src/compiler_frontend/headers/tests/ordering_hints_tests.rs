@@ -167,7 +167,7 @@ fn constant_initializer_content_value_records_content_hint() {
 #[test]
 fn source_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("$doc [@docs/intro.mtf]\nvalue #= 1\n");
+        prepare_source("$doc [:[@docs/intro.mtf]]\nvalue #= 1\n");
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
         matches!(kind, HeaderKind::Constant { .. })
@@ -211,9 +211,9 @@ fn repeated_content_values_in_one_shell_retain_each_occurrence_hint() {
 #[test]
 fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n\
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n\
      \x20   io.line([: [@docs/body.md]])\n\
-     ;\n",
+     }\n",
     );
 
     let function_header = header_of_kind(&output.headers, "function", |kind| {
@@ -403,7 +403,7 @@ fn recollecting_content_hints_deduplicates_into_the_hint_set() {
 #[test]
 fn config_declaration_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "$config\n$doc [@docs/intro.mtf]\napi_url #String = \"https://example.test\"\n",
+        "$config\n$doc [:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
     );
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
@@ -592,17 +592,17 @@ b_target #= 2
 c_target #= 3
 d_target #= 4
 runtime_target #= 5
-helper_fn || -> I32:
+helper_fn {  -> I32:
     return 1
-;
+}
 alpha #= @helper a_target
 beta #= [: [@helper b_target] [@helper c_target] ]
 delta #= @helper d_target
 missing_ref #= @helper absent_target
 function_ref #= @helper helper_fn
-render || -> String:
+render {  -> String:
     return [: [@helper runtime_target] ]
-;
+}
 ";
     let helper_source = "\
 e_target #= 6

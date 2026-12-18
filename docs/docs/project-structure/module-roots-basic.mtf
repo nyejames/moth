@@ -38,6 +38,10 @@ All three roots may bind `shared.moth`. None of them can read another root's pri
 
 `@entry.moth` holds page runtime code, page fragments and builder metadata. It also owns the page's entry point. It cannot export an API.
 
+Bare direct page fragments finish at compile time. `$runtime` above one
+direct body fragment makes that fragment run at startup. Builder metadata
+remains compile-time only.
+
 An imported module never runs its entry. The build command runs only selected entries.
 
 ### Names come from folders

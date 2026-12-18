@@ -20,6 +20,7 @@ pub const COLLECTION_GET_HOST_NAME: &str = "__moth_collection_get";
 pub const COLLECTION_SET_HOST_NAME: &str = "__moth_collection_set";
 pub const COLLECTION_PUSH_GROWABLE_HOST_NAME: &str = "__moth_collection_push_growable";
 pub const COLLECTION_PUSH_FIXED_HOST_NAME: &str = "__moth_collection_push_fixed";
+pub const COLLECTION_APPEND_PROVEN_HOST_NAME: &str = "__moth_collection_append_proven";
 pub const COLLECTION_REMOVE_HOST_NAME: &str = "__moth_collection_remove";
 pub const COLLECTION_LENGTH_HOST_NAME: &str = "__moth_collection_length";
 
@@ -59,6 +60,8 @@ pub enum ExternalFunctionId {
     CollectionSet,
     CollectionPushGrowable,
     CollectionPushFixed,
+    /// Internal fixed construction only; no source member or host ABI exposes it.
+    CollectionAppendProven,
     CollectionRemove,
     CollectionLength,
     /// Synthetic functions registered by tests. Never emitted by production parsers.
@@ -93,6 +96,7 @@ impl ExternalFunctionId {
             Self::CollectionSet => COLLECTION_SET_HOST_NAME,
             Self::CollectionPushGrowable => COLLECTION_PUSH_GROWABLE_HOST_NAME,
             Self::CollectionPushFixed => COLLECTION_PUSH_FIXED_HOST_NAME,
+            Self::CollectionAppendProven => COLLECTION_APPEND_PROVEN_HOST_NAME,
             Self::CollectionRemove => COLLECTION_REMOVE_HOST_NAME,
             Self::CollectionLength => COLLECTION_LENGTH_HOST_NAME,
             Self::Synthetic(_) => "<synthetic>",

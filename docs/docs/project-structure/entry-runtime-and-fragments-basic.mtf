@@ -4,7 +4,7 @@
 
 Top-level runtime code in `@entry.moth` becomes a dormant entry. It runs once when that module becomes a page entry. Helper files provide declarations and never own an entry.
 
-The entry has built-in `Error!`. Checked numeric failure and compatible top-level postfix `!` can propagate to the generated terminal handler. Custom errors still need explicit recovery.
+The entry has built-in `Error!`. Checked numeric failure and compatible top-level postfix `!` can propagate to the entry boundary. Custom errors still need explicit recovery.
 
 An empty entry file produces the builder's default page. A metadata-only entry produces a complete document too:
 
@@ -16,7 +16,7 @@ A nested or aliased insert remains ordinary template composition.
 
 `$doc` attaches documentation to a following declaration, and `$todo`
 annotates a declaration or executable statement. Both take compile-time
-String operands and are source directives. As a child of a template body,
+string operands and are source directives. As a child of a template body,
 `$note` discards comment content without producing output. A note outside a
 template body is rejected.
 
@@ -25,14 +25,26 @@ template body is rejected.
 Direct top-level templates in `@entry.moth` become fragments:
 
 - Bare [$html:<code>&#91;...&#93;</code>] must fold and becomes static HTML.
-- Explicit [$html:<code>~&#91;...&#93;</code>] runs through the entry, even if its content can fold.
+- A fragment with `$runtime` on the preceding line runs through the entry, even if its content can fold.
 
-The removed [$html:<code>#&#91;...&#93;</code>] spelling is invalid. A nonconstant bare entry fragment is
-an error instead of an implicit runtime fragment.
+[codeblock, $code "moth":
+    [:Static heading]
+
+    $runtime
+    [:Welcome, [current_user()]]
+
+    [:Static footer]
+]
+
+`$runtime` takes no operand and annotates exactly the next direct entry
+fragment. Its target starts on a later line, with no blank line between them.
+A nonconstant bare entry fragment is an error instead of an implicit runtime
+fragment. Runtime fragments contribute only to the body, so named builder
+`$in` destinations remain const-required.
 
 The builder keeps static and runtime fragments in source order. Assigned or returned templates are ordinary values. Helpers cannot create page fragments.
 
-Runtime fragments publish only after that startup invocation succeeds. Failure leaves static HTML in place and publishes none of the invocation's runtime fragments. Other side effects do not roll back. The generated terminal handler shows a generic safe release notice rather than the application's `Error` message as HTML. Development presentation belongs to the build and dev docs.
+Runtime fragments publish only after that startup invocation succeeds. Failure leaves static HTML in place and publishes none of the invocation's runtime fragments. Other side effects do not roll back. Release builds show a generic notice to avoid displaying the application's `Error` message as HTML.
 
 ### Imported entries stay dormant
 

@@ -1,13 +1,13 @@
-can_error || -> I32, Error!:
+can_error {  -> I32, Error!:
     return! Error("bad")
-;
+}
 
-recover || -> I32:
+recover {  -> I32:
     return can_error() catch:
         then 0
         io.line("late")
     ;
-;
+}
 
 io.line([: [recover()]])
 io.line("then tail after value production is unreachable")

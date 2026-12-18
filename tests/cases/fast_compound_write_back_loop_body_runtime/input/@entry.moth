@@ -1,4 +1,4 @@
-count_up || -> I32:
+count_up {  -> I32:
     total ~I32 = 2147483646
     one I64 = 1
     loop true:
@@ -9,6 +9,6 @@ count_up || -> I32:
         ;
     ;
     return total
-;
+}
 
 ~[:total=[count_up()]]

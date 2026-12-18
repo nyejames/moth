@@ -1,6 +1,6 @@
-probe || -> Bool:
+probe {  -> Bool:
     return true
-;
+}
 value ~= 1
 if value is:
     1 if probe() => ~value = 2

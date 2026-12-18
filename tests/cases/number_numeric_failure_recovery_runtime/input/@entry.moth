@@ -1,9 +1,9 @@
-divide_numbers |left Dec1, right Dec1| -> Dec1, Error!:
+divide_numbers {left Dec1, right Dec1  -> Dec1, Error!:
     return left / right
-;
-power_number |base Dec1, exponent I32| -> Dec1, Error!:
+}
+power_number {base Dec1, exponent I32  -> Dec1, Error!:
     return base ^ exponent
-;
+}
 
 zero_division_code ~U32 = 0
 zero_division = divide_numbers(4.0, 0.0) catch |division_error|:

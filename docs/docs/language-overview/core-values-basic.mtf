@@ -34,6 +34,6 @@ The core types include:
 - the exact signed and unsigned integer types
 - the exact binary-float types
 - `Char` for one character
-- `String` for text
+- `String` for text, the same type as `["[Char]"]`
 
-Collections, structs, choices and options build larger values from these ideas.
+Collections, Custom Types and options build larger values from these ideas.

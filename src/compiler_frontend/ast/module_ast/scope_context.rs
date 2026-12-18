@@ -17,7 +17,7 @@
 //! method lookup) so body parsing is self-contained without referencing the mutable environment
 //! builder directly.
 //! Semantic lookups are immutable after environment construction. Interior-mutable shared state is
-//! limited to emission side channels, completed callable proofs and the AST-local TIR cache.
+//! limited to declaration continuations, emission side channels, callable proofs and local TIR.
 //!
 //! ## External symbol visibility
 //!
@@ -35,6 +35,8 @@ use crate::compiler_frontend::ast::AstFastOperationWitness;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration};
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstanceKey, GenericFunctionInstantiationRequest, GenericRequestRange,
     GenericRequestSlot, GenericRequestTicket,
@@ -44,15 +46,15 @@ use crate::compiler_frontend::ast::module_ast::environment::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     NumericBindingId, NumericClassId, NumericConstructionState, NumericContinuation,
-    NumericContinuationId, NumericPin, NumericRecipe, PendingBindingRow,
+    NumericContinuationId, NumericPin, NumericPolicy, NumericRecipe, PendingBindingRow,
     join_protected_catch_class, raw_fragment_result_is_independently_fixed,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeId, pin_numeric_shape,
 };
-use crate::compiler_frontend::ast::statements::functions::{FunctionSignature, ParameterContract};
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
-use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::ast::templates::tir::{TemplateIrStore, TemplateSiteOwners};
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
@@ -72,7 +74,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
 };
-use crate::compiler_frontend::folded_value::OwnedFoldedString;
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::instrumentation::{
@@ -107,7 +109,7 @@ use std::sync::Arc;
 pub(crate) use crate::compiler_frontend::ast::receiver_methods::{
     ReceiverMethodCatalog, ReceiverMethodEntry,
 };
-pub(crate) use lookup::{RouteParameterReference, ScopeDeclarationRef, ValueDeclarationRef};
+pub(crate) use lookup::ScopeDeclarationRef;
 
 mod builders;
 mod diagnostic_sinks;
@@ -168,7 +170,7 @@ pub(crate) struct FrozenResolvedFileReference {
 pub(crate) enum FrozenResolvedFileReferenceOutcome {
     NoPhysicalTarget,
     Content {
-        value: OwnedFoldedString,
+        value: PublicFoldedValue,
     },
     Resource {
         owner_relative_path: PortableResourcePath,
@@ -190,7 +192,7 @@ pub(crate) enum Stage0ResolvedFileReferenceOutcome<'a> {
     NoPhysicalTarget,
     Content {
         logical_path: Option<PathId>,
-        value: Option<&'a OwnedFoldedString>,
+        value: Option<&'a PublicFoldedValue>,
     },
     Resource {
         source: Option<&'a ResourceSourceId>,
@@ -435,8 +437,24 @@ pub(crate) type ConstFunctionExecutables = Rc<RefCell<FxHashMap<PathId, ConstFun
 /// WHAT: the same live map handle the environment builder keeps growing during the Stage 3 walk.
 /// WHY: const bodies parse before the canonical lookup table exists, so they read this table and
 ///      must observe rows appended after their scope was cloned.
-pub(crate) type EarlyConstFunctionSignatures =
-    Rc<RefCell<FxHashMap<PathId, ResolvedFunctionSignature>>>;
+pub(crate) type EarlyConstFunctionSignatures = Rc<RefCell<ConstSignaturePreparation>>;
+
+#[derive(Default)]
+pub(crate) struct ConstSignaturePreparation {
+    pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
+    /// An exact nominal method whose signature still needs a declaration to finish.
+    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), (PathId, Option<SourceSpan>)>,
+    pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
+    /// Authored defaults are available for argument routing before their syntax is typed.
+    /// Typed roots remain here until declaration-time folding publishes their content.
+    pub(crate) pending_defaults: FxHashMap<PathId, Option<ExprId>>,
+}
+
+/// The ordered declaration prerequisites and active chain of the current preparation pass.
+pub(crate) struct ConstSignatureDependencyContext {
+    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<PathId>>>,
+    pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
+}
 
 /// Shared state common to a scope and all its cloned children.
 ///
@@ -456,6 +474,8 @@ pub struct ScopeShared {
     ///      The map stays live in the builder and grows while the Stage 3 walk advances, so each
     ///      scope receives one shared `Rc` handle instead of a whole-map snapshot.
     pub(crate) early_const_function_signatures: Option<EarlyConstFunctionSignatures>,
+    pub(crate) directive_resume:
+        Option<Rc<RefCell<Vec<crate::compiler_frontend::ast::directive_wait::DirectiveFrame>>>>,
     /// Whether required source const calls may appear in this module's expressions.
     ///
     /// WHAT: true once the module declares or imports a const callable, even while the prepared
@@ -526,6 +546,8 @@ pub struct ScopeShared {
     ///      in the same parse. Recording beside the expression graph keeps the evidence alive and
     ///      gives deferred completion the same sink as ordinary parsing.
     pub(crate) fast_operation_witnesses: Rc<RefCell<Vec<AstFastOperationWitness>>>,
+    /// The module TIR store's donor table for imported template sites.
+    pub(crate) template_site_owners: Rc<TemplateSiteOwners>,
     pub(crate) source_build_config_values: Option<Arc<ResolvedBuildConfigMap>>,
     /// Names of source `$config` contracts declared by this module.
     pub(crate) source_build_config_contract_names: Option<Arc<FxHashSet<BuildInputName>>>,
@@ -557,23 +579,6 @@ pub(crate) struct EnclosingCallableContract {
     pub(crate) success_types: Vec<TypeId>,
     pub(crate) authored_success_slot_count: usize,
     pub(crate) error_type: Option<TypeId>,
-    pub(crate) parameter_contracts: Vec<(PathId, ParameterContract)>,
-}
-
-impl EnclosingCallableContract {
-    /// Contract of the enclosing callable's own parameter with this path.
-    ///
-    /// WHAT: returns the parameter's contract when this path names a parameter of the callable
-    ///       whose body is being parsed, or `None` for every other binding.
-    /// WHY: `Wire` forwarding must distinguish the callable's own `Wire` parameter from an
-    ///      ordinary parameter and from a body local; the installed signature contracts are the
-    ///      one owner of that fact.
-    pub(crate) fn parameter_contract(&self, parameter_path: PathId) -> Option<ParameterContract> {
-        self.parameter_contracts
-            .iter()
-            .find(|(path, _)| *path == parameter_path)
-            .map(|(_, contract)| *contract)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,7 +588,7 @@ pub(crate) enum EnclosingCallableOwner {
 }
 
 /// Shared parser/lowering context for one active AST scope.
-pub struct ScopeContext {
+pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericConstructionState>>> {
     // Core scope identity.
     pub kind: ContextKind,
     pub scope: PathId,
@@ -611,7 +616,7 @@ pub struct ScopeContext {
     pub(crate) defer_typed_error_validation: bool,
 
     // Immutable shared services are cheap to clone into child scopes.
-    pub(crate) shared: Rc<ScopeShared>,
+    pub(crate) shared: Tables,
 
     // Typed Vec arena that owns every frame for this parse context.
     //
@@ -660,6 +665,7 @@ pub struct ScopeContext {
 
     active_generic_type_context: Option<ActiveGenericTypeContext>,
     pub(crate) generic_template_validation: bool,
+    pub(crate) generic_construction: Option<GenericConstructionContext>,
     pub(crate) generic_function_instantiation_stack: Vec<GenericFunctionInstanceKey>,
 
     /// Body-owned numeric construction domain shared by this body and its child blocks.
@@ -671,7 +677,7 @@ pub struct ScopeContext {
     ///      construction state must outlive any single statement and must never be shared with
     ///      an independent body; the value concept exists only in this construction vocabulary,
     ///      never as a semantic `TypeId` on a statement or expression.
-    pub(crate) numeric_construction: Rc<RefCell<NumericConstructionState>>,
+    pub(crate) numeric_construction: Numeric,
     /// Whether this context owns the numeric construction domain it carries.
     ///
     /// WHAT: true only for a context that begins an independent body (module/root construction
@@ -681,15 +687,14 @@ pub struct ScopeContext {
     ///      and must never complete or release it themselves.
     pub(crate) numeric_body_root: bool,
 
-    /// Lexical source constraints active for this scope.
-    ///
-    /// WHAT: the three source modifiers inherited from the annotated function body or statement
-    ///       subtree that owns this scope. A cell lets body-root numeric completion re-activate
-    ///       one deferred statement's authored set while it resolves later, without rebuilding
-    ///       the scope that owns the continuation.
-    /// WHY: numeric resolution reads the active mode from the scope it is building; a fresh
-    ///      function body starts empty, so a callee never inherits its caller's constraints.
-    pub(crate) source_constraints: Cell<SourceConstraintSet>,
+    /// Copied into child scopes and retained numeric rows. Resumption
+    /// temporarily restores the authored policy on the body root.
+    pub(crate) numeric_policy: Cell<NumericPolicy>,
+    // Compile-time operands inline authored constants without changing lexical scope kind.
+    inline_authored_constants: Cell<bool>,
+    required_calls: RequiredCalls,
+    /// Lexical scope outside a body-local constant's declaration-owned initializer.
+    const_initializer_scope: Option<ScopeFrameId>,
 
     // Control flow state.
     pub loop_depth: usize,
@@ -699,6 +704,65 @@ impl ScopeContext {
     /// Whether this module declared any const function, even if execution is deferred.
     pub(crate) fn has_const_functions(&self) -> bool {
         self.shared.has_const_functions
+    }
+
+    pub(crate) fn retain_declaration_calls(&mut self) {
+        self.required_calls = RequiredCalls::Local;
+    }
+
+    pub(crate) fn schedule_declaration_calls(&mut self) {
+        self.required_calls = RequiredCalls::Scheduled;
+    }
+
+    pub(crate) fn in_required_declaration(&self) -> bool {
+        self.required_calls != RequiredCalls::Ordinary
+    }
+
+    pub(crate) fn retains_required_calls(&self) -> bool {
+        self.in_required_declaration() || self.in_discarded_payload()
+    }
+
+    pub(crate) fn schedules_required_calls(&self) -> bool {
+        self.required_calls == RequiredCalls::Scheduled
+    }
+
+    pub(crate) fn in_discarded_payload(&self) -> bool {
+        self.numeric_policy.get().discarded
+    }
+
+    pub(crate) fn discard_payload(&mut self) {
+        self.numeric_policy.get_mut().discarded = true;
+    }
+
+    pub(crate) fn stages_expression_calls(&self) -> bool {
+        self.numeric_policy.get().staging_operands
+    }
+
+    pub(crate) fn completes_calls_eagerly(&self) -> bool {
+        self.has_const_functions() && !self.is_const_body() && !self.retains_required_calls()
+    }
+
+    /// A directive owns a required value even in ordinary code and inside a
+    /// discarded payload. Keep the lexical scope kind for operand diagnostics.
+    pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
+        let ordinary = !self.in_required_declaration();
+        (ordinary || self.in_discarded_payload()).then(|| {
+            let mut scope = self.new_expression_policy_context();
+            scope.numeric_policy.get_mut().discarded = false;
+            scope.numeric_policy.get_mut().staging_operands = false;
+            if ordinary {
+                scope.retain_declaration_calls();
+            }
+            scope
+        })
+    }
+
+    pub(crate) fn presence_only_scope(&self) -> Option<Self> {
+        (self.has_const_functions() && !self.in_discarded_payload()).then(|| {
+            let mut scope = self.new_expression_policy_context();
+            scope.discard_payload();
+            scope
+        })
     }
 
     /// Prepared required-call executables attached to this scope, when the module has any.
@@ -717,19 +781,30 @@ impl Clone for ScopeContext {
     /// WHY: match/if arms and catch handlers must not add captures to the original
     ///      context's frame.
     fn clone(&self) -> Self {
-        let new_frame_id = self.arena.borrow_mut().clone_frame(self.current_frame_id);
+        let mut sibling = self.with_owners(
+            Rc::clone(&self.shared),
+            Rc::clone(&self.numeric_construction),
+        );
+        sibling.current_frame_id = self.arena.borrow_mut().clone_frame(self.current_frame_id);
+        sibling.in_statement_match_arm = false;
+        sibling.numeric_body_root = false;
+        sibling
+    }
+}
 
-        Self {
+impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
+    fn with_owners<T, N>(&self, shared: T, numeric_construction: N) -> ScopeContext<T, N> {
+        ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
             match_arm_boundary: self.match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
-            in_statement_match_arm: false,
+            in_statement_match_arm: self.in_statement_match_arm,
             defer_typed_error_validation: self.defer_typed_error_validation,
-            shared: Rc::clone(&self.shared),
+            shared,
             arena: Rc::clone(&self.arena),
             template_ir_store: Rc::clone(&self.template_ir_store),
-            current_frame_id: new_frame_id,
+            current_frame_id: self.current_frame_id,
             unavailable_assignment_targets: self.unavailable_assignment_targets.clone(),
             pending_catch_assignment_targets: self.pending_catch_assignment_targets.clone(),
             visible_declaration_ids: self.visible_declaration_ids.clone(),
@@ -739,13 +814,52 @@ impl Clone for ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
-            // A clone is a sibling child of the same body; it shares the domain but never owns it.
-            numeric_construction: Rc::clone(&self.numeric_construction),
-            numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_construction,
+            numeric_body_root: self.numeric_body_root,
+            numeric_policy: self.numeric_policy.clone(),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
+    }
+}
+
+impl ScopeContext {
+    pub(crate) fn suspend(&self) -> ScopeContext<()> {
+        self.with_owners((), Rc::clone(&self.numeric_construction))
+    }
+
+    /// A numeric recipe may own this operand, so it must not own the recipe's
+    /// domain in return. Keep the lexical cut even if the caller adds locals.
+    pub(crate) fn retain_directive_scope(&self) -> ScopeContext<(), ()> {
+        let mut scope = self.with_owners((), ());
+        scope.current_frame_id = self
+            .arena
+            .borrow_mut()
+            .alloc_child_frame(self.current_frame_id);
+        scope.numeric_body_root = false;
+        scope
+    }
+}
+
+impl ScopeContext<(), ()> {
+    pub(crate) fn resume_directive(&self, body: &ScopeContext) -> ScopeContext {
+        self.with_owners(
+            Rc::clone(&body.shared),
+            Rc::clone(&body.numeric_construction),
+        )
+    }
+}
+
+impl ScopeContext<()> {
+    pub(crate) fn resume(&self, declaration: &ScopeContext) -> ScopeContext {
+        self.with_owners(
+            Rc::clone(&declaration.shared),
+            Rc::clone(&self.numeric_construction),
+        )
     }
 }
 
@@ -755,6 +869,15 @@ impl std::ops::Deref for ScopeContext {
     fn deref(&self) -> &Self::Target {
         &self.shared
     }
+}
+
+/// Declaration scheduling is independent of a nested payload's selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RequiredCalls {
+    #[default]
+    Ordinary,
+    Local,
+    Scheduled,
 }
 
 /// High-level scope categories used by parser/lowering rules.
@@ -785,26 +908,21 @@ pub enum ContextKind {
     MatchArm,
 
     Template,
+
+    /// A template whose contents must be evaluated at compile time.
+    ConstTemplate,
 }
 
 impl ContextKind {
     pub fn is_constant_context(&self) -> bool {
-        matches!(self, ContextKind::Constant | ContextKind::ConstantHeader)
+        matches!(
+            self,
+            ContextKind::Constant | ContextKind::ConstantHeader | ContextKind::ConstTemplate
+        )
     }
 
     pub fn allows_const_record_coercion(&self) -> bool {
         self.is_constant_context()
-    }
-
-    /// Contexts where a stored `$in` helper may be read.
-    ///
-    /// WHY: a helper is a compile-time routing value, so only template bodies and constant
-    ///      initializers or headers can compose it into a receiving template application.
-    pub(crate) fn admits_structural_helpers(&self) -> bool {
-        matches!(
-            self,
-            ContextKind::Template | ContextKind::Constant | ContextKind::ConstantHeader
-        )
     }
 }
 
@@ -1015,6 +1133,23 @@ impl ScopeContext {
         self.shared.const_body
     }
 
+    pub(crate) fn inlines_authored_constants(&self) -> bool {
+        self.inline_authored_constants.get()
+    }
+
+    pub(crate) fn with_inlined_authored_constants<T>(
+        &self,
+        enable: bool,
+        parse: impl FnOnce() -> T,
+    ) -> T {
+        if !enable || self.inline_authored_constants.replace(true) {
+            return parse();
+        }
+        let result = parse();
+        self.inline_authored_constants.set(false);
+        result
+    }
+
     /// The const declaration that owns the currently validated body, when one exists.
     pub(crate) fn const_declaration_span(&self) -> Option<SourceSpan> {
         self.shared.const_declaration_span
@@ -1039,9 +1174,30 @@ impl ScopeContext {
     /// WHY: a const body may read its own locals and parameters, which hold compile-time values
     ///      produced by the executor, but it may not read module runtime declarations.
     pub(crate) fn is_body_local_declaration(&self, declaration: &Declaration) -> bool {
+        self.is_body_local_path(declaration.id)
+    }
+
+    pub(crate) fn is_body_local_path(&self, path: PathId) -> bool {
         self.arena
             .borrow()
-            .contains_body_local(self.current_frame_id, declaration.id)
+            .contains_body_local(self.current_frame_id, path)
+    }
+
+    pub(crate) fn mark_local_const_initializer(&mut self, enclosing: &Self) {
+        self.const_initializer_scope = Some(enclosing.current_frame_id);
+    }
+
+    pub(crate) fn is_local_const_initializer(&self) -> bool {
+        self.const_initializer_scope.is_some()
+    }
+
+    pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {
+        self.const_initializer_scope.is_some_and(|scope| {
+            self.arena
+                .borrow()
+                .contains_body_local(scope, declaration.id)
+                && !self.is_explicit_compile_time_constant(declaration)
+        })
     }
 
     /// Build a context before the completed AST environment is available.
@@ -1071,6 +1227,7 @@ impl ScopeContext {
         let shared = Rc::new(ScopeShared {
             lookups: None,
             early_const_function_signatures: None,
+            directive_resume: None,
             const_function_executables: None,
             has_const_functions: false,
             top_level_declarations,
@@ -1090,6 +1247,7 @@ impl ScopeContext {
             constraint_function: None,
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
             fast_operation_witnesses: Rc::new(RefCell::new(Vec::new())),
+            template_site_owners: Rc::clone(template_ir_store.borrow().site_owners()),
             generic_function_instantiation_requests: Rc::new(RefCell::new(Vec::new())),
             known_infallible_functions: None,
             source_file_scope: None,
@@ -1133,6 +1291,7 @@ impl ScopeContext {
             loop_blocks_value_target: false,
             active_generic_type_context: None,
             generic_template_validation: false,
+            generic_construction: None,
             generic_function_instantiation_stack: Vec::new(),
             // An independently constructed context begins its own inference boundary. It owns
             // the fresh domain whether or not it later parses a body.
@@ -1140,7 +1299,10 @@ impl ScopeContext {
             numeric_body_root: true,
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
-            source_constraints: Cell::new(SourceConstraintSet::default()),
+            numeric_policy: Cell::default(),
+            inline_authored_constants: Cell::new(false),
+            required_calls: RequiredCalls::default(),
+            const_initializer_scope: None,
             loop_depth: 0,
         }
     }
@@ -1188,13 +1350,17 @@ impl ScopeContext {
             self.expected_result_type_ids.clone()
         };
         let match_arm_boundary = self.match_arm_boundary || matches!(&kind, ContextKind::MatchArm);
+        // Control operands and bodies can be part of the enclosing expression. A catch
+        // handler, unlike its protected expression, owns a separate statement boundary.
+        let defer_typed_error_validation =
+            self.defer_typed_error_validation && !matches!(kind, ContextKind::CatchHandler);
 
         Ok(ScopeContext {
             kind,
             match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
-            defer_typed_error_validation: false,
+            defer_typed_error_validation,
             scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
@@ -1213,11 +1379,15 @@ impl ScopeContext {
             loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             // Block scopes join the enclosing body's numeric inference boundary.
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth,
         })
     }
@@ -1251,10 +1421,14 @@ impl ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
     }
@@ -1275,6 +1449,9 @@ impl ScopeContext {
     pub(crate) fn new_pending_typed_error_expression_context(&self) -> ScopeContext {
         let mut context = self.new_expression_policy_context();
         context.defer_typed_error_validation = true;
+        if self.completes_calls_eagerly() {
+            context.numeric_policy.get_mut().staging_operands = true;
+        }
         context
     }
 
@@ -1292,7 +1469,7 @@ impl ScopeContext {
         record_scope_frame_depth(self.arena.borrow().frame(child_frame_id).depth());
 
         let template_kind = if self.kind.is_constant_context() {
-            self.kind.clone()
+            ContextKind::ConstTemplate
         } else {
             ContextKind::Template
         };
@@ -1302,7 +1479,7 @@ impl ScopeContext {
             match_arm_boundary: self.match_arm_boundary,
             enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
-            defer_typed_error_validation: false,
+            defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
@@ -1317,10 +1494,14 @@ impl ScopeContext {
             loop_blocks_value_target: self.loop_blocks_value_target,
             active_generic_type_context: self.active_generic_type_context.clone(),
             generic_template_validation: self.generic_template_validation,
+            generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(self.source_constraints.get()),
+            numeric_policy: self.numeric_policy.clone(),
+            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
+            required_calls: self.required_calls,
+            const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
         }
     }
@@ -1361,12 +1542,16 @@ impl ScopeContext {
             loop_blocks_value_target: parent.loop_blocks_value_target,
             active_generic_type_context: parent.active_generic_type_context.clone(),
             generic_template_validation: parent.generic_template_validation,
+            generic_construction: parent.generic_construction.clone(),
             generic_function_instantiation_stack: parent
                 .generic_function_instantiation_stack
                 .clone(),
             numeric_construction: Rc::clone(&parent.numeric_construction),
             numeric_body_root: false,
-            source_constraints: std::cell::Cell::new(parent.source_constraints.get()),
+            numeric_policy: parent.numeric_policy.clone(),
+            inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
+            required_calls: parent.required_calls,
+            const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,
         }
     }
@@ -1422,7 +1607,14 @@ impl ScopeContext {
     ///      context, so reading it here applies the authored function or statement annotation
     ///      without revisiting directive syntax.
     pub(crate) fn source_constraints(&self) -> SourceConstraintSet {
-        self.source_constraints.get()
+        self.numeric_policy.get().constraints
+    }
+
+    pub(crate) fn set_source_constraints(&self, constraints: SourceConstraintSet) {
+        self.numeric_policy.set(NumericPolicy {
+            constraints,
+            ..self.numeric_policy.get()
+        });
     }
 
     /// Records one selected fast numeric operation for later constraint verification.
@@ -1448,20 +1640,10 @@ impl ScopeContext {
         self.fast_operation_witnesses.borrow_mut().push(witness);
     }
 
-    /// Activates `constraints` until the returned guard drops.
-    ///
-    /// WHAT: a drop-based override for deferred numeric completion, where a recipe or
-    ///       continuation may return early through `?` on any path.
-    /// WHY: the guard restores the enclosing set on every exit, including error propagation,
-    ///      without wrapping each retained-statement match in a closure.
-    pub(crate) fn enter_source_constraints(
-        &self,
-        constraints: SourceConstraintSet,
-    ) -> SourceConstraintScope<'_> {
-        let previous = self.source_constraints.replace(constraints);
-        SourceConstraintScope {
-            cell: &self.source_constraints,
-            previous,
+    pub(crate) fn enter_numeric_policy(&self, policy: NumericPolicy) -> NumericPolicyScope<'_> {
+        NumericPolicyScope {
+            cell: &self.numeric_policy,
+            previous: self.numeric_policy.replace(policy),
         }
     }
 
@@ -1492,7 +1674,7 @@ impl ScopeContext {
     ) -> Result<NumericContinuationId, InfrastructureFailure> {
         self.numeric_construction
             .borrow_mut()
-            .register_continuation(continuation, self.source_constraints.get())
+            .register_continuation(continuation, self.numeric_policy.get())
     }
 
     /// The authored value mode of a pending numeric binding row, if the row is live.
@@ -1684,7 +1866,7 @@ impl ScopeContext {
             mutable: facts.mutable,
             class,
             recipe: Some(recipe),
-            source_constraints: self.source_constraints.get(),
+            policy: self.numeric_policy.get(),
             origin: Default::default(),
             frame: self.current_frame_id,
         })?;
@@ -1698,17 +1880,14 @@ impl ScopeContext {
     }
 }
 
-/// Restores the enclosing lexical source-constraint set when a deferred resolution finishes.
-///
-/// WHAT: owns the previous set and the scope cell it came from.
-/// WHY: numeric completion resumes retained work through fallible paths; a drop guard keeps the
-///      restoration correct even when a continuation returns an error or takes an early exit.
-pub(crate) struct SourceConstraintScope<'a> {
-    cell: &'a Cell<SourceConstraintSet>,
-    previous: SourceConstraintSet,
+/// A nested recipe can resolve a binding authored outside the current
+/// template. Restore its caller's policy on success and diagnostic exits.
+pub(crate) struct NumericPolicyScope<'a> {
+    cell: &'a Cell<NumericPolicy>,
+    previous: NumericPolicy,
 }
 
-impl Drop for SourceConstraintScope<'_> {
+impl Drop for NumericPolicyScope<'_> {
     fn drop(&mut self) {
         self.cell.set(self.previous);
     }

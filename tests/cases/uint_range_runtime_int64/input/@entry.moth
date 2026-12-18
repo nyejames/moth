@@ -68,7 +68,7 @@ loop two_u64 to & asc_lo by neg_step_two |value|:
     ~zero_count = zero_count + 1
 ;
 
-render |asc_total U64, asc_count I32, asc_last_index I32, stepped_total U64, stepped_count I32, desc_total U64, desc_count I32, desc_last U64, desc_first_val U64, desc_step_total U64, desc_step_count I32, above_count I32, above_last U64, max_last U64, max_count I32, zero_terminal U64, zero_count I32| -> String:
+render {asc_total U64, asc_count I32, asc_last_index I32, stepped_total U64, stepped_count I32, desc_total U64, desc_count I32, desc_last U64, desc_first_val U64, desc_step_total U64, desc_step_count I32, above_count I32, above_last U64, max_last U64, max_count I32, zero_terminal U64, zero_count I32  -> String:
     assert(asc_total is 15)
     assert(asc_count is 6)
     assert(asc_last_index is 5)
@@ -87,6 +87,6 @@ render |asc_total U64, asc_count I32, asc_last_index I32, stepped_total U64, ste
     assert(zero_terminal is 0)
     assert(zero_count is 2)
     return [:uint_range_runtime_int64 asc=[asc_total]/[asc_count]/[asc_last_index] step=[stepped_total]/[stepped_count] desc=[desc_total]/[desc_count]/[desc_first_val]/[desc_last] dstep=[desc_step_total]/[desc_step_count] above=[above_count]/[above_last] max=[max_last]/[max_count] zero=[zero_terminal]/[zero_count]]
-;
+}
 
 ~[:[render(asc_total, asc_count, asc_last_index, stepped_total, stepped_count, desc_total, desc_count, desc_last, desc_first_val, desc_step_total, desc_step_count, above_count, above_last, max_last, max_count, zero_terminal, zero_count)]]

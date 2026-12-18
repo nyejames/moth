@@ -1461,14 +1461,14 @@ fn allocation_result(source: ObjectRef) -> (usize, ValueRef) {
     )
 }
 
-fn fresh_result(ty: CanonicalBuiltinType) -> Lane {
+fn fresh_result(ty: CanonicalTypeIdentity) -> Lane {
     let result = ObjectRef::Exact(ExportPort::Result(CallResultPath {
         slot: 0,
         path: Vec::new(),
     }));
     returning_post(Post {
         results: vec![allocation_result(result.clone())],
-        retained: vec![(result, Some(CanonicalTypeIdentity::Builtin(ty)))],
+        retained: vec![(result, Some(ty))],
         ..Default::default()
     })
 }
@@ -1597,9 +1597,7 @@ fn borrow_problem_hir_extractor_imports_call_access_and_result_alias_facts() {
     else {
         unreachable!("the fixture supplies a known call contract");
     };
-    facts.success = fresh_result(
-        crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType::String,
-    );
+    facts.success = fresh_result(CanonicalTypeIdentity::string());
     let problem = from_hir(&module, &function, Some(&summaries), None, None)
         .expect("the supported fresh-root contract should extract");
     assert!(problem.origins().iter().any(|origin| matches!(
@@ -1792,9 +1790,9 @@ fn borrow_problem_hir_extractor_preserves_native_map_lane_effects() {
     let code_path = paths
         .try_intern_child(error_path, strings.intern("code"))
         .expect("builtin Error code path should fit");
-    use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+    use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
     use crate::compiler_frontend::datatypes::ids::NominalTypeId;
-    let (_, error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: error_path,
         fields: Box::new([
@@ -1810,7 +1808,7 @@ fn borrow_problem_hir_extractor_preserves_native_map_lane_effects() {
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let mut expressions = HirExpressionStore::default();
     let receiver = hir_expression(
@@ -2146,7 +2144,7 @@ fn boracle_refuses_family_only_store_on_selected_outcome() {
                             )],
                             ..Default::default()
                         }),
-                        error: fresh_result(CanonicalBuiltinType::String),
+                        error: fresh_result(CanonicalTypeIdentity::string()),
                         ..Default::default()
                     },
                 )),
@@ -2331,9 +2329,7 @@ fn borrow_problem_hir_extractor_preserves_invoke_edge_definitions_and_return_cha
             return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
                 support_count: 1,
                 success: Lane::Returning(Product::default()),
-                error: fresh_result(
-                    crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType::String,
-                ),
+                error: fresh_result(CanonicalTypeIdentity::string()),
                 ..Default::default()
             })),
             escapes_builtin_failure: false,
@@ -3360,8 +3356,8 @@ fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
         ),
     ] {
         let source = format!(
-            "{declarations}observe |{parameters}| -> I32:\n    return target + number\n;\n\
-             probe || -> I32:\n{body}    return observe({arguments})\n;\n\
+            "{declarations}observe {{{parameters} -> I32:\n    return target + number\n}}\n\
+             probe {{  -> I32:\n{body}    return observe({arguments})\n}}\n\
              ~[:[probe()]]\n"
         );
         let input = lower_boracle_source(&source);
@@ -3605,6 +3601,7 @@ fn lower_boracle_source(
         &HtmlProjectBuilder::new(),
         entry,
         &BuildConfigInputSet::new(),
+        None,
     )
     .unwrap_or_else(|_| panic!("Boracle fixture bootstrap failed"));
     match compile_single_file_boracle(

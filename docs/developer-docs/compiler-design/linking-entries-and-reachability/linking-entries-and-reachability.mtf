@@ -2,13 +2,13 @@
 
 Compilation and activation are different verbs.
 
-A module can compile completely, including its dormant entry work, and still do nothing at runtime until an **entry** selects it. The seed can be fully formed and still sleep. Dependencies do not secretly run initialisers because someone mentioned a name.
+Compiling a module makes its declarations available. Selecting its `@entry.moth` activates the top-level work. An import alone cannot start a page.
 
 Project entries are exactly the directories with an `@entry.moth` root. Presence is the only selection fact. An entry may be empty, static-only or metadata-only. `@mod.moth` and `@package.moth` never become entries, and importing a module or package never activates its entry.
 
 ## Compile versus activate
 
-Only an `@entry` root may carry dormant top-level runtime work and fragments. That work is parsed, type-checked, lowered and borrow-validated **before** any entry activates it. Local lifetime-region and escape analysis belongs to the same accepted sequence, but its implementation is still deferred.
+Only an `@entry.moth` root may carry dormant top-level runtime work and fragments. The compiler resolves and checks that work before activation, including local borrow, lifetime and escape analysis.
 
 The compiler synthesises an implicit **entry** for an `@entry` root. The entry has no source-level name, so `start` remains an ordinary identifier. Properties that matter:
 
@@ -116,7 +116,7 @@ Link facts also carry capabilities and assets the entry will need.
 
 The exact reachable union is also the point where local lifetime summaries can be instantiated against actual callers, entry/package roots and builder-supplied lifecycle roots.
 
-In the accepted design, project and link validation completes the lifetime topology before target assignment. That topology validation is not implemented yet. Linking does not reopen source or mutate HIR either way.
+Project and link validation completes the lifetime topology before target assignment. It uses published summaries without reopening source or mutating HIR.
 
 ## No deferred compilation
 
@@ -145,13 +145,6 @@ Target capability failures wait for the next article even when they appear adjac
 
 **Cost:** the builder must carry explicit entry facts, fragment destinations and builder slot values.
 
-## Roadmap and current status
-
-- **Accepted design:** presence-based entry eligibility, typed entry assembly and exact reachable union.
-- **Current implementation:** fixed root roles and presence-based entry selection are delivered. Entry assembly activates the selected `@entry` root exactly once. Imported entries and facade roots expose interfaces without activating anything.
-- **Queued work:** capability-checked runtime title mutation. Builder slots own initial document metadata.
-- **Deferred or outside scope:** link-time deferred source compilation.
-
 ## Exit state
 
-You leave with explicit roots and a reachable function union. Complete project and link lifetime-topology validation sits in the accepted design and remains deferred. Next: target assignment.
+Each entry now has explicit roots, a reachable function set and a validated lifetime topology. Target assignment uses these facts.

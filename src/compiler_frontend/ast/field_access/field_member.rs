@@ -5,11 +5,12 @@
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::MemberStepContext;
-use super::parse_chain::{expression_is_slot_insert_helper, reject_runtime_slot_insert_helper};
+use super::parse_chain::{StoredTemplateUse, expression_template_escape};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -25,7 +26,9 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{ScopeContext, Sco
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::InvalidFieldAccessReason;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidFieldAccessReason, InvalidTemplateStructureReason,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -75,8 +78,9 @@ struct FieldMemberResolution<'a> {
     path_fork: &'a PathInternerFork,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a ConstValueStore,
-    /// Authored member span. Reports a stored `$in` helper projected outside composition.
+    /// Points to the selected member, not the record that can legally retain a helper.
     member_span: Option<SourceSpan>,
+    stored_template_use: StoredTemplateUse,
 }
 
 // --------------------------
@@ -165,9 +169,12 @@ impl ProjectedField {
                 )?;
                 input.classification.const_record_state = metadata.const_record_state;
                 input.classification.contains_regular_division = metadata.contains_regular_division;
-                if !metadata.synthetic_interface_provenance.is_empty() {
+                let provenance = const_values
+                    .folded_string_provenance(id)
+                    .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance));
+                if !provenance.is_empty() {
                     input.occurrence = Some(crate::compiler_frontend::ast::expressions::expression_store::OccurrenceFacts {
-                        provenance: metadata.synthetic_interface_provenance.clone(),
+                        provenance: provenance.into_owned(),
                         diagnostic_spelling: None,
                     });
                 }
@@ -191,7 +198,7 @@ fn with_const_record_declaration<T>(
     match scope.get_reference(&name)? {
         ScopeDeclarationRef::Local { declaration, .. } => visit(&declaration),
         ScopeDeclarationRef::Shared(declaration) => visit(declaration),
-        ScopeDeclarationRef::PendingNumeric { .. } | ScopeDeclarationRef::RouteParameter(_) => None,
+        ScopeDeclarationRef::PendingNumeric { .. } => None,
     }
 }
 
@@ -354,22 +361,30 @@ struct ConstRecordFieldFacts {
     is_const_record: bool,
 }
 
-fn projected_field_is_slot_insert_helper(
+fn projected_field_template_escape(
     field: ProjectedField,
     scope_context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-) -> Result<bool, ExpressionParseError> {
+    include_record_members: bool,
+) -> Result<Option<InvalidTemplateStructureReason>, ExpressionParseError> {
     match field {
-        ProjectedField::Expression(id) => {
-            expression_is_slot_insert_helper(id, scope_context, expression_builder, const_values)
+        ProjectedField::Expression(id) => expression_template_escape(
+            id,
+            scope_context,
+            expression_builder,
+            const_values,
+            include_record_members,
+        ),
+        ProjectedField::Constant(id) => {
+            Ok(const_values.stored_template_escape(id, include_record_members))
         }
-        ProjectedField::Constant(id) => Ok(const_values.is_slot_insert_template(id)),
     }
 }
 
 fn projected_field_facts(
     field: ProjectedField,
+    receiver_is_const_record: bool,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
 ) -> Result<ConstRecordFieldFacts, ExpressionParseError> {
@@ -390,7 +405,11 @@ fn projected_field_facts(
             })?;
             Ok(ConstRecordFieldFacts {
                 type_id: metadata.type_id,
-                is_const_record: metadata.const_record_state == ConstRecordState::ConstRecord,
+                // Imported nominal children can have ordinary stored metadata. The exact record
+                // payload still remains compile-time-only when selected from a const record.
+                is_const_record: metadata.const_record_state == ConstRecordState::ConstRecord
+                    || (receiver_is_const_record
+                        && matches!(const_values.payload(id), Some(ConstValuePayload::Record(_)))),
             })
         }
     }
@@ -448,8 +467,9 @@ pub(crate) fn project_explicit_const_record_field(
     if view.success_types() != [metadata.type_id] {
         return Ok(None);
     }
-    let provenance = metadata
-        .synthetic_interface_provenance
+    let provenance = const_values
+        .folded_string_provenance(projected)
+        .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance))
         .union(&root_metadata.synthetic_interface_provenance);
     let projected =
         ProjectedField::Constant(projected).materialise(expression_builder, const_values, None)?;
@@ -468,7 +488,7 @@ fn resolved_projected_field(
 ) -> ResolvedFieldMember {
     let field_type_is_struct = matches!(
         type_environment.get(field_type_id),
-        Some(TypeDefinition::Struct(_))
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     );
     let const_record_state =
         if field_value_is_const_record || (receiver_is_const_record && field_type_is_struct) {
@@ -502,6 +522,7 @@ fn resolve_field_member(
         expression_builder,
         const_values,
         member_span,
+        stored_template_use,
     } = input;
 
     let projected_field = match receiver_value {
@@ -514,17 +535,63 @@ fn resolve_field_member(
         )?,
         None => None,
     };
-    // A stored `$in` helper projected from a const record follows the identifier rule, so a
-    // runtime value read is rejected before it reaches HIR as a non-renderable template.
-    if let (Some(field), Some(scope)) = (projected_field, scope_context)
-        && projected_field_is_slot_insert_helper(field, scope, expression_builder, const_values)?
-    {
-        reject_runtime_slot_insert_helper(scope, member_span)?;
+    let pending_receiver = if let (Some(receiver), Some(scope)) = (receiver_value, scope_context) {
+        crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
+            receiver,
+            expression_builder,
+            scope,
+        )?
+    } else {
+        false
+    };
+    // Composition can consume the projected contents. An ordinary runtime field read
+    // still reads the place rather than substituting the field's initialiser.
+    if let (Some(field), Some(scope)) = (projected_field, scope_context) {
+        let classify = |include_record_members| {
+            projected_field_template_escape(
+                field,
+                scope,
+                expression_builder,
+                const_values,
+                include_record_members,
+            )
+        };
+        let stored_structure = classify(stored_template_use.reports_record_escape())?;
+        stored_template_use.validate(stored_structure, member_span, || classify(false))?;
+        if !pending_receiver
+            && ((receiver_is_const_record && scope.inlines_authored_constants())
+                || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && (receiver_is_const_record || stored_structure.is_some()))
+        {
+            let facts = projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )?;
+            let expression = field.materialise(expression_builder, const_values, member_span)?;
+            return Ok(Some(resolved_projected_field(
+                field_name,
+                facts.type_id,
+                facts.is_const_record,
+                type_environment,
+                receiver_is_const_record,
+                Some(expression.id()),
+            )));
+        }
     }
     let projected_facts = projected_field
-        .map(|field| projected_field_facts(field, expression_builder, const_values))
+        .map(|field| {
+            projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )
+        })
         .transpose()?;
-    let const_inline_value = if let Some(template_ir_store) = template_ir_store {
+    let const_inline_value = if !pending_receiver && let Some(template_ir_store) = template_ir_store
+    {
         let candidate = projected_field.or_else(|| {
             const_field_value(
                 receiver_type_id,
@@ -602,12 +669,19 @@ fn resolve_field_member(
     );
 
     let field_value_is_const_record = const_field_value
-        .map(|field| projected_field_facts(field, expression_builder, const_values))
+        .map(|field| {
+            projected_field_facts(
+                field,
+                receiver_is_const_record,
+                expression_builder,
+                const_values,
+            )
+        })
         .transpose()?
         .is_some_and(|facts| facts.is_const_record);
     let field_type_is_struct = matches!(
         type_environment.get(field_type_id),
-        Some(TypeDefinition::Struct(_))
+        Some(TypeDefinition::Custom(definition)) if definition.is_field_only()
     );
     // A struct-valued field read from a const record is still a compile-time
     // member group. It may be chained into another field access, but the field
@@ -663,6 +737,7 @@ pub(super) fn resolve_field_member_for_known_receiver(
         const_values,
         // WHY: a known receiver has no authored value, so no const-record field is projected.
         member_span: None,
+        stored_template_use: StoredTemplateUse::ORDINARY,
     })
 }
 
@@ -729,6 +804,7 @@ pub(super) fn parse_member_name_typed(
 pub(super) fn parse_field_member_access_typed(
     token_stream: &mut AstCursor<'_>,
     context: MemberStepContext<'_>,
+    stored_template_use: StoredTemplateUse,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &ConstValueStore,
@@ -764,6 +840,7 @@ pub(super) fn parse_field_member_access_typed(
             expression_builder,
             const_values,
             member_span,
+            stored_template_use,
         })?
     };
 

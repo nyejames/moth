@@ -6,7 +6,7 @@
 //!      dependency edges break everything downstream.
 
 use super::*;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -26,6 +26,9 @@ use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, Pars
 use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
+};
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDefaultView, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -52,7 +55,7 @@ use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
-use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRange, TokenizerEntryMode};
+use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenizerEntryMode};
 use crate::compiler_frontend::traits::syntax::ConformanceTargetKind;
 
 fn source_span_for(source: &str, needle: &str, occurrence: usize) -> SourceSpan {
@@ -592,7 +595,7 @@ fn prepare_and_bind_headers_result(
     mut prepared_outputs: Vec<FileFrontendPrepareOutput>,
     _span_builders: &mut [ExtendedSpanBuilder],
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     project_path_resolver: Option<&ProjectPathResolver>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -611,7 +614,7 @@ fn prepare_and_bind_headers_result(
     bind_module_headers(
         prepared,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         project_path_resolver,
         &crate::compiler_frontend::source::SourceDatabase::empty(),
@@ -637,7 +640,7 @@ pub(crate) fn parse_single_file_headers(source: &str) -> BoundModuleHeaders {
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -664,7 +667,7 @@ fn parse_single_file_headers_with_warnings(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -692,7 +695,7 @@ pub(crate) fn parse_single_file_headers_with_table(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -791,7 +794,7 @@ fn parse_single_file_headers_with_options(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -876,16 +879,27 @@ fn header_body_tokens<'a>(headers: &'a BoundModuleHeaders, header: &Header) -> T
 }
 fn default_tokens<'a>(
     headers: &'a BoundModuleHeaders,
-    range: Option<TokenRange>,
+    member: &SignatureMemberSyntax,
 ) -> TokenCursor<'a> {
-    let range = range.expect("expected a retained default-expression range");
-    headers
+    let source = headers
         .source_token_owners
-        .get(&range.source())
-        .expect("default range has no prepared source owner")
-        .tokens_ref()
-        .cursor(range)
-        .expect("default range should resolve")
+        .get(
+            &member
+                .span
+                .expect("expected authored parameter span")
+                .source(),
+        )
+        .expect("default has no prepared source owner")
+        .tokens_ref();
+    match member
+        .default
+        .expect("expected a retained default")
+        .view(source)
+        .unwrap()
+    {
+        SignatureDefaultView::Range(range) => source.cursor(range).unwrap(),
+        SignatureDefaultView::Sequence(sequence) => sequence.cursor().unwrap(),
+    }
 }
 
 fn symbol_tokens_in_header_body(
@@ -940,7 +954,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let file_path = PathBuf::from("src/test.moth");
-    let source = "make |items ~{capacity MyType}| -> I32:\n    return 1\n;\n";
+    let source = "make {items ~[capacity MyType]  -> I32:\n    return 1\n}\n";
     let (output, mut span_builder) = prepare_single_file_with_fork(
         source,
         &file_path,
@@ -953,7 +967,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1041,29 +1055,28 @@ fn malformed_nested_decorator_wrapper_constant_initializer_reports_eof_delimiter
 fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
     let sources = [
         (
-            "Status :: Ready, Busy;\nwork |s Status|:\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            2usize,
+            "Status :: Ready, Busy;\nwork {s Status :\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n}\n",
+            0usize,
         ),
         (
-            "work ||:\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            1usize,
+            "work { :\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n}\n",
+            0usize,
         ),
         (
-            "work ||:\n    value = 1\n    request:\n        value = 2\n    ;\n;\n",
-            1usize,
+            "work { :\n    value = 1\n    request:\n        value = 2\n    ;\n}\n",
+            0usize,
         ),
     ];
 
-    for (source, final_semicolon_occurrence) in sources {
+    for (source, closer_occurrence) in sources {
         let headers = parse_single_file_headers(source);
         let header = headers
             .headers
             .iter()
             .find(|header| matches!(header.kind, HeaderKind::Function { .. }))
             .expect("expected the function header");
-        let final_semicolon = source_span_for(source, ";", final_semicolon_occurrence);
-        // The body range ends just before its closing `;`, so the token at its end proves which
-        // `;` the scan matched.
+        let closing_brace = source_span_for(source, "}", closer_occurrence);
+        // The half-open range excludes the callable's own `}` but includes the inner `;`.
         let range = header_body_tokens(&headers, header).range();
         let terminator = headers
             .source_token_owners
@@ -1074,13 +1087,13 @@ fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
             .expect("the function body terminator should resolve");
         assert_eq!(
             terminator.tag(),
-            crate::compiler_frontend::tokenizer::tokens::TokenTag::END,
-            "the captured function body should end at a ';': {source:?}"
+            crate::compiler_frontend::tokenizer::tokens::TokenTag::CLOSE_CURLY,
+            "the captured function body should end at a brace: {source:?}"
         );
         assert_eq!(
             terminator.source_span(),
-            final_semicolon,
-            "the captured function body should end at its own closing ';': {source:?}"
+            closing_brace,
+            "the captured function body should end at its own closing brace: {source:?}"
         );
     }
 }
@@ -1150,7 +1163,7 @@ pub(crate) fn parse_multi_file_headers(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1261,7 +1274,7 @@ fn parse_multi_file_headers_with_path(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1423,10 +1436,10 @@ fn collect_parsed_type_anchor_snapshots(
 ) {
     match parsed_type {
         ParsedTypeRef::Inferred => {}
-        ParsedTypeRef::Named { name, span } => {
+        ParsedTypeRef::Named { name, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(*name).to_owned(), snapshots)
         }
-        ParsedTypeRef::Qualified { path, span } => {
+        ParsedTypeRef::Qualified { path, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(path[0]).to_owned(), snapshots)
         }
         ParsedTypeRef::Applied {
@@ -1440,12 +1453,9 @@ fn collect_parsed_type_anchor_snapshots(
                 collect_parsed_type_anchor_snapshots(argument, string_table, snapshots);
             }
         }
-        ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
-        | ParsedTypeRef::BuiltinChar { span } => {
+        ParsedTypeRef::BuiltinBool { span } | ParsedTypeRef::BuiltinChar { span } => {
             let expected_text = match parsed_type {
                 ParsedTypeRef::BuiltinBool { .. } => "Bool",
-                ParsedTypeRef::BuiltinString { .. } => "String",
                 ParsedTypeRef::BuiltinChar { .. } => "Char",
                 _ => unreachable!("matched builtin type"),
             };
@@ -1462,14 +1472,14 @@ fn collect_parsed_type_anchor_snapshots(
             span,
             fixed_capacity,
         } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(element, string_table, snapshots);
             if let Some(capacity) = fixed_capacity {
                 match capacity {
                     ParsedCollectionCapacity::Literal { value, span } => {
                         push_parsed_type_anchor(*span, value.to_string(), snapshots)
                     }
-                    ParsedCollectionCapacity::BareConstant { name, span } => {
+                    ParsedCollectionCapacity::BareConstant { name, span, .. } => {
                         push_parsed_type_anchor(
                             *span,
                             string_table.resolve(*name).to_owned(),
@@ -1480,7 +1490,7 @@ fn collect_parsed_type_anchor_snapshots(
             }
         }
         ParsedTypeRef::Map { key, value, span } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(key, string_table, snapshots);
             collect_parsed_type_anchor_snapshots(value, string_table, snapshots);
         }

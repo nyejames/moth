@@ -1,5 +1,5 @@
 @helpers identity
 
-get_fn || -> String:
+get_fn {  -> String:
     return identity
-;
+}

@@ -69,6 +69,7 @@ pub(crate) fn is_missing_produced_value_boundary(tag: TokenTag) -> bool {
             | TokenTag::COMMA
             | TokenTag::CLOSE_PARENTHESIS
             | TokenTag::CLOSE_CURLY
+            | TokenTag::TEMPLATE_CLOSE
     )
 }
 

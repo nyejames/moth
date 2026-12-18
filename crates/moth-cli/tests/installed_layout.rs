@@ -68,12 +68,12 @@ fn write_project(root: &Path) -> PathBuf {
 ~[:[intro]]
 ~[p, right: explicit imports]
 
-draw || -> String, Error!:
+draw {  -> String, Error!:
     element = drawing_api.get_canvas("game_canvas")!
     drawing ~= drawing_api.context_2d(element)!
     drawing_api.fill_rect(~drawing, 0.0, 0.0, 10.0, 10.0)
     return "drawn"
-;
+}
 
 status = draw() catch:
     then "unavailable"

@@ -41,7 +41,6 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         "__moth_random_float".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -74,7 +73,6 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         "__moth_random_int".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )

@@ -1,5 +1,5 @@
-sum |alpha I32, beta I32, gamma I32| -> I32:
+sum {alpha I32, beta I32, gamma I32  -> I32:
     return alpha + beta + gamma
-;
+}
 
 result = sum(alpha = 1, bata = 2, gamma = 3)

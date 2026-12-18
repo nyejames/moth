@@ -10,7 +10,7 @@ use crate::compiler_frontend::compiler_messages::InvalidExportRouteReason;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
-use crate::compiler_frontend::paths::file_references::explicit_extension;
+use crate::compiler_frontend::paths::resource_identity::explicit_extension;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};

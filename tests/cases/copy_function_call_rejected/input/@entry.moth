@@ -1,4 +1,4 @@
-make || -> I32:
+make {  -> I32:
     return 5
-;
+}
 y = copy make()

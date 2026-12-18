@@ -97,22 +97,13 @@ pub(crate) struct CompilerBugReport {
 
 /// Render a compiler bug report without consulting compiler-owned tables.
 pub(crate) fn format_compiler_bug_report(report: &CompilerBugReport) -> String {
-    format_bug_parts(
-        report.stage,
-        report.location,
-        report.version,
-        &report.message,
-        report.source.as_ref(),
-    )
-}
-
-fn format_bug_parts(
-    stage: CompilerStage,
-    location: &Location<'_>,
-    version: &str,
-    message: &str,
-    source: Option<&CompilerBugSource>,
-) -> String {
+    let CompilerBugReport {
+        stage,
+        location,
+        version,
+        message,
+        source,
+    } = report;
     let mut output = format!(
         "{}\n{}\n\nStage: {}\nRust location: {}:{}:{}\nCompiler version: {}\n\nDetails:\n{}",
         InfrastructureClass::CompilerBug.introduction(),
@@ -148,7 +139,7 @@ pub(crate) fn raise_compiler_bug(
     std::panic::panic_any(CompilerBugReport {
         stage,
         location: Location::caller(),
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::RELEASE_VERSION,
         message: format!("{message}").into_boxed_str(),
         source,
     })

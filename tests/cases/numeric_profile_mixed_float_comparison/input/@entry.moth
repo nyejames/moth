@@ -1,7 +1,7 @@
-equal_after_float_rounding |integer I64, real F32| -> Bool:
+equal_after_float_rounding {integer I64, real F32  -> Bool:
     converted F32 = cast integer
     return converted is real
-;
+}
 
 constant_integer #I64 = 16777217
 constant_real #F32 = 16777216.0

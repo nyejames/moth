@@ -2,6 +2,8 @@
 
 use super::support::*;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::CustomVariantDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirVariantCarrier, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
@@ -18,6 +20,7 @@ use crate::compiler_frontend::hir::terminators::HirTerminator;
 fn configure_choice_layout(
     module: &mut HirModule,
     string_table: &mut StringTable,
+    type_environment: &mut TypeEnvironment,
     choice_type: crate::compiler_frontend::datatypes::ids::TypeId,
 ) {
     module.choices[0].frontend_type_id = choice_type;
@@ -28,6 +31,21 @@ fn configure_choice_layout(
             fields: vec![],
         })
         .collect();
+    type_environment.update_nominal_members(
+        choice_type,
+        Box::new([]),
+        module.choices[0]
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(tag, variant)| CustomVariantDefinition {
+                name: variant.name,
+                tag,
+                payload: Box::new([]),
+                span: None,
+            })
+            .collect(),
+    );
 }
 
 fn choice_construct(
@@ -64,7 +82,7 @@ fn choice_variant_construction_emits_tagged_carrier() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (type_environment, types) = build_type_environment();
+    let (mut type_environment, types) = build_type_environment();
 
     let block = HirBlock {
         id: BlockId(0),
@@ -99,7 +117,12 @@ fn choice_variant_construction_emits_tagged_carrier() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(&mut module, &mut string_table, types.choice_unit);
+    configure_choice_layout(
+        &mut module,
+        &mut string_table,
+        &mut type_environment,
+        types.choice_unit,
+    );
 
     let output = lower_hir_to_js(
         &module,
@@ -125,7 +148,7 @@ fn choice_match_lowers_to_structured_if_with_choice_tags() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (type_environment, types) = build_type_environment();
+    let (mut type_environment, types) = build_type_environment();
 
     let blocks = vec![
         HirBlock {
@@ -224,7 +247,12 @@ fn choice_match_lowers_to_structured_if_with_choice_tags() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(&mut module, &mut string_table, types.choice_unit);
+    configure_choice_layout(
+        &mut module,
+        &mut string_table,
+        &mut type_environment,
+        types.choice_unit,
+    );
 
     let output = lower_hir_to_js(
         &module,
@@ -258,7 +286,7 @@ fn choice_match_with_wildcard_arm_emits_true_condition() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (type_environment, types) = build_type_environment();
+    let (mut type_environment, types) = build_type_environment();
 
     let blocks = vec![
         HirBlock {
@@ -342,7 +370,12 @@ fn choice_match_with_wildcard_arm_emits_true_condition() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(&mut module, &mut string_table, types.choice_unit);
+    configure_choice_layout(
+        &mut module,
+        &mut string_table,
+        &mut type_environment,
+        types.choice_unit,
+    );
 
     let output = lower_hir_to_js(
         &module,

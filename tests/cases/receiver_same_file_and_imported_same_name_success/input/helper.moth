@@ -2,6 +2,6 @@ Badge = |
     value I32,
 |
 
-label |this Badge| -> String:
+label {this Badge  -> String:
     return "badge"
-;
+}

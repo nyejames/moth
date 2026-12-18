@@ -3,9 +3,9 @@
 
 Pair type T = |left T, right T|
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 
 pair = Pair(4294967306, 7)
 right_text = read_u64(pair.right)

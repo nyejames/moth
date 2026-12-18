@@ -1,16 +1,16 @@
-Link = |items {I32}|
+Link = |items [I32]|
 
-wrap |items {I32}| -> Link:
+wrap {items [I32]  -> Link:
     return Link(items)
-;
+}
 
-probe || -> String:
-    previous ~= Link({0})
-    view ~= Link({0})
+probe {  -> String:
+    previous ~= Link([0])
+    view ~= Link([0])
     i ~= 0
     lengths ~= ""
     loop i < 2:
-        input ~= {1}
+        input ~= [1]
         current ~= wrap(input)
         if i is 0:
             ~previous = Link(current.items)
@@ -24,6 +24,6 @@ probe || -> String:
         ~i += 1
     ;
     return [:iterations=[i] [lengths]]
-;
+}
 
 ~[:[probe()]]

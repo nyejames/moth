@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<h1>prefix</h1><p>body</p><footer>present</footer><aside></aside>sibling<header></header>"

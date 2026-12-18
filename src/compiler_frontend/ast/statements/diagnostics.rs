@@ -64,7 +64,7 @@ pub(crate) fn unexpected_statement_token(
             span,
         ),
 
-        // The `|` token is only valid in type-parameter position, not as a statement.
+        // Pipe shells and captures cannot appear as standalone statements.
         TokenTag::TYPE_PARAMETER_BRACKET => choices_control_flow::invalid_statement_position(
             InvalidStatementPositionReason::UnexpectedPipe,
             span,
@@ -262,7 +262,12 @@ pub(crate) fn scope_closer_layout_error(
     // expression parser, so the placement reason must stay silent. Trailing tokens still change
     // how the rest of the line parses, so their owner keeps reporting them.
     if closer_follows_incomplete_expression(tokens, closer.index()) {
-        return closer_trailing_diagnostic(tokens, closer.index(), closer.source_span());
+        return closer_trailing_diagnostic(
+            tokens,
+            closer.index(),
+            closer.source_span(),
+            token_stream.callable_closer(),
+        );
     }
     closer_layout_diagnostic(
         tokens,
@@ -270,6 +275,7 @@ pub(crate) fn scope_closer_layout_error(
         opening.label_span,
         closer.index(),
         closer.source_span(),
+        token_stream.callable_closer(),
     )
 }
 

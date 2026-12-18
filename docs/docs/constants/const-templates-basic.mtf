@@ -8,9 +8,10 @@ A constant template is finished during compilation.
     ]
 ]
 
-A bare direct [$html:<code>&#91;...&#93;</code>] in `@entry.moth` must fold at compile time. An
-explicit [$html:<code>~&#91;...&#93;</code>] instead creates a runtime body fragment, even if foldable.
-The removed direct [$html:<code>#&#91;...&#93;</code>] spelling is invalid. The entry file's presence
+A bare direct [$html:<code>&#91;...&#93;</code>] in `@entry.moth` must fold at compile time.
+`$runtime` on the preceding line instead makes that fragment run at startup,
+even if its content could fold. The directive takes no operand and applies
+only to the following direct body fragment. The entry file's presence
 selects the page. A direct const root `$in` insert supplies builder
 metadata, while an ordinary const fragment renders into the body.
 

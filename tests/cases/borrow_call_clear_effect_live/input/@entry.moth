@@ -1,10 +1,10 @@
-Scores as {String = I32}
+Scores as [String = I32]
 
-edit |scores ~Scores|:
+edit {scores ~Scores :
     ~scores.clear()
-;
+}
 
-scores ~Scores = {"k" = 7}
+scores ~Scores = ["k" = 7]
 score = scores.get("k")!
 edit(~scores)
 ~[:[score]]

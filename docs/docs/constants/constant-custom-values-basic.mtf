@@ -1,0 +1,43 @@
+A constant can hold a named or anonymous Custom Type value. The `#`
+marker requires its contents to finish during compilation.
+
+[codeblock, $code "moth":
+    Defaults = (
+        title String,
+        year I32,
+    )
+
+    defaults #= Defaults("Moth", 2026)
+    title #= defaults.title
+]
+
+The value keeps its ordinary type. An eligible whole constant can become a
+runtime value with that type's fields and methods.
+
+Anonymous constants use named values:
+
+[codeblock, $code "moth":
+    settings #= (
+        width = 1280,
+        height = 720,
+    )
+
+    first ~= settings
+    second ~= settings
+    ~first.width = 1920
+]
+
+`first` and `second` have the constant's same hidden type. Each gets an
+independent runtime graph, so the write leaves `second.width` at 1280.
+Sharing inside one constant remains sharing inside each materialised graph.
+
+Anonymous constants can be exported and imported without changing their
+identity. Their fields must still satisfy compile-time and runtime capability
+rules.
+
+An empty constant such as `empty #= ()` can establish its own hidden type.
+`runtime_empty = empty` materialises that value. Every fresh runtime anonymous
+literal instead needs an established receiving type, including nested and
+nonempty literals. Ordinary `=` cannot invent one merely because its fields
+could fold. See
+@../custom-types/#anonymous-custom-types (Anonymous custom types).

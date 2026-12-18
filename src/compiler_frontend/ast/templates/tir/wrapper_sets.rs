@@ -1,23 +1,25 @@
 //! TIR wrapper-set and wrapper-context overlay helpers.
 //!
-//! WHAT: owns wrapper-set equivalence, direct-child decorator composites,
-//! conditional slot-wrapper composition, and wrapper-context overlay
-//! construction. The overlays record inherited wrapper sets and `$fresh`
-//! suppression for child-template occurrences on a template's authoritative
-//! structural root. Wrapper-context overlays are the
-//! sole owner of direct-child inherited wrappers, including children inside
-//! conditional and loop bodies.
+//! WHAT: owns direct-child decorator composites, conditional slot-wrapper
+//! composition and wrapper-context overlay construction. The overlays record
+//! inherited wrapper sets and `$fresh` suppression for child-template
+//! occurrences on a template's authoritative structural root. A named insert
+//! is transparent at routing, so its decoration travels with each routed
+//! child rather than the carrier.
 //!
 //! WHY: wrapper sets and wrapper-context overlays both describe how
 //! `$before`/`$after` decorator wrappers apply to child-template boundaries.
 //! Keeping set composition, wrapper-reference normalization, and overlay
 //! construction in one module makes that boundary explicit without leaking
 //! store internals into the template construction orchestrator.
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, Template, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, TemplateIrNodeId, TemplateWrapperSetId,
+    ChildTemplateOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr, TemplateIrNode,
@@ -41,33 +43,12 @@ use crate::compiler_frontend::instrumentation::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Returns true when two wrapper template ref vectors are equivalent.
-///
-/// WHAT: compares the two vectors element-wise using `TemplateWrapperReference`
-/// equality. Because wrapper sets store effective refs (root + phase +
-/// context), two sets are equivalent exactly when all three fields match
-/// for every wrapper in the same order.
-///
-/// Empty wrapper vectors are always equivalent, so control-flow children that
-/// receive no inherited wrappers share one side-table entry.
-///
-/// WHY: wrapper-set reuse must never merge wrappers that differ in dynamic
-/// behavior, formatter output, slot routing, or conditional semantics. Identity
-/// comparison on all three fields is the safe, precise reuse authority; no
-/// intermediate content representation is inspected.
-pub(crate) fn wrapper_sets_are_equivalent(
-    left: &[TemplateWrapperReference],
-    right: &[TemplateWrapperReference],
-) -> bool {
-    left.len() == right.len() && left.iter().zip(right.iter()).all(|(l, r)| l == r)
-}
-
-/// Combines the placeholder wrapper sets that apply to a control-flow contribution.
+/// Combines the placeholder wrapper sets that apply if a contribution emits output.
 ///
 /// The child wrapper set respects `$fresh` on the contribution. The applied
 /// wrapper set respects the placeholder's parent-skip flag. The existing set
 /// order is preserved so runtime and folded paths build the same nesting.
-pub(crate) fn conditional_wrapper_set_for_control_flow(
+pub(crate) fn conditional_wrapper_set_for_contribution(
     store: &mut TemplateIrStore,
     child_wrapper_set: Option<TemplateWrapperSetId>,
     applied_child_wrapper_set: Option<TemplateWrapperSetId>,
@@ -203,20 +184,25 @@ pub(crate) fn wrapper_reference_for_template(
 /// dimensions from `Composed` onwards. Labeling it `Parsed` would understate
 /// the finished root and discard named-fill context added to the composite.
 ///
+/// Inferred owners may replace the provisional text root at its existing
+/// identity. Forwarded slots and wrapper sets keep their authored attachment.
+///
 /// Returns `Err` when a referenced template, node or summary is missing from
 /// the active store. Those are internal invariant failures.
 pub(crate) fn compose_child_decorator_wrapper(
     store: &mut TemplateIrStore,
-    before: Option<TemplateWrapperReference>,
-    after: Option<TemplateWrapperReference>,
+    before: Option<(TemplateWrapperReference, Option<OrderedContributionRole>)>,
+    after: Option<(TemplateWrapperReference, Option<OrderedContributionRole>)>,
+    output: ConstructionOutput,
+    provisional: Option<TemplateIrId>,
 ) -> Result<TemplateWrapperReference, InfrastructureFailure> {
-    let before_span = wrapper_reference_span(store, before)?;
-    let after_span = wrapper_reference_span(store, after)?;
+    let before_span = wrapper_reference_span(store, before.map(|(reference, _)| reference))?;
+    let after_span = wrapper_reference_span(store, after.map(|(reference, _)| reference))?;
     let composite_span = before_span.or(after_span);
 
     let mut children = Vec::with_capacity(3);
-    if let Some(before) = before {
-        children.push(push_wrapper_child_node(store, before, before_span));
+    if let Some((before, role)) = before {
+        children.push(push_wrapper_child_node(store, before, role, before_span));
     }
 
     let placeholder = TirSlotPlaceholder::with_wrapper_sets(
@@ -232,8 +218,8 @@ pub(crate) fn compose_child_decorator_wrapper(
         None,
     )));
 
-    if let Some(after) = after {
-        children.push(push_wrapper_child_node(store, after, after_span));
+    if let Some((after, role)) = after {
+        children.push(push_wrapper_child_node(store, after, role, after_span));
     }
 
     let root = store.push_node(TemplateIrNode::new(
@@ -241,13 +227,20 @@ pub(crate) fn compose_child_decorator_wrapper(
         composite_span,
     ));
     let summary = summarize_existing_root(store, root)?;
-    let template_id = store.push_template(TemplateIr::new(
+    let mut template = TemplateIr::new(
         root,
         Style::default(),
         TemplateType::String,
         summary,
         composite_span,
-    ));
+    );
+    template.output = output;
+    let template_id = if let Some(id) = provisional {
+        *store.template_mut(id)? = template;
+        id
+    } else {
+        store.push_template(template)
+    };
 
     Ok(TemplateWrapperReference::new(
         template_id,
@@ -259,16 +252,19 @@ pub(crate) fn compose_child_decorator_wrapper(
 fn push_wrapper_child_node(
     store: &mut TemplateIrStore,
     reference: TemplateWrapperReference,
+    role: Option<OrderedContributionRole>,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
 ) -> TemplateIrNodeId {
     let occurrence_id = store.next_child_template_occurrence_id();
-    store.push_node(TemplateIrNode::new(
+    let mut node = TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: reference.into_structural_child_reference(),
             occurrence_id,
         },
         span,
-    ))
+    );
+    node.ordered_role = role;
+    store.push_node(node)
 }
 
 fn wrapper_reference_span(
@@ -293,9 +289,85 @@ fn wrapper_reference_span(
 //  Wrapper-context overlay construction
 // -------------------------
 
+/// An insert disappears during routing. Keep each decorated child as a single
+/// output-conditioned contribution, with the insert's opt-out facing the receiver.
+pub(crate) fn attach_insert_edges(
+    store: &mut TemplateIrStore,
+    insert: &mut TemplateTirReference,
+    wrappers: &[TemplateWrapperReference],
+    insert_skips_parent: bool,
+) -> Result<(), TemplateError> {
+    use super::slot_composition::schema::contribution_boundary;
+    let root = store.template_mut(insert.root)?.root;
+    let mut children = match &store.node_mut(root)?.kind {
+        TemplateIrNodeKind::Sequence { children } => children.clone(),
+        // Shared control heads route one aggregate even without decorators.
+        _ => vec![root],
+    };
+    let mut set = None;
+    let mut changed = false;
+    for child in &mut children {
+        let guard = match store.node_mut(*child)?.kind {
+            TemplateIrNodeKind::SuppliedGuard { key, body } => Some((key, body)),
+            _ => None,
+        };
+        let content = guard.map_or(*child, |(_, body)| body);
+        let control = content == root;
+        let child_skips_parent = match store.node_mut(content)?.kind {
+            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                child_skips_parent_wrappers(store, &reference)?
+            }
+            _ if control || guard.is_some() => false,
+            _ => continue,
+        };
+        let edges = if wrappers.is_empty() || child_skips_parent {
+            None
+        } else {
+            Some(*set.get_or_insert_with(|| store.push_or_reuse_wrapper_set(wrappers)))
+        };
+        // Without an edge, only a change of opt-out needs a new boundary.
+        if !control && edges.is_none() && insert_skips_parent == child_skips_parent {
+            continue;
+        }
+        let edge = contribution_boundary(
+            store,
+            content,
+            ConstructionOutput::Text,
+            edges,
+            insert_skips_parent,
+        )?;
+        if control {
+            store.node_mut(edge)?.inherits_slot_contract = true;
+        }
+        *child = if let Some((key, _)) = guard {
+            let span = store.node_mut(*child)?.span;
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::SuppliedGuard { key, body: edge },
+                span,
+            ))
+        } else {
+            edge
+        };
+        changed = true;
+    }
+    if changed {
+        let span = store.node_mut(root)?.span;
+        let root = store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence { children },
+            span,
+        ));
+        insert.root = store.push_structurally_derived_template(
+            insert.root,
+            root,
+            super::DerivedTemplateMetadata::preserve_source(),
+        )?;
+    }
+    Ok(())
+}
+
 /// Attaches a wrapper-context overlay to a template's TIR reference.
 ///
-/// WHAT: walks the owning template's structural root, finds every
+/// WHAT: walks the owning template's structural root, finds each direct
 /// `ChildTemplate` occurrence, and records `$fresh` suppression or inherited
 /// wrapper-set context. The resulting overlay is composed with the reference's
 /// current view context so downstream `TirView` resolution applies wrappers at
@@ -309,8 +381,7 @@ fn wrapper_reference_span(
 ///
 /// Overlay rules:
 /// - `$fresh` suppresses only the immediate parent's wrappers.
-/// - Ordinary children use `Always`; structurally control-flow children use
-///   `IfChildEmits`.
+/// - Attach only to emitted children, including a selected empty value.
 /// - Wrapper order is unchanged.
 /// - No contexts means no wrapper overlay is attached.
 ///
@@ -320,6 +391,7 @@ fn wrapper_reference_span(
 pub(crate) fn attach_wrapper_context_overlay(
     tir_reference: &mut TemplateTirReference,
     inherited_wrapper_refs: &[TemplateWrapperReference],
+    is_application: bool,
     store_handle: &Rc<RefCell<TemplateIrStore>>,
 ) -> Result<(), InfrastructureFailure> {
     // Validate ownership and read the root before mutating anything. Required
@@ -350,7 +422,35 @@ pub(crate) fn attach_wrapper_context_overlay(
     let mut pending_contexts = Vec::new();
     {
         let store = store_handle.borrow();
-        collect_wrapper_contexts(&store, root, inherited_wrapper_refs, &mut pending_contexts)?;
+        let walk = if is_application {
+            WrapperWalk::Application
+        } else {
+            WrapperWalk::Body
+        };
+        visit_wrapper_occurrences(&store, root, walk, &mut |_, node| {
+            if let TemplateIrNodeKind::ChildTemplate {
+                reference,
+                occurrence_id,
+            } = &node.kind
+            {
+                if child_skips_parent_wrappers(&store, reference)? {
+                    pending_contexts.push(PendingWrapperContext {
+                        occurrence_id: *occurrence_id,
+                        skip_parent_child_wrappers: true,
+                        application_mode: TirWrapperApplicationMode::Always,
+                    });
+                } else if !inherited_wrapper_refs.is_empty() {
+                    pending_contexts.push(PendingWrapperContext {
+                        occurrence_id: *occurrence_id,
+                        skip_parent_child_wrappers: false,
+                        // A settled application may emit nothing even if its guard has already
+                        // disappeared from the tree. An authored empty string still emits.
+                        application_mode: TirWrapperApplicationMode::IfChildEmits,
+                    });
+                }
+            }
+            Ok(false)
+        })?;
     }
 
     if pending_contexts.is_empty() {
@@ -424,29 +524,22 @@ struct PendingWrapperContext {
     application_mode: TirWrapperApplicationMode,
 }
 
-/// Recursively collects wrapper contexts for child-template occurrences in the
-/// structural tree rooted at `node_id`.
-///
-/// WHAT: traverses concrete and retained structural control-flow nodes plus
-///       `Sequence` nodes to find `ChildTemplate` occurrences. Retained roles
-///       expose their prepared body and, for loops, their aggregate wrapper.
-///       For each occurrence, resolves the child template's metadata directly
-///       from the module store and records `$fresh` suppression or inherited
-///       wrapper-set context.
-///
-/// WHY: wrapper context belongs to the occurrence in the owning structural
-///      tree. This traversal does not recurse into a child's own root — it only
-///      walks the structural containers that surround child-template
-///      occurrences. The store is borrowed immutably for the entire traversal
-///      and no mutation occurs until `collect_wrapper_contexts` returns, so the
-///      node kind can be matched directly without cloning child vectors into a
-///      transient fact enum.
-fn collect_wrapper_contexts(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WrapperWalk {
+    Intake,
+    Body,
+    Application,
+}
+
+/// Visit direct occurrences without entering a child template. Intake can
+/// stop at the first applicable child before a retained control's render unit
+/// exists. Final attachment requires the complete unit and visits every child.
+pub(super) fn visit_wrapper_occurrences(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
-    inherited_wrapper_refs: &[TemplateWrapperReference],
-    contexts: &mut Vec<PendingWrapperContext>,
-) -> Result<(), InfrastructureFailure> {
+    walk: WrapperWalk,
+    visit: &mut impl FnMut(TemplateIrNodeId, &TemplateIrNode) -> Result<bool, InfrastructureFailure>,
+) -> Result<bool, InfrastructureFailure> {
     let node = store.get_node(node_id).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -457,52 +550,30 @@ fn collect_wrapper_contexts(
         )
     })?;
 
-    match &node.kind {
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        } => {
-            let metadata = resolve_child_wrapper_metadata(store, reference)?;
-            if metadata.skip_parent_child_wrappers {
-                contexts.push(PendingWrapperContext {
-                    occurrence_id: *occurrence_id,
-                    skip_parent_child_wrappers: true,
-                    application_mode: TirWrapperApplicationMode::Always,
-                });
-            } else if !inherited_wrapper_refs.is_empty() {
-                let application_mode = if metadata.has_control_flow {
-                    TirWrapperApplicationMode::IfChildEmits
-                } else {
-                    TirWrapperApplicationMode::Always
-                };
-                contexts.push(PendingWrapperContext {
-                    occurrence_id: *occurrence_id,
-                    skip_parent_child_wrappers: false,
-                    application_mode,
-                });
-            }
+    let mut descend = |id| visit_wrapper_occurrences(store, id, walk, visit);
+    let (body, aggregate_wrapper) = match &node.kind {
+        TemplateIrNodeKind::Sequence { children }
+            if walk == WrapperWalk::Intake && children.is_empty() =>
+        {
+            return visit(node_id, node);
         }
         TemplateIrNodeKind::Sequence { children } => {
-            for child_id in children {
-                collect_wrapper_contexts(store, *child_id, inherited_wrapper_refs, contexts)?;
+            for child in children {
+                if descend(*child)? {
+                    return Ok(true);
+                }
             }
+            return Ok(false);
         }
         TemplateIrNodeKind::Conditional { body, .. }
-        | TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-            collect_wrapper_contexts(store, *body, inherited_wrapper_refs, contexts)?;
-        }
+        | TemplateIrNodeKind::SuppliedGuard { body, .. } => return descend(*body),
         TemplateIrNodeKind::Loop {
             body,
             aggregate_wrapper,
             ..
-        } => {
-            collect_wrapper_contexts(store, *body, inherited_wrapper_refs, contexts)?;
-            if let Some(wrapper_id) = aggregate_wrapper {
-                collect_wrapper_contexts(store, *wrapper_id, inherited_wrapper_refs, contexts)?;
-            }
-        }
+        } => (*body, *aggregate_wrapper),
         TemplateIrNodeKind::RetainedNumericIntake(role) if role.completes_into_control_flow() => {
-            let (body, aggregate_wrapper) = match *role {
+            match *role {
                 RetainedNumericIntakeRole::ConditionalLoopCondition {
                     body, render_unit, ..
                 }
@@ -512,6 +583,7 @@ fn collect_wrapper_contexts(
                 | RetainedNumericIntakeRole::LoopCollection {
                     body, render_unit, ..
                 } => match render_unit {
+                    Some(RetainedControlFlowRenderUnit::Ordered) => (body, None),
                     Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
                         (body, Some(aggregate_wrapper))
                     }
@@ -523,6 +595,7 @@ fn collect_wrapper_contexts(
                             ),
                         ));
                     }
+                    None if walk == WrapperWalk::Intake => (body, None),
                     None => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
@@ -535,7 +608,10 @@ fn collect_wrapper_contexts(
                 RetainedNumericIntakeRole::ConditionalSelector {
                     body, render_unit, ..
                 } => match render_unit {
-                    Some(RetainedControlFlowRenderUnit::Conditional) => (body, None),
+                    Some(
+                        RetainedControlFlowRenderUnit::Ordered
+                        | RetainedControlFlowRenderUnit::Conditional,
+                    ) => (body, None),
                     Some(RetainedControlFlowRenderUnit::Loop { .. }) => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
@@ -544,6 +620,7 @@ fn collect_wrapper_contexts(
                             ),
                         ));
                     }
+                    None if walk == WrapperWalk::Intake => (body, None),
                     None => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
@@ -553,7 +630,7 @@ fn collect_wrapper_contexts(
                         ));
                     }
                 },
-                RetainedNumericIntakeRole::HeadExpression { .. } => {
+                RetainedNumericIntakeRole::Expression { .. } => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         format!(
@@ -561,43 +638,26 @@ fn collect_wrapper_contexts(
                         ),
                     ));
                 }
-            };
-
-            collect_wrapper_contexts(store, body, inherited_wrapper_refs, contexts)?;
-            if let Some(aggregate_wrapper) = aggregate_wrapper {
-                collect_wrapper_contexts(
-                    store,
-                    aggregate_wrapper,
-                    inherited_wrapper_refs,
-                    contexts,
-                )?;
             }
         }
-        _ => {}
+        _ => return visit(node_id, node),
+    };
+    // An applied receiver consumes the loop aggregate. Its iteration body
+    // supplies the argument, not another set of application children.
+    if let Some(wrapper) = aggregate_wrapper {
+        if walk != WrapperWalk::Application && descend(body)? {
+            return Ok(true);
+        }
+        return descend(wrapper);
     }
-    Ok(())
+    descend(body)
 }
 
-/// Wrapper-relevant metadata for a child-template occurrence, resolved from the
-/// child's TIR entry.
-struct ChildWrapperMetadata {
-    has_control_flow: bool,
-    skip_parent_child_wrappers: bool,
-}
-
-/// Resolves child-template metadata for wrapper-context decisions.
-///
-/// WHAT: reads `has_control_flow` and `skip_parent_child_wrappers` from the
-///       child's TIR entry. References use the already-held store directly
-///       to avoid `RefCell` re-entry.
-///
-/// WHY: wrapper context belongs to the occurrence in the owning structural
-///      tree, not to the child's own root. Only the child's metadata is needed
-///      to decide `$fresh` suppression and application mode.
-fn resolve_child_wrapper_metadata(
+/// `$fresh` affects this occurrence in the parent, not the child's own root.
+fn child_skips_parent_wrappers(
     current_store: &TemplateIrStore,
     reference: &TemplateTirChildReference,
-) -> Result<ChildWrapperMetadata, InfrastructureFailure> {
+) -> Result<bool, InfrastructureFailure> {
     validate_context(
         current_store,
         reference.context,
@@ -612,8 +672,5 @@ fn resolve_child_wrapper_metadata(
             ),
         )
     })?;
-    Ok(ChildWrapperMetadata {
-        has_control_flow: child.summary.has_control_flow(),
-        skip_parent_child_wrappers: child.style.skip_parent_child_wrappers,
-    })
+    Ok(child.style.skip_parent_child_wrappers)
 }

@@ -13,7 +13,9 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidCompileTimePathReason;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
-use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
+use crate::compiler_frontend::paths::resource_identity::{
+    PortableResourcePath, explicit_extension,
+};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -119,15 +121,6 @@ fn classify_authored_path(
         Some("moth") => PreparedFileReferenceClass::SourceKindNoFileValue,
         Some(_) => PreparedFileReferenceClass::ResourceFile,
         None => PreparedFileReferenceClass::Extensionless,
-    }
-}
-
-/// Return a name's explicit extension, treating a leading or trailing dot as no extension.
-pub(crate) fn explicit_extension(name: &str) -> Option<&str> {
-    match name.rfind('.') {
-        Some(0) | None => None,
-        Some(dot) if dot + 1 < name.len() => Some(&name[dot + 1..]),
-        Some(_) => None,
     }
 }
 

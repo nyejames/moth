@@ -341,12 +341,10 @@ impl BorrowMetadataCache {
         };
         #[cfg(not(test))]
         let on_visit = |_| {};
-        let module = checker.module;
         let result = checker.stabilize_return_alias_summaries(
             &self.indices,
             |id| self.callers.get(&id).into_iter().flatten(),
-            |position| scope.is_none_or(|scope| scope.contains(&module.functions[position].id)),
-            scope.is_some(),
+            scope,
             queue,
             on_visit,
             #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
@@ -665,8 +663,7 @@ impl<'a> BorrowChecker<'a> {
         self.stabilize_return_alias_summaries(
             &indices,
             |id| callers.get(&id).into_iter().flatten(),
-            |_| true,
-            false,
+            None,
             (0..self.module.functions.len()).collect(),
             |_| {},
             #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))]
@@ -679,8 +676,7 @@ impl<'a> BorrowChecker<'a> {
         &mut self,
         indices: &ReturnAliasIndices,
         callers: impl Fn(FunctionId) -> I,
-        in_scope: impl Fn(usize) -> bool,
-        record_changes: bool,
+        scope: Option<&FxHashSet<FunctionId>>,
         mut queue: VecDeque<usize>,
         mut on_visit: impl FnMut(FunctionId),
         #[cfg(any(feature = "detailed_timers", feature = "benchmark_counters"))] mut bodies: Option<
@@ -704,6 +700,7 @@ impl<'a> BorrowChecker<'a> {
             let timers = false;
             counters || timers
         };
+        let record_changes = scope.is_some();
         let mut changed = FxHashMap::<FunctionId, bool>::default();
         let mut queued = FxHashSet::default();
         for &position in &queue {
@@ -789,7 +786,9 @@ impl<'a> BorrowChecker<'a> {
             }
             if notify {
                 for &caller in callers(function.id) {
-                    if in_scope(caller) && queued.insert(caller) {
+                    if scope.is_none_or(|scope| scope.contains(&self.module.functions[caller].id))
+                        && queued.insert(caller)
+                    {
                         queue.push_back(caller);
                     }
                 }

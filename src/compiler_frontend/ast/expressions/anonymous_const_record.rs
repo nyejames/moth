@@ -11,13 +11,11 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::expressions::call_argument::CallAccessMode;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    CallArgumentDiagnosticContext, CallArgumentNamingPolicy, CallArgumentReceivingContext,
-    CallArgumentSyntax, CallArgumentSyntaxContext, CallArgumentValuePolicy,
-    parse_call_arguments_with_receiving_context,
+    CallArgumentSyntax, parse_call_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, OwnedExpr,
+    AstExpressionBuilder, ConstructorField, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     ConstRecordState, ConstValueKind,
@@ -51,26 +49,41 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let record_span = token_stream.current_span();
 
-    let receiving_context = CallArgumentReceivingContext::with_policies(
-        CallArgumentDiagnosticContext::from_syntax(CallArgumentSyntax::AnonymousConstRecord)
-            .with_opening_span(Some(record_span)),
-        CallArgumentNamingPolicy::NamedOnly,
-        CallArgumentValuePolicy::ConstRequired,
-    );
-    let arguments = parse_call_arguments_with_receiving_context(
+    let arguments = parse_call_arguments_ready(
         token_stream,
         context,
         type_interner,
         expression_builder,
         const_values,
         string_table,
-        receiving_context,
         None,
-        CallArgumentSyntaxContext::Ordinary,
+        CallArgumentSyntax::AnonymousConstRecord,
         path_fork,
     )?;
 
-    let mut fields = Vec::with_capacity(arguments.len());
+    // A projection must not discard another field's pending call. Keep the
+    // typed constructor until the ordinary required-call rewrite has run.
+    let mut retain = context.in_discarded_payload();
+    if context.retains_required_calls() && !retain {
+        let store = context.template_ir_store.borrow();
+        for argument in &arguments {
+            if crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+                argument.value.id(),
+                expression_builder,
+                &store,
+            )? {
+                retain = true;
+                break;
+            }
+        }
+    }
+    let mut fields = Vec::new();
+    let mut operands = Vec::new();
+    if retain {
+        operands.reserve_exact(arguments.len());
+    } else {
+        fields.reserve_exact(arguments.len());
+    }
     for argument in arguments {
         let field_name = argument.target_param.ok_or_else(|| {
             crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
@@ -93,6 +106,20 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         let field_id = path_fork
             .try_intern_child(PathId::ROOT, field_name)
             .ok_or_else(token_lexical::logical_path_capacity)?;
+        if retain {
+            operands.push(ConstructorField {
+                name: field_id,
+                authored_ordinal: argument.authored_ordinal,
+                slot: u32::try_from(operands.len()).map_err(|_| {
+                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "constructor field slot exceeds u32",
+                    )
+                })?,
+                value: argument.value,
+            });
+            continue;
+        }
         let value = resolve_const_expression_content(
             argument.value.id(),
             expression_builder,
@@ -105,6 +132,15 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
             name: field_id,
             value,
         });
+    }
+    if retain {
+        return Ok(expression_builder.struct_instance(
+            operands,
+            type_interner.environment().anonymous_const_record_type(),
+            Some(record_span),
+            ValueMode::ImmutableOwned,
+            true,
+        )?);
     }
     finish_record(
         fields,

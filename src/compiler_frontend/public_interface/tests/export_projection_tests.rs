@@ -14,7 +14,7 @@
 //! so they own a focused test beside the module rather than an end-to-end case.
 
 use crate::builder_surface::core_packages::register_core_text_package;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -82,7 +82,7 @@ fn parse_single_file_headers_with_fork(
     bind_module_headers(
         prepared,
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         None,
         &SourceDatabase::empty(),
@@ -337,7 +337,7 @@ fn binding_names(seed: &DirectExportSeed) -> Vec<&str> {
 }
 
 /// A public surface exercising every directly-defined public declaration category.
-const ALL_CATEGORIES_SOURCE: &str = "$export\nrender |button Button| -> String:\n    return button.label\n;\n\
+const ALL_CATEGORIES_SOURCE: &str = "$export\nrender {button Button  -> String:\n    return button.label\n}\n\
 $export\nButton = | label String |\n\
 $export\nStatus :: Ready,\n;\n\
 $export\nShape as I32\n\
@@ -1250,14 +1250,14 @@ fn private_declarations_and_non_export_headers_are_excluded() {
     // `helper` and `Inner` are private; the compiler-owned start never exists on an API facade.
     // Only the public `public_fn` must be recorded.
     let source = "\
-helper |value I32| -> I32:\n\
+helper {value I32  -> I32:\n\
     return value\n\
-;\n\
+}\n\
 Inner = | x I32 |\n\
 $export\n\
-public_fn |x I32| -> I32:\n\
+public_fn {x I32  -> I32:\n\
     return x\n\
-;\n";
+}\n";
 
     let seed = build_seed(source);
 

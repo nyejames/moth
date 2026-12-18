@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["fixed_collection_literal_success value=2"]
+rendered_output_contains = ["fixed_collection_literal_success value=2", "fixed-construction 9/2/3/1/1/0/A🙂•🙂Z", "controls 1/1/2/2/1/2/2/2/5"]

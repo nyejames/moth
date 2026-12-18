@@ -55,14 +55,12 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinScalarReceiver {
     Bool,
-    String,
     Char,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ReceiverKey {
-    Struct(PathId),
-    Choice(PathId),
+    Custom(PathId),
     External(ExternalTypeId),
     BuiltinScalar(BuiltinScalarReceiver),
 }

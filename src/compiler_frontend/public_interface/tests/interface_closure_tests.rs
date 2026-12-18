@@ -109,7 +109,6 @@ fn function_record(
                 )),
                 access: crate::compiler_frontend::public_call_summary::PublicCallParameterAccess::Shared,
                 folded_default: None,
-                contract: crate::compiler_frontend::public_interface::PublicParameterContract::Value,
             })
             .collect(),
         return_contract: PublicCallableReturnContract::Returns {
@@ -302,11 +301,7 @@ impl DeepReexportFixture {
         let beta = provider_interface(
             &beta,
             vec![
-                alias_record(
-                    &beta,
-                    "Label",
-                    CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-                ),
+                alias_record(&beta, "Label", CanonicalTypeIdentity::string()),
                 alias_record(
                     &beta,
                     "Other",
@@ -428,7 +423,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
         fixed_capacity: None,
     };
     let nested_map_identity = CanonicalTypeIdentity::OrderedMap {
-        key: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+        key: Box::new(CanonicalTypeIdentity::string()),
         value: Box::new(CanonicalTypeIdentity::SourceNominal(
             map_value_origin.clone(),
         )),
@@ -493,6 +488,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                             },
                         },
                     ]),
+                    template_sites: Vec::new(),
                 }),
             },
             PublicDeclarationRecord {

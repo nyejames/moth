@@ -1,13 +1,13 @@
 entry = "."
 
 # The `;` on line 6 closed the inner `if`, leaving the function body open. The report labels both
-# the unclosed function body's colon and the `;` that consumed the inner block's closer.
+# the unclosed callable's opening brace and the `;` that closed the inner block.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This function body is never closed. Add `;` on its own line after its body."]
+message_contains = ["This function body is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
@@ -20,7 +20,7 @@ column = 2
 occurrence = 1
 path = "input/@entry.moth"
 line = 2
-column = 18
+column = 9
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

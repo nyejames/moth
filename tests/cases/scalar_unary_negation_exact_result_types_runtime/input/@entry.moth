@@ -1,31 +1,31 @@
 -- Exact return receivers require unary negation to preserve every operand type.
-negate_i8 |value I8| -> I8, Error!:
+negate_i8 {value I8  -> I8, Error!:
     return -value
-;
+}
 
-negate_i16 |value I16| -> I16, Error!:
+negate_i16 {value I16  -> I16, Error!:
     return -value
-;
+}
 
-negate_i32 |value I32| -> I32, Error!:
+negate_i32 {value I32  -> I32, Error!:
     return -value
-;
+}
 
-negate_i64 |value I64| -> I64, Error!:
+negate_i64 {value I64  -> I64, Error!:
     return -value
-;
+}
 
-negate_f16 |value F16| -> F16, Error!:
+negate_f16 {value F16  -> F16, Error!:
     return -value
-;
+}
 
-negate_f32 |value F32| -> F32, Error!:
+negate_f32 {value F32  -> F32, Error!:
     return -value
-;
+}
 
-negate_f64 |value F64| -> F64, Error!:
+negate_f64 {value F64  -> F64, Error!:
     return -value
-;
+}
 
 result_i8 I8 = negate_i8(3) catch then 0
 text_i8 String = cast result_i8

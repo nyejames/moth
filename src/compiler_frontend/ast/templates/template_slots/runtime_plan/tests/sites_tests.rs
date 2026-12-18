@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateWrapperReference,
 };
@@ -57,6 +58,9 @@ fn assert_authority_error(
     let error =
         result.expect_err(format!("{context} must surface as a broken-authority error").as_str());
     match error {
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
+        }
         TemplateError::Budget(exhaustion) => {
             panic!("expected broken authority, got budget refusal: {exhaustion:?}")
         }
@@ -68,7 +72,9 @@ fn assert_authority_error(
                 error.message,
             );
         }
-        TemplateError::Diagnostic(_) | TemplateError::NonConstantReferenceInConstant(_) => {
+        TemplateError::Diagnostic(_)
+        | TemplateError::NonConstantReferenceInConstant(_)
+        | TemplateError::Diagnostics(_) => {
             panic!("{context} must be an infrastructure error, not a user diagnostic",);
         }
     }
@@ -156,9 +162,10 @@ fn slot_site_without_routed_source_carries_occurrence_default() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(wrapper_root)
+    .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("default-only wrapper should plan its site");
 
     assert_eq!(sites.len(), 1);
@@ -212,10 +219,10 @@ fn routed_source_suppresses_slot_site_default() {
     let source_root = contribution_fill(&mut store, plan);
     let sources = vec![RuntimeSlotContributionSourceDraft {
         source: TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: RuntimeSlotContributionSourceId(0),
             target: SlotKey::Default,
             render_root: source_root,
-            renders_wrapper_unconditionally: false,
             span: None,
         },
         shape: ContributionShape::Other,
@@ -230,9 +237,10 @@ fn routed_source_suppresses_slot_site_default() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     }
-    .build_slot_sites(wrapper_root)
+    .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("routed wrapper should plan its site");
 
     assert_eq!(sites.len(), 1);
@@ -389,6 +397,7 @@ fn missing_structural_authority_propagates_through_runtime_slot_site_planner() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -408,10 +417,15 @@ fn missing_structural_authority_propagates_through_runtime_slot_site_planner() {
         TemplateError::Infrastructure(error) => {
             assert_eq!(error.primary.kind, InfrastructureFailureKind::Internal);
         }
+        TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+            panic!("unexpected unresolved construction in prepared template test")
+        }
         TemplateError::Budget(_) => {
             panic!("missing structural authority must not exhaust a compile-time budget");
         }
-        TemplateError::Diagnostic(_) | TemplateError::NonConstantReferenceInConstant(_) => {
+        TemplateError::Diagnostic(_)
+        | TemplateError::NonConstantReferenceInConstant(_)
+        | TemplateError::Diagnostics(_) => {
             panic!("missing structural authority must not become a user diagnostic");
         }
     }
@@ -443,6 +457,7 @@ fn wrapper_application_clears_consumed_slot_resolution_context() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -492,6 +507,7 @@ fn slotless_runtime_wrapper_preserves_complete_reference_identity() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -597,6 +613,7 @@ fn versioned_wrapper_keeps_keyed_wrapper_context_on_nested_child() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -687,6 +704,7 @@ fn repeated_wrapper_applications_preserve_versioned_expression_site_ids() {
         expressions: &expressions,
         const_values: &values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -882,6 +900,7 @@ fn wrap_site_fill_applies_wrapper_set_innermost_to_outermost() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -940,16 +959,24 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
     let suffix = build_plain_text_wrapper(&mut store, &mut string_table, "</tr>");
     let composite = compose_child_decorator_wrapper(
         &mut store,
-        Some(TemplateWrapperReference::new(
-            prefix,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                prefix,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
-        Some(TemplateWrapperReference::new(
-            suffix,
-            TemplateTirPhase::Parsed,
-            TemplateViewContext::default(),
+        Some((
+            TemplateWrapperReference::new(
+                suffix,
+                TemplateTirPhase::Parsed,
+                TemplateViewContext::default(),
+            ),
+            None,
         )),
+        crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
+        None,
     )
     .expect("the decorator composite should build");
 
@@ -964,10 +991,10 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
     );
     let sources = [RuntimeSlotContributionSourceDraft {
         source: TemplateSlotContributionSourcePlan {
+            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
             source: RuntimeSlotContributionSourceId(1),
             target: SlotKey::Named(row_style),
             render_root: name_marker,
-            renders_wrapper_unconditionally: false,
             span: None,
         },
         shape: ContributionShape::Other,
@@ -987,6 +1014,7 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -1009,16 +1037,12 @@ fn decorator_composite_reuses_prepared_named_edges_for_each_fill() {
         "the composed decorator application must keep its exact empty view context"
     );
 
-    let sequence_children = |node_id: TemplateIrNodeId| match &store
-        .get_node(node_id)
-        .expect("the derived decorator root should exist")
-        .kind
-    {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected a decorator sequence root, got {other:?}"),
-    };
-    let first_children = sequence_children(first_template.root);
-    let second_children = sequence_children(second_template.root);
+    let first_children = store
+        .sequence_children(first_template.root)
+        .expect("first decorator sequence");
+    let second_children = store
+        .sequence_children(second_template.root)
+        .expect("second decorator sequence");
 
     assert_eq!(first_children.len(), 3);
     assert_eq!(second_children.len(), 3);
@@ -1146,6 +1170,7 @@ fn prepared_wrapper_injects_target_through_nested_child_path() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
     };
 
@@ -1168,8 +1193,9 @@ fn prepared_wrapper_injects_target_through_nested_child_path() {
         }
         other => panic!("expected the wrapper root to stay a child reference, got {other:?}"),
     };
-    let layout = collect_tir_slot_layout_from_root(&store, nested_derived_root)
-        .expect("the prepared wrapper layout should resolve");
+    let layout =
+        collect_tir_slot_layout_from_root(&store, nested_derived_root, ConstructionOutput::Text)
+            .expect("the prepared wrapper layout should resolve");
     assert!(
         !layout.schema.named_slots.contains(&unfilled),
         "an unfilled named occurrence must not remain addressable"
@@ -1183,7 +1209,7 @@ fn prepared_wrapper_injects_target_through_nested_child_path() {
 }
 
 #[test]
-fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
+fn sites_share_named_filled_wrapper_sets_but_not_source_attachments() {
     let mut string_table = StringTable::new();
     let name = string_table.intern("body");
     let mut store = TemplateIrStore::new();
@@ -1195,64 +1221,52 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
         TemplateViewContext::default(),
     )]);
 
-    let occurrence_id = store.next_slot_occurrence_id();
+    let occurrences = [
+        store.next_slot_occurrence_id(),
+        store.next_slot_occurrence_id(),
+    ];
     let wrapper_root = {
         let mut builder = TemplateIrBuilder::new(&mut store);
-        builder.push_tir_slot_placeholder_node(
-            TirSlotPlaceholder::with_wrapper_sets(
-                SlotKey::Named(name),
-                occurrence_id,
-                None,
-                None,
-                Some(child_wrapper_set),
-                false,
-            ),
-            None,
-        )
+        let slots = occurrences
+            .into_iter()
+            .map(|id| {
+                builder.push_tir_slot_placeholder_node(
+                    TirSlotPlaceholder::with_wrapper_sets(
+                        SlotKey::Named(name),
+                        id,
+                        None,
+                        None,
+                        Some(child_wrapper_set),
+                        false,
+                    ),
+                    None,
+                )
+            })
+            .collect();
+        builder.push_sequence_node(slots, None)
     };
-
-    let layout = collect_tir_slot_layout_from_root(&store, wrapper_root)
-        .expect("the wrapper layout should collect");
-    let placeholder = layout
-        .placeholders
-        .into_iter()
-        .next()
-        .expect("the wrapper should declare one slot occurrence");
 
     let plan = push_slot_plan(&mut store);
     let render_root = contribution_fill(&mut store, plan);
     let shape = ContributionShape::Child {
         skips_parent_child_wrappers: false,
     };
-    let sources = vec![
-        RuntimeSlotContributionSourceDraft {
-            source: TemplateSlotContributionSourcePlan {
-                source: RuntimeSlotContributionSourceId(0),
-                target: SlotKey::Named(name),
-                render_root,
-                renders_wrapper_unconditionally: false,
-                span: None,
-            },
-            shape,
-            control_flow: true,
+    let sources = [0, 1].map(|index| RuntimeSlotContributionSourceDraft {
+        source: TemplateSlotContributionSourcePlan {
+            output: ConstructionOutput::Text,
+            source: RuntimeSlotContributionSourceId(index),
+            target: SlotKey::Named(name),
+            render_root,
+            span: None,
         },
-        RuntimeSlotContributionSourceDraft {
-            source: TemplateSlotContributionSourcePlan {
-                source: RuntimeSlotContributionSourceId(1),
-                target: SlotKey::Named(name),
-                render_root,
-                renders_wrapper_unconditionally: false,
-                span: None,
-            },
-            shape,
-            control_flow: true,
-        },
-    ];
+        shape,
+        control_flow: true,
+    });
 
     let expressions = AstExpressionBuilder::new().unwrap();
     let const_values = ConstValueStore::default();
     let mut copy_state = TirCopyState::new();
-    let mut planner = RuntimeWrapperSitePlanBuilder {
+    let sites = RuntimeWrapperSitePlanBuilder {
         sources: &sources,
         slot_plan_id: plan,
         store: &mut store,
@@ -1260,46 +1274,68 @@ fn site_render_root_reuses_named_filled_conditional_wrapper_set() {
         expressions: &expressions,
         const_values: &const_values,
         string_table: &string_table,
+        resolved_wrapper_sets: FxHashMap::default(),
         resolved_wrappers: FxHashMap::default(),
+    }
+    .build_slot_sites(wrapper_root, ConstructionOutput::Text)
+    .expect("both wrapper sites should plan");
+
+    let [first, second] = sites.as_slice() else {
+        panic!("expected two distinct sites")
     };
-
-    let site_root = planner
-        .build_site_render_root(&placeholder, None)
-        .expect("the site render root should build");
-
-    let site_children = match &planner.store.get_node(site_root).expect("site root").kind {
-        TemplateIrNodeKind::Sequence { children } => children.clone(),
-        other => panic!("expected a sequence site root, got {other:?}"),
-    };
-    assert_eq!(
-        site_children.len(),
-        2,
-        "each sibling source must keep its own render root"
-    );
-
-    let published_store: &TemplateIrStore = &*planner.store;
-    let conditional_set = |node_id: TemplateIrNodeId| {
-        let TemplateIrNodeKind::ChildTemplate { reference, .. } = &published_store
-            .get_node(node_id)
-            .expect("contribution root should exist")
-            .kind
+    assert_ne!(first.render_root, second.render_root);
+    let [left, right] = [first, second].map(|site| {
+        let TemplateIrNodeKind::Sequence { children } =
+            &store.get_node(site.render_root).expect("site root").kind
         else {
-            panic!("expected a conditional contribution child, got {node_id:?}");
+            panic!("expected one render sequence per site")
         };
-        published_store
-            .get_template(reference.root)
-            .expect("the conditional contribution template should exist")
-            .conditional_child_wrapper_set
+        assert_eq!(children.len(), sources.len());
+        children
+    });
+    let mut shared = None;
+    for (index, (&a, &b)) in left.iter().zip(right).enumerate() {
+        assert_ne!(a, b, "site-local source attachments must stay independent");
+        for child in [a, b] {
+            assert!(node_contains_runtime_source(
+                child,
+                &store,
+                plan,
+                RuntimeSlotContributionSourceId(index)
+            ));
+            let TemplateIrNodeKind::ChildTemplate { reference, .. } =
+                &store.get_node(child).expect("source attachment").kind
+            else {
+                panic!("expected a conditional contribution child")
+            };
+            let set = store
+                .get_template(reference.root)
+                .expect("contribution template")
+                .conditional_child_wrapper_set
+                .expect("conditional wrapper set");
+            assert_eq!(
+                *shared.get_or_insert(set),
+                set,
+                "resolve once across both sources and sites"
+            );
+        }
+    }
+    let set = store
+        .get_wrapper_set(shared.expect("shared set"))
+        .expect("resolved set");
+    let [wrapper] = &set.wrappers[..] else {
+        panic!("expected one resolved wrapper")
     };
-    let first_set = conditional_set(site_children[0]);
-    let second_set = conditional_set(site_children[1]);
-
-    assert!(
-        first_set.is_some(),
-        "a control-flow source must carry the receiving slot's wrapper set"
-    );
-    assert_eq!(
-        first_set, second_set,
-        "sibling sources must share one named-filled wrapper set instead of publishing a copy each"
-    );
+    let root = store
+        .get_template(wrapper.root)
+        .expect("resolved wrapper")
+        .root;
+    for index in 0..sources.len() {
+        assert!(node_contains_runtime_source(
+            root,
+            &store,
+            plan,
+            RuntimeSlotContributionSourceId(index)
+        ));
+    }
 }

@@ -63,17 +63,11 @@ fn missing_field_name_metadata_is_an_internal_infrastructure_failure() {
     assert!(error.message.contains("no source name for FieldId(0)"));
 }
 
-/// Verifies that a function whose name is a JS reserved word gets an underscore prefix. [names]
 #[test]
-fn reserved_word_function_name_gets_underscore_prefix() {
-    // `for` is a reserved JS identifier; the emitter must prefix it to avoid a syntax error.
+fn js_keyword_function_hint_keeps_the_generated_symbol_prefix() {
     let source = lower_minimal_module("for");
-    let expected_name = expected_dev_function_name("for", 0);
 
-    assert!(
-        source.contains(&format!("function {expected_name}(")),
-        "reserved identifiers should still lower to deterministic id-based names"
-    );
+    assert!(source.contains("function moth_for_fn0("));
 }
 
 /// Verifies that invalid JS identifier characters are replaced with underscores. [names]

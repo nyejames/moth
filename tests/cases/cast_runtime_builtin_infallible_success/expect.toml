@@ -3,7 +3,7 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["runtime infallible casts: 5.5|2|3.25|false|Z|90|boom|boom"]
+rendered_output_contains = ["runtime infallible casts: 5.5|2|3.25|false|Z|90|boom|boom", "copied error text: boom!/boom!/boom"]
 
 [backends.html_wasm]
 mode = "failure"

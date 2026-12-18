@@ -2,12 +2,12 @@
 -- in inline and block value-ifs, and direct and nested generic call subjects reach the Bool owner,
 -- before a later U64 receiver reads it.
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
-read_u64 |value U64| -> String:
+}
+read_u64 {value U64  -> String:
     return cast value
-;
+}
 identity1 = identity(1)
 peer U64 = 1
 inline_yes String = if identity1 is 1 then "yes" else "no"

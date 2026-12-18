@@ -8,17 +8,17 @@ A successful module compilation produces an immutable **`CompiledModuleArtifact`
 
 Think of four layers plus records of what changed:
 
-**Public semantic interface.** Exported identities, types, values, access and effect facts, plus stable lifetime summaries. The accepted set of summaries covers fresh roots, aliases, retained parameters and outlives constraints. What actually ships today is narrower: fresh roots, parameter aliases and an imprecise unknown.
+**Public semantic interface.** Exported identities, types, values, access and effect facts, plus stable lifetime summaries covering fresh roots, aliases, retained parameters and outlives constraints.
 
-**Executable state.** Module-local `TypeEnvironment`, validated HIR, the resource table, borrow facts and optional numeric proofs keyed by lowered operation identity. Local lifetime-region and escape facts belong to this lane in the accepted design, and their validation is deferred.
+**Executable state.** Module-local `TypeEnvironment`, validated HIR, the resource table, borrow facts, local lifetime-region and escape facts and optional numeric proofs keyed by lowered operation identity.
 
 **Link facts.** Backend-neutral per-function edges, binding-backed call ids, helpers, capabilities, numeric and cast operations, resource uses, provenance and generated-function requests. Resource *uses* are the compiler's business. Physical paths, URLs and asset placement stay with the builder.
 
 **Compiler and builder metadata.** Dormant entry-root activity, folded fragment values with body or builder-slot destinations and insertion indexes, documentation fragments, resource origins, non-executable fragment uses, materialisation context and structured warnings. Direct named builder contributions are folded metadata, not a runtime side channel.
 
-**Fingerprints** are an accepted design layer over those lanes, meant to let reuse say what changed. They are not a lane the current artefact retains. The compiler computes fingerprint facts during a build and today's builds do not keep them for later comparison.
+**Fingerprints** summarise changes to each of these groups. This lets a caller distinguish a new implementation from a change to the contract it depends on.
 
-Where the design does bite already: project-level topology never uses donor-local region IDs, and exported lifetime summaries use stable semantic relationships.
+Exported lifetime summaries describe stable relationships. Project-level topology never uses donor-local region IDs.
 
 Backend planning facts do not live in the public interface. Private bodies do not leak into consumer-visible identity.
 
@@ -66,7 +66,7 @@ For `greeting.moth`, the constant and function land in the interface when export
 
 ## Fingerprints and identity
 
-Accepted design records separate fingerprints, including:
+Separate fingerprints track each kind of change.
 
 - **public-interface** fingerprint
 - **implementation** fingerprint
@@ -102,7 +102,7 @@ To **monomorphise** a call is to stamp out a concrete version of a generic funct
 
 That stamping has to put the new code somewhere, and the declaring module is sealed. So concrete generic functions live in **generated sidecars** owned by the consuming project or package compilation. New code grows beside the base. The base stays put.
 
-In the accepted design each sidecar carries its request identity, generated-local type context, concrete HIR, borrow facts, lifetime facts and summaries, link facts and fingerprints. Today a sidecar stores its identity and module, keeps its completed summary separately and leaves lifetime and fingerprint retention deferred. Its executable carries its own numeric proofs keyed by operation identity, including `Invoke` checks. Analysis runs on the final HIR after convergence installs the private failure lane. A generated function may itself request further instances.
+Each sidecar carries its request identity, generated-local type context, concrete HIR, borrow facts, lifetime facts and summaries, link facts and fingerprints. The executable carries numeric proofs keyed by operation identity, including `Invoke` checks. Analysis runs on the final HIR after convergence installs the private failure lane. A generated function may itself request further instances.
 
 Two owners meet here, and the split matters.
 
@@ -126,9 +126,7 @@ The build system never drives a semantic stage and never schedules a second pass
 The compiler assigns canonical identity **before** workers race. Canonical merge order applies **after** workers
 finish. Semantic, implementation, root, link and documentation fingerprints record change readiness.
 
-Targeted module/consumer reuse, including dev-server configuration invalidation, is deferred to the
-existing incremental and persistent artefact work. Current dev rebuilds do not consume an invalidation
-report.
+When a provider changes, rebuild the provider. Recheck its semantic consumers only if their public dependency changed. Relinking can still be necessary when only the implementation changed.
 
 ### Const implementation reuse gate
 
@@ -160,13 +158,6 @@ dormant cache digest is maintained.
 
 **Cost:** invalidation and sidecar ownership need precise contracts.
 
-## Roadmap and current status
-
-- **Accepted design:** immutable `CompiledModuleArtifact` lanes and semantic fingerprints.
-- **Current implementation:** the canonical module compilation service produces the complete module lanes, and the compiler computes fingerprint facts during a build without retaining them.
-- **Queued work:** the existing incremental and persistent artefact work.
-- **Deferred or outside scope:** targeted in-memory reuse, persistent serialisation, compatibility and invalidation support, and a backend-owned source cache as authority.
-
 ## Exit state
 
-You leave with successful immutable module artefacts. Fingerprints remain accepted design and ephemeral information rather than a retained lane or a working reuse mechanism. Next: which compiled roots and functions form one entry when the builder finally chooses what runs.
+The builder now has immutable module artefacts and the facts needed to reuse them. Entry selection determines which roots and functions run.

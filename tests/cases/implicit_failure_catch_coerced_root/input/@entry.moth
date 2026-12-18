@@ -1,10 +1,10 @@
-double |value I32| -> I32:
+double {value I32  -> I32:
     return value + 2147483647
-;
+}
 
-take_opt |value I32?| -> I32:
+take_opt {value I32?  -> I32:
     return if value is |inner| then inner else -99
-;
+}
 
 coerced_info ~= ""
 coerced = take_opt(value = double(2)) catch |coerced_err|:

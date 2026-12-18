@@ -96,8 +96,10 @@ pub(crate) struct SyntheticInterfaceProvenance {
 
 impl SyntheticInterfaceProvenance {
     /// Empty portable provenance: no synthetic-interface dependencies.
-    pub(crate) fn empty() -> Self {
-        Self::default()
+    pub(crate) const fn empty() -> Self {
+        Self {
+            members: Vec::new(),
+        }
     }
 
     /// Heap storage owned by this provenance, excluding the inline value itself.

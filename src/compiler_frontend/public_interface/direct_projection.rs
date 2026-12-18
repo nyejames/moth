@@ -12,10 +12,8 @@
 //! exact defining path during the owning declaration projection.
 //!
 //! WHY: the compiler design overview requires one aggregate producer boundary with a
-//! declaration-centric shape. Building the records directly in export-binding order removes
-//! the former `DefinedPublic*` aggregate vectors and the rejoin pass, while preserving the
-//! proven totality checks (every root, trait root and receiver method joins exactly one
-//! binding) and the deterministic ordering. Keeping the builder and folded-value context in
+//! declaration-centric shape. Building records in export-binding order checks that every root,
+//! trait root and receiver method joins exactly one binding. Keeping the builder and folded-value context in
 //! one module separates the join from the model vocabulary, type projection, receiver
 //! projection, trait projection, evidence projection and local finalization.
 
@@ -26,8 +24,9 @@ use super::model::{
     PublicDeclarationSemantics, PublicInterfaceDraft, PublicStructSemantics,
 };
 use super::receiver_projection::{
-    CallableSeed, CallableSeedKind, ReceiverProjectionContext, build_callable_seed_table,
-    project_receiver_method_signatures, receiver_method_semantics_from_seed,
+    CallableSeed, CallableSeedKind, CallableSeedLookup, ReceiverProjectionContext,
+    build_callable_seed_table, project_receiver_method_signatures,
+    receiver_method_semantics_from_seed,
 };
 use super::trait_projection::DirectTraitProjection;
 use super::type_projection::{
@@ -44,9 +43,10 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
-    convert_const_value_to_folded_value_with_provenance,
+    convert_const_value_to_folded_value_with_sites,
 };
 use crate::compiler_frontend::hir::functions::FunctionOriginSeed;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -126,8 +126,7 @@ pub(in crate::compiler_frontend) struct PublicInterfaceDraftBuilderInput<'a> {
 ///
 /// WHAT: the sole construction path for the draft. It internalizes the callable seed table,
 /// the canonical type projection, the direct trait projection and the per-binding
-/// declaration-record projection as private builder steps, so no parallel `DefinedPublic*`
-/// producer result crosses orchestration. It consumes the pre-AST direct-export seed, the
+/// declaration-record projection as private builder steps. It consumes the pre-AST direct-export seed, the
 /// consolidated AST public-interface projection input and the transient expanded public
 /// source-nominal and source-trait origin indexes, while both the `TypeEnvironment` and
 /// `ExternalPackageRegistry` are still available. The output is retained only on overall
@@ -163,8 +162,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
     /// Each step is total: invalid generic receiver ownership/alignment and duplicate canonical
     /// bounds produce typed diagnostics; all other missing, duplicate, unmatched or malformed
     /// facts remain `InfrastructureFailure` rather than a silent omission.
-    /// The transient projection indexes and the seed are consumed before the draft boundary:
-    /// the draft never stores a `DefinedPublic*` component.
+    /// The transient projection indexes and the seed are consumed before the draft boundary.
     pub(crate) fn build(
         self,
     ) -> Result<PublicInterfaceDraftBuildResult, PublicInterfaceDraftBuildFailure> {
@@ -244,8 +242,11 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             export_seed.public_nominal_type_origins(),
             &root_table,
             generic_function_templates,
-            string_table,
-            path_fork,
+            CallableSeedLookup {
+                strings: string_table,
+                paths: path_fork,
+                types: type_environment,
+            },
         )?;
 
         // Build the folded-value projection context from the same shared nominal resolver and
@@ -424,7 +425,7 @@ pub(super) struct FoldedValueJoinContext<'a> {
 /// Read-only shared type-projection inputs for per-binding declaration-record projection.
 ///
 /// WHAT: bundles the canonical type projection context, the public source-trait origin index,
-/// the type environment and the string table so each per-binding projection helper receives one
+/// the type environment and related inputs shared by per-binding projection helpers.
 struct DeclarationTypeProjectionContext<'a> {
     type_projection_context: &'a CanonicalTypeProjectionContext<'a>,
     public_source_trait_origins:
@@ -440,9 +441,9 @@ struct DeclarationTypeProjectionContext<'a> {
 ///
 /// WHAT: bundles the receiver-method seed index and signatures, the module-constant value IDs
 /// index, the trait projection and the folded-value context so the per-binding projection
-/// mutates one named state value instead of managing five mutable positional parameters. The
+/// uses one named state value for these related inputs. The
 /// `'a` lifetime is the shared data lifetime for borrowed callable seeds, declarations and the
-/// trait projection internals; the second lifetime is the mutable borrow of this state.
+/// trait projection internals; the second lifetime covers the state’s borrowed inputs.
 struct DeclarationRecordProjectionState<'a, 'b> {
     receiver_seeds_by_receiver: &'b mut FxHashMap<OriginTypeId, Vec<&'a CallableSeed>>,
     receiver_method_signatures:
@@ -462,8 +463,8 @@ struct DeclarationRecordProjectionState<'a, 'b> {
 /// preserved separately in the draft. Receiver methods are grouped by receiver origin and
 /// attached to their owning struct or choice record. Direct trait bindings project their final
 /// [`PublicTraitSemantics`]. A struct/choice category mismatch against the resolved root is
-/// rejected rather than silently dropped. A missing root, trait root or receiver method is an
-/// extra fact that must not leak: it is reported after the loop by the caller.
+/// rejected rather than silently dropped. Leftover roots, trait roots and receiver methods are
+/// unmatched facts that must not leak: this function reports them after the loop.
 ///
 /// WHY: the resolved roots, callable seeds and trait projection already validate binding
 /// joins, so the inputs are consistent. This projection reshapes them into the
@@ -671,17 +672,19 @@ fn project_declaration_records<'a>(
                     type_context.type_environment,
                     type_context.type_projection_context,
                 )?;
-                let (folded_value, synthetic_interface_provenance) = fold_constant_value(
-                    root.path,
-                    state.consumed_const_values,
-                    state.folded_value_context,
-                )?;
+                let (folded_value, synthetic_interface_provenance, template_sites) =
+                    fold_constant_value(
+                        root.path,
+                        state.consumed_const_values,
+                        state.folded_value_context,
+                    )?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),
                     synthetic_interface_provenance,
                     semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                         type_identity,
                         folded_value,
+                        template_sites,
                     }),
                 });
             }
@@ -814,7 +817,14 @@ fn fold_constant_value(
     defining_path: PathId,
     consumed_const_values: &mut FxHashSet<PathId>,
     context: &FoldedValueJoinContext,
-) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+) -> Result<
+    (
+        PublicFoldedValue,
+        SyntheticInterfaceProvenance,
+        Vec<PublicTemplateSites>,
+    ),
+    InfrastructureFailure,
+> {
     let Some(value_id) = context.const_values.value_for_path(&defining_path) else {
         let mut scratch = Vec::new();
         let defining_path = context.path_fork.render_portable(
@@ -860,7 +870,7 @@ fn fold_constant_value(
         ));
     }
 
-    convert_const_value_to_folded_value_with_provenance(
+    convert_const_value_to_folded_value_with_sites(
         context.const_values,
         value_id,
         context.folded_value_projection_context,

@@ -6,20 +6,23 @@
 //! program. The tests deliberately construct bare statement bodies so each exit fact is visible.
 
 use super::{
-    ControlFlowExitSummary, analyze_control_flow_exits,
-    analyze_control_flow_exits_with_never_targets,
+    ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits,
+    analyze_control_flow_exits_in_scratch, analyze_control_flow_exits_with_never_targets,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, DeclarationValue, LoopBindings, MatchExhaustiveness, NodeKind,
 };
 use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue,
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -84,7 +87,7 @@ impl TestExpressions {
             .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
             .expect("fixture named Bool constant");
         self.constants
-            .bind_body_local(PathId::ROOT, value_id)
+            .bind_body_local(PathId::ROOT, value_id, value_id.index())
             .expect("fixture named Bool binding");
         self.builder
             .reference_with_type_id(
@@ -545,7 +548,7 @@ fn named_folded_true_loop_diverges() {
 #[test]
 fn hidden_return_in_a_declaration_value_if_sets_return_fact() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |condition Bool| -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n;\n",
+        "choose {condition Bool  -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let exits = analyze_control_flow_exits(
@@ -568,7 +571,7 @@ fn hidden_return_in_a_declaration_value_if_sets_return_fact() {
 #[test]
 fn value_block_break_inside_a_true_loop_exposes_the_loop_exit() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "keep |condition Bool| -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n;\n",
+        "keep {condition Bool  -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
     let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {
@@ -609,9 +612,64 @@ fn value_block_break_inside_a_true_loop_exposes_the_loop_exit() {
 }
 
 #[test]
+fn catch_routing_controls_break_and_tail_after_a_folded_true_loop() {
+    let (ast, path_fork, string_table) = parse_single_file_ast(
+        "probe {value I32  -> I32:
+    return value * 2
+}
+
+keep {value I32  -> I32:
+    loop true:
+        matches = probe(value) is probe(value) catch:
+            break
+        ;
+    ;
+    return value
+}
+",
+    );
+    let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
+    let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {
+        panic!("the fixture starts with its folded-true loop");
+    };
+    let initializer = ast
+        .expressions
+        .view(declaration_initializer(&loop_body[0]))
+        .expect("the fixture retains its typed initializer");
+    let ExpressionOperationView::ValueBlock(ValueBlock::Catch(catch)) = initializer.operation()
+    else {
+        panic!("the fixture initializer is a handled comparison");
+    };
+
+    for routed in [false, true] {
+        let mut scratch =
+            ControlFlowExitScratch::with_handler_routing(|_: &ExpressionStore, protected| {
+                assert_eq!(protected, catch.handled_value);
+                routed
+            });
+        let inside = analyze_control_flow_exits_in_scratch(
+            loop_body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        let whole = analyze_control_flow_exits_in_scratch(
+            body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        assert_eq!(inside.breaks_current_loop, routed);
+        assert_eq!(whole.returns_to_caller, routed);
+        assert!(whole.diverges, "the success path starts another iteration");
+        assert!(!whole.breaks_current_loop, "the owning loop consumes break");
+    }
+}
+
+#[test]
 fn catch_on_a_later_return_slot_keeps_the_outer_expression_worklist() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pick |value I32| -> I32, Error!:\n    return value\n;\n\nchoose |value I32| -> I32, I32:\n    return value, pick(value) catch:\n        then 0\n    ;\n;\n",
+        "pick {value I32  -> I32, Error!:\n    return value\n}\n\nchoose {value I32  -> I32, I32:\n    return value, pick(value) catch:\n        then 0\n    ;\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let exits = analyze_control_flow_exits(
@@ -743,7 +801,7 @@ fn never_call_argument_value_block_return_reaches_the_function_body() {
     // A value block is not legal as authored call syntax, so the fixture takes the parsed
     // initializer expression and places it in the Never call's argument slot directly.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |condition Bool| -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n;\n",
+        "choose {condition Bool  -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let statement = never_call_statement_with_argument(declaration_initializer(&body[0]));
@@ -770,7 +828,7 @@ fn never_call_argument_value_block_return_reaches_the_function_body() {
 #[test]
 fn never_call_argument_value_block_break_reaches_the_enclosing_loop() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "keep |condition Bool| -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n;\n",
+        "keep {condition Bool  -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
     let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {

@@ -2,7 +2,7 @@ A Moth project is a directory tree rooted at the directory selected by the comma
 
 ### Starter shape
 
-The optional project config uses ordinary named compile-time records:
+The optional project config uses compile-time anonymous custom values:
 
 [codeblock, $code "moth":
     project #= (
@@ -12,9 +12,9 @@ The optional project config uses ordinary named compile-time records:
     html #= ()
 ]
 
-The `project` record and its `name` field are optional. An omitted name uses the selected directory name. The active builder section follows its own required or optional presence rule. HTML permits an omitted section and applies its defaults.
+The `project` value and its `name` field are optional. An omitted name uses the selected directory name. The active builder section follows its own required or optional presence rule. HTML permits an omitted section and applies its defaults.
 
-A configurable value uses `$config` before one explicitly typed top-level `#` binding. `project` and `html` stay ordinary record values. No `$project`, `$builder` or `$html_builder` directive exists.
+A configurable value uses `$config` before one explicitly typed top-level `#` binding. `project` and `html` stay ordinary compile-time custom values. No `$project`, `$builder` or `$html_builder` directive exists.
 
 ### Project root contents
 
@@ -102,11 +102,11 @@ The generated entry contributes document metadata and a starter page through dir
 
 Developers own source directories. The builder generates hidden output folders and owns their stale-output cleanup. Treat generated artefacts as output, not source. A visible directory named `release` remains ordinary source.
 
-### Builder-neutral frontend versus builder-owned output
+### Choosing output files
 
-The compiler frontend discovers modules, resolves dependencies, checks types, lowers code and validates borrowing. A project builder then decides how compiled modules become real output files. The HTML project builder uses this frontend.
-
-This separation lets the same frontend feed other builders. The frontend does not decide which modules produce artefacts. The builder owns that decision.
+The builder decides which modules produce output files. For example, the HTML
+builder produces a page for each entry. Other builders can organise the
+output differently while using the same source and module rules.
 
 ### Only @config.moth has config semantics
 

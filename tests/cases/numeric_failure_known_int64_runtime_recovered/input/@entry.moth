@@ -1,8 +1,8 @@
 @limits max_value
 
-increment |value I64| -> I64, Error!:
+increment {value I64  -> I64, Error!:
     return value + 1
-;
+}
 
 valid_top #I64 = max_value + 0
 copied = copy valid_top

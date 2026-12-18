@@ -695,8 +695,7 @@ fn nominal_generic_parameter_list_id(
     };
 
     Ok(match definition {
-        TypeDefinition::Struct(def) => def.generic_parameters,
-        TypeDefinition::Choice(def) => def.generic_parameters,
+        TypeDefinition::Custom(def) => def.generic_parameters,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -728,7 +727,7 @@ fn is_active_root_public_declaration(header: &Header) -> bool {
 /// their methods are not retained by this table.
 fn nominal_receiver_path(receiver: &ReceiverKey) -> Option<&PathId> {
     match receiver {
-        ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => Some(path),
+        ReceiverKey::Custom(path) => Some(path),
         ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => None,
     }
 }

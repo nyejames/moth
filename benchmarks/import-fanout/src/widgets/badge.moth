@@ -1,7 +1,7 @@
 @types/enums Priority
 @utils/formatting format_label
 
-render_badge |level Priority| -> String:
+render_badge {level Priority  -> String:
     if level is Priority::Critical:
         return [: <span class="badge critical">[format_label("critical")]</span>]
     ;
@@ -9,4 +9,4 @@ render_badge |level Priority| -> String:
         return [: <span class="badge high">[format_label("high")]</span>]
     ;
     return [: <span class="badge normal">[format_label("normal")]</span>]
-;
+}

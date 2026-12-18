@@ -274,6 +274,62 @@ fn capture_rewrites_types_added_after_prior_capture_and_is_noop_when_complete() 
 }
 
 #[test]
+fn primary_and_secondary_label_capture_and_compaction_keep_their_order() {
+    let span = exact_span(0, 1);
+    let mut draft = DiagnosticDraft::with_facts(&TEST_LABEL_FAMILY, Some(span), |_| Ok(()))
+        .with_primary_label(LabelDraftMessage::TypedFailureProducer {
+            error_type_id: TypeId(7),
+        })
+        .with_label(
+            Some(span),
+            Some(LabelDraftMessage::TypedFailureProducer {
+                error_type_id: TypeId(3),
+            }),
+        );
+    let extra = draft.extra.as_deref().expect("labels need an extra");
+    let secondary_before = extra.labels[0];
+    let primary_before = extra.primary_label.expect("primary label exists");
+    let mut calls = Vec::new();
+    let result = draft.capture_types(&mut |id| {
+        calls.push(id.0);
+        if id.0 == 7 {
+            Err(TypeDisplayCapacityError)
+        } else {
+            identity_rewrite(id)
+        }
+    });
+    assert_eq!(result, Err(TypeDisplayCapacityError));
+    assert_eq!(calls, [3, 7]);
+    let extra = draft.extra.as_deref().expect("labels need an extra");
+    assert_eq!(extra.labels[0].data, secondary_before.data);
+    assert_eq!(
+        extra.labels[0].pending_types,
+        secondary_before.pending_types
+    );
+    let primary = extra.primary_label.expect("primary label exists");
+    assert_eq!(primary.data, primary_before.data);
+    assert_eq!(primary.pending_types, primary_before.pending_types);
+
+    draft
+        .capture_types(&mut identity_rewrite)
+        .expect("capture succeeds");
+    let mut store = DiagnosticStore::new();
+    assert!(matches!(
+        store.compact(draft, &mut Vec::new()),
+        CompactOutcome::Stored(_)
+    ));
+    assert_eq!(store.extras.len(), 1);
+    let extra = store.extras[0];
+    assert_eq!(extra.labels.range(), 0..1);
+    assert_eq!(store.labels.len(), 1);
+    assert_eq!(extra.primary_label.data_index(), Some(0));
+    assert_eq!(store.labels[0].message.data_index(), Some(1));
+    assert_eq!(store.label_data.len(), 2);
+    assert_eq!(store.label_data[0][0], display_word(7));
+    assert_eq!(store.label_data[1][0], display_word(3));
+}
+
+#[test]
 fn failed_capture_leaves_the_draft_unchanged() {
     let mut draft = type_mismatch(
         TypeId(3),

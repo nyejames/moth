@@ -1,5 +1,5 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0002"]
-message_contains = ['Unexpected token `cast`']
+diagnostic_codes = ["MOTH-RULE-0083"]
+message_contains = ['`cast` requires an explicit builtin target type at the receiving boundary.']

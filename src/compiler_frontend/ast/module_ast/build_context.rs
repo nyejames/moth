@@ -30,6 +30,7 @@ use crate::compiler_frontend::build_config::{
 use crate::compiler_frontend::builder_root_slots::BuilderRootSlotSchema;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
 use crate::compiler_frontend::module_compilation::{
     ConstExecutionLimits, ProviderMaterialisationRegistry,
 };
@@ -213,6 +214,7 @@ pub(in crate::compiler_frontend) struct AstBuildContext<'a> {
 ///       other shared build services.
 /// WHY: prevents simultaneous mutable borrows of the string table and the context struct
 pub(crate) struct AstPhaseContext<'a> {
+    pub(crate) recovery_policy: AstRecoveryPolicy,
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     pub(crate) style_directives: &'a StyleDirectiveRegistry,
     pub(crate) entry_dir: PathId,
@@ -261,6 +263,7 @@ impl<'a> AstPhaseContext<'a> {
     pub(in crate::compiler_frontend) fn from_build_context(
         context: AstBuildContext<'a>,
         source_build_config_contract_names: Arc<FxHashSet<BuildInputName>>,
+        recovery_policy: AstRecoveryPolicy,
     ) -> Result<(Self, &'a mut StringTable, &'a mut PathInternerFork), InfrastructureFailure> {
         let mut const_values = ConstValueStore::default();
         const_values.set_const_execution_limits(context.const_execution_limits);
@@ -268,6 +271,7 @@ impl<'a> AstPhaseContext<'a> {
             context,
             source_build_config_contract_names,
             const_values,
+            recovery_policy,
         )
     }
 
@@ -286,6 +290,7 @@ impl<'a> AstPhaseContext<'a> {
             context,
             source_build_config_contract_names,
             ConstValueStore::with_execution_meter(const_execution_meter),
+            AstRecoveryPolicy::configured_defaults(),
         )
     }
 
@@ -293,6 +298,7 @@ impl<'a> AstPhaseContext<'a> {
         context: AstBuildContext<'a>,
         source_build_config_contract_names: Arc<FxHashSet<BuildInputName>>,
         const_values: ConstValueStore,
+        recovery_policy: AstRecoveryPolicy,
     ) -> Result<(Self, &'a mut StringTable, &'a mut PathInternerFork), InfrastructureFailure> {
         let AstBuildContext {
             external_package_registry,
@@ -321,6 +327,7 @@ impl<'a> AstPhaseContext<'a> {
         let expression_builder = AstExpressionBuilder::with_capacity_estimate(capacity_estimate)?;
         Ok((
             Self {
+                recovery_policy,
                 external_package_registry,
                 style_directives,
                 entry_dir,

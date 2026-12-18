@@ -8,11 +8,11 @@
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_resolution::{
     TypeResolutionResult,
-    collections::fold_collection_capacity_with_failure_kind,
+    collections::fold_collection_capacity,
     context::{ResolvedTypeAnnotation, TypeResolutionContext, TypeResolutionFailureKind},
     generics::instantiate_generic_nominal,
     lookup::{
-        resolve_generic_base_type, resolve_named_type_from_context,
+        resolve_bound_local_type, resolve_generic_base_type, resolve_named_type_from_context,
         resolve_namespaced_type_from_context,
     },
     maps::{map_nesting_depth, validate_map_key_type},
@@ -106,7 +106,6 @@ fn parsed_type_ref_needs_late_resolution(
         ParsedTypeRef::Qualified { .. } => false,
         ParsedTypeRef::Applied { .. } => true,
         ParsedTypeRef::BuiltinBool { .. }
-        | ParsedTypeRef::BuiltinString { .. }
         | ParsedTypeRef::BuiltinChar { .. }
         | ParsedTypeRef::BuiltinFixedScalar { .. }
         | ParsedTypeRef::BuiltinNumber { .. } => false,
@@ -137,7 +136,6 @@ fn parsed_type_ref_span(source_ref: &ParsedTypeRef) -> Option<SourceSpan> {
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::Applied { span, .. }
         | ParsedTypeRef::BuiltinBool { span, .. }
-        | ParsedTypeRef::BuiltinString { span, .. }
         | ParsedTypeRef::BuiltinChar { span, .. }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -161,7 +159,6 @@ fn resolve_parsed_type_ref(
     match source_ref {
         ParsedTypeRef::Inferred | ParsedTypeRef::This { .. } => Ok(None),
         ParsedTypeRef::BuiltinBool { .. } => Ok(Some(context.type_environment.builtins().bool)),
-        ParsedTypeRef::BuiltinString { .. } => Ok(Some(context.type_environment.builtins().string)),
         ParsedTypeRef::BuiltinChar { .. } => Ok(Some(context.type_environment.builtins().char)),
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             Ok(Some(builtin_type_ids::fixed_scalar(*scalar)))
@@ -169,6 +166,14 @@ fn resolve_parsed_type_ref(
         ParsedTypeRef::BuiltinNumber { scale, .. } => {
             Ok(Some(context.type_environment.intern_number(*scale)))
         }
+        ParsedTypeRef::Named {
+            local_binding: Some(path),
+            ..
+        }
+        | ParsedTypeRef::Qualified {
+            local_binding: Some(path),
+            ..
+        } if let Some(type_id) = resolve_bound_local_type(*path, context) => Ok(Some(type_id)),
         ParsedTypeRef::Named { name, .. } => {
             resolve_named_type_from_context(*name, span, context, string_table, failure_kind)
         }
@@ -207,7 +212,7 @@ fn resolve_parsed_type_ref(
                     *failure_kind = TypeResolutionFailureKind::CapacityNotConstant;
                     None
                 }
-                Some(capacity) => Some(fold_collection_capacity_with_failure_kind(
+                Some(capacity) => Some(fold_collection_capacity(
                     capacity,
                     scope_context,
                     context.type_environment,

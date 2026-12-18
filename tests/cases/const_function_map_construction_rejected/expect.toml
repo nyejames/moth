@@ -1,0 +1,55 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-RULE-0053"]
+message_contains = ["does not support 'map operation'"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 1
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/direct/@mod.moth"
+line = 3
+column = 12
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 2
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/empty/@mod.moth"
+line = 3
+column = 29
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 3
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/filled/@mod.moth"
+line = 3
+column = 29
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 4
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/grouped/@mod.moth"
+line = 3
+column = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 5
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/measured/@mod.moth"
+line = 5
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 6
+reason = "compile_time_evaluation_error.const_function_execution_unsupported"
+path = "input/nested/@mod.moth"
+line = 3
+column = 31

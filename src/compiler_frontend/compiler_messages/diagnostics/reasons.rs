@@ -213,6 +213,8 @@ pub enum TypeMismatchContext {
     Operator,
     Condition,
     CollectionElement,
+    /// An entry checked by a literal receiver selected by a template slot.
+    RoutedSlotLiteralEntry,
     /// A map literal key coerced to the map's key type.
     MapKey,
     /// A map literal value coerced to the map's value type.
@@ -294,6 +296,7 @@ pub enum InvalidMutableAccessReason {
     ImmutablePlace,
     OverlappingAccess,
     AliasedValueRequiresExclusiveAccess,
+    RetainedMapKey,
 }
 
 /// Why an access is no longer valid during const execution.
@@ -307,7 +310,6 @@ pub enum InvalidConstAccessReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnsupportedBackendFeatureReason {
-    ConstructorRoutes,
     HashmapConstruction,
     HashmapOperation,
     RuntimeCasts,
@@ -339,7 +341,6 @@ pub enum UnsupportedBackendFeatureReason {
 impl UnsupportedBackendFeatureReason {
     pub(crate) fn feature_name(self) -> &'static str {
         match self {
-            Self::ConstructorRoutes => "constructor routes",
             Self::HashmapConstruction => "hashmap construction",
             Self::HashmapOperation => "hashmap operation",
             Self::RuntimeCasts => "runtime casts",
@@ -362,9 +363,7 @@ impl UnsupportedBackendFeatureReason {
             Self::StructRangeVariantPayloadExpressions => {
                 "struct literals, ranges, and variant payload reads"
             }
-            Self::TemplateChunkTypes => {
-                "string template chunks of type Bool, Char, Byte, float, or unit"
-            }
+            Self::TemplateChunkTypes => "string template chunks of type Bool, Byte, float or unit",
             Self::ProjectedPlaces => "projected place reads",
             Self::LinkedFunctionTargets => "module-private and generated function calls",
             Self::MatchTerminators => "match control flow",
@@ -535,7 +534,6 @@ pub enum InvalidConfigReason {
         directory: StringId,
         target: StringId,
     },
-    ConfigImportUnsupported,
     FileValuePathUnsupported,
     SourceFileFolderCollision {
         file_name: StringId,
@@ -674,67 +672,6 @@ pub enum PublicGenericOwnerKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ParameterContractKind {
-    Wire,
-    Route,
-}
-
-impl ParameterContractKind {
-    /// Every authored parameter-contract kind, in spelling order.
-    pub const ALL: [ParameterContractKind; 2] =
-        [ParameterContractKind::Wire, ParameterContractKind::Route];
-
-    /// The one compiler-owned head spelling for this contract kind.
-    ///
-    /// WHAT: the single definition of the `Wire` and `Route` literals used by the contract
-    ///       parser, the reserved-name registry, declaration validation and diagnostics.
-    /// WHY: the spelling is syntax with one owner; copies drift and let one site accept a name
-    ///      the others reject.
-    pub const fn spelling(self) -> &'static str {
-        match self {
-            ParameterContractKind::Wire => "Wire",
-            ParameterContractKind::Route => "Route",
-        }
-    }
-
-    /// The contract kind for one authored head spelling, if it is compiler-owned.
-    pub fn from_spelling(spelling: &str) -> Option<ParameterContractKind> {
-        ParameterContractKind::ALL
-            .into_iter()
-            .find(|kind| kind.spelling() == spelling)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidParameterContractReason {
-    MissingSpecification {
-        contract: ParameterContractKind,
-    },
-    InvalidPosition {
-        contract: ParameterContractKind,
-    },
-    WireArrowNotAllowed,
-    RouteOutputMissing,
-    RouteRepeatedArrow,
-    NestedContract {
-        outer: ParameterContractKind,
-        inner: ParameterContractKind,
-    },
-    MutableParameter {
-        contract: ParameterContractKind,
-    },
-    ParameterDefault {
-        contract: ParameterContractKind,
-    },
-    ReceiverContract {
-        contract: ParameterContractKind,
-    },
-    MultipleSpecificationTypes {
-        contract: ParameterContractKind,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PathKind {
     Empty,
     TrailingSeparator,
@@ -776,7 +713,7 @@ pub enum InvalidDependencyClauseReason {
     NamespaceAliasWithSelections,
     InvalidSelectionDelimiter,
     DependencyClauseNotAllowed,
-    /// The reserved `@project` namespace cannot be used as a nested dependency path.
+    /// The dependency names a path under `@project` or binds it outside its owning project.
     ProjectGlobalsPathReserved,
     /// The project package facade cannot declare a dependency on its own `@project` provider.
     ProjectGlobalsFacadeDependencyNotAllowed,
@@ -789,6 +726,24 @@ pub enum InvalidDependencyClauseReason {
     ///       name was parsed as another selection. The diagnostic points at that name with a
     ///       secondary label on the continuation comma.
     ContinuationEnteredStatement,
+    BuildQualifierNotAllowed,
+    ExpectedBuildQualifier,
+    ExternalPackageNameRequired,
+    ExternalPackageSelectionsNotAllowed,
+    ReservedExternalPackageRoot,
+    ReservedExternalPackageBindingName,
+    DuplicateExternalPackageName,
+    DuplicateExternalPackageRoot,
+    InvalidBuildYear,
+    InvalidBuildMonth,
+    InvalidBuildDay,
+    InvalidBuildMinor,
+    InvalidBuildMicro,
+    BuildCounterLeadingZero,
+    BuildCounterOutOfRange,
+    InvalidBuildLabelStart,
+    InvalidBuildLabelCharacter,
+    InvalidBuildLabelUnderscore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -832,6 +787,8 @@ pub enum InvalidCompileTimePathReason {
     ///
     /// Provider-owned files supply imports and runtime assets; they have no content file value.
     ProviderOwnedContentTarget,
+    /// The path belongs to a configured package library, not the consuming source tree.
+    PackageLibraryPath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -859,9 +816,7 @@ pub enum InvalidTypeAnnotationReason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidCollectionTypeReason {
     NegativeCapacity,
-    /// Capacity-only shorthand `{N}` is not allowed in type signatures, aliases,
-    /// struct fields, or return types. It is only valid for declaration targets
-    /// where the initializer provides the element type.
+    /// A fixed collection type is missing its element type.
     ShorthandCapacityNotAllowed,
     /// Fixed collection capacity must be greater than zero.
     ZeroCapacity,
@@ -871,18 +826,17 @@ pub enum InvalidCollectionTypeReason {
     CapacityNotConstant,
     /// Folded capacity value does not fit in `usize`.
     CapacityOverflow,
-    /// Collection literal has more items than the fixed collection capacity allows.
+    /// Construction has a conservative element bound larger than the capacity.
     InitializerExceedsFixedCapacity {
         capacity: usize,
-        length: usize,
+        length: Option<usize>,
+    },
+    /// No deterministic finite construction bound is available.
+    UnprovenFixedCapacity {
+        capacity: usize,
     },
     /// Immutable binding initialized with an empty fixed collection literal.
     EmptyImmutableFixedCollection,
-    /// Capacity-only shorthand declaration requires a non-empty collection literal
-    /// so the element type can be inferred.
-    ShorthandEmptyLiteralAmbiguous,
-    /// Capacity-only shorthand declaration requires a collection literal initializer.
-    ShorthandNonLiteralRhs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -911,6 +865,10 @@ pub enum InvalidMapLiteralReason {
     MissingKeyExpression,
     /// A map entry ends before a value expression appears after `=`.
     MissingValueExpression,
+    /// A map's keyed entries cannot be followed by a template body.
+    BodyNotAllowed,
+    /// A bracket spread cannot be used as a map entry, key or value.
+    SpreadNotAllowed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -959,19 +917,27 @@ pub enum InvalidTemplateDirectiveReason {
     },
     /// `$slot` received an invalid target declaration.
     InvalidSlotTarget,
-    /// `$slot ... = ...` received a default that is not a compile-time `String`.
+    /// A text slot default did not receive a completed compile-time string.
     InvalidSlotDefault,
+    /// A collection slot default did not receive a completed value of its receiving type.
+    InvalidTypedSlotDefault,
     /// `$supplied` received an invalid target declaration.
     InvalidSuppliedTarget,
     /// `$supplied ... = ...` received a default assignment it does not accept.
     InvalidSuppliedDefault,
     /// `$supplied` reached the head boundary without its required `:` body.
     MissingSuppliedBody,
+    MissingDirectiveBody,
+    MissingDecoratorBodyContent,
+    MissingFormatterBody,
+    MissingEntryFormatterBody,
     /// `$in` received an invalid slot name declaration.
     InvalidInsertTarget,
     /// `$before` or `$after` received a value that is not a compile-time
     /// `String` or constant template wrapper.
     InvalidChildDecoratorValue,
+    /// The ordered edge requires one compatible, compile-time operand.
+    InvalidOrderedChildDecoratorValue,
     /// A known directive appeared in a context its definition does not allow.
     WrongContext,
     /// The same source modifier was attached twice to one item.
@@ -1190,6 +1156,54 @@ pub enum InvalidTemplateStructureReason {
     /// An unresolved `$supplied` guard would cross a wrapper that only applies when its
     /// folded content emits output, so a public const-template projection cannot keep it.
     SuppliedGuardAcrossSkippedWrapper,
+    EmptyBody {
+        entry_fragment: bool,
+    },
+    RedundantEmptyBody {
+        repair: RedundantTemplateBodyRepair,
+    },
+    BodyChildMustBeExpression,
+    BodyChildMapMustBeOutsideText,
+    OrdinaryEntryFragment,
+    SpreadInSlotArgument,
+    SpreadRequiresCollection {
+        type_id: TypeId,
+    },
+    SpreadRequiresString {
+        type_id: TypeId,
+    },
+    SpreadRequiresCompletedValue,
+    SecondHeadReceiver,
+    OpenHeadWrapperRequiresBody,
+    OrderedConstruction {
+        restriction: OrderedConstructionRestriction,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RedundantTemplateBodyRepair {
+    InterpolateText,
+    ComposeText,
+    EntryTextBody,
+    SupplyContent,
+    PreserveCollection,
+    RemoveCollectionColon,
+}
+
+/// Restriction or evidence failure for a typed ordered construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OrderedConstructionRestriction {
+    Before,
+    After,
+    Fresh,
+    Formatter,
+    Wrapper,
+    RawText,
+    RawFormatter,
+    ConflictingEvidence,
+    MissingEvidence,
+    EmptyBody,
+    EmptyScalarChild,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1198,14 +1212,15 @@ pub enum InvalidSignatureMemberReason {
     ChoicePayloadDefaultValue,
     CompileTimeParameterDeferred,
     ThisNotAllowed,
-    TrailingComma,
     TraitReceiverMustBeThis,
     TraitMutableThisOnlyFirstParameter,
     TraitBareThisOnlyReceiver,
     TraitRequirementDefaultValue,
-    /// An authored `=` introduced a parameter or struct-field default but no value
-    /// followed it before a top-level comma, closing pipe, newline, block end or EOF.
+    /// An authored `=` was not followed by a default expression before the enclosing boundary.
     MissingDefaultValue,
+    ExpectedParameter,
+    CallbackNestingLimit,
+    ExpectedCallbackMemberBoundary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1214,9 +1229,6 @@ pub enum InvalidFunctionSignatureReason {
     UnexpectedEndAfterParameters,
     MissingReturnType,
     MissingTraitRequirementReturnType,
-    TrailingCommaInReturns,
-    UnexpectedEndAfterComma,
-    UnexpectedEndInReturns,
     MissingColonAfterReturns,
     UnexpectedArrowInReturns,
     MissingCommaOrColon { found: DiagnosticToken },
@@ -1259,7 +1271,7 @@ pub enum InvalidScopeLayoutReason {
     AdditionalCloserOnLine,
 }
 
-/// The authored source construct whose closing `;` the file ended without.
+/// The authored source construct that was left open at its enclosing boundary.
 ///
 /// WHAT: names the still-open construct that an end-of-file report must describe.
 /// WHY: the parser that recognises the opener already knows which construct it began. Carrying
@@ -1267,7 +1279,7 @@ pub enum InvalidScopeLayoutReason {
 ///      construct from the surrounding tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SourceScopeConstruct {
-    /// A function body opened by the signature `:`.
+    /// A named callable implementation opened by `{`.
     FunctionBody,
     /// An `if` body opened by its header `:`.
     IfBlock,
@@ -1290,7 +1302,7 @@ pub enum ReservedNameOwner {
     BuiltinType,
     Keyword,
     CoreTrait,
-    ParameterContract,
+    PredefinedTypeAlias,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1382,7 +1394,6 @@ pub enum InvalidDeclarationReason {
     MissingInitializerExpression,
     DeclarationRequiresModuleTopLevel,
     ConstFunctionCannotBeGeneric,
-    ConstFunctionCannotBeReceiverMethod,
     ConstFunctionUnsupportedParameter { parameter_name: StringId },
     ConstFunctionCannotReturnError,
     ConstFunctionCannotReturnNever,
@@ -1420,10 +1431,6 @@ pub enum InvalidTraitConformanceReason {
         found: usize,
     },
     ParameterModeMismatch {
-        requirement_name: StringId,
-        parameter_index: usize,
-    },
-    ParameterContractMismatch {
         requirement_name: StringId,
         parameter_index: usize,
     },
@@ -1568,6 +1575,7 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
+    ConstSignatureDependencyUnresolved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1886,6 +1894,11 @@ pub enum InvalidTemplateSlotReason {
     PositionalSlotInChildDecorator,
     /// A `$before`/`$after` value contains an unnamed or positional `$supplied`.
     UnnamedSuppliedInChildDecorator,
+    ArgumentTypeMismatch,
+    TextCollectionArgumentMismatch,
+    ReceiverOutputMismatch,
+    ConflictingReceivingTypes,
+    ImportedInsertNonTextOperand,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1901,6 +1914,9 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstCallRequiresConstantArguments,
     ConstFunctionRuntimeOperation,
     ConstFunctionExecutionUnsupported,
+    ConstCallInConstBodyLocal,
+    ConstCallInConstBodyDirective,
+    ModuleConstantValueBlock,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,
     ConstHardSafetyLimitExceeded,
@@ -2017,13 +2033,6 @@ pub enum IncompatibleChoiceComparisonReason {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidRouteOutputReason {
-    /// The signature's resolved `Route` output is neither a choice type nor a generic parameter,
-    /// so no variant could ever satisfy the future-input contract.
-    NotChoiceOrGeneric,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidCallShapeReason {
     MissingArgument {
@@ -2054,12 +2063,6 @@ pub enum InvalidCallShapeReason {
     PositionalAfterNamed,
 
     NamedArgumentsNotSupported,
-    WireArgumentOrigin,
-    WireArgumentMutableMarker,
-    RouteArgumentNotDirect,
-    RouteForwardingContractMismatch,
-    RouteParameterRead,
-    RouteInputFieldMismatch,
 
     MutableAccessRequired {
         parameter_name: Option<StringId>,
@@ -2165,6 +2168,7 @@ pub enum DeferredFeatureReason {
     CheckedBlock,
     AsyncBlock,
     RuntimeAnonymousRecord,
+    CallbackSlot,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
@@ -2245,6 +2249,9 @@ pub enum InvalidExpressionReason {
     AnonymousRecordFieldNotNamed,
     /// Prefix `not` was written directly after a complete operand.
     NotAfterOperand,
+    MisplacedSpread,
+    SpreadTypo,
+    MissingSpreadOperand,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

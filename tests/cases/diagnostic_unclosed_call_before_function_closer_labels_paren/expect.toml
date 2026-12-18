@@ -1,7 +1,6 @@
 entry = "."
 
-# The `;` here sits inside the call's parentheses, so it cannot close the function. It stays in the
-# captured body and the report points at the unclosed `(` rather than only at end of file.
+# The callable's `}` cannot close an unmatched `(`. The diagnostic labels the inner opener.
 
 [backends.html]
 mode = "failure"

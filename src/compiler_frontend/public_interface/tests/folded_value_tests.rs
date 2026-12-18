@@ -40,7 +40,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
@@ -101,13 +101,14 @@ impl ConstFixture {
             .builder
             .view_owned(value)
             .expect("fixture expression is a bound row");
-        self.constants.ingest_view(view, env, &mut |_| {
-            Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "folded-value fixtures contain no templates",
-            )
-            .into())
-        })
+        self.constants
+            .ingest_view(view, env, &mut StringTable::default(), &mut |_| {
+                Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "folded-value fixtures contain no templates",
+                )
+                .into())
+            })
     }
 
     /// Ingest one module-constant initializer and bind it to its exact defining path.
@@ -929,23 +930,24 @@ fn constant_record_owns_choice_with_stable_variant_name() {
     let choice_path = path_fork
         .try_intern_portable_path("Status", &mut string_table)
         .expect("test path fits");
-    let variants: Box<[ChoiceVariantDefinition]> = Box::new([
-        ChoiceVariantDefinition {
+    let variants: Box<[CustomVariantDefinition]> = Box::new([
+        CustomVariantDefinition {
             name: string_table.intern("Active"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         },
-        ChoiceVariantDefinition {
+        CustomVariantDefinition {
             name: string_table.intern("Inactive"),
             tag: 1,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         },
     ]);
-    let (_, choice_type_id) = env.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, choice_type_id) = env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
+        fields: Box::new([]),
         variants,
         generic_parameters: None,
     });
@@ -1082,7 +1084,7 @@ fn graph_occurrence_provenance(member: &str) -> SyntheticInterfaceProvenance {
 
 enum GraphShape {
     Shared { definition_first: bool },
-    Distinct { mark_children: bool },
+    Distinct { through_occurrences: bool },
 }
 
 fn provider_with_nested_graph(
@@ -1130,7 +1132,6 @@ fn provider_with_nested_graph(
                 ("second", "first")
             };
             let definition = insert_child(&mut constants, owner);
-            constants.mark_imported_allocation(definition).unwrap();
             let alias = constants
                 .insert_imported_allocation_reference(
                     definition,
@@ -1145,15 +1146,25 @@ fn provider_with_nested_graph(
                 vec![alias, definition]
             }
         }
-        GraphShape::Distinct { mark_children } => {
-            let first = insert_child(&mut constants, "first");
-            let second = insert_child(&mut constants, "second");
-            if mark_children {
-                constants.mark_imported_allocation(first).unwrap();
-                constants.mark_imported_allocation(second).unwrap();
-            }
-            vec![first, second]
-        }
+        GraphShape::Distinct {
+            through_occurrences,
+        } => ["first", "second"]
+            .map(|member| {
+                let row = insert_child(&mut constants, member);
+                if through_occurrences {
+                    constants
+                        .insert_imported_allocation_reference(
+                            row,
+                            inner_type,
+                            None,
+                            graph_occurrence_provenance(member),
+                        )
+                        .unwrap()
+                } else {
+                    row
+                }
+            })
+            .to_vec(),
     };
     let root = constant_root("graph", outer_type, &mut strings, &mut paths);
     let value = constants
@@ -1208,14 +1219,14 @@ fn folded_graph_sharing_participates_in_provider_interface_comparison() {
     );
     let distinct = provider_with_nested_graph(
         GraphShape::Distinct {
-            mark_children: false,
+            through_occurrences: false,
         },
         0,
         1,
     );
     let singly_reached = provider_with_nested_graph(
         GraphShape::Distinct {
-            mark_children: true,
+            through_occurrences: true,
         },
         0,
         1,

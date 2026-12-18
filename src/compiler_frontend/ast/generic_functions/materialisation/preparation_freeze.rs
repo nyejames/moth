@@ -4,14 +4,15 @@ use super::artefact_emit::ModuleMaterialisationContext;
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::nominal_blueprints::NominalMaterialisationBlueprint;
 use super::semantic_closure::{
-    StableLocalAlias, StableLocalConstant, StableSemanticClosure, stable_body_symbol_names,
+    StableBodyNames, StableLocalAlias, StableLocalConstant, StableSemanticClosure,
+    stable_body_symbol_names,
 };
 use super::sidecar_build::bootstrap_call_summary_from_signature;
 use super::stable_types::{
     ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
-    StableCallableBinding, StableFunctionParameter, StableFunctionReturnContract,
-    StableFunctionSignature, StableFunctionTarget, StableGenericCallableContract,
-    StableGenericParameter, StableNominalBinding, StableParameterContract, StableReceiverKey,
+    StableCallableBinding, StableDeclarationBinding, StableFunctionParameter,
+    StableFunctionReturnContract, StableFunctionSignature, StableFunctionTarget,
+    StableGenericCallableContract, StableGenericParameter, StableNominalBinding, StableReceiverKey,
     StableReturns,
 };
 use super::visibility::{
@@ -26,9 +27,11 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstModuleLookups, ResolvedPublicTraitRoot,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::Stage0ResolutionFacts;
+use crate::compiler_frontend::ast::module_ast::scope_context::{
+    ConstFunctionExecutables, Stage0ResolutionFacts,
+};
 use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodCatalog;
-use crate::compiler_frontend::ast::statements::functions::{FunctionSignature, ParameterContract};
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
@@ -38,7 +41,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     ModulePrivateTraitIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -48,8 +51,8 @@ use crate::compiler_frontend::datatypes::ids::{
 use crate::compiler_frontend::datatypes::{CallableEvaluation, FunctionReturnContract};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
-    FoldedValueGenericParameterResolver, FoldedValueProjectionContext, OwnedFoldedString,
-    PublicConstTemplate, PublicFoldedValue, convert_const_value_to_folded_value,
+    FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
+    convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
     HeaderBindingEnvironment, ResolvedQualifiedReference, ResolvedQualifiedTarget,
@@ -66,8 +69,8 @@ use crate::compiler_frontend::public_interface::{
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
-    ModuleRootRole, OriginFunctionId, OriginTraitId, OriginTypeCategory, OriginTypeId,
-    StableModuleOriginIdentity,
+    ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
+    OriginTypeId, StableModuleOriginIdentity,
 };
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
@@ -103,8 +106,6 @@ pub(crate) struct ModuleMaterialisationCapture {
     /// Value-carried receiver methods that generated bodies reach through their receiver values.
     pub(crate) receiver_methods: Rc<ReceiverMethodCatalog>,
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, AstImportedFunctionContract>,
-    pub(super) default_const_templates_by_path:
-        FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>,
     // Stable projection borrows the completed lookup owners only until detach consumes capture.
     // Generated builds reconstruct fresh AST tables from the detached canonical facts.
     pub(crate) resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
@@ -116,6 +117,7 @@ pub(crate) struct ModuleMaterialisationCapture {
     /// WHAT: one canonical source view per locally authored const function body.
     /// WHY: a consuming module reparses this view into its own expression store; retaining the
     ///      canonical owner avoids a second token representation and keeps provider HIR local.
+    const_function_executables: ConstFunctionExecutables,
     pub(crate) const_function_bodies_by_path: FxHashMap<PathId, GenericFunctionBody>,
     pub(super) generic_template_paths_by_identity: FxHashMap<GeneratedDeclarationIdentity, PathId>,
     pub(crate) resolved_type_aliases_by_path: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
@@ -171,8 +173,6 @@ pub(crate) struct ModuleMaterialisationEnvironmentInput<'a> {
     pub(crate) lookups: &'a AstModuleLookups,
     pub(crate) type_environment: &'a TypeEnvironment,
     pub(crate) public_trait_roots: &'a [ResolvedPublicTraitRoot],
-    pub(crate) default_const_templates_by_path:
-        FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
     pub(crate) public_source_trait_origins:
         Arc<FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTraitId>>,
@@ -188,6 +188,8 @@ struct TemplateDeclarationSelection<'template> {
     generic_parameters: Box<[StableGenericParameter]>,
     referenced_names: FxHashSet<String>,
     selected_paths: FxHashSet<PathId>,
+    declarations: Box<[StableDeclarationBinding]>,
+    member_calls: FxHashSet<String>,
     local_declarations: Box<[PathId]>,
     qualified_references: Vec<(PathSyntaxId, ResolvedQualifiedReference)>,
 }
@@ -239,7 +241,7 @@ impl ModuleMaterialisationPreparationBuilder {
         const_values: &ConstValueStore,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparation, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparation, PreparedFailure> {
         Ok(self
             .detach(const_values, &[], &[], resources, path_fork)?
             .context)
@@ -258,7 +260,7 @@ impl ModuleMaterialisationPreparationBuilder {
         evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparedBuilder, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
         self.context
             .detach(const_values, declarations, evidence, resources, path_fork)
     }
@@ -344,7 +346,8 @@ impl ModuleMaterialisationPreparedBuilder {
         // must never share an exported origin. Unexported helper rows keep `origin: None` and stay
         // reachable only through closure edges.
         let mut published_const_origins = FxHashSet::default();
-        for function in &mut context.const_functions {
+        for row_index in 0..context.const_functions.len() {
+            let function = &context.const_functions[row_index];
             let Some(origin) = public_origins_by_path.get(&function.function_path) else {
                 continue;
             };
@@ -357,7 +360,10 @@ impl ModuleMaterialisationPreparedBuilder {
                     ),
                 ));
             }
-            function.origin = Some(origin.clone());
+            if function.origin.as_ref() != Some(origin) {
+                Arc::make_mut(&mut context.const_functions)[row_index].origin =
+                    Some(origin.clone());
+            }
         }
         let mut declarations = std::mem::take(&mut context.declaration_closure).into_vec();
         for public_interface in public_interfaces {
@@ -557,7 +563,7 @@ impl ModuleMaterialisationCapture {
         public_evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<ModuleMaterialisationPreparedBuilder, InfrastructureFailure> {
+    ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
         self.rebuild_generic_template_identity_index()?;
         let inherited_declarations = self
             .inherited_stable_context
@@ -579,7 +585,9 @@ impl ModuleMaterialisationCapture {
         templates.sort_by(|left, right| left.declaration_identity.cmp(&right.declaration_identity));
         let template_selections = templates
             .into_iter()
-            .map(|template| self.template_declaration_selection(const_values, template, path_fork))
+            .map(|template| {
+                self.template_declaration_selection(const_values, template, declarations, path_fork)
+            })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
         let retained_local_paths = template_selections
             .iter()
@@ -691,19 +699,42 @@ impl ModuleMaterialisationCapture {
             semantic_closure.inherit_original(&context.semantic_closure);
         }
 
+        let (const_functions, const_path_table, const_source_string_table) =
+            if let Some(declaring) = &self.inherited_stable_context {
+                // Generated declarations instantiate retained templates and author no new const
+                // bodies. Their private method row indexes stay in the original issuing domain.
+                (
+                    Arc::clone(&declaring.const_functions),
+                    declaring.const_path_table.clone(),
+                    declaring.const_source_string_table.clone(),
+                )
+            } else {
+                let rows = self.freeze_const_functions(
+                    const_values,
+                    &semantic_closure,
+                    resources,
+                    path_fork,
+                )?;
+                let has_rows = !rows.is_empty();
+                (
+                    Arc::<[_]>::from(rows),
+                    has_rows.then(|| Arc::new(path_fork.snapshot_table())),
+                    has_rows.then(|| Arc::new(self.string_table.freeze_snapshot())),
+                )
+            };
         let mut artefacts = template_selections
             .into_iter()
             .map(|selection| {
                 self.freeze_template(
                     const_values,
                     selection,
-                    declarations,
+                    &const_functions,
                     &semantic_closure,
                     resources,
                     path_fork,
                 )
             })
-            .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+            .collect::<Result<Vec<_>, PreparedFailure>>()?;
         if let Some(context) = &self.inherited_stable_context {
             artefacts.extend(context.artefacts.iter().cloned());
         }
@@ -745,28 +776,6 @@ impl ModuleMaterialisationCapture {
             })
             .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
         let nominal_bindings = self.stable_nominal_bindings(&self.nominal_blueprints);
-        let const_functions = self.freeze_const_functions(
-            const_values,
-            declarations,
-            &semantic_closure,
-            resources,
-            path_fork,
-        )?;
-        // Const bodies cross module boundaries with retained provider-local paths, so the
-        // consuming domain must rebase every row by spelling. A same-boundary module can be
-        // compiled from a fork whose local path IDs overlap paths later added by the requester,
-        // so numeric equality is not an identity proof even within one build boundary.
-        // Const rows own a private issuing domain. Keep it separate from the context's generic
-        // identity pair: publication and boundary finalisation rebase generic artefacts, while
-        // const rows stay in this original domain until a consumer rebases them by spelling.
-        let (const_path_table, const_source_string_table) = if const_functions.is_empty() {
-            (None, None)
-        } else {
-            (
-                Some(Arc::new(path_fork.snapshot_table())),
-                Some(Arc::new(self.string_table.freeze_snapshot())),
-            )
-        };
         let stable_context = ModuleMaterialisationContext {
             declaration_closure: declaration_closure.into_boxed_slice(),
             evidence: evidence.into_boxed_slice(),
@@ -812,11 +821,10 @@ impl ModuleMaterialisationCapture {
     fn freeze_const_functions(
         &self,
         const_values: &ConstValueStore,
-        declarations: &[PublicDeclarationRecord],
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<Box<[ConstFunctionArtefact]>, InfrastructureFailure> {
+    ) -> Result<Box<[ConstFunctionArtefact]>, PreparedFailure> {
         let mut bodies = self
             .const_function_bodies_by_path
             .keys()
@@ -828,7 +836,6 @@ impl ModuleMaterialisationCapture {
             if let Some(artefact) = self.freeze_const_function_row(
                 function_path,
                 const_values,
-                declarations,
                 semantic_closure,
                 resources,
                 path_fork,
@@ -844,11 +851,10 @@ impl ModuleMaterialisationCapture {
         &self,
         function_path: PathId,
         const_values: &ConstValueStore,
-        declarations: &[PublicDeclarationRecord],
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<Option<ConstFunctionArtefact>, InfrastructureFailure> {
+    ) -> Result<Option<ConstFunctionArtefact>, PreparedFailure> {
         let Some(resolved) = self
             .resolved_function_signatures_by_path
             .get(&function_path)
@@ -856,7 +862,8 @@ impl ModuleMaterialisationCapture {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "Retained const function body has no resolved signature",
-            ));
+            )
+            .into());
         };
         if resolved.evaluation != CallableEvaluation::Const {
             return Ok(None);
@@ -865,9 +872,12 @@ impl ModuleMaterialisationCapture {
         let source_file = path_fork.parent(function_path).unwrap_or(PathId::ROOT);
         let capture_string_table =
             body.capture_string_table(self.donor_identity().strings().as_ref());
-        let referenced_names = stable_body_symbol_names(body, capture_string_table)?;
+        let StableBodyNames {
+            symbols: referenced_names,
+            member_calls,
+        } = stable_body_symbol_names(body, capture_string_table)?;
         let mut selected_paths =
-            self.selected_visible_paths(&source_file, &referenced_names, path_fork)?;
+            self.selected_visible_paths(&source_file, &referenced_names, &member_calls, path_fork)?;
         let qualified_references =
             self.stable_qualified_references_for_body(body, &mut selected_paths)?;
         let signature = self.stable_function_signature(
@@ -881,47 +891,44 @@ impl ModuleMaterialisationCapture {
             const_values,
             &source_file,
             &referenced_names,
+            &member_calls,
             resources,
             path_fork,
         )?;
-        let declarations = self.stable_declaration_bindings(&selected_paths, declarations);
-        let callable_paths = selected_paths
-            .iter()
-            .copied()
-            .filter(|path| {
-                self.resolved_function_signatures_by_path
-                    .get(path)
-                    .is_some_and(|resolved| resolved.receiver.is_none())
-            })
-            .collect();
-        let callables =
-            self.stable_callable_bindings(const_values, &callable_paths, resources, path_fork)?;
+        let executables = self.const_function_executables.borrow();
+        let executable = executables.get(&function_path).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Retained const function has no prepared executable",
+            )
+        })?;
+        let callees = executable.callees.iter().map(|path| {
+            if self.const_function_bodies_by_path.contains_key(path) {
+                return Ok((*path, None));
+            }
+            let origin = self.receiver_methods.by_function_path.get(path)
+                .and_then(|method| method.imported_origin.as_ref())
+                .or_else(|| match self.binding_environment.imported_declarations_by_local_path.get(path) {
+                    Some(OriginDeclarationId::Function(origin)) => Some(origin),
+                    _ => None,
+                }).ok_or_else(|| InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
+                    format!("Resolved const callee {path:?} has neither a local body nor an imported origin")))?;
+            Ok((*path, Some(origin.clone())))
+        }).collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
         let constants =
             self.stable_selected_constants(const_values, &selected_paths, resources, path_fork)?;
         let aliases = self.stable_selected_aliases(&selected_paths)?;
-        let mut closure = selected_paths
-            .iter()
-            .copied()
-            .filter(|path| {
-                *path != function_path && self.const_function_bodies_by_path.contains_key(path)
-            })
-            .collect::<Vec<_>>();
-        closure.sort();
-        let retained_signatures =
-            std::iter::once(&signature).chain(callables.iter().map(|callable| &callable.signature));
         let nominal_blueprints = self.stable_nominal_blueprints(
             const_values,
             &selected_paths,
-            retained_signatures,
+            std::iter::once(&signature),
             semantic_closure,
             resources,
             path_fork,
         );
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
         let content_value_at_path = |logical_path: &PathId| {
-            let content_path =
-                self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
-            self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)
+            self.stable_content_value_for_capture(const_values, logical_path, resources, path_fork)
         };
         let stage0_resolution_facts = body
             .resolution_facts()
@@ -946,17 +953,28 @@ impl ModuleMaterialisationCapture {
         Ok(Some(ConstFunctionArtefact {
             origin: None,
             function_path,
+            has_receiver: resolved.receiver.is_some(),
             body,
             signature,
             visibility,
-            declarations,
             constants,
             aliases,
-            closure: closure.into_boxed_slice(),
-            callables,
+            callees,
             nominals,
             nominal_blueprints,
         }))
+    }
+
+    fn stable_content_value_for_capture(
+        &self,
+        const_values: &ConstValueStore,
+        logical_path: &PathId,
+        resources: &ModuleResourceTable,
+        path_fork: &PathInternerFork,
+    ) -> Result<PublicFoldedValue, PreparedFailure> {
+        let content_path =
+            self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
+        Ok(self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)?)
     }
 
     /// Retain the selected module constants a const body can name.
@@ -1018,16 +1036,18 @@ impl ModuleMaterialisationCapture {
         &self,
         const_values: &ConstValueStore,
         selection: TemplateDeclarationSelection<'_>,
-        declarations: &[PublicDeclarationRecord],
+        const_rows: &[ConstFunctionArtefact],
         semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<GenericTemplateArtefact, InfrastructureFailure> {
+    ) -> Result<GenericTemplateArtefact, PreparedFailure> {
         let TemplateDeclarationSelection {
             template,
             generic_parameters,
             referenced_names,
             selected_paths,
+            member_calls,
+            declarations,
             local_declarations,
             qualified_references,
         } = selection;
@@ -1064,10 +1084,33 @@ impl ModuleMaterialisationCapture {
             const_values,
             &template.source_file,
             &referenced_names,
+            &member_calls,
             resources,
             path_fork,
         )?;
-        let declarations = self.stable_declaration_bindings(&selected_paths, declarations);
+        // A generic receiver may become nominal only at instantiation. Keep the visible
+        // candidates for its authored member calls, without reparsing methods merely because
+        // a parameter, field or local binding shares their name.
+        let mut const_receiver_rows = Vec::new();
+        for path in &selected_paths {
+            let Some(name) = path_fork.component(*path) else {
+                continue;
+            };
+            if !member_calls.contains(self.string_table.resolve(name)) {
+                continue;
+            }
+            if let Some(method) = self.receiver_methods.by_function_path.get(path)
+                && method.evaluation == CallableEvaluation::Const
+                && method.imported_origin.is_none()
+            {
+                let index = const_rows.binary_search_by_key(path, |row| row.function_path).map_err(|_| {
+                    InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
+                        format!("Declaring template selected const method {path:?} without a retained body"))
+                })?;
+                const_receiver_rows.push((*path, index));
+            }
+        }
+        const_receiver_rows.sort_unstable();
         let callable_paths = selected_paths
             .iter()
             .copied()
@@ -1100,9 +1143,7 @@ impl ModuleMaterialisationCapture {
         // names. Imported canonical paths must survive nested sidecars and global publication.
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
         let content_value_at_path = |logical_path: &PathId| {
-            let content_path =
-                self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
-            self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)
+            self.stable_content_value_for_capture(const_values, logical_path, resources, path_fork)
         };
         let stage0_resolution_facts = body
             .resolution_facts()
@@ -1139,6 +1180,7 @@ impl ModuleMaterialisationCapture {
             visibility,
             declarations,
             local_declarations,
+            const_receiver_rows: const_receiver_rows.into_boxed_slice(),
             callables,
             nominals,
             nominal_blueprints,
@@ -1197,6 +1239,7 @@ impl ModuleMaterialisationCapture {
         &self,
         const_values: &ConstValueStore,
         template: &'template GenericFunctionTemplate,
+        declarations: &[PublicDeclarationRecord],
         path_fork: &PathInternerFork,
     ) -> Result<TemplateDeclarationSelection<'template>, InfrastructureFailure> {
         let body = template.body_tokens.as_ref().ok_or_else(|| {
@@ -1208,14 +1251,21 @@ impl ModuleMaterialisationCapture {
         let generic_parameters = self.stable_generic_parameters(template)?;
         let capture_string_table =
             body.capture_string_table(self.donor_identity().strings().as_ref());
-        let mut referenced_names = stable_body_symbol_names(body, capture_string_table)?;
+        let StableBodyNames {
+            symbols: mut referenced_names,
+            member_calls,
+        } = stable_body_symbol_names(body, capture_string_table)?;
         self.retain_generic_bound_trait_names(
             &template.source_file,
             &generic_parameters,
             &mut referenced_names,
         )?;
-        let selection_before_bounds =
-            self.selected_visible_paths(&template.source_file, &referenced_names, path_fork)?;
+        let selection_before_bounds = self.selected_visible_paths(
+            &template.source_file,
+            &referenced_names,
+            &member_calls,
+            path_fork,
+        )?;
         let names_before_bounds = referenced_names.len();
         self.retain_selected_bound_trait_names(
             &template.source_file,
@@ -1227,7 +1277,12 @@ impl ModuleMaterialisationCapture {
         let mut selected_paths = if referenced_names.len() == names_before_bounds {
             selection_before_bounds
         } else {
-            self.selected_visible_paths(&template.source_file, &referenced_names, path_fork)?
+            self.selected_visible_paths(
+                &template.source_file,
+                &referenced_names,
+                &member_calls,
+                path_fork,
+            )?
         };
         // Qualified references install no local name, so name-based visibility selection missed
         // their declarations. Retain the targets and add their paths before local declarations
@@ -1237,6 +1292,8 @@ impl ModuleMaterialisationCapture {
         let local_declarations =
             self.stable_local_declaration_bindings(const_values, &selected_paths);
         Ok(TemplateDeclarationSelection {
+            declarations: self.stable_declaration_bindings(&selected_paths, declarations),
+            member_calls,
             template,
             generic_parameters,
             referenced_names,
@@ -1310,7 +1367,7 @@ impl ModuleMaterialisationCapture {
             .collect()
     }
 
-    fn stable_folded_value(
+    pub(super) fn stable_folded_value(
         &self,
         const_values: &ConstValueStore,
         value_id: ConstValueId,
@@ -1362,36 +1419,6 @@ impl ModuleMaterialisationCapture {
                 )
             })
     }
-    pub(super) fn stable_folded_value_at_default_path(
-        &self,
-        const_values: &ConstValueStore,
-        path: &PathId,
-        value_id: ConstValueId,
-        resources: &ModuleResourceTable,
-        path_fork: &PathInternerFork,
-    ) -> Result<PublicFoldedValue, InfrastructureFailure> {
-        if self.default_const_templates_by_path.contains_key(path) {
-            return self
-                .default_const_templates_by_path
-                .get(path)
-                .cloned()
-                .map(|(template, folded)| PublicFoldedValue::ConstTemplate { template, folded })
-                .ok_or_else(|| {
-                    let mut scratch = Vec::new();
-                    let rendered =
-                        path_fork.render_portable(*path, &self.string_table, &mut scratch);
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        format!(
-                            "Retained const template at {} has no stable folded template value",
-                            rendered
-                        ),
-                    )
-                });
-        }
-        self.stable_folded_value(const_values, value_id, resources, path_fork)
-    }
-
     pub(super) fn stable_folded_value_at_path(
         &self,
         const_values: &ConstValueStore,
@@ -1594,28 +1621,11 @@ impl ModuleMaterialisationCapture {
                     folded_default: parameter
                         .default
                         .map(|value_id| {
-                            self.stable_folded_value_at_default_path(
-                                const_values,
-                                &parameter.id,
-                                value_id,
-                                resources,
-                                path_fork,
-                            )
+                            self.stable_folded_value(const_values, value_id, resources, path_fork)
                         })
                         .transpose()?,
                     parameter_type: self
                         .materialisation_type_blueprint(parameter.type_id, parameter_slots)?,
-                    contract: match parameter.contract {
-                        ParameterContract::Value => StableParameterContract::Value,
-                        ParameterContract::Wire => StableParameterContract::Wire,
-                        ParameterContract::Route { input } => StableParameterContract::Route {
-                            input: input
-                                .map(|type_id| {
-                                    self.materialisation_type_blueprint(type_id, parameter_slots)
-                                })
-                                .transpose()?,
-                        },
-                    },
                     span: parameter.binding_span,
                 })
             })
@@ -1651,6 +1661,7 @@ impl ModuleMaterialisationCapture {
         const_values: &ConstValueStore,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<StableFileVisibility, InfrastructureFailure> {
@@ -1698,7 +1709,8 @@ impl ModuleMaterialisationCapture {
         }
         let mut receiver_methods = Vec::new();
         for (name, methods) in &visibility.visible_receiver_methods {
-            if !referenced_names.contains(self.string_table.resolve(*name)) {
+            let name = self.string_table.resolve(*name);
+            if !referenced_names.contains(name) && !member_calls.contains(name) {
                 continue;
             }
             for method in methods {
@@ -1706,7 +1718,7 @@ impl ModuleMaterialisationCapture {
                     continue;
                 };
                 receiver_methods.push(StableReceiverMethod {
-                    visible_name: Some(self.string_table.resolve(*name).to_owned()),
+                    visible_name: Some(name.to_owned()),
                     span: method.span,
                     ..self.stable_receiver_method(
                         method.target.local_path(),
@@ -1721,7 +1733,7 @@ impl ModuleMaterialisationCapture {
         // WHY: a value-carried method reaches a body through its receiver value, so a body that
         // names it captures it without the name entering the body's file visibility. Paths already
         // captured through a visible name keep that entry, which also carries the span.
-        for local_path in self.value_carried_paths_for_names(referenced_names) {
+        for local_path in self.value_carried_paths_for_names(referenced_names, member_calls) {
             if receiver_methods
                 .iter()
                 .any(|method| method.local_path == local_path)
@@ -1810,6 +1822,7 @@ impl ModuleMaterialisationCapture {
             .transpose()?
             .unwrap_or_default();
         Ok(StableReceiverMethod {
+            evaluation: resolved.evaluation,
             visible_name: None,
             local_path: *local_path,
             target,
@@ -1898,14 +1911,12 @@ impl ModuleMaterialisationCapture {
                 .get(&path)
                 .and_then(|template| template.generic_parameter_owner.clone());
             let generic_parameter_owner = match resolved.receiver.as_ref() {
-                Some(ReceiverKey::Struct(receiver_path) | ReceiverKey::Choice(receiver_path)) => {
-                    public_nominal_origins_by_path
-                        .get(receiver_path)
-                        .cloned()
-                        .map(GenericDeclarationOrigin::nominal_type)
-                        .transpose()?
-                        .or(existing_owner)
-                }
+                Some(ReceiverKey::Custom(receiver_path)) => public_nominal_origins_by_path
+                    .get(receiver_path)
+                    .cloned()
+                    .map(GenericDeclarationOrigin::nominal_type)
+                    .transpose()?
+                    .or(existing_owner),
                 Some(ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_)) => {
                     if public_origins_by_path.contains_key(&path) {
                         return Err(InfrastructureFailure::internal(
@@ -2040,7 +2051,7 @@ impl ModuleMaterialisationCapture {
     ) -> Result<(), InfrastructureFailure> {
         let generic_parameter_list_id = if owner.nominal_type_origin().is_some() {
             let receiver_path = match receiver {
-                Some(ReceiverKey::Struct(path) | ReceiverKey::Choice(path)) => path,
+                Some(ReceiverKey::Custom(path)) => path,
                 Some(ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_)) | None => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
@@ -2066,8 +2077,7 @@ impl ModuleMaterialisationCapture {
                     )
                 })?;
             match self.type_environment.get(receiver_type_id) {
-                Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-                Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+                Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
                 _ => None,
             }
             .ok_or_else(|| {
@@ -2151,8 +2161,10 @@ impl ModuleMaterialisationCapture {
                 continue;
             }
             let category = match self.type_environment.get(type_id) {
-                Some(TypeDefinition::Struct(_)) => OriginTypeCategory::Struct,
-                Some(TypeDefinition::Choice(_)) => OriginTypeCategory::Choice,
+                Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                    OriginTypeCategory::Choice
+                }
+                Some(TypeDefinition::Custom(_)) => OriginTypeCategory::Struct,
                 _ => continue,
             };
             let defining_path = {
@@ -2280,7 +2292,7 @@ impl ModuleMaterialisationCapture {
     ) -> Result<ModulePrivateExecutableIdentity, InfrastructureFailure> {
         let paths = path_fork;
         let receiver_path = match resolved.receiver.as_ref() {
-            Some(ReceiverKey::Struct(receiver) | ReceiverKey::Choice(receiver)) => {
+            Some(ReceiverKey::Custom(receiver)) => {
                 let mut scratch = Vec::new();
                 Some(paths.render_portable(*receiver, &self.string_table, &mut scratch))
             }
@@ -2321,7 +2333,6 @@ impl ModuleMaterialisationCapture {
             lookups,
             type_environment,
             public_trait_roots,
-            default_const_templates_by_path,
             module_origin,
             public_source_trait_origins,
             stage0_resolution_facts,
@@ -2354,13 +2365,13 @@ impl ModuleMaterialisationCapture {
             binding_environment: Rc::clone(&lookups.binding_environment),
             receiver_methods: Rc::clone(&lookups.receiver_methods),
             imported_functions_by_local_path: lookups.imported_functions_by_local_path.clone(),
-            default_const_templates_by_path,
             // Completed immutable tables keep the environment's existing `Rc` owner.
             resolved_struct_fields_by_path: Rc::clone(&lookups.resolved_struct_fields_by_path),
             resolved_function_signatures_by_path: Rc::clone(
                 &lookups.resolved_function_signatures_by_path,
             ),
             generic_function_templates_by_path: lookups.generic_function_templates_by_path.clone(),
+            const_function_executables: Rc::clone(&lookups.const_function_executables),
             const_function_bodies_by_path: lookups.const_function_body_tokens.clone(),
             generic_template_paths_by_identity: FxHashMap::default(),
             resolved_type_aliases_by_path: Rc::clone(&lookups.resolved_type_aliases_by_path),
@@ -2402,7 +2413,7 @@ fn retained_concrete_call_summaries(
         return Ok(Box::new([]));
     }
 
-    let generic_templates = generic_template_receiver_origins(declaration_closure);
+    let summary_free_methods = summary_free_receiver_origins(declaration_closure);
     let mut retained = Vec::with_capacity(evidenced_origins.len());
     for origin in evidenced_origins {
         let imported_summary = imported_summaries.get(origin);
@@ -2421,7 +2432,7 @@ fn retained_concrete_call_summaries(
             ));
         }
         let Some(summary) = imported_summary.or(published_summary) else {
-            if generic_templates.contains(origin) {
+            if summary_free_methods.contains(origin) {
                 continue;
             }
             return Err(InfrastructureFailure::internal(
@@ -2439,15 +2450,8 @@ fn retained_concrete_call_summaries(
     Ok(retained.into_boxed_slice())
 }
 
-/// Collect every receiver-method origin the closed declaration records mark as a generic template.
-///
-/// WHAT: walks the module-wide declaration closure's struct and choice records for
-///       [`PublicReceiverMethodCategory::GenericTemplate`] methods.
-/// WHY: a generic template never receives a base concrete summary, so it is the one legitimate
-///      evidence method origin without a retained summary. Keeping that classification explicit
-///      lets summary retention reject a genuinely missing concrete summary instead of treating
-///      it as another template.
-fn generic_template_receiver_origins(
+/// Generic templates and const methods have no runtime summary.
+fn summary_free_receiver_origins(
     declaration_closure: &[PublicDeclarationRecord],
 ) -> FxHashSet<&OriginFunctionId> {
     let mut origins = FxHashSet::default();
@@ -2458,10 +2462,12 @@ fn generic_template_receiver_origins(
             _ => continue,
         };
         for method in methods {
-            if matches!(
-                method.category,
-                PublicReceiverMethodCategory::GenericTemplate(_)
-            ) {
+            if method.evaluation == CallableEvaluation::Const
+                || matches!(
+                    method.category,
+                    PublicReceiverMethodCategory::GenericTemplate(_)
+                )
+            {
                 origins.insert(&method.method_origin);
             }
         }

@@ -201,7 +201,6 @@ fn convert_parsed_function_to_spec(
             js: Some(ExternalJsLowering::ExternalModuleExport {
                 export_name: function.js_name.clone(),
             }),
-            wasm: None,
         },
     })
 }

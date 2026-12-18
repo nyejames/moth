@@ -33,7 +33,9 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+    ast_error_primary_span, ast_first_error_rendered_message, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -46,18 +48,28 @@ fn i32_value(value: i64) -> FixedScalarValue {
 }
 
 #[test]
-fn directive_in_a_curly_entry_reports_the_wrong_target_in_every_position() {
+fn bracket_operands_continue_entry_expressions_across_newlines() {
+    parse_single_file_ast(concat!(
+        "measure { offset I32, values [I32] -> I32:\n",
+        "    return offset + values.length()\n}\n",
+        "items ~[I32] = [0]\n~items =\n    [1]\n",
+        "count = 1 +\n    [2].length()\n",
+        "total = measure(count,\n    [3])\n",
+        "[:const fragment]\n~[:[total]]\n",
+    ));
+}
+
+#[test]
+fn directive_in_a_map_value_reports_the_wrong_target() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
         InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
     };
 
-    // The directive token is the diagnostic's own site in every position; the integration case
-    // `directive_in_collection_entry_failure` pins the authored line and column of each.
+    // Unlike directives at a bracket's item boundary, these occupy map value positions.
     for source in [
-        "render ||:\n    xs = {$config, \"a\"}\n;\n",
-        "render ||:\n    xs = {\"a\", $config}\n;\n",
-        "render ||:\n    xs = {\"a\",\n        $config}\n;\n",
-        "render ||:\n    xs = {\"a\", $code}\n;\n",
+        "render { :\n    xs = [\"a\" = $config]\n}\n",
+        "render { :\n    xs = [\"a\" =\n        $config]\n}\n",
+        "render { :\n    xs = [\"a\" = $code]\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
@@ -86,23 +98,23 @@ fn directive_in_a_curly_entry_reports_the_wrong_target_in_every_position() {
 
 #[test]
 fn rejects_non_single_collection_and_map_entries() {
-    let producers = "pair || -> I32, I32:\nreturn 1, 2\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> I32, I32:\nreturn 1, 2\n}\nempty { :\nreturn\n}\n";
     for (entry, receiver, produced_count) in [
         (
-            "values = {pair()}\n",
+            "values = [pair()]\n",
             ValueReceiverContext::CollectionElement,
             2,
         ),
         (
-            "values = {empty()}\n",
+            "values = [empty()]\n",
             ValueReceiverContext::CollectionElement,
             0,
         ),
-        ("values = {pair() = 1}\n", ValueReceiverContext::MapKey, 2),
-        ("values = {empty() = 1}\n", ValueReceiverContext::MapKey, 0),
-        ("values = {1 = pair()}\n", ValueReceiverContext::MapValue, 2),
+        ("values = [pair() = 1]\n", ValueReceiverContext::MapKey, 2),
+        ("values = [empty() = 1]\n", ValueReceiverContext::MapKey, 0),
+        ("values = [1 = pair()]\n", ValueReceiverContext::MapValue, 2),
         (
-            "values = {1 = empty()}\n",
+            "values = [1 = empty()]\n",
             ValueReceiverContext::MapValue,
             0,
         ),
@@ -196,7 +208,7 @@ fn handled_collection_builtin_op(ast: &Ast, expression: ExprId) -> CollectionBui
 
 #[test]
 fn parses_collection_literal_items() {
-    let (ast, _, _) = parse_single_file_ast("values ~= {1, 2, 3}\n");
+    let (ast, _, _) = parse_single_file_ast("values ~= [1, 2, 3]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(values_decl) = &body[0].kind else {
@@ -218,8 +230,712 @@ fn parses_collection_literal_items() {
 }
 
 #[test]
+fn ordinary_bracket_keeps_nested_assignments_at_their_own_depth() {
+    let (ast, _, _) = parse_single_file_ast(
+        "Entry = |value I32|\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
+    );
+    for node in start_function_body(&ast) {
+        let NodeKind::VariableDeclaration(declaration) = &node.kind else {
+            panic!("expected a list declaration");
+        };
+        let item_type = ast
+            .type_environment
+            .collection_element_type(declaration.type_id)
+            .expect("the nested assignment must not turn the enclosing list into a map");
+        let items = collection_items(&ast, declaration.value.initializer().expect("list literal"));
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            expression_view(&ast, items[0]).success_types(),
+            &[item_type]
+        );
+    }
+}
+
+#[test]
+fn singleton_i32_and_bound_value_block_are_stored_as_items() {
+    let (ast, _, _) =
+        parse_single_file_ast("single = [8]\nbound = if true then 1 else 0\nitems = [bound]\n");
+    let body = start_function_body(&ast);
+    for index in [0, 2] {
+        let NodeKind::VariableDeclaration(declaration) = &body[index].kind else {
+            panic!("expected collection binding");
+        };
+        let items = collection_items(&ast, declaration.value.initializer().expect("list literal"));
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            expression_view(&ast, items[0]).success_types(),
+            &[builtin_type_ids::fixed_scalar(FixedScalar::I32)]
+        );
+        if index == 0 {
+            assert_eq!(fixed_scalar_constant(&ast, items[0]), Some(i32_value(8)));
+        }
+    }
+}
+
+#[test]
+fn collection_siblings_type_empty_rows_in_either_order() {
+    for (source, empty_index) in [("rows = [[], [1, 2]]\n", 0), ("rows = [[1, 2], []]\n", 1)] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[0].kind else {
+            panic!("expected row collection");
+        };
+        let row_type = ast
+            .type_environment
+            .collection_element_type(rows.type_id)
+            .unwrap();
+        assert_eq!(
+            ast.type_environment.collection_element_type(row_type),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32))
+        );
+        let items = collection_items(&ast, rows.value.initializer().unwrap());
+        assert_eq!(items.len(), 2);
+        assert!(
+            collection_items(&ast, items[empty_index]).is_empty(),
+            "{source}"
+        );
+        let filled = collection_items(&ast, items[1 - empty_index]);
+        assert_eq!(
+            filled
+                .into_iter()
+                .map(|item| fixed_scalar_constant(&ast, item))
+                .collect::<Vec<_>>(),
+            [Some(i32_value(1)), Some(i32_value(2))]
+        );
+    }
+
+    let failure = parse_single_file_ast_diagnostic("rows = [[]]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn map_value_siblings_type_empty_collections_without_reordering_entries() {
+    for (source, empty_index) in [
+        ("rows = [1 = [], 2 = [3]]\n", 0),
+        ("rows = [1 = [3], 2 = []]\n", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[0].kind else {
+            panic!("expected map binding");
+        };
+        let entries = map_entries(&ast, rows.value.initializer().unwrap());
+        let [(first_key, first), (second_key, second)] = entries.as_slice() else {
+            panic!("expected two map entries");
+        };
+        assert_eq!(fixed_scalar_constant(&ast, *first_key), Some(i32_value(1)));
+        assert_eq!(fixed_scalar_constant(&ast, *second_key), Some(i32_value(2)));
+        assert_eq!(
+            expression_view(&ast, *first).success_types(),
+            expression_view(&ast, *second).success_types()
+        );
+        let values = [*first, *second];
+        assert!(collection_items(&ast, values[empty_index]).is_empty());
+        let filled = collection_items(&ast, values[1 - empty_index]);
+        let [item] = filled.as_slice() else {
+            panic!("expected exactly one filled row element for {source}");
+        };
+        assert_eq!(fixed_scalar_constant(&ast, *item), Some(i32_value(3)));
+    }
+}
+
+#[test]
+fn incomplete_nested_maps_take_value_types_from_siblings_either_way() {
+    for (key_type, key, rows, empty_index) in [
+        ("String", "\"a\"", r#"[["a" = []], ready]"#, 0),
+        ("String", "\"a\"", r#"[ready, ["a" = []]]"#, 1),
+        ("I64", "1", "[[1 = []], ready]", 0),
+        ("I64", "1", "[ready, [1 = []]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!(
+            "ready [{key_type} = [I32]] = [{key} = [7]]\nrows = {rows}\n"
+        ));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let maps = collection_items(&ast, rows.value.initializer().unwrap());
+        assert_eq!(
+            expression_view(&ast, maps[0]).success_types(),
+            expression_view(&ast, maps[1]).success_types(),
+        );
+        let entries = map_entries(&ast, maps[empty_index]);
+        let [(_, empty)] = entries.as_slice() else {
+            panic!("expected the authored map entry");
+        };
+        assert!(collection_items(&ast, *empty).is_empty());
+    }
+    let failure = parse_single_file_ast_diagnostic("rows = [[\"a\" = []]]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn incomplete_maps_keep_concrete_keys_when_a_numeric_sibling_types_the_value() {
+    for (rows, empty_index) in [
+        ("[[key = []], [2 = [7]]]", 0),
+        ("[[2 = [7]], [key = []]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let maps = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty = map_entries(&ast, maps[empty_index]);
+        let filled = map_entries(&ast, maps[1 - empty_index]);
+        assert_eq!(
+            expression_view(&ast, empty[0].0).success_types(),
+            expression_view(&ast, filled[0].0).success_types(),
+        );
+        assert_eq!(
+            fixed_scalar_constant(&ast, filled[0].0),
+            Some(FixedScalarValue::signed(FixedScalar::I64, 2).expect("literal fits I64"))
+        );
+        assert!(collection_items(&ast, empty[0].1).is_empty());
+        let [item] = collection_items(&ast, filled[0].1)
+            .try_into()
+            .expect("filled row has one item");
+        assert_eq!(fixed_scalar_constant(&ast, item), Some(i32_value(7)));
+    }
+}
+
+#[test]
+fn nested_incomplete_maps_keep_concrete_keys_across_an_extra_collection_layer() {
+    for (rows, empty_index) in [
+        ("[[[key = []]], [[2 = [7]]]]", 0),
+        ("[[[2 = [7]]], [[key = []]]]", 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let outer = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty_maps = collection_items(&ast, outer[empty_index]);
+        let filled_maps = collection_items(&ast, outer[1 - empty_index]);
+        let empty = map_entries(&ast, empty_maps[0]);
+        let filled = map_entries(&ast, filled_maps[0]);
+        assert_eq!(
+            expression_view(&ast, empty[0].0).success_types(),
+            expression_view(&ast, filled[0].0).success_types(),
+        );
+        assert_eq!(
+            fixed_scalar_constant(&ast, filled[0].0),
+            Some(FixedScalarValue::signed(FixedScalar::I64, 2).expect("literal fits I64"))
+        );
+        assert!(collection_items(&ast, empty[0].1).is_empty());
+        let [item] = collection_items(&ast, filled[0].1)
+            .try_into()
+            .expect("filled row has one item");
+        assert_eq!(fixed_scalar_constant(&ast, item), Some(i32_value(7)));
+    }
+}
+
+#[test]
+fn nested_empty_rows_take_evidence_from_literal_and_typed_siblings() {
+    for (source, declaration_index, empty_index) in [
+        ("rows = [[[]], [[1]]]\n", 0, 0),
+        ("rows = [[[1]], [[]]]\n", 0, 1),
+        ("filled [[I32]] = [[1]]\nrows = [[[]], filled]\n", 1, 0),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(source);
+        let NodeKind::VariableDeclaration(rows) =
+            &start_function_body(&ast)[declaration_index].kind
+        else {
+            panic!("expected rows binding");
+        };
+        let items = collection_items(&ast, rows.value.initializer().unwrap());
+        let empty_row = collection_items(&ast, items[empty_index]);
+        assert_eq!(empty_row.len(), 1);
+        let empty = expression_view(&ast, empty_row[0]);
+        assert_eq!(
+            ast.type_environment
+                .collection_element_type(empty.value_type_id().unwrap()),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        );
+        assert!(collection_items(&ast, empty_row[0]).is_empty());
+    }
+}
+
+#[test]
+fn sibling_and_explicit_option_receivers_wrap_empty_collections() {
+    for (source, is_map, empty_index) in [
+        ("rows = [[], maybe]\n", false, 0),
+        ("rows = [maybe, []]\n", false, 1),
+        ("rows [[I32]?] = [[], maybe]\n", false, 0),
+        ("rows = [1 = [], 2 = maybe]\n", true, 0),
+        ("rows [I32 = [I32]?] = [1 = [], 2 = maybe]\n", true, 0),
+        ("rows = [1 = maybe, 2 = []]\n", true, 1),
+    ] {
+        let (ast, _, _) = parse_single_file_ast(&format!("maybe [I32]? = [1]\n{source}"));
+        let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
+            panic!("expected rows binding");
+        };
+        let id = rows.value.initializer().unwrap();
+        let item = if is_map {
+            map_entries(&ast, id)[empty_index].1
+        } else {
+            collection_items(&ast, id)[empty_index]
+        };
+        let view = expression_view(&ast, item);
+        let option_type = view.value_type_id().unwrap();
+        let wrapped_type = ast.type_environment.option_inner_type(option_type).unwrap();
+        assert_eq!(
+            ast.type_environment.collection_element_type(wrapped_type),
+            Some(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        );
+        let ExpressionOperationView::Coerce { value, .. } = view.operation() else {
+            panic!("expected an optional wrap for {source}");
+        };
+        assert!(collection_items(&ast, value.id()).is_empty());
+    }
+}
+
+#[test]
+fn const_collection_siblings_complete_in_their_owner() {
+    for (rows, empty_index) in [("[[], [1]]", 0), ("[[1], []]", 1)] {
+        let source = format!("rows #= {rows}\nresult = rows\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+            panic!("expected an observed const value");
+        };
+        let initializer = expression_view(&ast, result.value.initializer().unwrap());
+        let value = match initializer.operation() {
+            ExpressionOperationView::Reference(path) => {
+                ast.const_values.value_for_path(&path).unwrap()
+            }
+            ExpressionOperationView::Constant(value) => value,
+            _ => panic!("expected the constant binding for {source}"),
+        };
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(value) else {
+            panic!("expected two folded rows for {source}");
+        };
+        assert_eq!(items.len(), 2);
+        let Some(ConstValuePayload::Collection(empty)) =
+            ast.const_values.payload(items[empty_index])
+        else {
+            panic!("expected the folded empty row");
+        };
+        let Some(ConstValuePayload::Collection(filled)) =
+            ast.const_values.payload(items[1 - empty_index])
+        else {
+            panic!("expected the folded filled row");
+        };
+        assert!(empty.is_empty());
+        let [item] = filled.as_slice() else {
+            panic!("expected exactly one folded filled row element");
+        };
+        assert!(matches!(
+            ast.const_values.payload(*item),
+            Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(1)
+        ));
+    }
+}
+
+#[test]
+fn const_map_values_complete_in_their_owner() {
+    for (rows, empty_index) in [("[1 = [], 2 = [3]]", 0), ("[1 = [3], 2 = []]", 1)] {
+        let source = format!("rows #= {rows}\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let rows = ast
+            .const_values
+            .iter_module_constant_views()
+            .next()
+            .expect("expected the folded map binding");
+        let Some(ConstValuePayload::Map(entries)) = ast.const_values.payload(rows.id) else {
+            panic!("expected one folded map for {source}");
+        };
+        let keys = entries
+            .iter()
+            .map(|entry| match ast.const_values.payload(entry.key) {
+                Some(ConstValuePayload::FixedScalar(value)) => *value,
+                _ => panic!("expected an exact key for {source}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [i32_value(1), i32_value(2)]);
+        let rows = entries
+            .iter()
+            .map(|entry| match ast.const_values.payload(entry.value) {
+                Some(ConstValuePayload::Collection(items)) => items.len(),
+                _ => panic!("expected a folded row value for {source}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows[empty_index], 0);
+        assert_eq!(rows[1 - empty_index], 1);
+    }
+}
+
+#[test]
+fn structural_boundaries_are_not_reinterpreted_by_receivers() {
+    for (source, code, reason) in [
+        (
+            "items = [\"key\" = 8: text]\n",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.body_not_allowed",
+        ),
+        (
+            "[42]\n",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.ordinary_entry_fragment",
+        ),
+        (
+            "~[42]\n",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.ordinary_entry_fragment",
+        ),
+        (
+            "text String = [:]\n",
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.empty_body",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, code, Some(reason));
+    }
+}
+
+#[test]
+fn empty_root_brackets_report_the_string_contract_and_repair() {
+    for source in ["[]\n", "[=]\n", "~[]\n", "~[=]\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.ordinary_entry_fragment"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains("require String"));
+        assert!(message.contains(r#"`[:[""]]`"#));
+    }
+}
+
+#[test]
+fn block_catch_owns_its_map_value_colon_and_terminator() {
+    let (ast, _, _) = parse_single_file_ast(concat!(
+        "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
+        "items = [\"a\" = read() catch |err|:\n",
+        "    if true:\n        io.line([: [err.message]])\n    ;\n",
+        "    fallback = 0\n    then fallback\n;\n, \"b\" = 2]\n",
+    ));
+    let body = start_function_body(&ast);
+    let NodeKind::VariableDeclaration(items) = &body[0].kind else {
+        panic!("expected the map binding");
+    };
+    let entries = map_entries(&ast, items.value.initializer().expect("map literal"));
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        fixed_scalar_constant(&ast, entries[1].1),
+        Some(i32_value(2))
+    );
+
+    let failed = parse_single_file_ast_diagnostic(concat!(
+        "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
+        "items = [\"a\" = read() catch:\n    then 0\n;\n: text]\n",
+    ));
+    assert_ast_diagnostic(
+        &failed,
+        "MOTH-SYNTAX-0033",
+        Some("invalid_map_literal.body_not_allowed"),
+    );
+}
+
+#[test]
+fn map_value_catch_requires_a_value_after_then() {
+    for handler in ["catch then]", "catch:\n    then]\n;\n"] {
+        let source = format!(
+            "read {{ -> I32, Error!:\n    return! Error(\"missing\")\n}}\n\
+             items = [\"a\" = read() {handler}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(
+            ast_first_error_rendered_message(&failure),
+            "Expected a value after 'then'.",
+            "{handler}"
+        );
+    }
+}
+
+#[test]
+fn block_catch_in_a_collection_reports_the_receiving_boundary() {
+    let source = concat!(
+        "read { -> String, Error!:\n    return! Error(\"missing\")\n}\n",
+        "items = [read() catch:\n    then \"]\"\n;\n]\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.catch_outside_boundary"),
+    );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the catch keyword site");
+    };
+    let range = span.local().inline_range().expect("catch keyword range");
+    assert_eq!(
+        &source[range.start() as usize..range.end() as usize],
+        "catch"
+    );
+}
+
+#[test]
+fn runtime_bracket_owns_its_operand_delimiter_error() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+        UnexpectedTokenShape, UnexpectedTokenView,
+    };
+    use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+    use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+    for (expression, closer, paired) in [
+        // List items stop in the bounded scan, which skips complete child brackets.
+        ("~[f(1]", 0, true),
+        ("~[f(1]\n), extra = 2", 0, true),
+        ("v = [([(1]]", 1, true),
+        // Map values reach the call parser itself.
+        ("v = [1 = f(]", 0, true),
+        ("v = [1 = f(1, ]", 0, true),
+        ("v = [1 = f(1]", 0, true),
+        ("v = [1 = f(value = ]", 0, true),
+        ("v = [1 = f(~\n    ]", 0, true),
+        ("v = f(1])", 0, false),
+        ("v = f(])", 0, false),
+        ("v = f(1, ])", 0, false),
+    ] {
+        let source = format!("f {{ value I32 -> I32:\n    return value\n}}\n{expression}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{expression}");
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(matches!(
+            diagnostic.family_view::<UnexpectedTokenView>().unwrap().shape,
+            UnexpectedTokenShape::Token(found)
+                if found == DiagnosticToken::from_static_tag(TokenTag::TEMPLATE_CLOSE)
+        ));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("]", closer).span_in(&source)),
+            "{expression}"
+        );
+        if paired {
+            assert_eq!(
+                ast_error_label_spans(diagnostic),
+                vec![Some(LayoutSite::first("(").span_in(&source))],
+                "{expression}"
+            );
+            assert!(matches!(
+                diagnostic.durable_labels().next().unwrap().message,
+                DurableLabelMessage::UnclosedDelimiterStartsHere
+            ));
+        } else {
+            assert_eq!(diagnostic.durable_labels().count(), 0, "{expression}");
+        }
+    }
+}
+
+#[test]
+fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
+    for source in [
+        "~[[(1], [2]]\n",
+        "items = [[(1], [2]]\n",
+        "items #= [[(1], [2]]\n",
+        "build { -> [[I32]]:\n    return [[(1], [2]]\n}\n",
+        "consume { items [[I32]]:\n}\nconsume([[(1], [2]])\n",
+        "items = [\"a\" = [[(1], [2]]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = first_ast_error_view(&failure);
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0002",
+            "{source}: {}",
+            ast_first_error_rendered_message(&failure)
+        );
+        let SiteRef::Local(span) = diagnostic.primary_site() else {
+            panic!("expected the child bracket's closer");
+        };
+        let range = span.local().inline_range().expect("delimiter range");
+        assert_eq!(
+            range.start() as usize,
+            source.find("1]").expect("fixture has child delimiter") + 1,
+            "{source}",
+        );
+    }
+}
+
+#[test]
+fn declaration_markers_in_template_heads_are_not_map_evidence() {
+    for marker in ["#=", "~="] {
+        let source = format!("~[1 {marker} 1: text]\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = first_ast_error_view(&failure);
+        let SiteRef::Local(span) = diagnostic.primary_site() else {
+            panic!("expected the marker's own source site");
+        };
+        let range = span
+            .local()
+            .inline_range()
+            .expect("declaration marker range");
+        let marker_start = source.find(marker).expect("fixture marker");
+        assert!(
+            (marker_start..marker_start + marker.len()).contains(&(range.start() as usize)),
+            "{marker}: {} at {}",
+            diagnostic.descriptor().code,
+            range.start()
+        );
+    }
+}
+
+#[test]
+fn equality_diagnostic_in_a_bracket_spans_the_whole_run() {
+    let source = "~[1 ==== 1: text]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0031",
+        Some("common_syntax_mistake.equality_operator"),
+    );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the operator's own source site");
+    };
+    let range = span
+        .local()
+        .inline_range()
+        .expect("equality operator range");
+    assert_eq!(
+        &source[range.start() as usize..range.end() as usize],
+        "===="
+    );
+}
+
+#[test]
+fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
+    let operator = "=".repeat(1023);
+    for source in [
+        format!("value = 1 {operator} 2\n"),
+        format!("~[1 {operator} 2: text]\n"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0031",
+            Some("common_syntax_mistake.equality_operator"),
+        );
+        let SiteRef::Local(span) = diagnostic.primary_site() else {
+            panic!("expected the operator's own source site");
+        };
+        let range = span
+            .local()
+            .inline_range()
+            .expect("representable operator prefix");
+        assert_eq!(range.start() as usize, source.find(&operator).unwrap());
+        assert!(range.end() - range.start() >= 4);
+    }
+}
+
+#[test]
+fn unsupported_bracket_operands_keep_current_grammar_diagnostics() {
+    for source in ["items = {1, 2}\n", "items = #[1]\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+    }
+}
+
+#[test]
+fn spread_is_rejected_at_the_operator_outside_an_ordinary_head() {
+    for (source, operator, reason) in [
+        (
+            "items = ..xs\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "take {xs [I32]:\n}\nvalues [I32] = [1]\ntake(..values)\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "if ..xs {\n}\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "items ~= [1]\n~items = ..items\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "bad #= [$code ..lang: example]\n",
+            "..",
+            "invalid_expression.misplaced_spread",
+        ),
+        (
+            "xs [I32] = [1]\nitems = [...xs]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        (
+            "items [I32] = [1]\ntext String = [:[...items]]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        (
+            "items [I32] = [1]\nvalues [I32] = [:[...items]]\n",
+            "...",
+            "invalid_expression.spread_typo",
+        ),
+        ("items = ...xs\n", "...", "invalid_expression.spread_typo"),
+        (
+            "items = [.., 2]\n",
+            "..",
+            "invalid_expression.missing_spread_operand",
+        ),
+    ] {
+        assert_spread_operator_diagnostic(source, operator, "MOTH-SYNTAX-0023", reason);
+    }
+    parse_single_file_ast("xs [I32] = [1]\nitems = [..xs]\n");
+    parse_single_file_ast(
+        "xs [I32] = [1]\nitems = [..xs, 2]\ncount = items.length()\nratio = 1.25\n",
+    );
+}
+
+#[test]
+fn map_spread_precedes_mixed_entry_diagnostics_but_nested_values_are_legal() {
+    for (source, repair) in [
+        ("bad = [..\"k\" = 1]\n", "bad = [\"k\" = 1]\n"),
+        ("bad = [\"k\" = ..1]\n", "bad = [\"k\" = 1]\n"),
+        ("bad = [0, ..\"k\" = 1]\n", "bad = [\"j\" = 0, \"k\" = 1]\n"),
+    ] {
+        assert_spread_operator_diagnostic(
+            source,
+            "..",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.spread_not_allowed",
+        );
+        parse_single_file_ast(repair);
+    }
+    assert_spread_operator_diagnostic(
+        "bad = [\"k\" = ...items]\n",
+        "...",
+        "MOTH-SYNTAX-0023",
+        "invalid_expression.spread_typo",
+    );
+    parse_single_file_ast("xs [I32] = [1, 2]\nmap = [\"k\" = [..xs]]\n");
+}
+
+fn assert_spread_operator_diagnostic(source: &str, operator: &str, code: &str, reason: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+    let span = ast_error_primary_span(diagnostic).expect("the operator owns the source span");
+    let range = span
+        .local()
+        .inline_range()
+        .expect("short authored operator");
+    let start = source.find(operator).expect("fixture operator");
+    assert_eq!(
+        (range.start() as usize, range.end() as usize),
+        (start, start + operator.len()),
+        "{source}"
+    );
+}
+
+#[test]
 fn parses_multiline_inferred_collection_literal_with_constructor_items() {
-    let source = "Entry = |\n    value I32,\n|\n\nrender || -> String:\n    entries = {\n        Entry(1),\n        Entry(2),\n    }\n    return [entries.length()]\n;\n";
+    let source = "Entry = |\n    value I32,\n|\n\nrender {  -> String:\n    entries = [\n        Entry(1),\n        Entry(2),\n    ]\n    return [:[entries.length()]]\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "render");
 
@@ -243,13 +959,13 @@ fn parses_multiline_inferred_collection_literal_with_constructor_items() {
             &string_table,
             &path_fork.snapshot_table(),
         ),
-        "{Entry}"
+        "[Entry]"
     );
 }
 
 #[test]
 fn infers_collection_element_type_from_non_empty_literal() {
-    let (ast, _, string_table) = parse_single_file_ast("values ~= {1, 2, 3}\n");
+    let (ast, _, string_table) = parse_single_file_ast("values ~= [1, 2, 3]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(values_decl) = &body[0].kind else {
@@ -263,14 +979,14 @@ fn infers_collection_element_type_from_non_empty_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{I32}"
+        "[I32]"
     );
 }
 
 #[test]
 fn parses_empty_collection_with_explicit_element_type() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("Reading = |\n    value F64,\n|\n\nreadings ~{Reading} = {}\n");
+        parse_single_file_ast("Reading = |\n    value F64,\n|\n\nreadings ~[Reading] = []\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(readings_decl) = &body[0].kind else {
@@ -284,13 +1000,13 @@ fn parses_empty_collection_with_explicit_element_type() {
             &string_table,
             &path_fork.snapshot_table(),
         ),
-        "{Reading}"
+        "[Reading]"
     );
 }
 
 #[test]
 fn rejects_mixed_item_types_in_inferred_collection() {
-    let failure = parse_single_file_ast_diagnostic("values ~= {1, \"bad\"}\n");
+    let failure = parse_single_file_ast_diagnostic("values ~= [1, \"bad\"]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
@@ -300,7 +1016,7 @@ fn rejects_mixed_item_types_in_inferred_collection() {
 
 #[test]
 fn rejects_item_that_does_not_match_explicit_collection_type() {
-    let failure = parse_single_file_ast_diagnostic("values ~{I32} = {1, \"bad\"}\n");
+    let failure = parse_single_file_ast_diagnostic("values ~[I32] = [1, \"bad\"]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
@@ -310,7 +1026,7 @@ fn rejects_item_that_does_not_match_explicit_collection_type() {
 
 #[test]
 fn parses_growable_push_after_explicit_empty_collection() {
-    let (ast, _, _) = parse_single_file_ast("values ~{I32} = {}\n~values.push(1)\n");
+    let (ast, _, _) = parse_single_file_ast("values ~[I32] = []\n~values.push(1)\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(push_expr) = &body[1].kind else {
@@ -325,29 +1041,45 @@ fn parses_growable_push_after_explicit_empty_collection() {
 
 #[test]
 fn rejects_empty_collection_even_when_later_push_would_reveal_type() {
-    let diagnostic = parse_single_file_ast_diagnostic("values ~= {}\n~values.push(1)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values ~= []\n~values.push(1)\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-TYPE-0002", None);
 }
 
 #[test]
 fn rejects_missing_collection_item_after_comma() {
-    let diagnostic = parse_single_file_ast_diagnostic("values ~= {1, , 2}\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values ~= [1, , 2]\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-SYNTAX-0027", None);
+}
+
+#[test]
+fn closing_brace_in_place_of_map_value_reports_missing_value() {
+    let source = "x = [\"key\" = } ]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0033",
+        Some("invalid_map_literal.missing_value_expression"),
+    );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the closing brace's source site");
+    };
+    let range = span.local().inline_range().expect("brace range");
+    assert_eq!(&source[range.start() as usize..range.end() as usize], "}");
 }
 
 /// `;` closes a scope, never a literal entry. Every entry position must name the authored token
 /// instead of dropping the rest of the entry window, including an entry that starts on the
 /// closer, which must not reach the expression parser's empty-fragment invariant.
 #[test]
-fn rejects_statement_terminator_in_curly_literal_entries() {
+fn rejects_statement_terminator_in_bracket_entries() {
     for source in [
-        "values ~= {1; 2}\n",
-        "values ~= {; 2}\n",
-        "values ~= {1, 2; 3}\n",
-        "values {I32} = {1; 2}\n",
-        "scores {String = I32} = {\"a\" = 1; \"b\" = 2}\n",
+        "values ~= [1; 2]\n",
+        "values ~= [; 2]\n",
+        "values ~= [1, 2; 3]\n",
+        "values [I32] = [1; 2]\n",
+        "scores [String = I32] = [\"a\" = 1; \"b\" = 2]\n",
     ] {
         let diagnostic = parse_single_file_ast_diagnostic(source);
 
@@ -362,7 +1094,7 @@ fn rejects_statement_terminator_in_curly_literal_entries() {
 #[test]
 fn parses_collection_get_with_fallback_handler_and_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "read_or_default |values {I32}, idx I32| -> I32:\n    return values.get(idx) catch:\n        then 0\n    ;\n;\n\nread_with_handler |values {I32}, idx I32| -> I32:\n    return values.get(idx) catch |err|:\n        io.line([: [err.message]])\n        then 0\n    ;\n;\n\nforward_read |values {I32}, idx I32| -> I32, Error!:\n    return values.get(idx)!\n;\n",
+        "read_or_default {values [I32], idx I32  -> I32:\n    return values.get(idx) catch:\n        then 0\n    ;\n}\n\nread_with_handler {values [I32], idx I32  -> I32:\n    return values.get(idx) catch |err|:\n        io.line([: [err.message]])\n        then 0\n    ;\n}\n\nforward_read {values [I32], idx I32  -> I32, Error!:\n    return values.get(idx)!\n}\n",
     );
 
     let fallback_body = function_body_by_name(&ast, &path_fork, &string_table, "read_or_default");
@@ -404,7 +1136,7 @@ fn parses_collection_get_with_fallback_handler_and_propagation() {
 #[test]
 fn parses_collection_mutators_and_length_calls() {
     let (ast, _, _) = parse_single_file_ast(
-        "values ~= {1, 2, 3}\n~values.set(1, 9) catch:\n;\n~values.push(4)\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
+        "values ~= [1, 2, 3]\n~values.set(1, 9) catch:\n;\n~values.push(4)\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
     );
     let body = start_function_body(&ast);
 
@@ -457,7 +1189,7 @@ fn parses_collection_mutators_and_length_calls() {
 #[test]
 fn parses_collection_mutators_with_explicit_receiver_tilde_prefix() {
     let (ast, _, _) = parse_single_file_ast(
-        "values ~= {1, 2, 3}\n~values.push(4)\n~values.set(1, 9) catch:\n;\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
+        "values ~= [1, 2, 3]\n~values.push(4)\n~values.set(1, 9) catch:\n;\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
     );
     let body = start_function_body(&ast);
 
@@ -494,7 +1226,7 @@ fn parses_collection_mutators_with_explicit_receiver_tilde_prefix() {
 
 #[test]
 fn accepts_unhandled_growable_collection_push() {
-    let (ast, _, _) = parse_single_file_ast("values ~= {1, 2, 3}\n~values.push(4)\n");
+    let (ast, _, _) = parse_single_file_ast("values ~= [1, 2, 3]\n~values.push(4)\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(push_expr) = &body[1].kind else {
@@ -512,7 +1244,7 @@ fn accepts_unhandled_growable_collection_push() {
 
 #[test]
 fn rejects_unhandled_fixed_collection_push_result() {
-    let diagnostic = parse_single_file_ast_diagnostic("items ~{2 I32} = {1, 2}\n~items.push(3)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("items ~[2 I32] = [1, 2]\n~items.push(3)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -524,7 +1256,7 @@ fn rejects_unhandled_fixed_collection_push_result() {
 #[test]
 fn rejects_catch_handler_on_growable_collection_push() {
     let diagnostic =
-        parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\n~values.push(4) catch:\n;\n");
+        parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\n~values.push(4) catch:\n;\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -536,10 +1268,10 @@ fn rejects_catch_handler_on_growable_collection_push() {
 #[test]
 fn rejects_propagation_on_growable_collection_push() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "append || -> Error!:
-    values ~= {1, 2, 3}
+        "append {  -> Error!:
+    values ~= [1, 2, 3]
     ~values.push(4)!
-;
+}
 ",
     );
 
@@ -552,7 +1284,7 @@ fn rejects_propagation_on_growable_collection_push() {
 
 #[test]
 fn parses_fixed_collection_push_with_fallback_handler() {
-    let (ast, _, _) = parse_single_file_ast("items ~{2 I32} = {1, 2}\n~items.push(3) catch:\n;\n");
+    let (ast, _, _) = parse_single_file_ast("items ~[2 I32] = [1, 2]\n~items.push(3) catch:\n;\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(push_expr) = &body[1].kind else {
@@ -568,10 +1300,10 @@ fn parses_fixed_collection_push_with_fallback_handler() {
 #[test]
 fn parses_fixed_collection_push_postfix_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "append || -> Error!:
-        items ~{2 I32} = {1, 2}
+        "append {  -> Error!:
+        items ~[2 I32] = [1, 2]
         ~items.push(3)!
-    ;
+    }
     ",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "append");
@@ -589,7 +1321,7 @@ fn parses_fixed_collection_push_postfix_propagation() {
 #[test]
 fn rejects_fixed_collection_push_fallback_value() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "items ~{2 I32} = {1, 2}
+        "items ~[2 I32] = [1, 2]
 ~items.push(3) catch:
     then 0
 ;
@@ -605,7 +1337,7 @@ fn rejects_fixed_collection_push_fallback_value() {
 
 #[test]
 fn rejects_mutating_collection_method_without_explicit_receiver_tilde() {
-    let diagnostic = parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\nvalues.push(4)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\nvalues.push(4)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -614,7 +1346,7 @@ fn rejects_mutating_collection_method_without_explicit_receiver_tilde() {
     );
 
     let fixed_diagnostic =
-        parse_single_file_ast_diagnostic("items ~{2 I32} = {1, 2}\nitems.push(3)\n");
+        parse_single_file_ast_diagnostic("items ~[2 I32] = [1, 2]\nitems.push(3)\n");
 
     assert_ast_diagnostic(
         &fixed_diagnostic,
@@ -626,7 +1358,7 @@ fn rejects_mutating_collection_method_without_explicit_receiver_tilde() {
 #[test]
 fn rejects_explicit_receiver_tilde_for_collection_get_and_length() {
     let get_diagnostic = parse_single_file_ast_diagnostic(
-        "values ~= {1, 2, 3}\nvalue = ~values.get(0) catch:\n    then 0\n;\n",
+        "values ~= [1, 2, 3]\nvalue = ~values.get(0) catch:\n    then 0\n;\n",
     );
     assert_ast_diagnostic(
         &get_diagnostic,
@@ -635,7 +1367,7 @@ fn rejects_explicit_receiver_tilde_for_collection_get_and_length() {
     );
 
     let length_diagnostic =
-        parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\nvalue = ~values.length()\n");
+        parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\nvalue = ~values.length()\n");
     assert_ast_diagnostic(
         &length_diagnostic,
         "MOTH-RULE-0047",
@@ -645,14 +1377,14 @@ fn rejects_explicit_receiver_tilde_for_collection_get_and_length() {
 
 #[test]
 fn parses_multiline_zero_argument_collection_and_map_builtins() {
-    let source = "values = {1, 2}\ncount = values.length(\n)\nscores ~{String = I32} = {\"Ada\" = 10}\n~scores.clear(\n)\n";
+    let source = "values = [1, 2]\ncount = values.length(\n)\nscores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear(\n)\n";
 
     parse_single_file_ast(source);
 }
 
 #[test]
 fn preserves_zero_argument_builtin_extra_argument_diagnostic() {
-    let diagnostic = parse_single_file_ast_diagnostic("values = {1, 2}\nvalues.length(1)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values = [1, 2]\nvalues.length(1)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -663,7 +1395,7 @@ fn preserves_zero_argument_builtin_extra_argument_diagnostic() {
 
 #[test]
 fn rejects_pull_method_as_unknown_collection_member() {
-    let diagnostic = parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\nvalues.pull(1)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\nvalues.pull(1)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -674,7 +1406,7 @@ fn rejects_pull_method_as_unknown_collection_member() {
 
 #[test]
 fn rejects_get_index_assignment_as_removed_syntax() {
-    let diagnostic = parse_single_file_ast_diagnostic("values = {1, 2, 3}\nvalues.get(0) = 9\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values = [1, 2, 3]\nvalues.get(0) = 9\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -686,7 +1418,7 @@ fn rejects_get_index_assignment_as_removed_syntax() {
 #[test]
 fn rejects_unhandled_collection_get_result() {
     let diagnostic =
-        parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\nvalue = values.get(0)\n");
+        parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\nvalue = values.get(0)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -698,7 +1430,7 @@ fn rejects_unhandled_collection_get_result() {
 #[test]
 fn preserves_nested_builtin_diagnostic_origin_under_whole_expression_catch() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "read |values {I32}, index I32| -> I32:\n    return values.get(index) + 1 catch then 0\n;\n",
+        "read {values [I32], index I32  -> I32:\n    return values.get(index) + 1 catch then 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "read");
     let NodeKind::Return(values) = &body[0].kind else {
@@ -772,7 +1504,7 @@ fn preserves_nested_builtin_diagnostic_origin_under_whole_expression_catch() {
 
 #[test]
 fn rejects_unhandled_collection_set_result() {
-    let diagnostic = parse_single_file_ast_diagnostic("values ~= {1, 2, 3}\n~values.set(0, 9)\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\n~values.set(0, 9)\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -784,7 +1516,7 @@ fn rejects_unhandled_collection_set_result() {
 #[test]
 fn rejects_collection_set_fallback_value() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "values ~= {1, 2, 3}\n~values.set(0, 9) catch:\n    then 0\n;\n",
+        "values ~= [1, 2, 3]\n~values.set(0, 9) catch:\n    then 0\n;\n",
     );
 
     assert_ast_diagnostic(
@@ -797,7 +1529,7 @@ fn rejects_collection_set_fallback_value() {
 #[test]
 fn rejects_discarded_collection_remove_success() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "drop_removed || -> Error!:\n    values ~= {1, 2, 3}\n    ~values.remove(0)!\n;\n",
+        "drop_removed {  -> Error!:\n    values ~= [1, 2, 3]\n    ~values.remove(0)!\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -829,7 +1561,7 @@ fn rejects_removed_builtin_error_helper_methods() {
 
 #[test]
 fn fixed_collection_literal_within_capacity_is_accepted() {
-    let (ast, _, string_table) = parse_single_file_ast("items {2 I32} = {1, 2}\n");
+    let (ast, _, string_table) = parse_single_file_ast("items [2 I32] = [1, 2]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(decl) = &body[0].kind else {
@@ -843,7 +1575,7 @@ fn fixed_collection_literal_within_capacity_is_accepted() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{2 I32}"
+        "[2 I32]"
     );
 }
 
@@ -854,7 +1586,7 @@ fn fixed_collection_literal_within_capacity_is_accepted() {
 #[test]
 fn parses_inferred_map_literal() {
     let (ast, _, string_table) =
-        parse_single_file_ast("scores ~= {\"Ada\" = 10, \"Grace\" = 12}\n");
+        parse_single_file_ast("scores ~= [\"Ada\" = 10, \"Grace\" = 12]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -881,13 +1613,13 @@ fn parses_inferred_map_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{String = I32}"
+        "[String = I32]"
     );
 }
 
 #[test]
 fn parses_explicit_empty_map_literal() {
-    let (ast, _, string_table) = parse_single_file_ast("scores {String = I32} = {}\n");
+    let (ast, _, string_table) = parse_single_file_ast("scores [String = I32] = [=]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -910,14 +1642,14 @@ fn parses_explicit_empty_map_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{String = I32}"
+        "[String = I32]"
     );
 }
 
 #[test]
 fn parses_map_literal_with_runtime_key_expression() {
     let (ast, _, _) = parse_single_file_ast(
-        "get_key || -> String:\n    return \"Ada\"\n;\n\nscores ~= {get_key() = 10}\n",
+        "get_key {  -> String:\n    return \"Ada\"\n}\n\nscores ~= [get_key() = 10]\n",
     );
     let body = start_function_body(&ast);
 
@@ -945,7 +1677,7 @@ fn parses_map_literal_with_runtime_key_expression() {
 
 #[test]
 fn parses_map_literal_with_bare_identifier_key_as_variable() {
-    let (ast, _, _) = parse_single_file_ast("key = \"Ada\"\nscores ~= {key = 10}\n");
+    let (ast, _, _) = parse_single_file_ast("key = \"Ada\"\nscores ~= [key = 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[1].kind else {
@@ -973,7 +1705,7 @@ fn parses_map_literal_with_bare_identifier_key_as_variable() {
 #[test]
 fn parses_map_literal_with_contextual_none_value() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~{String = I32?} = {\"Ada\" = none, \"Grace\" = 12}\n");
+        parse_single_file_ast("scores ~[String = I32?] = [\"Ada\" = none, \"Grace\" = 12]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1000,7 +1732,7 @@ fn parses_map_literal_with_contextual_none_value() {
 
 #[test]
 fn parses_map_literal_with_string_key_coercion() {
-    let (ast, _, _) = parse_single_file_ast("scores ~{String = I32} = {\"Ada\" = 10}\n");
+    let (ast, _, _) = parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1028,7 +1760,7 @@ fn parses_map_literal_with_string_key_coercion() {
 #[test]
 fn parses_nested_map_literal_value() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~{String = {String = I32}} = {\"group\" = {\"Ada\" = 10}}\n");
+        parse_single_file_ast("scores ~[String = [String = I32]] = [\"group\" = [\"Ada\" = 10]]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1056,7 +1788,7 @@ fn parses_nested_map_literal_value() {
 #[test]
 fn parses_map_type_alias_literal() {
     let (ast, _, string_table) =
-        parse_single_file_ast("Scores as {String = I32}\nscores Scores = {\"Ada\" = 10}\n");
+        parse_single_file_ast("Scores as [String = I32]\nscores Scores = [\"Ada\" = 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1079,48 +1811,76 @@ fn parses_map_type_alias_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "{String = I32}"
+        "[String = I32]"
     );
 }
 
 #[test]
 fn rejects_collection_first_mixed_collection_map_entries() {
-    let diagnostic = parse_single_file_ast_diagnostic("scores ~= {\"a\", \"b\" = 2}\n");
-
-    assert_ast_diagnostic(
-        &diagnostic,
+    let source = "scores ~= [1, \"key\" = 2]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
         "MOTH-SYNTAX-0033",
         Some("invalid_map_literal.mixed_collection_map_entries"),
     );
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the conflicting assignment's source span");
+    };
+    let range = span.local().inline_range().expect("map separator range");
+    let separator = source.rfind('=').expect("map entry has a separator");
+    assert_eq!(range.start() as usize, separator);
+    assert_eq!(range.end() as usize, separator + 1);
 }
 
 #[test]
-fn rejects_map_entry_in_explicit_collection_context() {
-    let diagnostic = parse_single_file_ast_diagnostic("values {String} = {\"a\" = 1}\n");
+fn map_literal_does_not_match_an_explicit_collection_type() {
+    let diagnostic = parse_single_file_ast_diagnostic("values [String] = [\"a\" = 1]\n");
 
-    assert_ast_diagnostic(
-        &diagnostic,
-        "MOTH-SYNTAX-0033",
-        Some("invalid_map_literal.mixed_collection_map_entries"),
-    );
+    assert_ast_diagnostic(&diagnostic, "MOTH-TYPE-0001", None);
 }
 
 #[test]
-fn rejects_double_equal_inside_collection_as_common_syntax_mistake() {
-    let diagnostic =
-        parse_single_file_ast_diagnostic("left = true\nright = false\nvalues ~= {left == right}\n");
+fn rejects_c_family_comparisons_in_bracket_heads() {
+    for (literal, reason) in [
+        ("[left == right]", "common_syntax_mistake.equality_operator"),
+        (
+            "[left == right: text]",
+            "common_syntax_mistake.equality_operator",
+        ),
+        ("[1, 2 == 3]", "common_syntax_mistake.equality_operator"),
+        (
+            "[true != false: text]",
+            "common_syntax_mistake.inequality_operator",
+        ),
+    ] {
+        let source = format!("left = true\nright = false\nvalues ~= {literal}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0031", Some(reason));
+    }
+}
 
-    assert_ast_diagnostic(
-        &diagnostic,
-        "MOTH-SYNTAX-0031",
-        Some("common_syntax_mistake.equality_operator"),
+#[test]
+fn separated_propagation_and_assignment_select_the_map_lane() {
+    let (ast, paths, strings) = parse_single_file_ast(concat!(
+        "read { -> I32, Error!:\n    return 4\n}\n",
+        "make { -> [I32 = I32], Error!:\n    items = [read()! = 1]\n    return items\n}\n",
+    ));
+    let body = function_body_by_name(&ast, &paths, &strings, "make");
+    let NodeKind::VariableDeclaration(items) = &body[0].kind else {
+        panic!("expected the map binding");
+    };
+    let entries = map_entries(&ast, items.value.initializer().expect("map literal"));
+    assert_eq!(
+        fixed_scalar_constant(&ast, entries[0].1),
+        Some(i32_value(1))
     );
 }
 
 #[test]
 fn rejects_unknown_bare_identifier_key() {
     let diagnostic =
-        parse_single_file_ast_diagnostic("scores ~{String = I32} = {unknown_key = 10}\n");
+        parse_single_file_ast_diagnostic("scores ~[String = I32] = [unknown_key = 10]\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-RULE-0034", None);
 }
@@ -1148,7 +1908,7 @@ fn handled_map_builtin_op(ast: &Ast, expression: ExprId) -> MapBuiltinOp {
 #[test]
 fn parses_map_get_with_catch_handler() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nvalue = scores.get(\"Ada\") catch:\n    then 0\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.get(\"Ada\") catch:\n    then 0\n;\n",
     );
     let body = start_function_body(&ast);
 
@@ -1168,7 +1928,7 @@ fn parses_map_get_with_catch_handler() {
 #[test]
 fn parses_map_get_with_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get_value |scores {String = I32}| -> I32, Error!:\n    return scores.get(\"Ada\")!\n;\n",
+        "get_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 
@@ -1182,7 +1942,7 @@ fn parses_map_get_with_propagation() {
 #[test]
 fn parses_map_contains() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nfound = scores.contains(\"Ada\")\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nfound = scores.contains(\"Ada\")\n",
     );
     let body = start_function_body(&ast);
 
@@ -1202,7 +1962,7 @@ fn parses_map_contains() {
 #[test]
 fn parses_map_set_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~{String = I32} = {\"Ada\" = 10}\n~scores.set(\"Linus\", 7) catch:\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7) catch:\n;\n",
     );
     let body = start_function_body(&ast);
 
@@ -1216,7 +1976,7 @@ fn parses_map_set_with_mutable_receiver() {
 #[test]
 fn parses_map_remove_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nremoved = ~scores.remove(\"Ada\") catch:\n    then 0\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nremoved = ~scores.remove(\"Ada\") catch:\n    then 0\n;\n",
     );
     let body = start_function_body(&ast);
 
@@ -1239,7 +1999,7 @@ fn parses_map_remove_with_mutable_receiver() {
 #[test]
 fn parses_map_clear_with_mutable_receiver() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~{String = I32} = {\"Ada\" = 10}\n~scores.clear()\n");
+        parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear()\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(expr) = &body[1].kind else {
@@ -1252,7 +2012,7 @@ fn parses_map_clear_with_mutable_receiver() {
 #[test]
 fn parses_map_length_as_property() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~{String = I32} = {\"Ada\" = 10}\ncount = scores.length\n");
+        parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\ncount = scores.length\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(count_decl) = &body[1].kind else {
@@ -1271,7 +2031,7 @@ fn parses_map_length_as_property() {
 #[test]
 fn rejects_map_get_index_assignment() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nscores.get(\"Ada\") = 5\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nscores.get(\"Ada\") = 5\n",
     );
 
     assert_ast_diagnostic(
@@ -1284,7 +2044,7 @@ fn rejects_map_get_index_assignment() {
 #[test]
 fn rejects_map_mutation_on_immutable_binding() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores {String = I32} = {\"Ada\" = 10}\n~scores.set(\"Linus\", 7)!\n",
+        "scores [String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7)!\n",
     );
 
     assert_ast_diagnostic(
@@ -1297,7 +2057,7 @@ fn rejects_map_mutation_on_immutable_binding() {
 #[test]
 fn rejects_map_contains_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nvalue = scores.contains(\"Ada\")!\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.contains(\"Ada\")!\n",
     );
 
     assert_ast_diagnostic(
@@ -1310,7 +2070,7 @@ fn rejects_map_contains_with_fallible_suffix() {
 #[test]
 fn rejects_map_clear_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~{String = I32} = {\"Ada\" = 10}\n~scores.clear()!\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear()!\n",
     );
 
     assert_ast_diagnostic(
@@ -1323,7 +2083,7 @@ fn rejects_map_clear_with_fallible_suffix() {
 #[test]
 fn rejects_map_length_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~{String = I32} = {\"Ada\" = 10}\ncount = scores.length!\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\ncount = scores.length!\n",
     );
 
     assert_ast_diagnostic(
@@ -1336,7 +2096,7 @@ fn rejects_map_length_with_fallible_suffix() {
 #[test]
 fn rejects_map_builtin_as_free_function() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~{String = I32} = {\"Ada\" = 10}\nvalue = get(scores, \"Ada\")!\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = get(scores, \"Ada\")!\n",
     );
 
     assert_ast_diagnostic(&diagnostic, "MOTH-RULE-0034", None);
@@ -1347,7 +2107,7 @@ fn map_builtin_wins_before_visible_value_name() {
     // A visible free function named `get` must not capture `scores.get(...)`.
     // Map member syntax is compiler-owned once the receiver has a map type.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get |key String| -> I32:\n    return 0\n;\n\nget_value |scores {String = I32}| -> I32, Error!:\n    return scores.get(\"Ada\")!\n;\n",
+        "get {key String  -> I32:\n    return 0\n}\n\nget_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 
@@ -1360,7 +2120,7 @@ fn map_builtin_wins_before_visible_value_name() {
 
 #[test]
 fn rejects_map_value_that_does_not_match_explicit_map_type() {
-    let failure = parse_single_file_ast_diagnostic("values {String = I32} = {\"a\" = \"no\"}\n");
+    let failure = parse_single_file_ast_diagnostic("values [String = I32] = [\"a\" = \"no\"]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()

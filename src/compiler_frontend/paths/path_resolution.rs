@@ -47,6 +47,9 @@ pub(crate) struct ResolvedDependencyFile {
 pub(crate) struct ProjectPathResolver {
     project_root: PathBuf,
     entry_root: PathBuf,
+    /// A direct template's supplied entry retains its lexical source identity.
+    #[cfg(test)]
+    direct_template_entry: Option<(PathBuf, PathBuf)>,
     /// Canonical source-backed package roots and their prepared public surfaces from Stage 0.
     source_package_roots: PreparedSourcePackageRoots,
     /// Module roots prepared by Stage 0. Resolver construction never discovers them.
@@ -56,12 +59,10 @@ pub(crate) struct ProjectPathResolver {
 }
 
 impl ProjectPathResolver {
-    /// WHAT: creates a resolver from canonical roots and Stage 0 module-root data.
-    /// WHY: path resolution may query prepared module boundaries, but it must not perform
-    ///      filesystem discovery during normal directory construction. Single-file compilation
-    ///      passes `ModuleRootTable::empty()` for bare `.moth` entries
-    ///      (`create_project_modules/compilation/single_file.rs:275-277`), so this constructor is
-    ///      also the production entry point for the supported no-module-root state.
+    /// Create a resolver from canonical roots and the caller's prepared module-root table.
+    ///
+    /// Directory builds and selected-file compilation supply the roots they have discovered.
+    /// Callers without module roots supply an empty table.
     pub(crate) fn new_with_module_roots(
         project_root: PathBuf,
         entry_root: PathBuf,
@@ -72,10 +73,19 @@ impl ProjectPathResolver {
         Self {
             project_root,
             entry_root,
+            #[cfg(test)]
+            direct_template_entry: None,
             source_package_roots,
             module_roots,
             source_file_kinds: source_file_kinds.clone(),
         }
+    }
+
+    /// Preserve the supplied direct-template entry when physical content has another root spelling.
+    #[cfg(test)]
+    pub(crate) fn with_direct_template_entry(mut self, entry: PathBuf, logical: PathBuf) -> Self {
+        self.direct_template_entry = Some((entry, logical));
+        self
     }
 
     /// Derive a resolver scoped to one independently compiled source-package boundary.
@@ -92,6 +102,10 @@ impl ProjectPathResolver {
         let mut resolver = self.clone();
         resolver.project_root = package_root.clone();
         resolver.entry_root = package_root;
+        #[cfg(test)]
+        {
+            resolver.direct_template_entry = None;
+        }
         resolver.module_roots = module_roots;
         resolver
     }
@@ -234,6 +248,12 @@ impl ProjectPathResolver {
         &self,
         canonical_file: &Path,
     ) -> Result<PathBuf, InfrastructureFailure> {
+        #[cfg(test)]
+        if let Some((entry, logical)) = &self.direct_template_entry
+            && canonical_file == entry
+        {
+            return Ok(logical.clone());
+        }
         if let Ok(relative_to_entry_root) = canonical_file.strip_prefix(&self.entry_root) {
             return Ok(relative_to_entry_root.to_path_buf());
         }

@@ -9,8 +9,7 @@
 //! WHY: one callable identity authority is consumed by direct projection,
 //! declaration-record projection, HIR origin seeding and generic-template extraction. Keeping
 //! the seed table and receiver-method signature projection in one module separates callable
-//! identity from the per-binding type and trait projection while preserving the proven,
-//! deterministic construction logic.
+//! identity from the per-binding type and trait projection.
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
@@ -21,7 +20,6 @@ use super::type_projection::{
     ProjectedReceiverMethodSignature, RootIndex, origin_category_mismatch_error,
     project_callable_return_contract, project_defaults_provenance,
     project_exported_generic_parameter_surfaces, project_folded_default, project_parameter_access,
-    project_parameter_contract,
 };
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::{
@@ -55,9 +53,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// [`OriginTypeId`] and a narrow `method_index` into the resolved public type-root table's
 /// `receiver_methods` vector so the projected signature is read once through the existing type
 /// owner rather than copied into the seed.
-/// WHY: consolidates the former `PublicCallableOriginSeed` and
-/// `DefinedPublicReceiverMethodTypeSurface` into one record so direct projection,
-/// declaration-record projection, HIR origin seeding and generic-template extraction all
+/// WHY: direct projection, declaration-record projection, HIR origin seeding and
+/// generic-template extraction all
 /// consume one authority without reconstructing path or origin. Private callables remain
 /// excluded by the upstream public-surface filter and never receive a seed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +82,13 @@ pub(crate) enum CallableSeedKind {
     },
 }
 
+/// Module-local tables for validating and naming callable seed identities.
+pub(super) struct CallableSeedLookup<'a> {
+    pub(super) strings: &'a StringTable,
+    pub(super) paths: &'a PathInternerFork,
+    pub(super) types: &'a TypeEnvironment,
+}
+
 /// Build the one transient callable seed table at the post-AST/pre-HIR public-projection
 /// boundary.
 ///
@@ -106,15 +110,19 @@ pub(crate) enum CallableSeedKind {
 /// Duplicate rejection: every duplicate exact declaration path and every duplicate stable public
 /// origin is rejected. Same-named methods on distinct receivers have distinct declaration paths
 /// (the source path includes the owning file) and distinct origins, so they remain valid.
-pub(crate) fn build_callable_seed_table(
+pub(super) fn build_callable_seed_table(
     export_bindings: &[ExportBinding],
     module_origin: &StableModuleOriginIdentity,
     public_nominal_type_origins: &FxHashMap<PathId, OriginTypeId>,
     root_table: &ResolvedPublicTypeRootTable,
     generic_function_templates: &FxHashMap<PathId, GenericFunctionTemplate>,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
+    lookup: CallableSeedLookup<'_>,
 ) -> Result<Vec<CallableSeed>, InfrastructureFailure> {
+    let CallableSeedLookup {
+        strings: string_table,
+        paths: path_fork,
+        types: type_environment,
+    } = lookup;
     let mut seeds = Vec::new();
 
     // Free-function seeds: match function export bindings to roots for the exact path and
@@ -166,9 +174,8 @@ pub(crate) fn build_callable_seed_table(
     let receiver_seed_start = seeds.len();
     if !root_table.receiver_methods.is_empty() {
         for (method_index, entry) in root_table.receiver_methods.iter().enumerate() {
-            let (receiver_path, expected_category) = match &entry.receiver {
-                ReceiverKey::Struct(path) => (path, OriginTypeCategory::Struct),
-                ReceiverKey::Choice(path) => (path, OriginTypeCategory::Choice),
+            let receiver_path = match &entry.receiver {
+                ReceiverKey::Custom(path) => path,
                 ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -192,15 +199,31 @@ pub(crate) fn build_callable_seed_table(
                     ))
                 },
             )?;
+            let receiver_definition = type_environment
+                .nominal_id_for_path(receiver_path)
+                .and_then(|id| type_environment.custom_type_definition(id))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "callable seed construction: a custom receiver key does not resolve \
+                             to a registered nominal type (receiver path: {receiver_path:?})",
+                        ),
+                    )
+                })?;
+            let expected_category = if receiver_definition.has_variants() {
+                OriginTypeCategory::Choice
+            } else {
+                OriginTypeCategory::Struct
+            };
             if receiver_origin.category() != expected_category {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "callable seed construction: a receiver-method entry's receiver key expects \
-                     a {expected_category:?} origin but the resolved nominal origin is a {:?} \
-                     (receiver path: {:?}); the receiver key and stable origin category disagree",
+                        "callable seed construction: receiver type shape expects a \
+                         {expected_category:?} origin but the resolved nominal origin is a {:?} \
+                         (receiver path: {receiver_path:?})",
                         receiver_origin.category(),
-                        receiver_path
                     ),
                 ));
             }
@@ -231,7 +254,7 @@ pub(crate) fn build_callable_seed_table(
                 entry.function_path,
                 method_origin,
                 generic_template,
-                CallableEvaluation::Runtime,
+                entry.evaluation,
                 CallableSeedKind::ReceiverMethod {
                     receiver_origin: receiver_origin.clone(),
                     method_index,
@@ -376,11 +399,6 @@ pub(crate) fn project_receiver_method_signatures(
                     type_identity,
                     access,
                     folded_default,
-                    contract: project_parameter_contract(
-                        declaration.contract,
-                        type_environment,
-                        canonical_context,
-                    )?,
                 })
             })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
@@ -482,6 +500,7 @@ pub(super) fn receiver_method_semantics_from_seed(
         })?;
     Ok(PublicReceiverMethodSemantics {
         method_origin: seed.origin.clone(),
+        evaluation: seed.evaluation,
         category: if seed.generic_template {
             PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: signature.generic_parameters.clone(),

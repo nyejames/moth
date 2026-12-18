@@ -2,15 +2,15 @@
 -- declared F32, so they agree with folding. Under F32, 16777217
 -- rounds to 16777216.0, which discriminates a raw-carrier comparison.
 
-runtime_eq |a U32, b F32| -> Bool:
+runtime_eq {a U32, b F32  -> Bool:
     converted F32 = cast a
     return converted is b
-;
+}
 
-runtime_lt |b F32, a U32| -> Bool:
+runtime_lt {b F32, a U32  -> Bool:
     converted F32 = cast a
     return b < converted
-;
+}
 
 big #U32 = 16777217
 rounded_big #F32 = cast big

@@ -23,10 +23,16 @@ pub struct SseClient {
     pub sender: SyncSender<()>,
 }
 
+/// Latest build-attempt status and the independently retained last successful served generation.
+///
+/// Failures replace the attempt version, status, error page and summary, while retaining the
+/// output root, entry, site config and artifact snapshot from the last success. Before a success,
+/// the output root is the command-selected fallback.
 #[derive(Debug, Clone)]
 pub struct BuildState {
     pub last_build_ok: bool,
     pub last_error_html: Option<String>,
+    /// SSE and runtime-report freshness use the latest attempt version, including failures.
     pub last_build_version: u64,
     pub entry_page_rel: Option<PathBuf>,
     pub output_dir: PathBuf,
@@ -34,6 +40,7 @@ pub struct BuildState {
     pub served_artifacts: ServedArtifactSnapshot,
     /// Validated HTML entry paths published with the matching artifact generation.
     pub served_html_entries: ServedHtmlEntrySnapshot,
+    /// Last successful snapshot generation, carried by responses served from that snapshot.
     pub served_artifacts_version: u64,
     pub html_site_config: HtmlSiteConfig,
     pub last_build_messages_summary: String,

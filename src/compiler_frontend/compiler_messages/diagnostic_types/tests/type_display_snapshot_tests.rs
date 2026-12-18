@@ -15,9 +15,7 @@ use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_
 use crate::compiler_frontend::compiler_messages::diagnostic_types::{
     TypeDisplayCapacityError, TypeDisplayId,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::display::TypeDisplayView;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
@@ -52,28 +50,30 @@ fn snapshot_spelling_matches_live_for_every_shape() {
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
     let dec_type = environment.intern_number(NumberScale::ZERO);
     let dec2_type = environment.intern_number(NumberScale::new(2).expect("scale 2 fits"));
-    let (_, config_type) = environment.register_nominal_struct(struct_definition(config, false));
-    let (_, settings_type) = environment.register_nominal_struct(struct_definition(settings, true));
-    let (_, status_type) = environment.register_nominal_choice(choice_definition(
+    let (_, config_type) = environment.register_nominal_custom(struct_definition(config));
+    let (_, settings_type) = environment.register_nominal_custom(struct_definition(settings));
+    let (_, status_type) = environment.register_nominal_custom(choice_definition(
         status,
         Box::new([
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: Box::new([FieldDefinition {
+                    name: PathId::ROOT,
+                    type_id: i32_type,
+                    span: None,
+                }]),
                 span: None,
             },
         ]),
     ));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let fixed_collection = environment.intern_collection(i32_type, Some(3));
     let open_collection = environment.intern_collection(i32_type, None);
@@ -97,12 +97,12 @@ fn snapshot_spelling_matches_live_for_every_shape() {
         (dec_type, "Dec"),
         (dec2_type, "Dec2"),
         (config_type, "Config"),
-        (settings_type, "const record Settings"),
+        (settings_type, "Settings"),
         (status_type, "Status::{Ready, Failed(...)}"),
         (box_of_i32, "Box of I32"),
-        (fixed_collection, "{3 I32}"),
-        (open_collection, "{I32}"),
-        (map_type, "{String = I32}"),
+        (fixed_collection, "[3 I32]"),
+        (open_collection, "[I32]"),
+        (map_type, "[String = I32]"),
         (option_type, "I32?"),
         (function_type, "Function(I32 -> Bool)"),
         (external_type, "External(7)"),
@@ -124,8 +124,8 @@ fn snapshot_spelling_matches_live_for_nested_combinations() {
     let bool_type = environment.builtins().bool;
     let string_type = environment.builtins().string;
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let (_, config_type) = environment.register_nominal_struct(struct_definition(config, false));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+    let (_, config_type) = environment.register_nominal_custom(struct_definition(config));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let box_of_two =
         environment.intern_generic_instance(box_base, Box::new([i32_type, string_type]));
@@ -163,14 +163,14 @@ fn snapshot_spelling_matches_live_for_nested_combinations() {
             "Function(Function(I32 -> I32), String -> Bool)",
         ),
         (fallible, "Function(I32 -> Config, String!)"),
-        (optional_collection, "{3 I32}?"),
-        (map_of_box, "{String = Box of I32}"),
+        (optional_collection, "[3 I32]?"),
+        (map_of_box, "[String = Box of I32]"),
         (box_of_two, "Box of I32, String"),
-        (collection_of_option, "{I32?}"),
-        (fixed_collection_of_option, "{3 I32?}"),
+        (collection_of_option, "[I32?]"),
+        (fixed_collection_of_option, "[3 I32?]"),
         (
             dual_parameter_function,
-            "Function(Box of I32, {String = Box of I32} -> I32, Bool, String!)",
+            "Function(Box of I32, [String = Box of I32] -> I32, Bool, String!)",
         ),
     ];
     assert_snapshot_spellings(&environment, &strings, paths.paths(), &cases);
@@ -233,21 +233,23 @@ fn snapshot_spelling_matches_live_for_generic_instance_of_choice() {
 
     let mut environment = TypeEnvironment::new();
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let (outcome_base, _) = environment.register_nominal_choice(choice_definition(
+    let (outcome_base, _) = environment.register_nominal_custom(choice_definition(
         outcome,
         Box::new([
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: Box::new([FieldDefinition {
+                    name: PathId::ROOT,
+                    type_id: i32_type,
+                    span: None,
+                }]),
                 span: None,
             },
         ]),
@@ -262,7 +264,6 @@ fn snapshot_spelling_matches_live_for_generic_instance_of_choice() {
 fn snapshot_spelling_matches_live_fallbacks_without_path_names() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerBuilder::new();
-    let config = test_path(&mut paths, &mut strings, "Config");
     let settings = test_path(&mut paths, &mut strings, "Settings");
     let status = test_path(&mut paths, &mut strings, "Status");
     let boxed = test_path(&mut paths, &mut strings, "Box");
@@ -270,18 +271,17 @@ fn snapshot_spelling_matches_live_fallbacks_without_path_names() {
 
     let mut environment = TypeEnvironment::new();
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let (_, config_type) = environment.register_nominal_struct(struct_definition(config, false));
-    let (_, settings_type) = environment.register_nominal_struct(struct_definition(settings, true));
-    let (_, status_type) = environment.register_nominal_choice(choice_definition(
+    let (_, settings_type) = environment.register_nominal_custom(struct_definition(settings));
+    let (_, status_type) = environment.register_nominal_custom(choice_definition(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]),
     ));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let bare_map = environment.intern_constructed(
         TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap),
@@ -299,8 +299,7 @@ fn snapshot_spelling_matches_live_fallbacks_without_path_names() {
     );
 
     let cases: Vec<(TypeId, &str)> = vec![
-        (config_type, "<anonymous struct>"),
-        (settings_type, "const record <anonymous struct>"),
+        (settings_type, "<anonymous struct>"),
         (status_type, "<choice>::{Ready}"),
         (box_of_i32, "<generic> of I32"),
         (bare_map, "Map"),
@@ -324,12 +323,12 @@ fn snapshot_string_remap_rewrites_generic_parameter_and_variant_names() {
 
     let mut environment = TypeEnvironment::new();
     let generic_type = environment.intern_generic_parameter(GenericParameterId(0), t_name);
-    let (_, status_type) = environment.register_nominal_choice(choice_definition(
+    let (_, status_type) = environment.register_nominal_custom(choice_definition(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Unit,
+            payload: Box::new([]),
             span: None,
         }]),
     ));
@@ -359,10 +358,10 @@ fn snapshot_path_remap_rewrites_struct_choice_and_instance_paths() {
 
     let mut environment = TypeEnvironment::new();
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let (_, config_type) = environment.register_nominal_struct(struct_definition(config, false));
+    let (_, config_type) = environment.register_nominal_custom(struct_definition(config));
     let (_, status_type) =
-        environment.register_nominal_choice(choice_definition(status, Box::new([])));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(boxed, false));
+        environment.register_nominal_custom(choice_definition(status, Box::new([])));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(boxed));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let (mut snapshot, display_ids) =
         build_snapshot(&environment, &[config_type, status_type, box_of_i32]);
@@ -389,7 +388,7 @@ fn snapshot_path_remap_rewrites_struct_choice_and_instance_paths() {
     );
     assert_eq!(
         snapshot.display(display_ids[1], &dest_strings, dest_table),
-        "Status::{}"
+        "Status"
     );
     assert_eq!(
         snapshot.display(display_ids[2], &dest_strings, dest_table),
@@ -401,8 +400,7 @@ fn snapshot_path_remap_rewrites_struct_choice_and_instance_paths() {
 fn snapshot_path_remap_rewrites_the_root_path_word() {
     // The root path encodes as data word 0, so the remap must rewrite that word as well.
     let mut environment = TypeEnvironment::new();
-    let (_, root_type) =
-        environment.register_nominal_struct(struct_definition(PathId::ROOT, false));
+    let (_, root_type) = environment.register_nominal_custom(struct_definition(PathId::ROOT));
     let (mut snapshot, display_ids) = build_snapshot(&environment, &[root_type]);
 
     let mut dest_strings = StringTable::new();
@@ -426,8 +424,7 @@ fn snapshot_renders_after_source_environment_is_dropped() {
     let config = test_path(&mut paths, &mut strings, "Config");
     let (snapshot, display_id) = {
         let mut environment = TypeEnvironment::new();
-        let (_, config_type) =
-            environment.register_nominal_struct(struct_definition(config, false));
+        let (_, config_type) = environment.register_nominal_custom(struct_definition(config));
         let (snapshot, display_ids) = build_snapshot(&environment, &[config_type]);
         (snapshot, display_ids[0])
     };
@@ -494,28 +491,29 @@ fn appending_snapshot_offsets_records_and_child_arenas_without_deduplication() {
     let mut environment = TypeEnvironment::new();
     let string_type = environment.builtins().string;
     let i32_type = environment.intern_builtin_key(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let (_, config_type) =
-        environment.register_nominal_struct(struct_definition(config_path, false));
-    let (_, choice_type) = environment.register_nominal_choice(choice_definition(
+    let (_, config_type) = environment.register_nominal_custom(struct_definition(config_path));
+    let (_, choice_type) = environment.register_nominal_custom(choice_definition(
         status_path,
         Box::new([
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: Box::new([FieldDefinition {
+                    name: PathId::ROOT,
+                    type_id: i32_type,
+                    span: None,
+                }]),
                 span: None,
             },
         ]),
     ));
-    let (box_base, _) = environment.register_nominal_struct(struct_definition(box_path, false));
+    let (box_base, _) = environment.register_nominal_custom(struct_definition(box_path));
     let box_of_i32 = environment.intern_generic_instance(box_base, Box::new([i32_type]));
     let generic_type = environment.intern_generic_parameter(GenericParameterId(0), t_name);
     let option_type = environment.intern_option(i32_type);

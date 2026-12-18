@@ -7,11 +7,11 @@
 Bind individual symbols or the whole namespace:
 
 [codeblock, $code "moth":
-    @core/math PI, sin, clamp
+    @core/math pi, sin, clamp
 
     @core/math
 
-    angle = math.PI / 2.0
+    angle = math.pi / 2.0
     result = math.sin(angle)
 ]
 
@@ -31,37 +31,37 @@ A namespace alias creates a file-local name:
     ]
 
     [td:
-        [: `PI`]
+        [: `pi`]
         [: `F64`]
         [: pi]
     ]
 
     [td:
-        [: `TAU`]
+        [: `tau`]
         [: `F64`]
         [: 2 * pi]
     ]
 
     [td:
-        [: `E`]
+        [: `e`]
         [: `F64`]
         [: Euler's number]
     ]
 
     [td:
-        [: `SQRT_2`]
+        [: `sqrt_2`]
         [: `F64`]
         [: square root of 2]
     ]
 
     [td:
-        [: `LN_2`]
+        [: `ln_2`]
         [: `F64`]
         [: natural log of 2]
     ]
 
     [td:
-        [: `LN_10`]
+        [: `ln_10`]
         [: `F64`]
         [: natural log of 10]
     ]
@@ -71,6 +71,9 @@ Constants form compile-time `F64` values. Projection preserves their exact
 binary64 identity and checks finiteness before they enter Moth expressions.
 They fold into expressions without runtime lookups. This does not make calls
 to the package's functions compile-time operations.
+
+These are the Moth-facing names. Constants use `snake_case`, with no uppercase
+compatibility aliases. Host implementation names retain their own spelling.
 
 ### Functions
 
@@ -275,8 +278,7 @@ at the shared external `F64` boundary before ordinary Moth code observes it.
 That boundary is a fatal integrity guard, not implicit built-in failure: it halts
 unless a declared builtin `Error!` contract returns it, with code 304 for a
 non-finite result. `NaN`, positive infinity and negative infinity never become
-valid Moth `F64` values. See @../../../progress (Progress) for current compiler
-support.
+valid Moth `F64` values.
 
 This guard adds no recoverable adapter for a foreign implementation that throws
 unexpectedly or otherwise violates its declared value contract.
@@ -287,7 +289,7 @@ or make this fatal integrity guard catchable.
 ### Numerical contract
 
 Angles are radians for `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and
-`atan2`. `PI` is the radian measure of a half turn and `TAU` of a full turn.
+`atan2`. `pi` is the radian measure of a half turn and `tau` of a full turn.
 
 A mathematical result that is undefined or infinite produces no Moth `F64`.
 The shared external `F64` boundary rejects the non-finite host result with
@@ -313,7 +315,7 @@ argument, fails at the same boundary.
 exceeds `max` the upper bound wins, so the result is `max`.
 
 `atan2(y, x)` returns the angle of the point `(x, y)` from the positive x
-axis, between negative `PI` and `PI`.
+axis, between negative `pi` and `pi`.
 
 `hypot(x, y)` returns the square root of `x * x + y * y` and avoids
 intermediate overflow.
@@ -336,28 +338,18 @@ the nearest `F64` to its mathematical value.
 
 All parameters use shared access. No function requires mutable access. Every function returns a fresh `F64` value.
 
-### Backend behaviour
-
-HTML-JS lowers each function to a JavaScript `Math` expression. `clamp` lowers to `Math.min(Math.max(x, min), max)`. Constants fold into the expression at compile time.
-
-HTML-Wasm lacks a Wasm lowering for these functions. See @../../../progress (progress matrix) for current target availability.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/math/sin` face rejection. Use direct selections or a namespace clause.
 - Named arguments lack support. Binding-backed calls stay positional-only.
 - The package does not expose receiver methods, opaque types or `Error!` channels.
 
-### Deferred surfaces
+### Numeric types
 
-This package has an `F64`-only API. It provides no `F16`/`F32` overloads or
-generic Math API. An `F64` parameter receives an `F64` value, not an implicit
-conversion from a bound integer or narrower float. Use plain `cast` at a
-concrete typed receiver when conversion is needed. A cast around an `F64`
-result doesn't add native lower-precision support. Richer Math and Wasm
-lowerings remain deferred. Fast Math has a separate contract and doesn't change
-these regular helpers. See @../../../casts (Casts) and
-@../../../progress/packages-and-builders (Packages and builders progress).
+These functions take `F64`. Bound integers and narrower floats need an
+explicit `cast` at a concrete typed receiver. Casting the result changes
+its type after the operation. The calculation still uses `F64`.
+See @../../../casts (Casts).
 
 ### Related concepts
 

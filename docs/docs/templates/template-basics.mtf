@@ -1,47 +1,203 @@
-**Entries and page fragments.** HTML pages come from directories that contain
-`@entry.moth`. A bare direct top-level [$html:<code>&#91;...&#93;</code>] must fold into static page output, while
-[$html:<code>~&#91;...&#93;</code>] deliberately publishes a runtime body fragment.
-Direct const root `$in` inserts supply builder metadata. See @../project-structure/#entry-config (Entry metadata and builder slots) for their rules.
-
-Templates create owned `String` values.
-
-They use square brackets. Collections and maps use braces.
-
-[codeblock, $code "moth":
-    name = "Priya"
-
-    greeting = [:
-        Hello, [name]
-    ]
-]
+A collection head builds elements. A template body composes contributions.
+A slot takes a contribution and composes it where the wrapper declares the slot.
 
 ### Head and body @#head-and-body
 
-A colon separates the template head from its body.
-
 [codeblock, $code "moth":
-    ["prefix": body]
+    first = "Moth"
+    second = "docs"
+
+    parts = [first, second]                -- [String]
+    page = [..first, ..second]             -- String, "Mothdocs"
+    message String = [..first: [second]!]  -- "Moth docs!"
+    labels [String] = [first:[second]]     -- ["Moth", "docs"]
 ]
 
-The head separates each meaningful item with a comma, including directives.
-Source directives use separate attachment rules. The head may contain:
+`String` is an alias for `["[Char]"]`. Each item in `parts` adds a whole string.
+The two dots in `page` spread each string into its characters. Spread
+opens exactly one level. Spreading `parts` gives two strings again.
+To join a list of strings, let a loop contribute each one to a text body.
 
-- a value or helper template
-- directives
-- slot declarations and insert contributions
-- final `if` or `loop` control-flow suffixes
+[codeblock, $code "moth":
+    joined String = [loop parts |part|:[part]]
+]
 
-The final `if` suffix conditionally includes one body for a true `Bool` or a
-present option capture. The final `loop` suffix repeats its body with an
-ordinary loop header. Template control flow excludes `else`, `else if`,
-`break` and `continue`. Use ordinary Moth code for richer decisions.
+The colon opens a body and leaves the head items alone. The body uses the
+element type of the result. In `message` it adds a space, the characters
+in `second` and an exclamation mark. In `labels` it adds `second` as
+one string.
 
-The body contains authored text and nested templates.
+### One expression per body child
 
-Authored `.moth` templates must close with a closing square bracket.
+[codeblock, $code "moth":
+    names = [first]                   -- one text in a collection
+    heading = [:Welcome to [first]]   -- one text
+    cells = [td:[first][second]]      -- two cells
+    cell = [td:[:[first][second]]]    -- one cell
+]
 
-Truncated heads, bodies, nested children and directive-argument templates are
-syntax errors.
+Outside a body, square brackets around a value construct a collection.
+Inside a body, they insert one expression. The HTML package's `td` helper
+wraps each direct child in a cell. Grouping changes the number of cells
+even when the text is identical.
+
+A bare comma list cannot stand in for one expression in a body. Write two
+children to contribute separately. To supply a collection expression as one
+child, put the collection inside the insertion brackets.
+
+Spread belongs to a construction head. A body already composes a child
+collection, so use `["[first]"]` there. A bare `["[..first]"]` in that
+position is invalid. To build one collection from two pieces before inserting
+it, use `["[[..first, ..second]]"]`. The outer brackets insert one expression
+and the inner brackets construct its value.
+
+[codeblock, $code "moth":
+    one [I32] = [:[[1, 2]]]       -- one child contributes two numbers
+    two [I32] = [:[1][2]]         -- two children contribute one each
+    invalid [I32] = [:[1, 2]]     -- error at the comma
+]
+
+### Nested collections and empty children
+
+A nested template builds a collection of its own. The receiving body
+determines how that value contributes.
+
+[codeblock, $code "moth":
+    numbers [I32] = [:
+        [:[1][2]]
+        [:[3][4]]
+    ]
+
+    rows [[I32]] = [:
+        [:[1][2]]
+        [:[3][4]]
+    ]
+]
+
+Each child builds a pair of integers. The first body collects four integers.
+The second collects two rows. The same distinction matters for an empty row.
+
+[codeblock, $code "moth":
+    empty [[I32]] = []         -- no rows
+    single [[I32]] = [:[]]     -- one empty row
+    invalid [[I32]] = [:[:]]   -- an empty body supplies no row
+    numbers [I32] = [:[1][:]]  -- an empty body supplies no integer
+    words [String] = [:[""]]   -- one empty text
+]
+
+In `single`, the child `["[]"]` builds one empty collection of integers.
+In `invalid`, remove the inner colon to supply the same empty row.
+In `numbers`, each element must be an integer. There is no empty integer,
+so supply a number or omit the last child. In `words`, the quoted literal
+supplies a text value even though it contains no characters.
+
+### When a body can be empty
+
+Use an empty value when you need one. An ordinary colon starts a body and
+requires content, even if the result type is already known.
+
+[codeblock, $code "moth":
+    numbers [I32] = []
+    text = ""
+    fragment = [..page]
+
+    invalid [I32] = [:]     -- use []
+    redundant = [..page:]   -- use [..page]
+]
+
+A wrapper gives an empty body a specific job. Suppose a card has a default
+title and default content.
+
+[codeblock, $code "moth":
+    card #= [:<h1>[$slot title = "Draft"]</h1>[$slot = "Body"]]
+    defaults = [card:]
+    no_title = [card:[$in title:]]
+    no_body = [card:[""]]
+]
+
+The first application uses both defaults. The second supplies an empty title
+and keeps the body. The third keeps the title and supplies empty text for the
+body. Supplying an empty value and leaving a slot unfilled have different
+effects.
+
+Only discarded layout is ignored. Whitespace that contributes characters
+remains content. A valid body can produce an empty value or run zero times.
+The compiler checks what the author supplied before evaluating the body.
+
+### Applying wrappers
+
+A wrapper declares slots. Apply it with a colon, even when you have no body
+content to supply. A head may apply one receiving wrapper. Ordinary output
+before it stays outside. Arguments after it go to the wrapper's slots.
+
+[codeblock, $code "moth":
+    prefix = "<main>"
+    logo = "images/logo.svg"
+
+    image = [img, logo:Moth logo]
+    opening = [..prefix, img, logo:Moth logo]
+]
+
+In `opening`, spread adds the characters of `prefix` to the page.
+The path fills one slot in `img`. That slot already composes the path into
+the image, so applying spread directly to `logo` is an error.
+See @#template-slots (Template slots) for positional, named and default slots.
+
+A named insert must follow its receiver in the head. A formatter or named
+style insert may share a head with that receiver. Separate head items with
+commas. The final `if` or `loop` suffix controls the body. Use ordinary code
+for `else`, `else if`, `break` and `continue`.
+
+Authored `.moth` templates require a closing square bracket, including nested
+templates and directive arguments.
+
+### Formatting values as text
+
+Moth formats supported builtin values when a body or slot already expects
+text. A declared text receiver, a text formatter or literal body text can
+establish that context. Layout whitespace alone cannot.
+
+A character contributes itself. A character collection contributes its
+characters. Moth formats `Bool`, fixed-width integers, binary floats and
+decimal values as text. A `Byte`, `Error` or optional value has no automatic
+formatting. Use an explicit conversion where one exists or supply the
+text yourself.
+
+[codeblock, $code "moth":
+    count I32 = 42
+    numbers = [:[count]]             -- [I32], one number
+    label = [:Count: [count]]        -- "Count: 42"
+    caption = [:[count] items]       -- "42 items"
+    digits String = [:[count]]       -- "42"
+    chars [Char] = [:[count]]        -- "42", same type
+    paragraph = [p:[count]]          -- the paragraph slot receives text
+
+    invalid String = [count]         -- an I32 cannot fill a Char element
+    also_invalid = [count: items]    -- the body leaves head items alone
+]
+
+The annotations on `digits` and `chars` give their bodies the same
+text context. Neither spelling formats an ordinary head item.
+
+A string next to a number cannot establish the element type on its own.
+Give the body a receiving type when the values disagree.
+
+[codeblock, $code "moth":
+    name = "Priya"
+    count I32 = 42
+    ambiguous = [:[name][count]]       -- conflicting element types
+    badge String = [:[name][count]]    -- "Priya42"
+]
+
+For a Custom Type that implements `CASTABLE_TO_STRING`, convert the value
+explicitly before inserting it. The declaration supplies the cast target.
+
+[codeblock, $code "moth":
+    spelling String = cast setting
+    description = [:Port: [spelling]]
+]
+
+See @../traits/#core-cast-traits (Core cast traits) for the port example.
 
 ### Capture and text
 
@@ -68,33 +224,28 @@ Use string insertion when a template needs literal square brackets.
 
 ### Compile-time and runtime forms
 
-A template may:
-
-- fully fold to a compile-time string
-- remain as runtime string construction
-
-The source-level result stays an owned `String`.
-
-Templates do not become source-visible function values.
+A completed construction produces an ordinary collection. Its inputs and the
+receiving context determine whether it can be built at compile time.
+See @../collections/#collection-literals (Collection literals) for inference.
 
 Runtime fixed binary-float interpolation and compile-time folding use the same
 Moth formatter.
 
 ### MON data boundary
 
-Unevaluated template syntax is not a MON string literal. A folded compile-time template and an evaluated runtime template are each an ordinary serialisable `String` for their producer; which side produced the text never changes document validity. There is no automatic MON interpolation. See @../mon/#mon-format (MON format).
+Unevaluated template syntax is not a MON string literal. A folded compile-time template and an evaluated runtime template are each an ordinary serialisable text value for their producer; which side produced the text never changes document validity. There is no automatic MON interpolation. See @../mon/#mon-format (MON format).
 
 ### Page fragments
 
 A direct top-level template contributes output only in `@entry.moth`.
 
 - direct bare [$html:<code>&#91;...&#93;</code>] must be compile-time foldable and becomes a static fragment
-- direct [$html:<code>~&#91;...&#93;</code>] reserves a runtime fragment slot, even if its content can fold
+- a direct fragment with the source directive `$runtime` reserves a runtime fragment slot, even if its content can fold
 - a bare direct fragment with runtime-dependent content is an error rather than an implicit runtime fallback
-- a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination; a runtime-marked named insert is invalid
+- a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination, and `$runtime` on a named insert is invalid
 - ordinary direct const fragments and runtime body fragments render into the page body
-- a template assigned to a binding or returned from a function remains a `String`
-  value and does not become a page fragment by itself
+- an assigned or returned construction retains its resolved type
+- a direct HTML fragment receives `String`. Emit a completed text value with `["[..page]"]`. The ordinary `["[page]"]` would build a collection of texts
 
 Only a direct root insert reaches builder routing. A nested or stored insert stays
 ordinary template composition. Runtime top-level named builder inserts are not
@@ -102,7 +253,10 @@ part of the contract.
 
 A [$html:<code>&#91;$note: ...&#93;</code>] child in a template body discards its balanced body without creating a fragment. Ordinary
 assigned, returned and nested templates keep their own const/runtime rules.
-The old direct [$html:<code>#&#91;...&#93;</code>] entry-fragment spelling is removed.
+`$runtime` takes no operand and follows ordinary source-directive attachment
+to exactly one following direct entry fragment. It belongs above the fragment,
+not inside its template head. The former `~` and `#` fragment prefixes are
+invalid.
 
 Page assembly is owned by Project Structure. Const-template rules, including
 builder slot contributions, are owned by @../constants/#const-templates (Const

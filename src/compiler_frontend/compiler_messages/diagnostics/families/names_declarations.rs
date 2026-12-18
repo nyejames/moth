@@ -78,7 +78,7 @@ unit_code! {
         BuiltinType = 1,
         Keyword = 2,
         CoreTrait = 3,
-        ParameterContract = 5,
+        PredefinedTypeAlias = 4,
     }
 }
 /// Assignment reasons, including the authored write operator, fit one word.
@@ -185,7 +185,6 @@ unit_code! {
         TraitIncompatibilitySemicolon = 19,
         MissingInitializerExpression = 20,
         ConstFunctionCannotBeGeneric = 21,
-        ConstFunctionCannotBeReceiverMethod = 22,
         ConstFunctionUnsupportedParameter = 23,
         ConstFunctionCannotReturnError = 24,
         ConstFunctionCannotReturnNever = 25,
@@ -255,9 +254,6 @@ impl InvalidDeclarationCode {
             }
             InvalidDeclarationReason::ConstFunctionCannotBeGeneric => {
                 (Self::ConstFunctionCannotBeGeneric, None)
-            }
-            InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-                (Self::ConstFunctionCannotBeReceiverMethod, None)
             }
             InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => (
                 Self::ConstFunctionUnsupportedParameter,
@@ -334,9 +330,6 @@ impl InvalidDeclarationCode {
             Self::ConstFunctionCannotBeGeneric => {
                 InvalidDeclarationReason::ConstFunctionCannotBeGeneric
             }
-            Self::ConstFunctionCannotBeReceiverMethod => {
-                InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod
-            }
             Self::ConstFunctionUnsupportedParameter => {
                 InvalidDeclarationReason::ConstFunctionUnsupportedParameter {
                     parameter_name: detail?,
@@ -372,6 +365,7 @@ unit_code! {
         CheckedBlock = 9,
         AsyncBlock = 10,
         RuntimeAnonymousRecord = 11,
+        CallbackSlot = 12,
     }
 }
 
@@ -397,6 +391,7 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::CheckedBlock => (Self::CheckedBlock, None),
             DeferredFeatureReason::AsyncBlock => (Self::AsyncBlock, None),
             DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
+            DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
         }
     }
 
@@ -415,6 +410,7 @@ impl DeferredFeatureCode {
             Self::CheckedBlock => DeferredFeatureReason::CheckedBlock,
             Self::AsyncBlock => DeferredFeatureReason::AsyncBlock,
             Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
+            Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
         })
     }
 }
@@ -433,12 +429,14 @@ unit_code! {
         ChoicePayloadDefaultValue = 2,
         CompileTimeParameterDeferred = 3,
         ThisNotAllowed = 4,
-        TrailingComma = 5,
         TraitReceiverMustBeThis = 6,
         TraitMutableThisOnlyFirstParameter = 7,
         TraitBareThisOnlyReceiver = 8,
         TraitRequirementDefaultValue = 9,
         MissingDefaultValue = 10,
+        ExpectedParameter = 11,
+        CallbackNestingLimit = 12,
+        ExpectedCallbackMemberBoundary = 13,
     }
 }
 

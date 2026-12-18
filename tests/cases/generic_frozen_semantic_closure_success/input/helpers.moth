@@ -8,14 +8,14 @@ Frozen type T = |
     size I32 = default_size,
 |
 
-private_helper |value Size = default_size| -> Size:
+private_helper {value Size = default_size  -> Size:
     return value
-;
+}
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     fallback Size = default_size
     frozen = Frozen(value)
     configured_size = frozen.size
     ignored = private_helper()
     return support.identity(value)
-;
+}

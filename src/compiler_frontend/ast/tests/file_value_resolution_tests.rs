@@ -6,16 +6,17 @@
 //! re-interned value cannot pass.
 
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValuePayload,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView,
+};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
-use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{
     Ast, ContextKind, FileValueResolutionServices, ScopeContext, Stage0ResolutionFacts,
     TopLevelDeclarationTable,
@@ -30,7 +31,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidCompileTimePathReason, InvalidExpressionReason, PathKind,
 };
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::moth_template_prepare::prepare_moth_template_file;
@@ -63,7 +63,6 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
-use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::compiler_frontend::value_mode::ValueMode;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
 use std::cell::RefCell;
@@ -77,6 +76,84 @@ fn moth_file_value_from_module_root_folds_to_target_content_constant() {
         compile_fixture(&[("@entry.moth", "intro #= @docs/intro.mtf\n")], &[]);
 
     assert_file_value_reuses_content(&ast, &string_table, &path_fork, "docs/intro.mtf/content");
+}
+
+#[test]
+fn ordered_string_construction_keeps_resource_pieces_at_two_placements() {
+    use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
+    let (ast, _, _) = compile_fixture(
+        &[(
+            "@entry.moth",
+            "labels #[String] = [:[@docs/intro.mtf][@docs/intro.md]]\nresult = labels\n",
+        )],
+        &[("docs/intro.md", "# Intro\n")],
+    );
+    let NodeKind::VariableDeclaration(decl) = &start_function_body(&ast)[0].kind else {
+        panic!("expected result binding");
+    };
+    let initializer = ast
+        .expressions
+        .view(decl.value.initializer().expect("initializer"))
+        .expect("result initializer");
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => {
+            ast.const_values.value_for_path(&path).expect("const path")
+        }
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected a folded collection"),
+    };
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(value) else {
+        panic!("ordered [String] must publish Collection, not a const template");
+    };
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert!(
+            matches!(
+                ast.const_values.payload(*item),
+                Some(ConstValuePayload::String(_))
+            ),
+            "each placement should stay a folded string, not a const template"
+        );
+    }
+}
+
+#[test]
+fn ordered_asset_interpolations_remain_distinct_resource_strings() {
+    let (ast, _, _) = compile_fixture(
+        &[(
+            "@entry.moth",
+            "labels #[String] = [:[@assets/first.svg][@assets/second.svg]]\n",
+        )],
+        &[],
+    );
+    let labels = ast
+        .const_values
+        .iter_module_constant_views()
+        .find(|row| {
+            matches!(
+                ast.const_values.payload(row.id),
+                Some(ConstValuePayload::Collection(_))
+            )
+        })
+        .expect("the authored labels collection must fold");
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(labels.id) else {
+        panic!("expected folded collection");
+    };
+    let [first, second] = items.as_slice() else {
+        panic!("expected both resources");
+    };
+    let resources = [first, second].map(|id| {
+        let Some(ConstValuePayload::String(ConstStringValue::Pieces(pieces))) =
+            ast.const_values.payload(*id)
+        else {
+            panic!("an ordered string must retain its resource anchor");
+        };
+        let [ConstStringPiece::Resource(resource)] = pieces.as_slice() else {
+            panic!("expected exactly one resource piece per constituent");
+        };
+        resource
+    });
+    assert_ne!(resources[0], resources[1]);
 }
 
 #[test]
@@ -259,7 +336,7 @@ fn resource_file_value_in_function_parameter_default_resolves_through_stage_zero
     let (ast, string_table, path_fork) = compile_fixture(
         &[(
             "@entry.moth",
-            "draw |drawing_url String = @vendor/drawing.js| -> String:\n    return \"ok\"\n;\n",
+            "draw {drawing_url String = @vendor/drawing.js  -> String:\n    return \"ok\"\n}\n",
         )],
         &[],
     );
@@ -552,7 +629,7 @@ fn compile_fixture(
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         None,
         source_files.as_ref(),
@@ -743,9 +820,6 @@ fn resolve_file_value_fixture(
     }))
     .with_declaring_file_id(source_file);
 
-    let mut type_environment = TypeEnvironment::new();
-    let mut compatibility_cache = TypeCompatibilityCache::new();
-    let type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
     let canonical_range = canonical_owner
         .full_range()
         .expect("file-value fixture should expose canonical source range");
@@ -761,10 +835,11 @@ fn resolve_file_value_fixture(
         path_syntax_id,
         &cursor,
         &context,
-        &type_interner,
+        &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment::new(),
         &mut expression_builder,
         &mut const_values,
         &ValueMode::ImmutableOwned,
+        crate::compiler_frontend::ast::field_access::StoredTemplateUse::ORDINARY,
         &mut string_table,
         &mut path_fork,
     )?;

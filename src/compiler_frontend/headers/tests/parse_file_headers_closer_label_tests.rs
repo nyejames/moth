@@ -90,7 +90,7 @@ fn assert_labels(diagnostic: DiagnosticView<'_>, expected: &[(ExpectedLabelRole,
 
 #[test]
 fn missing_function_closer_names_the_function_body() {
-    let source = "compute || -> I32:\n    return 1\n";
+    let source = "compute {-> I32:\n    return 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "a missing function closer should be rejected");
 
@@ -101,14 +101,14 @@ fn missing_function_closer_names_the_function_body() {
         "unclosed_source_scope.function_body",
         &[(
             ExpectedLabelRole::UnclosedScopeStartsHere,
-            source_span_for(source, ":", 0),
+            source_span_for(source, "{", 0),
         )],
     );
 }
 
 #[test]
 fn missing_inner_if_closer_names_the_if_block() {
-    let source = "compute || -> I32:\n    if ready:\n        return 1\n";
+    let source = "compute {-> I32:\n    if ready:\n        return 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "a missing inner closer should be rejected");
 
@@ -128,27 +128,40 @@ fn missing_inner_if_closer_names_the_if_block() {
 
 #[test]
 fn stolen_function_closer_names_the_function_body_and_the_inner_closer() {
-    let source =
-        "ready ~= true\ncompute || -> I32:\n    if ready:\n        return 1\n    return 0\n;\n";
-    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "a stolen function closer should be rejected");
+    let cases = [
+        (
+            "ready ~= true\ncompute {-> I32:\n    if ready:\n        return 1\n    return 0\n;\n",
+            0,
+        ),
+        // The grouped semicolon precedes the misplaced multiline if closer. Header capture
+        // must not report that later layout error instead of the unclosed callable.
+        (
+            "run {:\n    io.line(1; 2)\n    if ready:\n        io.line(\"x\");\n",
+            1,
+        ),
+    ];
+    for (source, child_closer) in cases {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "a stolen function closer should be rejected");
 
-    assert_unclosed_scope(
-        &errors,
-        source,
-        SourceScopeConstruct::FunctionBody,
-        "unclosed_source_scope.function_body",
-        &[
-            (
-                ExpectedLabelRole::UnclosedScopeStartsHere,
-                source_span_for(source, ":", 0),
-            ),
-            (
-                ExpectedLabelRole::InnerBlockCloser,
-                source_span_for(source, ";", 0),
-            ),
-        ],
-    );
+        assert_unclosed_scope(
+            &errors,
+            source,
+            SourceScopeConstruct::FunctionBody,
+            "unclosed_source_scope.function_body",
+            &[
+                (
+                    ExpectedLabelRole::UnclosedScopeStartsHere,
+                    source_span_for(source, "{", 0),
+                ),
+                (
+                    ExpectedLabelRole::InnerBlockCloser,
+                    source_span_for(source, ";", child_closer),
+                ),
+            ],
+        );
+    }
 }
 
 #[test]
@@ -189,7 +202,7 @@ fn unclosed_choice_names_the_choice_declaration() {
 
 #[test]
 fn unclosed_declared_region_names_the_region() {
-    let source = "run ||:\n    request:\n        x = 1\n";
+    let source = "run {:\n    request:\n        x = 1\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "an unclosed declared region should be rejected");
 
@@ -209,8 +222,24 @@ fn unclosed_declared_region_names_the_region() {
 }
 
 #[test]
+fn enclosing_closers_cannot_balance_groups_inside_a_child_bracket() {
+    for (source, opener) in [("[f([g(1], 2):outer", "("), ("[f{[g{1], 2}:outer", "{")] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "the inner group is still open");
+        assert_delimiter_eof_labels(
+            &errors,
+            &[(
+                ExpectedLabelRole::UnclosedDelimiterStartsHere,
+                source_span_for(source, opener, 1),
+            )],
+        );
+    }
+}
+
+#[test]
 fn unclosed_parenthesis_before_a_function_closer_stays_a_delimiter_error() {
-    let source = "compute || -> I32:\n    return (1 + 2\n;\n";
+    let source = "compute {-> I32:\n    return (1 + 2\n}\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "an unclosed call should be rejected");
 
@@ -226,7 +255,7 @@ fn unclosed_parenthesis_before_a_function_closer_stays_a_delimiter_error() {
 #[test]
 fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
     let source =
-        "compute || -> I32:\n    if ready:\n        loop ready:\n            return 1\n    ;\n";
+        "compute {-> I32:\n    if ready:\n        loop ready:\n            return 1\n    ;\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "the unclosed scopes should be rejected");
 
@@ -252,27 +281,87 @@ fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
 }
 
 #[test]
-fn grouped_semicolon_precedes_a_later_invalid_inner_closer() {
-    let source = "run ||:\n    io.line(1; 2)\n    if ready:\n        io.line(\"x\");\n";
-    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "the unclosed function should be rejected");
+fn wrong_callback_closer_keeps_its_authored_token_and_innermost_opener() {
+    for (source, wrong, wrong_occurrence, opener_occurrence) in [
+        ("Editor = |cb {x I32|\n", "|", 1, 0),
+        ("f {outer {inner {x I32) : }\n", ")", 0, 2),
+        ("f {outer {inner {x I32 = (1)) : }\n", ")", 1, 2),
+        ("Editor = |cb {x I32 = 1|\n", "|", 1, 0),
+        ("f {outer {inner {x I32 = (1) ] : }\n", "]", 0, 2),
+        ("f {outer {inner {x I32 ] : }\n", "]", 0, 2),
+        ("f {:\n    Local = |cb {x I32 = 1|\n}\n", "|", 1, 1),
+        ("f {:\n    Local = |cb {x I32 = (1) ]\n}\n", "]", 0, 1),
+        ("f {:\n    Local = |cb {x I32 = (1))\n}\n", ")", 1, 1),
+        ("f {:\n    Local = |cb {x I32;\n}\n", ";", 0, 1),
+        ("f {:\n    Local = |cb {x I32 = 1]\n}\n}\n", "]", 0, 1),
+        (
+            "f {:\n    Local = |cb {x I32 = (cast \"4\") catch |failure|: then 4]\n}\n",
+            "]",
+            0,
+            1,
+        ),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "wrong callback closer must diagnose, not panic");
+        assert_eq!(errors.diagnostics.len(), 1, "{source:?}");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0012",
+            "{source:?}"
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, wrong, wrong_occurrence)),
+            "{source:?}"
+        );
+        assert_labels(
+            diagnostic,
+            &[(
+                ExpectedLabelRole::UnclosedDelimiterStartsHere,
+                source_span_for(source, "{", opener_occurrence),
+            )],
+        );
+    }
+}
 
-    // The `;` inside the call is an earlier authored error that only the grouped AST path can
-    // name, so the later misplaced inner closer must not take its place.
-    assert_unclosed_scope(
+#[test]
+fn truncated_body_local_callback_labels_its_opener() {
+    let source = "f {:\n    Local = |cb {x I32 = 1\n";
+    let outcome =
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(outcome, "truncated body-local callback");
+    assert_delimiter_eof_labels(
         &errors,
-        source,
-        SourceScopeConstruct::FunctionBody,
-        "unclosed_source_scope.function_body",
-        &[
-            (
-                ExpectedLabelRole::UnclosedScopeStartsHere,
-                source_span_for(source, ":", 0),
-            ),
-            (
-                ExpectedLabelRole::InnerBlockCloser,
-                source_span_for(source, ";", 1),
-            ),
-        ],
+        &[(
+            ExpectedLabelRole::UnclosedDelimiterStartsHere,
+            source_span_for(source, "{", 1),
+        )],
     );
+    assert_eq!(
+        diagnostic_primary_span(errors.diagnostics.first().unwrap()),
+        Some(source_end_span(source))
+    );
+}
+
+#[test]
+fn earlier_scope_layout_error_outranks_body_local_callback_closer() {
+    for source in [
+        "f {:\n    if true:\n        x = 1\n    ; trailing\n    Local = |cb {x I32 = 1|\n}\n",
+        "f {:\n    if true:\n        x = 1\n    ; trailing\n    Local = |cb {x I32 = (1) ]\n}\n",
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        assert_scope_layout_diagnostic(
+            outcome,
+            "scope layout before a malformed body-local callback",
+            "invalid_scope_layout.content_after_closer",
+            source_span_for(source, "trailing", 0),
+            &[(
+                ExpectedScopeLayoutLabel::EarlierCloser,
+                source_span_for(source, ";", 0),
+            )],
+        );
+    }
 }

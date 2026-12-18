@@ -305,6 +305,16 @@ pub(crate) fn parse_dependency_clause_scanned(
         ));
     }
 
+    if path_syntax.build_qualifier(path_id).is_some()
+        && let Some(selection) = tokens.get(index)
+    {
+        return Err(dependency_clause_error(
+            DependencyClauseKind::DirectSelection,
+            InvalidDependencyClauseReason::ExternalPackageSelectionsNotAllowed,
+            Some(SourceSpan::new(source_id, selection.span)),
+        ));
+    }
+
     reject_delimited_selection_scanned(tokens.get(index), source_id)?;
 
     let mut selections = Vec::new();

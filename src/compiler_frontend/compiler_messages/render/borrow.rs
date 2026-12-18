@@ -165,6 +165,9 @@ pub(crate) fn render_invalid_mutable_access(
                 "Cannot mutably access {place_name} because {conflicting_name} may alias the same value."
             )
         }
+        InvalidMutableAccessReason::RetainedMapKey => format!(
+            "Cannot mutably access {place_name} because the value is still used as a map key."
+        ),
     };
     RenderedPayload {
         message,
@@ -202,8 +205,6 @@ pub(crate) fn use_of_uninitialized_local_message(
     )
 }
 
-/// WHAT: renders a use of an uninitialized local from its compact place.
-/// WHY: the stored place decodes to the `DiagnosticPlace` that `use_of_uninitialized_local_message` takes.
 pub(crate) fn render_use_of_uninitialized_local(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UseOfUninitializedLocalView,

@@ -519,7 +519,7 @@ fn build_single_file_project_includes_reachable_dependency_files() {
         .expect("should write main file");
     fs::write(
         root.join("utils/helper.moth"),
-        "greet||:\n    io.line([: [\"hello\"]])\n;\n",
+        "greet{ :\n    io.line([: [\"hello\"]])\n}\n",
     )
     .expect("should write helper file");
 
@@ -580,7 +580,7 @@ fn build_html_project_local_js_import_emits_generated_glue() {
     .expect("should write page");
     fs::write(
         src.join("drawing.js"),
-        "/**\n * @moth.sig draw || -> I32\n */\nexport function draw() { return 7; }\n",
+        "/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 7; }\n",
     )
     .expect("should write js");
 
@@ -862,6 +862,80 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
 }
 
 #[test]
+fn exact_package_install_cannot_overlap_a_registered_sdk_source_tree() {
+    use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+    use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+
+    let temp = tempfile::tempdir().expect("project directory");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let project_root = root.join("project");
+    let library = project_root.join("packages");
+    let installation = library.join("renderer/2027.2-debug");
+    let marker_root = root.join("marker");
+    fs::create_dir_all(&installation).expect("installed build");
+    fs::create_dir(&marker_root).expect("disjoint registration");
+    fs::write(marker_root.join("@package.moth"), "").expect("registered marker facade");
+    let config = project_root.join("@config.moth");
+    let request = "@renderer::2027.2-debug";
+    fs::write(
+        &config,
+        format!("{request}\nproject #= (name = \"game\")\n"),
+    )
+    .expect("project config");
+    fs::write(project_root.join("@entry.moth"), "[: home]\n").expect("project entry");
+    fs::write(
+        installation.join("@config.moth"),
+        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+    )
+    .expect("selected config");
+    fs::write(installation.join("@package.moth"), "").expect("selected facade");
+    for registered in [installation.clone(), library] {
+        // The ancestor has no facade. Overlap must win before either root is indexed.
+        let builder = RegisteredJsPackageBuilder {
+            project_root: project_root.clone(),
+            package_root: registered.clone(),
+            marker_root: marker_root.clone(),
+            reverse_registration: false,
+        };
+        let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+        let result = build_project(
+            &builder,
+            project_root.to_str().expect("UTF-8 project root"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {});
+        let reports = diagnosed_reports(&result);
+        assert_eq!(reports.counts().errors, 1);
+        let (report, diagnostic) = reports.iter().next().expect("overlap diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-CONFIG-0001");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_config.invalid_project_setting_value")
+        );
+        let site = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .expect("authored dependency site");
+        assert_eq!(site.host_path, Some(config.as_path()));
+        assert_eq!(site.line, request);
+        let facts = || {
+            diagnostic
+                .string_ids()
+                .iter()
+                .map(|id| report.context().strings().resolve(*id))
+        };
+        let installed = portable_path_text(&installation);
+        let registered = portable_path_text(&registered);
+        assert!(facts().any(|fact| fact == installed));
+        assert!(
+            facts()
+                .any(|fact| fact.contains("@builder/test/campaign") && fact.contains(&registered))
+        );
+    }
+}
+
+#[test]
 fn build_html_registered_source_package_preserves_provider_identity_and_order() {
     let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
     let temporary = tempfile::tempdir().expect("should create campaign roots");
@@ -897,12 +971,12 @@ fn build_html_registered_source_package_preserves_provider_identity_and_order() 
                 ),
                 (
                     project_root.join("binding.js"),
-                    "/** @moth.sig provider_value || -> String */\nexport function projectValue() { return \"project:17\"; }\n",
+                    "/** @moth.sig provider_value {-> String} */\nexport function projectValue() { return \"project:17\"; }\n",
                 ),
                 (package_root.join("@package.moth"), package_root_source),
                 (
                     package_root.join("providers/binding.js"),
-                    "/** @moth.sig provider_value || -> String */\nexport function packageValue() { return \"package:29\"; }\n",
+                    "/** @moth.sig provider_value {-> String} */\nexport function packageValue() { return \"package:29\"; }\n",
                 ),
                 (
                     marker_root.join("@package.moth"),
@@ -1144,7 +1218,7 @@ fn build_html_project_shared_support_provider_keeps_page_wrappers_isolated() {
     let source = shared.join("binding.js");
     fs::write(
         &source,
-        "/** @moth.sig root_value || -> String */\nexport function rootValue() { return \"root\"; }\n/** @moth.sig about_value || -> String */\nexport function aboutValue() { return \"about\"; }\n/** @moth.sig unused_value || -> String */\nexport function unusedValue() { return \"unused\"; }\n",
+        "/** @moth.sig root_value {-> String} */\nexport function rootValue() { return \"root\"; }\n/** @moth.sig about_value {-> String} */\nexport function aboutValue() { return \"about\"; }\n/** @moth.sig unused_value {-> String} */\nexport function unusedValue() { return \"unused\"; }\n",
     )
     .expect("should write shared provider");
 
@@ -1303,7 +1377,7 @@ fn build_html_project_fallible_js_with_runtime_helper_emits_runtime_import_map()
     .expect("should write pure re-export facade");
     fs::write(
         facade.join("provider.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number || -> I32, Error!\n */\nexport function getNumber() { return mothOk(7); }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number {-> I32, Error!}\n */\nexport function getNumber() { return mothOk(7); }\n",
     )
     .expect("should write js");
 
@@ -1380,7 +1454,7 @@ fn build_html_project_non_fallible_js_with_runtime_helper_emits_runtime_module()
     .expect("should write page");
     fs::write(
         src.join("drawing.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number || -> I32\n */\nexport function getNumber() { return mothOk(7).value; }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number {-> I32}\n */\nexport function getNumber() { return mothOk(7).value; }\n",
     )
     .expect("should write js");
 
@@ -1424,7 +1498,7 @@ fn build_html_project_fallible_js_without_runtime_import_does_not_emit_runtime_m
     .expect("should write page");
     fs::write(
         src.join("drawing.js"),
-        "/**\n * @moth.sig get_number || -> I32, Error!\n */\nexport function getNumber() { return { ok: true, value: 7 }; }\n",
+        "/**\n * @moth.sig get_number {-> I32, Error!}\n */\nexport function getNumber() { return { ok: true, value: 7 }; }\n",
     )
     .expect("should write js");
 
@@ -1461,12 +1535,12 @@ fn build_html_project_unreachable_provider_js_import_does_not_emit_runtime_artif
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@drawing.js get_number\nunused || -> I32, Error!:\n    return get_number()!\n;\nvalue = 1\n",
+        "@drawing.js get_number\nunused {  -> I32, Error!:\n    return get_number()!\n}\nvalue = 1\n",
     )
     .expect("should write page");
     fs::write(
         src.join("drawing.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number || -> I32, Error!\n */\nexport function getNumber() { return mothOk(7); }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number {-> I32, Error!}\n */\nexport function getNumber() { return mothOk(7); }\n",
     )
     .expect("should write js");
 
@@ -1532,7 +1606,7 @@ fn build_html_project_unused_routed_js_reexport_does_not_emit_runtime_artifacts(
     .expect("should write routed facade");
     fs::write(
         src.join("api/drawing.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number || -> I32, Error!\n */\nexport function getNumber() { return mothOk(7); }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig get_number {-> I32, Error!}\n */\nexport function getNumber() { return mothOk(7); }\n",
     )
     .expect("should write js");
 
@@ -1726,7 +1800,7 @@ fn build_html_project_web_canvas_emits_builtin_js_asset_and_glue() {
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/web/canvas\nrun |id String| -> String, Error!:\n    canvas_ref = canvas.get_canvas(id)!\n    ctx ~= canvas.context_2d(canvas_ref)!\n    canvas.set_line_width(~ctx, 2.0)\n    gradient ~= canvas.create_linear_gradient(ctx, 0.0, 0.0, 10.0, 0.0)!\n    canvas.add_color_stop(~gradient, 0.0, \"red\")!\n    canvas.set_fill_gradient(~ctx, gradient)\n    canvas.fill_rect(~ctx, 0.0, 0.0, 10.0, 10.0)\n    return \"ok\"\n;\nresult = run(\"game\") catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
+        "@builder/web/canvas\nrun {id String  -> String, Error!:\n    canvas_ref = canvas.get_canvas(id)!\n    ctx ~= canvas.context_2d(canvas_ref)!\n    canvas.set_line_width(~ctx, 2.0)\n    gradient ~= canvas.create_linear_gradient(ctx, 0.0, 0.0, 10.0, 0.0)!\n    canvas.add_color_stop(~gradient, 0.0, \"red\")!\n    canvas.set_fill_gradient(~ctx, gradient)\n    canvas.fill_rect(~ctx, 0.0, 0.0, 10.0, 10.0)\n    return \"ok\"\n}\nresult = run(\"game\") catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
     )
     .expect("should write page");
 
@@ -1805,7 +1879,7 @@ fn build_html_project_web_canvas_free_function_import_emits_builtin_js_asset_and
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/web/canvas get_canvas, context_2d\ndraw || -> String, Error!:\n    element = get_canvas(\"game_canvas\")!\n    context = context_2d(element)!\n    return \"ok\"\n;\nresult = draw() catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
+        "@builder/web/canvas get_canvas, context_2d\ndraw {  -> String, Error!:\n    element = get_canvas(\"game_canvas\")!\n    context = context_2d(element)!\n    return \"ok\"\n}\nresult = draw() catch:\n    then \"error\"\n;\nio.line([: [result]])\n",
     )
     .expect("should write page");
 
@@ -2000,7 +2074,7 @@ fn build_html_project_mixed_const_and_function_emits_single_glue_module() {
     .expect("should write page");
     fs::write(
         src.join("gl_mixed.js"),
-        "/** @moth.const primitive_triangles U32 */\nexport const TRIANGLES = 4;\n/** @moth.const u32_max U32 */\nexport const U32_MAX = 4294967295;\n/** @moth.sig double_u32 |value U32| -> U32 */\nexport function doubleU32(value) {\n    return value * 2;\n}\n",
+        "/** @moth.const primitive_triangles U32 */\nexport const TRIANGLES = 4;\n/** @moth.const u32_max U32 */\nexport const U32_MAX = 4294967295;\n/** @moth.sig double_u32 {value U32 -> U32} */\nexport function doubleU32(value) {\n    return value * 2;\n}\n",
     )
     .expect("should write js");
 
@@ -2072,7 +2146,7 @@ fn write_shared_glue_project(root: &Path, page_dirs: &[&str], page_export: &str)
     .expect("should write provider facade");
     fs::write(
         shared.join("provider.js"),
-        "import { mothOk } from \"@moth/runtime\";\n/** @moth.sig get_number || -> I32, Error! */\nexport function getNumber() { return mothOk(7); }\n/** @moth.sig get_other || -> I32, Error! */\nexport function getOther() { return mothOk(8); }\n",
+        "import { mothOk } from \"@moth/runtime\";\n/** @moth.sig get_number {-> I32, Error!} */\nexport function getNumber() { return mothOk(7); }\n/** @moth.sig get_other {-> I32, Error!} */\nexport function getOther() { return mothOk(8); }\n",
     )
     .expect("should write provider");
     for page_dir in page_dirs {

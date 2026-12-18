@@ -2,9 +2,9 @@ Counter = |
     value I32,
 |
 
-label |this Counter| -> String:
+label {this Counter  -> String:
     return "counter"
-;
+}
 
 @helper Badge
 

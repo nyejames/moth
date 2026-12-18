@@ -18,4 +18,9 @@ Dependencies make names visible. A source dependency path resolves from the bind
 
 Root filenames such as `@mod.moth` and `@entry.moth` cannot be dependency targets. Cross-module imports see only names marked by `$export` in the applicable facade.
 
+An exact declaration such as `@renderer::2027.2-debug as graphics` goes in
+`@config.moth`. It makes the installed build available as `@graphics` in
+ordinary source without importing symbols into config. See
+@../project-structure/#project-config (Project config) for the local libraries.
+
 See @#dependency-paths (Dependency paths).

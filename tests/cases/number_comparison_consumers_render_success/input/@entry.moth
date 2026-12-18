@@ -1,4 +1,4 @@
-classify_number |value Dec2| -> String:
+classify_number {value Dec2  -> String:
     label = if value is:
         < -1.25 => then "below"
         <= -1.25 => then "negative-boundary"
@@ -7,9 +7,9 @@ classify_number |value Dec2| -> String:
         else => then "middle"
     ;
     return label
-;
+}
 
-classify_optional_number |value Dec2?| -> String:
+classify_optional_number {value Dec2?  -> String:
     label = if value is:
         none => then "none"
         0 => then "zero"
@@ -17,20 +17,20 @@ classify_optional_number |value Dec2?| -> String:
         else => then "positive"
     ;
     return label
-;
+}
 
-compare_options |left Dec2?, right Dec2?| -> Bool:
+compare_options {left Dec2?, right Dec2?  -> Bool:
     return left is right
-;
+}
 
 Amount ::
     Present |value Dec2|,
     Empty,
 ;
 
-compare_amounts |left Amount, right Amount| -> Bool:
+compare_amounts {left Amount, right Amount  -> Bool:
     return left is right
-;
+}
 
 direct_below = classify_number(-1.50)
 direct_negative_boundary = classify_number(-1.25)

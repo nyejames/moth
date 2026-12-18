@@ -1,0 +1,5 @@
+$export
+grouped #{-> Bool:
+    pair #= (data = ["Rob" = 1], flag = true)
+    return pair.flag
+}

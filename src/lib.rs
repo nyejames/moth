@@ -5,6 +5,10 @@
 
 pub(crate) mod timing;
 
+/// The pinned ObVer version of the Moth distribution, independent of Cargo's crate version.
+/// Source builds report this same release target, whether or not it has been published.
+pub const RELEASE_VERSION: &str = include_str!("../VERSION").trim_ascii_end();
+
 /// Features the running binary was built with, in declaration order.
 ///
 /// WHAT: the enabled Cargo features of this compiled `moth` library, as names.
@@ -53,6 +57,8 @@ mod compiler_tests {
     mod external_float_registration_tests;
     #[cfg(test)]
     mod mon_syntax_parity;
+    #[cfg(test)]
+    mod template_receiver_span_tests;
     #[cfg(test)]
     pub mod test_diagnostics;
     #[cfg(test)]

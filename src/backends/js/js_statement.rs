@@ -9,12 +9,13 @@ use crate::backends::js::numeric_carrier::{
     JsFastStoreConversion, JsNumericCarrier, JsNumericConversion, JsNumericOperationLowering,
     binary_float_precision_bits,
 };
-use crate::backends::js::runtime::fatal_numeric_trap_throw;
+use crate::backends::js::runtime::{error_result_source, fatal_numeric_trap_throw};
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
 };
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
 
@@ -153,11 +154,7 @@ impl<'hir> JsEmitter<'hir> {
             } => {
                 let error_code = cause.builtin_error_code();
                 if !semantics.is_fast() {
-                    let helper_call = format!(
-                        "__moth_error_result({:?}, {})",
-                        error_code.default_message(),
-                        error_code.as_u32(),
-                    );
+                    let helper_call = error_result_source(error_code);
                     self.emit_numeric_carrier_assignment(helper_call, *result)?;
                 } else {
                     // A fast range guard is a fatal trap: throw the canonical cause directly
@@ -209,8 +206,7 @@ impl<'hir> JsEmitter<'hir> {
                 // WHY: locals are stored as binding wrappers `{ value: ... }` so `.push` cannot be
                 //      called on the binding itself. __moth_read returns the underlying array.
                 let vec_name = self.local_name(*vec_local)?.to_owned();
-                let value_expr =
-                    self.lower_expression_for_use(*value, JsValueUse::AssignmentValue)?;
+                let value_expr = self.lower_expr(*value)?;
                 self.emit_line(&format!("__moth_read({vec_name}).push({value_expr});"));
             }
         }
@@ -268,8 +264,13 @@ impl<'hir> JsEmitter<'hir> {
 
         // Lower each HIR argument to a JS expression.
         let mut lowered_args = Vec::with_capacity(args.len());
-        for arg in args {
-            lowered_args.push(self.lower_expr(*arg)?);
+        for (index, arg) in args.iter().enumerate() {
+            let value = if op == HirMapOp::Set && index == 1 {
+                self.lower_retained_edge(*arg)?
+            } else {
+                self.lower_expr(*arg)?
+            };
+            lowered_args.push(value);
         }
 
         // Assemble the helper call, with or without extra arguments.
@@ -670,8 +671,9 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         let local_name = self.local_name(destination.local())?.to_owned();
         match destination {
-            HirLocalDestination::Define(_) => {
-                self.emit_line(&format!("{local_name} = __moth_binding({value});"));
+            HirLocalDestination::Define(local) => {
+                let bind = self.storage_binding(local);
+                self.emit_line(&format!("{local_name} = {bind}({value});"));
             }
             HirLocalDestination::Update(_) => {
                 self.emit_line(&format!("__moth_assign_value({local_name}, {value});"));
@@ -716,7 +718,7 @@ impl<'hir> JsEmitter<'hir> {
             }
             ValueKind::RValue | ValueKind::Const => {
                 let lowered = self.lower_expression_for_use(value, JsValueUse::AssignmentValue)?;
-                self.emit_line(&format!("{local_name} = __moth_binding({lowered});"));
+                self.emit_value_destination(HirLocalDestination::Define(local), &lowered)?;
             }
         }
 
@@ -745,18 +747,27 @@ impl<'hir> JsEmitter<'hir> {
                         );
                     };
                     let source = self.lower_place(source_place)?;
-                    self.emit_line(&format!("__moth_assign_borrow({local_name}, {source});"));
+                    if value_expression.ty == builtin_type_ids::STRING {
+                        let reader = self.text_alias_write_reader(target.root);
+                        self.emit_line(&format!(
+                            "__moth_assign_borrow({local_name}, {source}, {reader});"
+                        ));
+                    } else {
+                        self.emit_line(&format!("__moth_assign_borrow({local_name}, {source});"));
+                    }
                 }
                 ValueKind::RValue | ValueKind::Const => {
                     let lowered =
                         self.lower_expression_for_use(value, JsValueUse::AssignmentValue)?;
-                    self.emit_line(&format!("__moth_assign_value({local_name}, {lowered});"));
+                    self.emit_value_destination(
+                        HirLocalDestination::Update(target.root),
+                        &lowered,
+                    )?;
                 }
             }
         } else {
             let target_ref = self.lower_place(&target)?;
-            let emitted_value =
-                self.lower_expression_for_use(value, JsValueUse::AssignmentValue)?;
+            let emitted_value = self.lower_retained_edge(value)?;
             self.emit_line(&format!("__moth_write({target_ref}, {emitted_value});"));
         }
 
@@ -815,12 +826,7 @@ impl<'hir> JsEmitter<'hir> {
                 js_cast_expression_for_policy(*policy, &source)?
             }
             HirFallibleOperation::LoopStepFailure { cause } => {
-                let code = cause.builtin_error_code();
-                format!(
-                    "__moth_error_result({:?}, {})",
-                    code.default_message(),
-                    code.as_u32()
-                )
+                error_result_source(cause.builtin_error_code())
             }
             HirFallibleOperation::FormatFloat { source } => {
                 let value = self.lower_expr(*source)?;
@@ -908,23 +914,12 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         let hir = self.hir;
         let expressions = hir.expressions.values(values);
-        let function_id = self.current_function.unwrap_or_else(|| {
+        let function = self.current_function.unwrap_or_else(|| {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: Return outside a function"
             )
         });
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: missing current function"
-                )
-            });
         let Some(returns) = function.return_contract.ordinary() else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -943,10 +938,7 @@ impl<'hir> JsEmitter<'hir> {
             );
         }
         let fallible = returns.is_fallible();
-        let values = expressions
-            .iter()
-            .map(|value| self.lower_moth_return_value(*value))
-            .collect::<Result<Vec<_>, _>>()?;
+        let values = self.lower_moth_return_values(expressions)?;
         let value = match values.as_slice() {
             [] => "undefined".to_owned(),
             [value] => value.to_owned(),
@@ -966,23 +958,12 @@ impl<'hir> JsEmitter<'hir> {
         &mut self,
         expression: HirValueId,
     ) -> Result<(), InfrastructureFailure> {
-        let Some(function_id) = self.current_function else {
+        let Some(function) = self.current_function else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
                 "JavaScript backend: ReturnError emitted outside a function"
             );
         };
-        let function = self
-            .hir
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: current function {function_id:?} is missing"
-                )
-            });
         let Some(error_type) = function
             .return_contract
             .ordinary()
@@ -1000,7 +981,7 @@ impl<'hir> JsEmitter<'hir> {
             );
         }
 
-        let value = self.lower_expr(expression)?;
+        let value = self.lower_expression_for_use(expression, JsValueUse::AssignmentValue)?;
         self.emit_line(&format!("return {{ tag: \"err\", value: {value} }};"));
         Ok(())
     }
@@ -1280,14 +1261,19 @@ impl<'hir> JsEmitter<'hir> {
                 format!("({scrutinee_expression}).tag === \"none\"")
             }
             HirPattern::OptionValue { value } => {
-                let value_type = self.hir.expressions.expression(*value).ty;
-                let literal = self.lower_expr(*value)?;
                 let inner_type = self
                     .type_environment
                     .option_inner_type(scrutinee_type)
-                    .unwrap_or(value_type);
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::BackendLowering,
+                            "JS option value pattern requires an optional scrutinee",
+                        )
+                    })?;
+                let value_type = self.hir.expressions.expression(*value).ty;
+                let literal = self.lower_expr(*value)?;
                 let inner_equality = self.lower_typed_equality(
-                    format!("({scrutinee_expression}).value"),
+                    self.lower_comparable_payload(scrutinee_expression, inner_type),
                     inner_type,
                     literal,
                     value_type,

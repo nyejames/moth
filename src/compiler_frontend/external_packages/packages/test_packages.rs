@@ -54,7 +54,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         "__moth_test_pkg_a_open".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -80,7 +79,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::InlineExpression(
                         "({ tag: \"ok\", value: #0 })".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -104,7 +102,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                         "({ tag: \"err\", value: { message: \"external failed\", code: 91 } })"
                             .to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -127,7 +124,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::InlineExpression(
                         "({ tag: \"ok\", value: \"custom-ok\" })".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -159,7 +155,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         "__moth_test_pkg_b_open".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -231,7 +226,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::InlineExpression(
                         "\"hello nested\"".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -262,7 +256,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                 numeric_contract: ExternalNumericContract::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::InlineExpression("#0".to_owned())),
-                    wasm: None,
                 },
             },
         )
@@ -295,7 +288,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::InlineExpression(
                         "({ tag: \"some\", value: \"present\" })".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )
@@ -321,7 +313,6 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
                     js: Some(ExternalJsLowering::InlineExpression(
                         "({ tag: \"none\" })".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )

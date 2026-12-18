@@ -1,3 +1,0 @@
-read |value Wire| -> String:
-    return value
-;

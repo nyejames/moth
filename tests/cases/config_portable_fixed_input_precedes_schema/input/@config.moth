@@ -1,0 +1,4 @@
+$config
+chosen #String = "authored"
+html #= (html_lang = false)
+project #= (name = chosen)

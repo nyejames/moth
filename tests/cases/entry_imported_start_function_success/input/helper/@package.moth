@@ -1,4 +1,4 @@
 $export
-start || -> String:
+start {  -> String:
     return "imported"
-;
+}

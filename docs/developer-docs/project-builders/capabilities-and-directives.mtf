@@ -26,10 +26,10 @@ configuration service and produce typed builder settings.
 A default satisfies an omitted permitted value. It doesn't replace malformed
 input or an explicitly supplied value. Missing required values, unknown fields,
 duplicate names and invalid value domains are errors. Optionality and omission
-are separate rules rather than an instruction to deep-merge records.
+are separate rules rather than an instruction to deep-merge nested values.
 
 `game` names a builder-owned configuration contract. This helper doesn't add
-arbitrary fields to the compiler-owned `project` record or reinstate a separate
+arbitrary fields to the compiler-owned `project` schema or reinstate a separate
 configuration expression language. Configuration stays a
 self-contained compile-time source. It doesn't run host functions, import
 application modules or perform runtime requests.
@@ -56,7 +56,7 @@ surface.
 Slot meaning stays with the builder. The HTML builder interprets its registered
 `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and
 `head` destinations and leaves the default body lane for ordinary fragments.
-Another builder may register unrelated names. Nested, aliased and runtime
+These HTML destinations receive `String`. A package explicitly renders typed component data before passing it to one. Another builder may register unrelated names. Nested, aliased and runtime
 inserts remain ordinary template composition and do not route to a builder
 destination. Runtime named builder slots remain unsettled final design.
 

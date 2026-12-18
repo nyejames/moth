@@ -226,8 +226,8 @@ fn type_fact_stores_raw_ids_until_capture_and_reads_display_ids() {
 
 #[test]
 fn unit_fact_round_trips_every_type_mismatch_context() {
-    for code in 1..=23 {
-        let context = TypeMismatchContext::from_code(code).expect("codes 1 to 23 are assigned");
+    for code in 1..=24 {
+        let context = TypeMismatchContext::from_code(code).expect("codes 1 to 24 are assigned");
         assert_eq!(context.code(), code);
         let mut word = [0u32; 1];
         UnitFact::<TypeMismatchContext>::encode(&context, &mut word)
@@ -238,7 +238,7 @@ fn unit_fact_round_trips_every_type_mismatch_context() {
         );
     }
     assert!(TypeMismatchContext::from_code(0).is_none());
-    assert!(TypeMismatchContext::from_code(24).is_none());
+    assert!(TypeMismatchContext::from_code(25).is_none());
 }
 
 #[test]
@@ -311,6 +311,39 @@ fn message_less_labels_encode_to_none_and_keep_their_span() {
     assert_eq!(label.pending_types, 0);
     assert_eq!(label.data, [0, 0]);
     assert!(substitutions.is_empty());
+}
+
+#[test]
+fn spread_structure_reasons_round_trip_through_unit_codec() {
+    use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason as Reason;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureCode;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+    for (reason, type_id) in [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            Some(builtin_type_ids::BOOL),
+        ),
+        (
+            Reason::SpreadRequiresString {
+                type_id: builtin_type_ids::CHAR,
+            },
+            Some(builtin_type_ids::CHAR),
+        ),
+        (Reason::SpreadInSlotArgument, None),
+        (Reason::SpreadRequiresCompletedValue, None),
+    ] {
+        let code = InvalidTemplateStructureCode::of(&reason);
+        let mut words = [0];
+        UnitFact::<InvalidTemplateStructureCode>::encode(&code, &mut words).unwrap();
+        let decoded = UnitFact::<InvalidTemplateStructureCode>::decode(&words).unwrap();
+        assert_eq!(decoded.to_reason(type_id, None), Some(reason));
+        if type_id.is_some() {
+            assert!(decoded.to_reason(None, None).is_none());
+        }
+    }
 }
 
 #[test]
@@ -1003,17 +1036,6 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
                 target_name,
                 reason_name: Some(requirement_name),
                 trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            vec![target_name, requirement_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: Some(requirement_name),
-                trait_name: Some(trait_name),
             },
             0,
         ),

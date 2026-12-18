@@ -1175,7 +1175,7 @@ fn qualified_occurrence_in_unused_function_body_reaches_provider() {
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "unused || -> I32:\n    value = @helper answer\n    return value\n;\n[:entry]\n",
+        "unused {  -> I32:\n    value = @helper answer\n    return value\n}\n[:entry]\n",
     )
     .expect("should write entry");
     fs::write(src.join("helper.moth"), "answer #= 42\n").expect("should write helper");

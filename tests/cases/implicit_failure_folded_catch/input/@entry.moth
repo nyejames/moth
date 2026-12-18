@@ -12,25 +12,25 @@ bound_value = 1 + 2 catch |err|:
     ~handler_runs = 2
     then 0
 ;
-identity_int |value I32| -> I32:
+identity_int {value I32  -> I32:
     return value
-;
+}
 
-identity_text |value String| -> String:
+identity_text {value String  -> String:
     return value
-;
-fallback_once |runs ~I32| -> I32:
+}
+fallback_once {runs ~I32  -> I32:
     value = identity_int(cast identity_text("not an integer")) catch:
         ~runs = runs + 1
         then cast identity_text("still not an integer")
     ;
     return value
-;
+}
 
-negate |value I32| -> I32:
+negate {value I32  -> I32:
     result = -value catch then 0
     return result
-;
+}
 
 argument_sum = identity_int(1 + 2) catch:
     ~handler_runs = 3
@@ -57,12 +57,12 @@ assert(argument_text is "Q")
 assert(negated is -1)
 
 
-three |left I32, right I32| -> I32, DomainError!:
+three {left I32, right I32  -> I32, DomainError!:
     value = 1 + 2 catch:
         then left * right
     ;
     return value
-;
+}
 
 custom_value = three(50000, 50000) catch then 0
 

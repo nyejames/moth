@@ -112,8 +112,8 @@ struct ObservationContext<'a> {
 
 /// Observe the `data` value from its folded module constant or its start-body declaration.
 ///
-/// The latter path is needed only for source fixtures whose runtime map literal cannot enter the
-/// compiler's folded-constant store. Both paths read existing typed compiler structures.
+/// A module constant is read from the folded store and a runtime declaration from its authored
+/// initializer. Both paths read existing typed compiler structures.
 pub(super) fn observe_data_value(
     build_result: &AstBuildResult,
     path_fork: &PathInternerFork,
@@ -841,6 +841,17 @@ fn observe_stored_value(
                 .map(|value| observe_stored_value(store, *value, context))
                 .collect(),
         ),
+        ConstValuePayload::Map(entries) => ObservedSourceKind::Map(
+            entries
+                .iter()
+                .map(|entry| {
+                    (
+                        observe_stored_value(store, entry.key, context),
+                        observe_stored_value(store, entry.value, context),
+                    )
+                })
+                .collect(),
+        ),
         ConstValuePayload::Record(fields) => ObservedSourceKind::Record {
             nominal_name: match &type_identity {
                 SourceTypeIdentity::Struct(name) => Some(name.clone()),
@@ -999,28 +1010,13 @@ fn observe_expression(
             let type_id = expression
                 .value_type_id()
                 .expect("choice value is single-valued");
-            let definition = context
+            let nominal_path = context
                 .ast
                 .type_environment
-                .get(type_id)
-                .expect("registered choice type");
-            let nominal_path = match definition {
-                TypeDefinition::Choice(definition) => definition.path,
-                TypeDefinition::GenericInstance(definition) => {
-                    let base = context
-                        .ast
-                        .type_environment
-                        .type_id_for_nominal_id(definition.base)
-                        .expect("registered generic choice base");
-                    let Some(TypeDefinition::Choice(definition)) =
-                        context.ast.type_environment.get(base)
-                    else {
-                        panic!("choice value must have a choice base");
-                    };
-                    definition.path
-                }
-                _ => panic!("choice value must have a nominal choice type"),
-            };
+                .custom_type_for(type_id)
+                .filter(|definition| definition.has_variants())
+                .expect("choice value must have a variant-bearing custom type")
+                .path;
             ObservedSourceKind::Choice {
                 nominal_name: path_component_text(nominal_path, context),
                 variant_name: choice_variant_name(nominal_path, tag as usize, context),
@@ -1040,9 +1036,6 @@ fn observe_expression(
         ExpressionOperationView::Range { .. } => {
             ObservedSourceKind::Unsupported("range values are not a MON Value carrier".into())
         }
-        ExpressionOperationView::RouteConstruct { .. } => ObservedSourceKind::Unsupported(
-            "constructor routes are not ordinary values for MON parity".into(),
-        ),
         _ => ObservedSourceKind::Unsupported(
             "source expression operation has no parity observation adapter".into(),
         ),
@@ -1067,6 +1060,9 @@ fn observe_fields(
 }
 
 fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> SourceTypeIdentity {
+    if type_id == context.ast.type_environment.builtins().string {
+        return SourceTypeIdentity::String;
+    }
     let Some(definition) = context.ast.type_environment.get(type_id) else {
         return SourceTypeIdentity::Other(format!("unknown TypeId {type_id:?}"));
     };
@@ -1074,18 +1070,19 @@ fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> So
     match definition {
         TypeDefinition::Builtin(builtin) => match builtin.key {
             BuiltinTypeKey::Bool => SourceTypeIdentity::Bool,
-            BuiltinTypeKey::String => SourceTypeIdentity::String,
             BuiltinTypeKey::Char => SourceTypeIdentity::Char,
             BuiltinTypeKey::None => SourceTypeIdentity::None,
             BuiltinTypeKey::Number(scale) => SourceTypeIdentity::Number(scale.get()),
             BuiltinTypeKey::FixedScalar(scalar) => SourceTypeIdentity::FixedScalar(scalar),
             other => SourceTypeIdentity::Other(format!("builtin {other:?}")),
         },
-        TypeDefinition::Struct(definition) => {
-            SourceTypeIdentity::Struct(path_component_text(definition.path, context))
-        }
-        TypeDefinition::Choice(definition) => {
-            SourceTypeIdentity::Choice(path_component_text(definition.path, context))
+        TypeDefinition::Custom(definition) => {
+            let name = path_component_text(definition.path, context);
+            if definition.is_field_only() {
+                SourceTypeIdentity::Struct(name)
+            } else {
+                SourceTypeIdentity::Choice(name)
+            }
         }
         TypeDefinition::AnonymousConstRecordMarker => SourceTypeIdentity::AnonymousRecord,
         TypeDefinition::Constructed(definition) => match &definition.constructor {
@@ -1095,22 +1092,19 @@ fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> So
             TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap) => SourceTypeIdentity::Map,
             TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => SourceTypeIdentity::Option,
         },
-        TypeDefinition::GenericInstance(definition) => {
-            let Some(base_type_id) = context
+        TypeDefinition::GenericInstance(instance) => {
+            let Some(base) = context
                 .ast
                 .type_environment
-                .type_id_for_nominal_id(definition.base)
+                .custom_type_definition(instance.base)
             else {
                 return SourceTypeIdentity::Other("generic nominal base was missing".into());
             };
-            match context.ast.type_environment.get(base_type_id) {
-                Some(TypeDefinition::Struct(base)) => {
-                    SourceTypeIdentity::Struct(path_component_text(base.path, context))
-                }
-                Some(TypeDefinition::Choice(base)) => {
-                    SourceTypeIdentity::Choice(path_component_text(base.path, context))
-                }
-                _ => SourceTypeIdentity::Other("generic nominal base was not struct/choice".into()),
+            let name = path_component_text(base.path, context);
+            if base.is_field_only() {
+                SourceTypeIdentity::Struct(name)
+            } else {
+                SourceTypeIdentity::Choice(name)
             }
         }
         other => SourceTypeIdentity::Other(format!("type definition {other:?}")),
@@ -1130,8 +1124,8 @@ fn choice_variant_name(
     let definition = context
         .ast
         .type_environment
-        .choice_definition(nominal_id)
-        .expect("choice payload type must have a choice definition");
+        .custom_type_definition(nominal_id)
+        .expect("choice payload type must have a custom definition");
     let variant = definition
         .variants
         .iter()

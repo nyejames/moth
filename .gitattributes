@@ -2,6 +2,7 @@
 * text=auto
 
 # Keep source/test/docs text deterministic across platforms.
+VERSION text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 *.md text eol=lf

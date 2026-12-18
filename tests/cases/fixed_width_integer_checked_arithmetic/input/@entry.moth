@@ -1,4 +1,4 @@
-i32_edges |add_left I32, add_right I32, sub_left I32, sub_right I32, mul_left I32, mul_right I32| -> String:
+i32_edges {add_left I32, add_right I32, sub_left I32, sub_right I32, mul_left I32, mul_right I32  -> String:
     sum = add_left + add_right
     difference = sub_left - sub_right
     product = mul_left * mul_right
@@ -6,9 +6,9 @@ i32_edges |add_left I32, add_right I32, sub_left I32, sub_right I32, mul_left I3
     assert(difference is -2147483648)
     assert(product is 2147395600)
     return "i32-edges-ok"
-;
+}
 
-u32_edges |add_left U32, add_right U32, sub_left U32, sub_right U32, mul_left U32, mul_right U32| -> String:
+u32_edges {add_left U32, add_right U32, sub_left U32, sub_right U32, mul_left U32, mul_right U32  -> String:
     sum = add_left + add_right
     difference = sub_left - sub_right
     product = mul_left * mul_right
@@ -16,9 +16,9 @@ u32_edges |add_left U32, add_right U32, sub_left U32, sub_right U32, mul_left U3
     assert(difference is 0)
     assert(product is 4294967295)
     return "u32-edges-ok"
-;
+}
 
-i64_edges |add_left I64, add_right I64, sub_left I64, sub_right I64, mul_left I64, mul_right I64| -> String:
+i64_edges {add_left I64, add_right I64, sub_left I64, sub_right I64, mul_left I64, mul_right I64  -> String:
     sum = add_left + add_right
     difference = sub_left - sub_right
     product = mul_left * mul_right
@@ -26,15 +26,15 @@ i64_edges |add_left I64, add_right I64, sub_left I64, sub_right I64, mul_left I6
     assert(difference is -9223372036854775808)
     assert(product is 9223372030926249001)
     return "i64-edges-ok"
-;
+}
 
-signed_product_i64 |left I64, right I64, expected I64| -> String:
+signed_product_i64 {left I64, right I64, expected I64  -> String:
     product = left * right
     assert(product is expected)
     return "i64-product-ok"
-;
+}
 
-u64_edges |add_left U64, add_right U64, sub_left U64, sub_right U64, mul_left U64, mul_right U64| -> String:
+u64_edges {add_left U64, add_right U64, sub_left U64, sub_right U64, mul_left U64, mul_right U64  -> String:
     sum = add_left + add_right
     difference = sub_left - sub_right
     product = mul_left * mul_right
@@ -42,135 +42,135 @@ u64_edges |add_left U64, add_right U64, sub_left U64, sub_right U64, mul_left U6
     assert(difference is 0)
     assert(product is 18446744065119617025)
     return "u64-edges-ok"
-;
+}
 
-u64_high_half |value U64, one U64| -> String:
+u64_high_half {value U64, one U64  -> String:
     result = value + one
     assert(result is 9223372036854775809)
     return "u64-high-half-ok"
-;
+}
 
-u32_wide_product |left U32, right U32| -> String:
+u32_wide_product {left U32, right U32  -> String:
     wide_left U64 = cast left
     wide_right U64 = cast right
     product = wide_left * wide_right
     assert(product is 18446744065119617025)
     return "u32-wide-product-ok"
-;
+}
 
-u32_to_i64 |value U32| -> String:
+u32_to_i64 {value U32  -> String:
     widened I64 = cast value
     assert(widened is 4294967295)
     return "u32-to-i64-ok"
-;
+}
 
-u8_add |left U8, right U8| -> String:
+u8_add {left U8, right U8  -> String:
     result = left + right
     assert(result is 200)
     return "u8-same-type-ok"
-;
+}
 
-i32_u32_promotion |signed I32, unsigned U32| -> String:
+i32_u32_promotion {signed I32, unsigned U32  -> String:
     result = signed + unsigned
     assert(result is 6442450942)
     return "i32-u32-promotes-i64-ok"
-;
+}
 
-u32_u64_promotion |small U32, large U64| -> String:
+u32_u64_promotion {small U32, large U64  -> String:
     result = small + large
     assert(result is 9223372041149743103)
     return "u32-u64-promotes-u64-ok"
-;
+}
 
-u8_i32_promotion |small U8, signed I32| -> I32:
+u8_i32_promotion {small U8, signed I32  -> I32:
     return small + signed
-;
+}
 
-signed_division |dividend I32, divisor I32, expected_quotient I32, expected_remainder I32| -> String:
+signed_division {dividend I32, divisor I32, expected_quotient I32, expected_remainder I32  -> String:
     quotient = dividend // divisor
     remainder = dividend % divisor
     assert(quotient is expected_quotient)
     assert(remainder is expected_remainder)
     return "signed-div-rem-ok"
-;
+}
 
-unsigned_division_u32 |dividend U32, divisor U32, expected_quotient U32, expected_remainder U32| -> String:
+unsigned_division_u32 {dividend U32, divisor U32, expected_quotient U32, expected_remainder U32  -> String:
     quotient = dividend // divisor
     remainder = dividend % divisor
     assert(quotient is expected_quotient)
     assert(remainder is expected_remainder)
     return "u32-div-rem-ok"
-;
+}
 
-unsigned_division_u64 |dividend U64, divisor U64, expected_quotient U64, expected_remainder U64| -> String:
+unsigned_division_u64 {dividend U64, divisor U64, expected_quotient U64, expected_remainder U64  -> String:
     quotient = dividend // divisor
     remainder = dividend % divisor
     assert(quotient is expected_quotient)
     assert(remainder is expected_remainder)
     return "u64-div-rem-ok"
-;
+}
 
-minimum_remainder_i32 |dividend I32, divisor I32| -> String:
+minimum_remainder_i32 {dividend I32, divisor I32  -> String:
     result = dividend % divisor
     assert(result is 0)
     return "i32-minimum-remainder-ok"
-;
+}
 
-minimum_remainder_i64 |dividend I64, divisor I64| -> String:
+minimum_remainder_i64 {dividend I64, divisor I64  -> String:
     result = dividend % divisor
     assert(result is 0)
     return "i64-minimum-remainder-ok"
-;
+}
 
-integer_power |base I32, exponent I32, expected I32| -> String:
+integer_power {base I32, exponent I32, expected I32  -> String:
     result = base ^ exponent
     assert(result is expected)
     return "integer-power-ok"
-;
+}
 
-integer_power_u32 |base U32, exponent U32, expected U32| -> String:
+integer_power_u32 {base U32, exponent U32, expected U32  -> String:
     result = base ^ exponent
     assert(result is expected)
     return "u32-power-ok"
-;
+}
 
-integer_power_u64 |base U64, exponent U64, expected U64| -> String:
+integer_power_u64 {base U64, exponent U64, expected U64  -> String:
     result = base ^ exponent
     assert(result is expected)
     return "u64-power-ok"
-;
+}
 
-integer_power_i64 |base I64, exponent I64, expected I64| -> String:
+integer_power_i64 {base I64, exponent I64, expected I64  -> String:
     result = base ^ exponent
     assert(result is expected)
     return "i64-power-ok"
-;
+}
 
-negate_i8 |value I8| -> String:
+negate_i8 {value I8  -> String:
     result = -value
     assert(result is 127)
     return "i8-negation-ok"
-;
+}
 
-negate_i16 |value I16| -> String:
+negate_i16 {value I16  -> String:
     result = -value
     assert(result is 32767)
     return "i16-negation-ok"
-;
+}
 
-negate_i32 |value I32| -> String:
+negate_i32 {value I32  -> String:
     result = -value
     assert(result is 2147483647)
     return "i32-negation-ok"
-;
+}
 
-negate_i64 |value I64| -> String:
+negate_i64 {value I64  -> String:
     result = -value
     assert(result is 9223372036854775807)
     return "i64-negation-ok"
-;
+}
 
-profile_int_edges |add_value I32, subtract_value I32, multiply_left I32, multiply_right I32| -> String:
+profile_int_edges {add_value I32, subtract_value I32, multiply_left I32, multiply_right I32  -> String:
     incremented = add_value + 1
     decremented = subtract_value - 1
     product = multiply_left * multiply_right
@@ -178,13 +178,13 @@ profile_int_edges |add_value I32, subtract_value I32, multiply_left I32, multipl
     assert(decremented is -2147483648)
     assert(product is 2147395600)
     return "int32-edges-ok"
-;
+}
 
-profile_int_to_i64 |value I32, expected I64| -> String:
+profile_int_to_i64 {value I32, expected I64  -> String:
     widened I64 = cast value
     assert(widened is expected)
     return "int32-to-i64-ok"
-;
+}
 
 checks_i32 = i32_edges(2147483646, 1, -2147483647, 1, 46340, 46340)
 checks_u32 = u32_edges(4294967294, 1, 1, 1, 65535, 65537)

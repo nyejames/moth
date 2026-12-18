@@ -523,6 +523,25 @@ impl AllocationLayer {
             .chain(members)
     }
 
+    pub(super) fn visit_sharing_candidates(
+        &self,
+        table: &AllocTable,
+        id: AllocId,
+        mut visit: impl FnMut(AllocId),
+    ) {
+        visit(id);
+        let _ = self.sharing.pairs.visit_incidence(id, |(left, right)| {
+            visit(if left == id { right } else { left });
+            ControlFlow::Continue(())
+        });
+        for member in self.members_or_self(id) {
+            for member in std::iter::once(member).chain(table.call_family_counterparts(member)) {
+                visit(member);
+                self.sharing.views_for(member).for_each(&mut visit);
+            }
+        }
+    }
+
     pub(super) fn views_may_share(
         &self,
         table: &AllocTable,

@@ -1,4 +1,4 @@
 $export
-normal_label || -> String:
+normal_label {  -> String:
     return "api"
-;
+}

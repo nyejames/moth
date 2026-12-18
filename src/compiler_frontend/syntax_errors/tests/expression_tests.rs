@@ -62,6 +62,11 @@ fn common_syntax_mistakes_span_the_whole_operator() {
             "===",
         ),
         (
+            "value = 1 ==== 2\n",
+            "common_syntax_mistake.equality_operator",
+            "====",
+        ),
+        (
             "value = 1 != 2\n",
             "common_syntax_mistake.inequality_operator",
             "!=",

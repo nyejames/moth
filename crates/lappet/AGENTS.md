@@ -40,7 +40,7 @@ architectural reviews or changes that cross ownership boundaries.
   `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` for orientation and
   `docs/docs/progress/@entry.moth` for implemented support. Read the relevant
   canonical language references when correctness depends on exact semantics.
-  The cheatsheet is not mandatory for Rust-only runtime or manager tasks.
+  The root reading rules govern mandatory cheatsheet loading, including for orchestrators and documentation work.
 - **Tests and validation:** read the relevant sections of
   `docs/developer-docs/style-guide/testing.mtf` and
   `docs/developer-docs/style-guide/validation.mtf`.
@@ -83,11 +83,10 @@ The roadmap tracks delivery and gates, not alternative semantics.
 
 ## Working and testing rules
 
-Keep implementation in an isolated Lappet worktree. Follow the accepted
-checkpoint and implement the smallest complete slice. Inspect nearby owners,
-tests and existing utilities before adding a wrapper, registry, type or helper.
-Avoid unsafe memory access and speculative runtime abstractions. Keep the
-game-engine and native-server embedding cases in view.
+Keep implementation in an isolated Lappet worktree and follow the accepted
+checkpoint and root implementation rules. Avoid unsafe memory access and
+speculative runtime abstractions. Keep the game-engine and native-server
+embedding cases in view.
 
 Start runtime tests with small core Wasm fixtures where useful. Exercise
 Cranelift's development and release optimisation levels, malformed imports,
@@ -98,11 +97,5 @@ without pulling in Wasmtime.
 
 Use focused tests during a slice and the root validation policy at integration
 checkpoints. Measure compilation, instantiation, execution, host-call cost and
-memory separately. Review each completed slice for duplicated owners, unused
-abstractions, failure handling and missing tests. Use available planning,
-debugging and code-review skills when they help without overriding design
-gates. Update Lappet's roadmap with delivered status and evidence. Do not edit
-other permanent documentation unless requested or an accepted plan requires it.
-
-After compaction, re-read the root and Lappet agent files and reload the
-relevant routed authorities.
+memory separately. Follow the root Slice review and documentation rules.
+Update Lappet's roadmap with delivered status and evidence.

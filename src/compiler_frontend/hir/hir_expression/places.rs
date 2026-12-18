@@ -523,7 +523,7 @@ impl<'a> HirBuilder<'a> {
         type_id: TypeId,
     ) -> Result<StructId, HirConstructionFailure> {
         let generic_base = match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Struct(def)) => {
+            Some(TypeDefinition::Custom(def)) if def.is_field_only() => {
                 let path = def.path;
                 let Some(struct_id) = self.structs_by_name.get(&path).copied() else {
                     return Err(InfrastructureFailure::hir_transformation(format!(
@@ -537,8 +537,8 @@ impl<'a> HirBuilder<'a> {
             Some(TypeDefinition::GenericInstance(instance))
                 if self
                     .type_environment
-                    .struct_definition(instance.base)
-                    .is_some() =>
+                    .custom_type_definition(instance.base)
+                    .is_some_and(|definition| definition.is_field_only()) =>
             {
                 instance.base
             }

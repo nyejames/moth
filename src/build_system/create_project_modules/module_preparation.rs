@@ -16,8 +16,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity, PreparedFailure,
-    SourceSpanCapacityResource,
+    DiagnosticBag, DiagnosticDraft, PreparedFailure, SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareError, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole,
@@ -987,10 +986,10 @@ impl ModulePreparationContext<'_> {
             // this diagnosed path, so no clone is needed to carry the diagnostics.
             let table = string_table.take_for_handoff();
             warnings.extend(diagnostics);
-            let discovery_stops =
-                retain_within_module_error_allowance(&mut warnings, module_error_allowance);
+            let mut diagnostics = DiagnosticBag::from_diagnostics(warnings);
+            let discovery_stops = diagnostics.retain_within_error_allowance(module_error_allowance);
             let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                DiagnosticBag::from_diagnostics(warnings),
+                diagnostics,
                 table,
                 None,
                 || Some(Arc::new(path_fork.shared_table())),
@@ -1022,14 +1021,12 @@ impl ModulePreparationContext<'_> {
                     HeaderPreparationFailure::Diagnosed(bag) => {
                         // Move the module table and owned warnings into the prepared batch;
                         // header aggregation failed, so the caller discards both without cloning.
-                        let mut diagnostics = warnings;
-                        diagnostics.extend(bag.into_diagnostics());
-                        let discovery_stops = retain_within_module_error_allowance(
-                            &mut diagnostics,
-                            module_error_allowance,
-                        );
+                        let mut diagnostics = DiagnosticBag::from_diagnostics(warnings);
+                        diagnostics.append(bag);
+                        let discovery_stops =
+                            diagnostics.retain_within_error_allowance(module_error_allowance);
                         let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                            DiagnosticBag::from_diagnostics(diagnostics),
+                            diagnostics,
                             string_table.take_for_handoff(),
                             None,
                             || Some(Arc::new(path_fork.shared_table())),
@@ -1530,14 +1527,12 @@ impl ModuleSyntaxDiscovery<'_, '_> {
                     HeaderPreparationFailure::Diagnosed(bag) => {
                         // `finish` owns `self`, so move its table and warnings into the prepared
                         // batch instead of cloning the local table to carry the diagnostics.
-                        let mut diagnostics = self.warnings;
-                        diagnostics.extend(bag.into_diagnostics());
-                        let discovery_stops = retain_within_module_error_allowance(
-                            &mut diagnostics,
-                            module_error_allowance,
-                        );
+                        let mut diagnostics = DiagnosticBag::from_diagnostics(self.warnings);
+                        diagnostics.append(bag);
+                        let discovery_stops =
+                            diagnostics.retain_within_error_allowance(module_error_allowance);
                         let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                            DiagnosticBag::from_diagnostics(diagnostics),
+                            diagnostics,
                             self.string_table,
                             None,
                             || Some(Arc::new(self.path_fork.shared_table())),
@@ -1698,43 +1693,6 @@ fn frontend_source<'a>(
             )
         }
     })
-}
-
-/// Apply one module's error allowance to the diagnostics ready for one prepared batch.
-///
-/// WHAT: keeps every warning or note and the first `allowance` error drafts in their existing
-///       canonical order, dropping later error drafts. Returns the stop metadata the batch must
-///       carry.
-/// WHY: parallel preparation may finish speculative file work that found more independent errors
-///      than the module may retain. The cut runs after canonical chunk ordering and after every
-///      chunk's string/path delta and span builder has been restored, so a discarded diagnostic
-///      still leaves its file's identity and span ownership complete.
-fn retain_within_module_error_allowance(
-    diagnostics: &mut Vec<DiagnosticDraft>,
-    allowance: Option<NonZeroU32>,
-) -> DiagnosticDiscoveryStops {
-    let Some(allowance) = allowance else {
-        return DiagnosticDiscoveryStops::NONE;
-    };
-    let mut retained_errors = 0u32;
-    let mut dropped_error = false;
-    diagnostics.retain(|diagnostic| {
-        if diagnostic.severity() != DiagnosticSeverity::Error {
-            return true;
-        }
-        if retained_errors < allowance.get() {
-            retained_errors += 1;
-            true
-        } else {
-            dropped_error = true;
-            false
-        }
-    });
-    if dropped_error {
-        DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE
-    } else {
-        DiagnosticDiscoveryStops::NONE
-    }
 }
 
 fn plan_file_preparation_chunks(

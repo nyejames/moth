@@ -1,6 +1,7 @@
 use super::create_project_modules_tests::{diagnosed_reports, successful_compilation_value};
 use super::*;
 
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     CrossModuleImportNotExportedView, InvalidImportPathCode, InvalidImportPathView,
     MissingImportTargetView, UnsupportedExternalExtensionView,
@@ -797,12 +798,12 @@ fn synthetic_nested_provider_keys_do_not_collide_with_entry_relative_spellings()
         )
         .expect("both nested provider clauses should resolve");
 
-        let source = "src/feature/@entry.moth";
-        let local = resolution_table
-            .get(source, "drawing.js")
+        let imports = resolution_table.for_owner(ExternalImportSourceOwner::MainProject);
+        let local = imports
+            .get(&nested_entry, "drawing.js")
             .expect("local module-relative provider key should exist");
-        let nested = resolution_table
-            .get(source, "feature/drawing.js")
+        let nested = imports
+            .get(&nested_entry, "feature/drawing.js")
             .expect("nested module-relative provider key should exist");
         assert_ne!(
             local.package_id, nested.package_id,
@@ -811,12 +812,10 @@ fn synthetic_nested_provider_keys_do_not_collide_with_entry_relative_spellings()
     }
 }
 
-/// A literal backslash is an ordinary Unix filename byte, so a provider-importing source named
-/// `a\b.moth` must key its resolutions by the same component-joined spelling the compiler renders
-/// for the consumer. The old whole-path `\` rewrite produced `a/b.moth` and lost the resolution.
+/// A literal backslash is an ordinary Unix filename byte within one path component.
 #[cfg(unix)]
 #[test]
-fn provider_import_from_a_literal_backslash_source_uses_component_logical_key() {
+fn provider_import_from_a_literal_backslash_source_uses_native_key() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
 
@@ -872,12 +871,14 @@ fn provider_import_from_a_literal_backslash_source_uses_component_logical_key() 
     )
     .expect("provider import from a literal-backslash consumer should resolve");
 
+    let imports = resolution_table.for_owner(ExternalImportSourceOwner::MainProject);
     assert!(
-        resolution_table.get("a\\b.moth", "drawing.js").is_some(),
-        "resolution keys must join source components, matching the compiler's render_portable consumer spelling"
+        imports.get(&consumer, "drawing.js").is_some(),
+        "lookup must use the admitted native source path"
     );
+    let nested_source = consumer.with_file_name("a").join("b.moth");
     assert!(
-        resolution_table.get("a/b.moth", "drawing.js").is_none(),
+        imports.get(&nested_source, "drawing.js").is_none(),
         "a literal backslash filename must not be reinterpreted as a nested path"
     );
 }
@@ -1494,7 +1495,7 @@ fn scoped_support_package_is_visible_by_name_to_owner_and_sibling_descendant() {
         .expect("should write owner root");
     fs::write(
         support.join("@package.moth"),
-        "$export\nrender || -> String:\n    return \"support\"\n;\n",
+        "$export\nrender {  -> String:\n    return \"support\"\n}\n",
     )
     .expect("should write support root");
     fs::write(pages.join("@entry.moth"), "@markdown render\n[:page]\n")
@@ -2471,18 +2472,18 @@ fn check_only_qualified_occurrence_reaches_the_same_provider_binding_as_a_clause
     .expect("should write config");
     fs::write(
         first.join("@entry.moth"),
-        "owner || -> I32:\n    return 1\n;\n",
+        "owner {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write owner root");
     // Both sources are owned but unreached, so check-only preparation handles them.
     fs::write(
         first.join("a_clause.moth"),
-        "@child value\nprobe || -> I32:\n    return value\n;\n",
+        "@child value\nprobe {  -> I32:\n    return value\n}\n",
     )
     .expect("should write clause orphan");
     fs::write(
         first.join("b_occurrence.moth"),
-        "probe || -> I32:\n    result = @child value\n    return result\n;\n",
+        "probe {  -> I32:\n    result = @child value\n    return result\n}\n",
     )
     .expect("should write occurrence orphan");
     fs::write(child.join("@mod.moth"), "$export\nvalue #= 7\n").expect("should write child root");
@@ -2572,7 +2573,7 @@ fn write_check_only_template_provider_fixture(root: &Path) -> PathBuf {
     .expect("should write config");
     fs::write(
         child.join("@mod.moth"),
-        "@forms/helper suffix\n\n$export\nbutton #|label String| -> String:\n    return [:button:[label]:[suffix]]\n;\n",
+        "@forms/helper suffix\n\n$export\nbutton #{label String  -> String:\n    return [:button:[label]:[suffix]]\n}\n",
     )
     .expect("should write child root");
     fs::write(
@@ -2925,7 +2926,7 @@ fn check_only_routed_occurrence_publishes_one_binding_without_canonical_membersh
     let child = write_check_only_template_provider_fixture(&root);
     fs::write(
         child.join("@mod.moth"),
-        "@forms/helper suffix\n\n$export @forms\nbutton #|label String| -> String:\n    return [:button:[label]:[suffix]]\n;\n",
+        "@forms/helper suffix\n\n$export @forms\nbutton #{label String  -> String:\n    return [:button:[label]:[suffix]]\n}\n",
     )
     .expect("should write routed child root");
     fs::write(root.join("@entry.moth"), "value = 1\n")

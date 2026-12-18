@@ -33,9 +33,9 @@ use moth_lexical::numeric::fixed_scalar::FixedScalarClass;
 ///      reset the depth because they provide a named abstraction.
 ///
 /// Depth rules:
-/// - `{String = I32}` has depth 1.
-/// - `{String = {String = I32}}` has depth 2.
-/// - `{String = {String = {String = I32}}}` has depth 3 and is rejected.
+/// - `[String = I32]` has depth 1.
+/// - `[String = [String = I32]]` has depth 2.
+/// - `[String = [String = [String = I32]]]` has depth 3 and is rejected.
 /// - Named types (`MyAlias`) and namespaced types (`Ns::Alias`) reset depth to 0
 ///   because the name abstracts the shape.
 pub(super) fn map_nesting_depth(parsed: &ParsedTypeRef) -> usize {

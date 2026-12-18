@@ -1,3 +1,3 @@
-draw || -> String:
+draw {  -> String:
     return "draw"
-;
+}

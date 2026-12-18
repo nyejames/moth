@@ -110,7 +110,7 @@ fn quoted_path_component_and_tabs_record_one_occurrence() {
 
 #[test]
 fn newline_between_path_and_symbol_records_no_occurrence() {
-    let source = "f || -> I32:\n    @math\n    square\n;\n";
+    let source = "f {  -> I32:\n    @math\n    square\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file(
         source,
@@ -413,7 +413,7 @@ fn dense_const_defaults_stay_const_required_while_the_overlapping_body_stays_run
     // The signature defaults and the body share one retained header token range. Splitting must
     // subtract every merged const-required interval from that range without letting an earlier
     // interval hide a later default or promoting the remaining body tokens to compile-time work.
-    let source = "pick |first String = [: [@math one] ], second String = [: [@math two] ], third String = [: [@math three] ]| -> String:\n    return [: [@math body] ]\n;\n";
+    let source = "pick {first String = [: [@math one] ], second String = [: [@math two] ], third String = [: [@math three] ]  -> String:\n    return [: [@math body] ]\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file(
         source,

@@ -422,14 +422,38 @@ impl HirExpressionStore {
             HirExpressionKind::Collection(values) => {
                 ExpressionChildren::Values(self.values(*values).iter())
             }
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => {
+            HirExpressionKind::VariantConstruct { fields, .. } => {
                 ExpressionChildren::VariantFields(self.variant_fields(*fields).iter())
             }
             HirExpressionKind::MapLiteral(entries) => ExpressionChildren::MapEntries {
                 entries: self.map_entries(*entries).iter(),
                 pending_value: None,
             },
+        }
+    }
+
+    /// Visit places whose value is carried by this expression, not inputs consumed to compute it.
+    pub(crate) fn try_visit_retained_places<E>(
+        &self,
+        value: HirValueId,
+        visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), E>,
+    ) -> Result<(), E> {
+        use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
+        use crate::compiler_frontend::hir::expressions::ValueKind;
+        let expression = self.expression(value);
+        match &expression.kind {
+            HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
+                visit(place, value)
+            }
+            HirExpressionKind::VariantPayloadGet { source, .. }
+            | HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => self.try_visit_retained_places(*source, visit),
+            kind if kind.is_aggregate_construction() => self
+                .child_values(value)
+                .try_for_each(|child| self.try_visit_retained_places(child, visit)),
+            _ => Ok(()),
         }
     }
 

@@ -1,9 +1,9 @@
 -- Exercise short-circuit CFG merge transport through Jump.args block arguments.
 
-rhs_probe |calls ~I32| -> Bool:
+rhs_probe {calls ~I32  -> Bool:
     ~calls = calls + 1
     return true
-;
+}
 
 lhs = false
 calls ~= 0

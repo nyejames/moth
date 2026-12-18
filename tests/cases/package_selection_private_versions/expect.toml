@@ -1,0 +1,22 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+flags = ["release"]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_in_order = [
+    "debug ./_moth/packages/dependency-p72656e6465726572-323032372e322d6465627567/palette.css",
+    "preview ./_moth/packages/dependency-p72656e6465726572-323032372e322d70726576696577/palette.css",
+]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/packages/dependency-p72656e6465726572-323032372e322d6465627567/palette.css"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "_moth/packages/dependency-p72656e6465726572-323032372e322d70726576696577/palette.css"
+kind = "binary"

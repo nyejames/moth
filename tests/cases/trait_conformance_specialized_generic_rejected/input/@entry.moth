@@ -2,8 +2,8 @@ Box type A = |
     value A,
 |
 
-display type A |this Box of A| -> String:
+display type A {this Box of A  -> String:
     return "box"
-;
+}
 
 Box of I32 must DISPLAYABLE

@@ -51,6 +51,12 @@ pub(crate) enum HirLocalOriginKind {
     /// A temporary variable created by the compiler during lowering (e.g., for complex expressions).
     CompilerTemp,
 
+    /// Private construction membership, initially empty and appended within its proof.
+    CompilerFixedConstruction { upper_bound: usize },
+
+    /// A shared construction-operand pin that preserves incoming permission when stored.
+    CompilerAggregateOperandPin,
+
     /// A special mutable argument created for internal bookkeeping.
     CompilerFreshMutableArg,
 }
@@ -622,12 +628,16 @@ pub(crate) struct HirSideTable {
     /// Exact spans for authored block terminators. Generated terminators have no entry.
     terminator_spans: FxHashMap<BlockId, SourceSpan>,
 
+    /// Compiler-generated collection operations, separate from authored method calls.
+    generated_collection_calls: FxHashSet<HirNodeId>,
+
     // -------------------------------------------------------------------------
     //  Name side-tables. Store canonical path identity.
     //  Rendering and diagnostics derive leaf names from these.
     // -------------------------------------------------------------------------
     local_names: FxHashMap<LocalId, PathId>,
     local_origins: FxHashMap<LocalId, HirLocalOrigin>,
+    guarded_text_iterations: FxHashSet<LocalId>,
     /// Authored place text for call-operand captures, such as `holder.items`. Kept apart from
     /// `local_names`, which also feeds backend identifiers.
     operand_capture_displays: FxHashMap<LocalId, PathId>,
@@ -661,6 +671,8 @@ impl HirSideTable {
         self.local_names.clear();
         self.terminator_spans.clear();
         self.local_origins.clear();
+        self.guarded_text_iterations.clear();
+        self.generated_collection_calls.clear();
         self.operand_capture_displays.clear();
         self.call_operands.rows = None;
         self.function_names.clear();
@@ -724,6 +736,10 @@ impl HirSideTable {
         };
         self.local_names.retain(|id, _| live_locals.contains(id));
         self.local_origins.retain(|id, _| live_locals.contains(id));
+        self.guarded_text_iterations
+            .retain(|id| live_locals.contains(id));
+        self.generated_collection_calls
+            .retain(|id| live_statements.contains(id));
         self.operand_capture_displays
             .retain(|id, _| live_locals.contains(id));
         self.ast_to_hir = std::mem::take(&mut self.ast_to_hir)
@@ -923,7 +939,7 @@ impl HirSideTable {
         );
     }
 
-    /// Records the authored place text that diagnostics show for a call-operand capture.
+    /// Records the authored place text that diagnostics show for an operand capture.
     pub(crate) fn bind_operand_capture_display(&mut self, local_id: LocalId, display: PathId) {
         self.operand_capture_displays.insert(local_id, display);
     }
@@ -1047,6 +1063,23 @@ impl HirSideTable {
     #[inline]
     pub(crate) fn local_origin_kind(&self, local_id: LocalId) -> Option<HirLocalOriginKind> {
         self.local_origin(local_id).map(|origin| origin.kind)
+    }
+
+    /// Mark the immutable source captured by a loop whose CFG guards every scalar index.
+    pub(crate) fn record_guarded_text_iteration(&mut self, source: LocalId) {
+        self.guarded_text_iterations.insert(source);
+    }
+
+    pub(crate) fn is_guarded_text_iteration(&self, source: LocalId) -> bool {
+        self.guarded_text_iterations.contains(&source)
+    }
+
+    pub(super) fn record_generated_collection_call(&mut self, statement: HirNodeId) {
+        self.generated_collection_calls.insert(statement);
+    }
+
+    pub(super) fn is_generated_collection_call(&self, statement: HirNodeId) -> bool {
+        self.generated_collection_calls.contains(&statement)
     }
 
     /// Returns the interned path for a function.

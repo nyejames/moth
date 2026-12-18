@@ -158,10 +158,33 @@ pub(crate) enum TemplateBranchSelectorDraft {
 /// Template heads build this handoff, then body parsing consumes the selected
 /// body and constructs the matching TIR control-flow node.
 #[derive(Clone)]
-pub(crate) enum TemplateBodyParseMode {
+pub(crate) enum TemplateBodyParseMode<S = ScopeContext> {
     Normal,
-    If(Box<TemplateIfBodyParseInput>),
-    Loop(Box<TemplateLoopBodyParseInput>),
+    If(Box<TemplateIfBodyParseInput<S>>),
+    Loop(Box<TemplateLoopBodyParseInput<S>>),
+}
+
+impl<S> TemplateBodyParseMode<S> {
+    pub(in crate::compiler_frontend::ast::templates) fn map_scope<T>(
+        self,
+        map: impl FnOnce(S) -> T,
+    ) -> TemplateBodyParseMode<T> {
+        match self {
+            Self::Normal => TemplateBodyParseMode::Normal,
+            Self::If(input) => TemplateBodyParseMode::If(Box::new(TemplateIfBodyParseInput {
+                selector: input.selector,
+                then_context: map(input.then_context),
+                span: input.span,
+            })),
+            Self::Loop(input) => {
+                TemplateBodyParseMode::Loop(Box::new(TemplateLoopBodyParseInput {
+                    header: input.header,
+                    body_context: map(input.body_context),
+                    span: input.span,
+                }))
+            }
+        }
+    }
 }
 
 /// Selects the post-parse validation rules for structured template control flow.
@@ -179,16 +202,16 @@ pub(crate) enum TemplateControlFlowValidationMode {
 
 /// Parsed `if` suffix state needed by the body parser.
 #[derive(Clone)]
-pub(crate) struct TemplateIfBodyParseInput {
+pub(crate) struct TemplateIfBodyParseInput<S = ScopeContext> {
     pub(crate) selector: TemplateBranchSelectorDraft,
-    pub(crate) then_context: ScopeContext,
+    pub(crate) then_context: S,
     pub(crate) span: Option<SourceSpan>,
 }
 
 /// Parsed `loop` suffix state needed by the body parser.
 #[derive(Clone)]
-pub(crate) struct TemplateLoopBodyParseInput {
+pub(crate) struct TemplateLoopBodyParseInput<S = ScopeContext> {
     pub(crate) header: TemplateLoopHeaderDraft,
-    pub(crate) body_context: ScopeContext,
+    pub(crate) body_context: S,
     pub(crate) span: Option<SourceSpan>,
 }

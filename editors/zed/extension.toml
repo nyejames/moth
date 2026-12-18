@@ -1,0 +1,9 @@
+id = "moth-dev"
+name = "Moth (Development)"
+version = "0.0.1"
+schema_version = 1
+authors = ["Moth contributors"]
+description = "Development syntax support for Moth, Moth templates and MON."
+repository = "https://github.com/nyejames/moth"
+
+# scripts/project.cjs adds the grammar repositories, revisions and paths.

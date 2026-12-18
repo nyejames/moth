@@ -73,15 +73,6 @@ pub(crate) struct ChoiceConstructInput<F> {
     pub(crate) value_mode: ValueMode,
 }
 
-pub(crate) struct RouteConstructInput<F> {
-    pub(crate) tag: usize,
-    pub(crate) fields: F,
-    pub(crate) type_id: TypeId,
-    pub(crate) span: Option<SourceSpan>,
-    pub(crate) value_mode: ValueMode,
-    pub(crate) future_input: bool,
-}
-
 impl From<ConstValueStoreError> for ExpressionConstructionFailure {
     fn from(error: ConstValueStoreError) -> Self {
         match error {
@@ -553,13 +544,14 @@ impl AstExpressionBuilder {
         &mut self,
         receiver: (OwnedExpr, CallAccessMode),
         name: PathId,
+        evaluation: CallableEvaluation,
         args: impl Into<ExpressionInputs<'a, CallArgument, CallArgument<OwnedExpr>>>,
         slots: Vec<TypeId>,
         span: Option<SourceSpan>,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         self.call_with_target(
             ResolvedCallableTarget::Function(name),
-            CallableEvaluation::Runtime,
+            evaluation,
             Some(receiver),
             args,
             slots,
@@ -839,31 +831,6 @@ impl AstExpressionBuilder {
         )
     }
 
-    pub(crate) fn route_construct<'a>(
-        &mut self,
-        input: RouteConstructInput<
-            impl Into<ExpressionInputs<'a, ConstructorField, ConstructorField<OwnedExpr>>>,
-        >,
-    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let tag = u32::try_from(input.tag).map_err(|_| {
-            ExpressionConstructionFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
-                AstCapacityResource::ChoiceTags,
-                input.span,
-            ))
-        })?;
-        let fields = self.append_constructor_fields(input.fields, input.span)?;
-        self.append_expression(
-            ExpressionOp::RouteConstruct {
-                tag,
-                fields,
-                future_input: input.future_input,
-            },
-            input.span,
-            input.type_id,
-            input.value_mode,
-        )
-    }
-
     pub(crate) fn value_block(
         &mut self,
         block: ValueBlock,
@@ -880,14 +847,18 @@ impl AstExpressionBuilder {
         template: Template,
         mode: ValueMode,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        self.typed_template(template, builtin_type_ids::STRING, mode)
+    }
+
+    pub(crate) fn typed_template(
+        &mut self,
+        template: Template,
+        type_id: TypeId,
+        mode: ValueMode,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let span = template.span;
         let template = self.append_template(template, span)?;
-        self.append_expression(
-            ExpressionOp::Template(template),
-            span,
-            builtin_type_ids::STRING,
-            mode,
-        )
+        self.append_expression(ExpressionOp::Template(template), span, type_id, mode)
     }
 
     pub(crate) fn resolved_operation(
@@ -1235,6 +1206,18 @@ impl ExpressionView<'_> {
             }
             V::Collection(values) => {
                 for value in values.iter() {
+                    if value.is_const_record_value()
+                        || !value
+                            .const_value_kind_with_template_classifier(constants, classify)?
+                            .is_compile_time_value()
+                    {
+                        return Ok(ConstValueKind::NonConst);
+                    }
+                }
+                ConstValueKind::Composite
+            }
+            V::Map(entries) => {
+                for value in entries.keys_and_values() {
                     if value.is_const_record_value()
                         || !value
                             .const_value_kind_with_template_classifier(constants, classify)?

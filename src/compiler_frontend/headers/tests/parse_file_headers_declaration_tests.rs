@@ -1,5 +1,9 @@
 use super::*;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    CallbackRetentionDestination, CallbackRetentionSyntax, SignatureDefaultTokens,
+    SignatureMemberKind,
+};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenTag};
 
@@ -101,9 +105,9 @@ fn exported_typed_constant_headers_are_parsed_and_follow_on_constant_stays_heade
 #[test]
 fn non_generic_headers_keep_generic_parameter_lists_empty() {
     let headers = parse_single_file_headers(
-        "identity |value I32| -> I32:\n\
+        "identity {value I32  -> I32:\n\
              return value\n\
-         ;\n\
+         }\n\
          Box = |\n\
              value I32,\n\
          |\n\
@@ -136,9 +140,9 @@ fn non_generic_headers_keep_generic_parameter_lists_empty() {
 #[test]
 fn generic_declaration_headers_parse_parameter_lists() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "identity type T |value T| -> T:\n\
+        "identity type T {value T  -> T:\n\
              return value\n\
-         ;\n\
+         }\n\
          Box type Item = |\n\
              value Item,\n\
          |\n\
@@ -229,7 +233,7 @@ fn generic_declaration_headers_parse_parameter_lists() {
 #[test]
 fn malformed_generic_bound_retains_exact_multibyte_extended_span() {
     let long_bound = format!("d{}", "é".repeat(600));
-    let source = format!("-- é🦋\nidentity type T is {long_bound} |value T| -> T:\n;\n");
+    let source = format!("-- é🦋\nidentity type T is {long_bound} {{value T  -> T:\n}}\n");
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -469,6 +473,7 @@ fn const_fragment_selection_failure_stays_in_the_infrastructure_lane() {
     let mut warnings = DiagnosticBag::new();
     let mut context = HeaderBuildContext {
         warnings: &mut warnings,
+        pending_defaults: &mut Vec::new(),
         source_file: scope,
         file_dependency_clauses: std::slice::from_ref(&malformed_clause),
         dependency_selections: &[],
@@ -522,12 +527,15 @@ fn top_level_const_template_uses_selected_dependency_alias_path() {
 }
 
 #[test]
-fn top_level_const_template_collects_if_condition_dependency_refs() {
+fn top_level_const_template_orders_control_operands_but_not_capture_names() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "[if show_banner:
             [if maybe_name is |name|:
                 [name]
             ]
+            [loop lower to upper by stride |item, ordinal|:[item]]
+            [loop palette |colour|:[colour]]
+            [if state is ready:ready]
         ]\n",
     );
 
@@ -537,19 +545,30 @@ fn top_level_const_template_collects_if_condition_dependency_refs() {
         .find(|header| matches!(header.kind, HeaderKind::ConstTemplate { .. }))
         .expect("expected top-level const template header");
     let HeaderKind::ConstTemplate {
-        condition_references,
-        ..
+        control_references, ..
     } = &const_template_header.kind
     else {
         panic!("expected const template header");
     };
 
-    let names = condition_references
+    let names = control_references
         .iter()
         .map(|reference| string_table.resolve(reference.name))
         .collect::<Vec<_>>();
 
-    assert_eq!(names, vec!["show_banner", "maybe_name"]);
+    assert_eq!(
+        names,
+        [
+            "show_banner",
+            "maybe_name",
+            "lower",
+            "upper",
+            "stride",
+            "palette",
+            "state",
+            "ready"
+        ]
+    );
 }
 
 #[test]
@@ -575,7 +594,7 @@ fn start_function_local_references_do_not_create_module_dependencies() {
 #[test]
 fn loop_binding_symbols_remain_in_start_function_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "items = {1, 2, 3}\n\
+        "items = [1, 2, 3]\n\
          \n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
@@ -609,7 +628,7 @@ fn loop_binding_symbols_remain_in_start_function_body() {
 fn top_level_expression_symbols_stay_in_implicit_start_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "func basic()\n\
-         items = {1, 2, 3}\n\
+         items = [1, 2, 3]\n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
          ;\n\
@@ -657,11 +676,11 @@ fn top_level_expression_symbols_stay_in_implicit_start_body() {
 fn compile_time_declarations_parse_as_headers_without_elevating_body_symbols() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "theme #= \"dark\"\n\
-         items = {theme}\n\
+         items = [theme]\n\
          loop items |item, index|:\n\
              io.line([: [item]])\n\
          ;\n\
-         ~[theme]\n\
+         ~[:[theme]]\n\
          theme\n",
     );
 
@@ -707,7 +726,7 @@ fn compile_time_declarations_parse_as_headers_without_elevating_body_symbols() {
 #[test]
 fn const_function_marker_classifies_the_callable() {
     let headers =
-        parse_single_file_headers("square #|value I32| -> I32:\n    return value * value\n;\n");
+        parse_single_file_headers("square #{value I32  -> I32:\n    return value * value\n}\n");
     let signature = first_function_signature(&headers);
 
     assert_eq!(signature.evaluation, CallableEvaluation::Const);
@@ -717,7 +736,7 @@ fn const_function_marker_classifies_the_callable() {
 #[test]
 fn ordinary_function_stays_runtime_evaluated() {
     let headers =
-        parse_single_file_headers("square |value I32| -> I32:\n    return value * value\n;\n");
+        parse_single_file_headers("square {value I32  -> I32:\n    return value * value\n}\n");
     let signature = first_function_signature(&headers);
 
     assert_eq!(signature.evaluation, CallableEvaluation::Runtime);
@@ -725,7 +744,7 @@ fn ordinary_function_stays_runtime_evaluated() {
 
 #[test]
 fn function_without_arrow_has_zero_return_slots() {
-    let headers = parse_single_file_headers("f||:\n;\n");
+    let headers = parse_single_file_headers("f{ :\n}\n");
     let signature = first_function_signature(&headers);
 
     assert!(signature.ordinary_return_slots().is_empty());
@@ -733,7 +752,7 @@ fn function_without_arrow_has_zero_return_slots() {
 
 #[test]
 fn function_value_return_is_preserved_as_return_syntax_shell() {
-    let headers = parse_single_file_headers("f|| -> I32:\n;\n");
+    let headers = parse_single_file_headers("f{  -> I32:\n}\n");
     let signature = first_function_signature(&headers);
 
     assert!(matches!(
@@ -751,7 +770,7 @@ fn function_value_return_is_preserved_as_return_syntax_shell() {
 
 #[test]
 fn function_named_return_is_preserved_for_ast_resolution() {
-    let headers = parse_single_file_headers("f|| -> Point:\n;\n");
+    let headers = parse_single_file_headers("f{  -> Point:\n}\n");
     let signature = first_function_signature(&headers);
 
     assert!(matches!(
@@ -770,7 +789,7 @@ fn function_named_return_is_preserved_for_ast_resolution() {
 #[test]
 fn function_parameter_default_stays_in_header_syntax_tokens() {
     let (headers, string_table) =
-        parse_single_file_headers_with_table("label |prefix String = \"item\"| -> String:\n;\n");
+        parse_single_file_headers_with_table("label {prefix String = \"item\"  -> String:\n}\n");
     let signature = first_function_signature(&headers);
 
     let parameter = signature
@@ -778,12 +797,13 @@ fn function_parameter_default_stays_in_header_syntax_tokens() {
         .first()
         .expect("expected one parameter shell");
     assert!(matches!(
-        parameter.type_annotation,
-        ParsedTypeRef::BuiltinString { .. }
+        parameter.kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::Named { name, .. })
+            if string_table.resolve(name) == "String"
     ));
     assert!(
         cursor_has_string(
-            default_tokens(&headers, parameter.default_range),
+            default_tokens(&headers, parameter),
             TokenTag::STRING_SLICE_LITERAL,
             &string_table,
             "item",
@@ -809,12 +829,12 @@ fn struct_field_default_stays_in_header_syntax_tokens() {
     let field = fields.first().expect("expected width field shell");
 
     assert!(matches!(
-        field.type_annotation,
-        ParsedTypeRef::BuiltinFixedScalar { .. }
+        field.kind,
+        SignatureMemberKind::DeclaredType(ParsedTypeRef::BuiltinFixedScalar { .. })
     ));
     assert!(
         cursor_has_string(
-            default_tokens(&headers, field.default_range),
+            default_tokens(&headers, field),
             TokenTag::SYMBOL,
             &string_table,
             "DEFAULT_WIDTH",
@@ -826,7 +846,7 @@ fn struct_field_default_stays_in_header_syntax_tokens() {
 #[test]
 fn function_parameter_default_path_rows_use_the_file_owned_table() {
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n;\n",
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n}\n",
     );
     let function_header = headers
         .headers
@@ -842,7 +862,7 @@ fn function_parameter_default_path_rows_use_the_file_owned_table() {
         .first()
         .expect("expected one parameter shell");
 
-    let path_id = cursor_find_path(default_tokens(&headers, parameter.default_range))
+    let path_id = cursor_find_path(default_tokens(&headers, parameter))
         .expect("expected a path token in the default");
     assert_ne!(path_id, PathSyntaxId::NONE);
 }
@@ -863,7 +883,7 @@ fn struct_field_default_path_rows_use_the_file_owned_table() {
     };
     let field = fields.first().expect("expected one field shell");
 
-    let path_id = cursor_find_path(default_tokens(&headers, field.default_range))
+    let path_id = cursor_find_path(default_tokens(&headers, field))
         .expect("expected a path token in the default");
     assert_ne!(path_id, PathSyntaxId::NONE);
 }
@@ -871,7 +891,7 @@ fn struct_field_default_path_rows_use_the_file_owned_table() {
 #[test]
 fn function_default_and_body_path_rows_stay_distinct() {
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n    io.line([: [@docs/body.md]])\n;\n",
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n    io.line([: [@docs/body.md]])\n}\n",
     );
     let function_header = headers
         .headers
@@ -887,7 +907,7 @@ fn function_default_and_body_path_rows_stay_distinct() {
         .first()
         .expect("expected one parameter shell");
 
-    let default_path_id = cursor_find_path(default_tokens(&headers, parameter.default_range))
+    let default_path_id = cursor_find_path(default_tokens(&headers, parameter))
         .expect("expected a path token in the default");
     assert_ne!(default_path_id, PathSyntaxId::NONE);
 
@@ -899,7 +919,7 @@ fn function_default_and_body_path_rows_stay_distinct() {
 #[test]
 fn retained_header_substreams_share_one_frozen_file_path_table() {
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "label |prefix String = [: [@docs/default.md] ]| -> String:\n;\nio.line([: [@docs/start.md]])\n",
+        "label {prefix String = [: [@docs/default.md] ]  -> String:\n}\nio.line([: [@docs/start.md]])\n",
     );
     let function_header = headers
         .headers
@@ -932,11 +952,8 @@ fn retained_header_substreams_share_one_frozen_file_path_table() {
     let HeaderKind::Function { signature, .. } = &function_header.kind else {
         panic!("expected Function header kind");
     };
-    let default_path_id = cursor_find_path(default_tokens(
-        &headers,
-        signature.parameters[0].default_range,
-    ))
-    .expect("expected a default path token");
+    let default_path_id = cursor_find_path(default_tokens(&headers, &signature.parameters[0]))
+        .expect("expected a default path token");
     let start_path_id = cursor_find_path(header_body_tokens(&headers, start_header))
         .expect("expected a start-body path token");
 
@@ -958,7 +975,7 @@ fn retained_header_substreams_do_not_count_copied_path_rows() {
     let timing_session = start_benchmark_collection(true).expect("timing session should start");
 
     parse_single_file_headers_with_table(
-        "label |prefix String = [: [@docs/default.md] ]| -> String:\n;\nio.line([: [@docs/start.md]])\n",
+        "label {prefix String = [: [@docs/default.md] ]  -> String:\n}\nio.line([: [@docs/start.md]])\n",
     );
 
     log_frontend_counters();
@@ -978,7 +995,7 @@ fn retained_header_substreams_do_not_count_copied_path_rows() {
 
 #[test]
 fn function_signature_rejects_void_return_syntax() {
-    let source = format!("f|| {}{}:\n;\n", "-> ", "Void");
+    let source = "f {-> Void:\n}\n";
     let result =
         parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth");
     assert!(
@@ -998,7 +1015,7 @@ fn function_signature_rejects_void_return_syntax() {
 
 #[test]
 fn function_signature_rejects_none_return_syntax() {
-    let source = format!("f|| {}{}:\n;\n", "-> ", "None");
+    let source = "f {-> None:\n}\n";
     let result =
         parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth");
     assert!(
@@ -1018,7 +1035,7 @@ fn function_signature_rejects_none_return_syntax() {
 
 #[test]
 fn function_signature_preserves_unknown_symbolic_return_for_ast_resolution() {
-    let headers = parse_single_file_headers("f|| -> MissingType:\n;\n");
+    let headers = parse_single_file_headers("f{  -> MissingType:\n}\n");
     let signature = first_function_signature(&headers);
 
     assert!(matches!(
@@ -1051,7 +1068,7 @@ fn import_is_an_ordinary_identifier() {
 #[test]
 fn semicolon_inside_call_stays_in_captured_function_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "show ||:\n    io.line(\"x\"; \"y\")\n    io.line(seen)\n;\n",
+        "show { :\n    io.line(\"x\"; \"y\")\n    io.line(seen)\n}\n",
     );
 
     let function = headers
@@ -1112,4 +1129,71 @@ fn import_is_a_valid_struct_identifier() {
         names.iter().any(|name| name == "Import"),
         "Import remains available as an ordinary struct identifier"
     );
+}
+
+#[test]
+fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
+    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE must:\n    render |This, handler {inner {value I32 = seed +\n        3}}|\n;\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    let mut callback_defaults = 0;
+    let mut ordinary_defaults = 0;
+    let mut previous_variant_callback = None;
+    for header in &headers.headers {
+        header
+            .kind
+            .visit_member_lists(|members| {
+                for member in members {
+                    let default_member = match &member.kind {
+                        SignatureMemberKind::DeclaredType(_) if member.default.is_some() => {
+                            ordinary_defaults += 1;
+                            member
+                        }
+                        SignatureMemberKind::DeclaredType(_) => continue,
+                        SignatureMemberKind::Callback(outer) => {
+                            callback_defaults += 1;
+                            if matches!(header.kind, HeaderKind::Choice { .. })
+                                && let Some(previous) = previous_variant_callback.replace(member.id)
+                            {
+                                assert_ne!(
+                                    previous, member.id,
+                                    "same field name in different variants has different routes"
+                                );
+                            }
+                            let SignatureMemberKind::Callback(inner) = &outer.parameters[0].kind
+                            else {
+                                panic!("expected nested callback in {outer:?}");
+                            };
+                            if matches!(header.kind, HeaderKind::Function { .. }) {
+                                let Some(CallbackRetentionSyntax {
+                                    destination: CallbackRetentionDestination::Parameter(owner),
+                                    ..
+                                }) = inner.retention
+                                else {
+                                    panic!("expected retained destination");
+                                };
+                                assert_eq!(strings.resolve(owner), "owner");
+                            }
+                            &inner.parameters[0]
+                        }
+                    };
+                    assert!(matches!(
+                        default_member.default,
+                        Some(SignatureDefaultTokens::Sequence(_))
+                    ));
+                    let tokens = default_tokens(&headers, default_member);
+                    assert!(cursor_has_tag(tokens, TokenTag::ADD));
+                    assert!(!cursor_has_tag(tokens, TokenTag::NEWLINE));
+                    assert!(cursor_has_string(
+                        tokens,
+                        TokenTag::SYMBOL,
+                        &strings,
+                        "seed"
+                    ));
+                }
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap_or_else(|never| match never {});
+    }
+    assert_eq!(callback_defaults, 5);
+    assert_eq!(ordinary_defaults, 1);
 }

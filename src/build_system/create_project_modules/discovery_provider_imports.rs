@@ -10,6 +10,7 @@
 use super::*;
 use crate::builder_surface::external_import_providers::provider::ResolvedExternalImport;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, project_config};
@@ -27,6 +28,7 @@ use crate::compiler_frontend::utilities::portable_path_display::portable_path_te
 
 pub(super) struct ProviderBackedImportRequest<'a> {
     pub(super) consumer_canonical_path: &'a Path,
+    pub(super) source_owner: ExternalImportSourceOwner<'a>,
     pub(super) import_path: PathId,
     pub(super) source_span: Option<SourceSpan>,
     pub(super) prefix_path: PathId,
@@ -59,6 +61,7 @@ pub(super) fn resolve_provider_backed_import(
 
     let ProviderBackedImportRequest {
         consumer_canonical_path,
+        source_owner,
         import_path,
         source_span,
         prefix_path: _,
@@ -70,20 +73,93 @@ pub(super) fn resolve_provider_backed_import(
         provider_sources,
     } = request;
 
-    invoke_provider_and_record_resolution(
+    let logical_source_path =
+        provider_logical_source_path(source_owner, project_path_resolver, &canonical_source_path)
+            .map_err(SourceDiscoveryError::from)?;
+    let cache_key = ExternalImportCacheKey {
         canonical_source_path,
-        consumer_canonical_path,
-        import_path,
+        logical_source_path,
+        provider_kind: provider.kind(),
+    };
+
+    // Boundaries may share a provider result only when they give the file the same logical
+    // identity. An incoming shipped membership can then upgrade that result for later hits.
+    let cached = match external_imports.cache.get_mut(&cache_key) {
+        Some(cached) => {
+            merge_runtime_asset_membership(cached, package_set_membership);
+            Some(cached.clone())
+        }
+        None => None,
+    };
+    if let Some(cached) = cached {
+        external_imports.resolution_table.insert(
+            source_owner,
+            consumer_canonical_path,
+            raw_prefix,
+            cached,
+        );
+        return Ok(());
+    }
+
+    let provider_request = ExternalImportRequest {
+        import_path: path_fork.render_portable(import_path, string_table, &mut Vec::new()),
+        logical_source_path: cache_key.logical_source_path.clone(),
+        canonical_source_path: cache_key.canonical_source_path.clone(),
         source_span,
-        raw_prefix,
-        provider,
-        project_path_resolver,
-        package_set_membership,
-        path_fork,
-        provider_sources,
-        external_imports,
-        string_table,
-    )
+    };
+
+    let result = {
+        let mut context = ExternalImportProviderContext {
+            package_registry: external_imports.external_packages,
+            cache: external_imports.cache,
+            path_fork,
+            string_table,
+            provider_sources: Some(&mut *provider_sources),
+        };
+
+        provider.resolve_external_import(provider_request, &mut context)
+    };
+    // The provider has returned every span builder it borrowed, even when it reported a source
+    // diagnostic, so the boundary can retain them ahead of diagnostic capture.
+    provider_sources.finish();
+    let result = result.map_err(SourceDiscoveryError::Premerge)?;
+
+    if let Some(mut resolved) = result {
+        // Providers own parsing and symbol registration, not package-set provenance. The
+        // boundary that admitted this source supplies it here.
+        merge_runtime_asset_membership(&mut resolved, package_set_membership);
+        external_imports.cache.insert(cache_key, resolved.clone());
+
+        external_imports.resolution_table.insert(
+            source_owner,
+            consumer_canonical_path,
+            raw_prefix,
+            resolved,
+        );
+    }
+
+    Ok(())
+}
+
+pub(super) fn provider_logical_source_path(
+    owner: ExternalImportSourceOwner<'_>,
+    resolver: &ProjectPathResolver,
+    canonical_source: &Path,
+) -> Result<PortableResourcePath, InfrastructureFailure> {
+    let logical_source = resolver.logical_path_for_canonical_file(canonical_source)?;
+    let logical_source = match owner {
+        ExternalImportSourceOwner::RegisteredPackage(package)
+            if package.exact_build().is_some() =>
+        {
+            // Bindings and emitted assets both use this path. The indexed source tree cannot
+            // admit a real `_moth-packages` directory, and relocation cannot change the mount.
+            let mut namespaced = Path::new("_moth-packages").join(package.portable_mount_path());
+            namespaced.push(logical_source);
+            namespaced
+        }
+        _ => logical_source,
+    };
+    PortableResourcePath::from_relative_logical_path(&logical_source)
 }
 
 /// Resolve a single-file provider import target through the filesystem.
@@ -114,94 +190,6 @@ fn resolve_provider_target_via_filesystem(
     )?;
 
     Ok(canonical_source_path)
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "provider invocation keeps canonical and consumer paths, import identity, prefix, provider trait object, resolver, and mutable path/external-import/string state as separate borrows"
-)]
-fn invoke_provider_and_record_resolution(
-    canonical_source_path: PathBuf,
-    consumer_canonical_path: &Path,
-    import_path: PathId,
-    source_span: Option<SourceSpan>,
-    raw_prefix: &str,
-    provider: &std::sync::Arc<dyn ExternalImportProvider>,
-    project_path_resolver: &ProjectPathResolver,
-    package_set_membership: PackageSetMembership,
-    path_fork: &mut PathInternerFork,
-    provider_sources: &mut dyn ProviderSourceRegistrar,
-    external_imports: &mut ExternalImportDiscoveryState<'_>,
-    string_table: &mut StringTable,
-) -> Result<(), SourceDiscoveryError> {
-    let cache_key = ExternalImportCacheKey {
-        canonical_source_path: canonical_source_path.clone(),
-        provider_kind: provider.kind(),
-    };
-
-    // Use cached result when available. One provider result may be reused across boundaries, so
-    // an incoming compiler-shipped membership upgrades the cached record in place and later hits.
-    let cached = match external_imports.cache.get_mut(&cache_key) {
-        Some(cached) => {
-            merge_runtime_asset_membership(cached, package_set_membership);
-            Some(cached.clone())
-        }
-        None => None,
-    };
-    if let Some(cached) = cached {
-        let source_file_logical =
-            source_file_logical_path(consumer_canonical_path, project_path_resolver)?;
-        external_imports
-            .resolution_table
-            .insert(source_file_logical, raw_prefix, cached);
-        return Ok(());
-    }
-
-    // The provider request carries the portable logical spelling so stable package and asset
-    // identity never keys on this machine's checkout path.
-    let logical_source = project_path_resolver
-        .logical_path_for_canonical_file(&canonical_source_path)
-        .map_err(SourceDiscoveryError::from)?;
-    let logical_source_path = PortableResourcePath::from_relative_logical_path(&logical_source)
-        .map_err(SourceDiscoveryError::from)?;
-
-    let provider_request = ExternalImportRequest {
-        import_path: path_fork.render_portable(import_path, string_table, &mut Vec::new()),
-        logical_source_path,
-        canonical_source_path: canonical_source_path.clone(),
-        source_span,
-    };
-
-    let result = {
-        let mut context = ExternalImportProviderContext {
-            package_registry: external_imports.external_packages,
-            cache: external_imports.cache,
-            path_fork,
-            string_table,
-            provider_sources: Some(&mut *provider_sources),
-        };
-
-        provider.resolve_external_import(provider_request, &mut context)
-    };
-    // The provider has returned every span builder it borrowed, even when it reported a source
-    // diagnostic, so the boundary can retain them ahead of diagnostic capture.
-    provider_sources.finish();
-    let result = result.map_err(SourceDiscoveryError::Premerge)?;
-
-    if let Some(mut resolved) = result {
-        // Providers own parsing and symbol registration, not package-set provenance. The
-        // boundary that admitted this source supplies it here.
-        merge_runtime_asset_membership(&mut resolved, package_set_membership);
-        external_imports.cache.insert(cache_key, resolved.clone());
-
-        let source_file_logical =
-            source_file_logical_path(consumer_canonical_path, project_path_resolver)?;
-        external_imports
-            .resolution_table
-            .insert(source_file_logical, raw_prefix, resolved);
-    }
-
-    Ok(())
 }
 
 /// Merge incoming boundary membership into one resolved runtime asset.
@@ -285,33 +273,6 @@ fn resolve_provider_prefix_to_canonical_path(
         .map_err(SourceDiscoveryError::from)?;
 
     Ok(canonical)
-}
-
-/// Derives the portable logical path for a canonical source file.
-///
-/// WHY: the key must match the component-joined spelling the compiler renders for the same
-/// consumer source. Replacing every `\` in the whole string would reinterpret a literal backslash
-/// in a Unix filename as a separator and could bind the import to another file's resolutions.
-fn source_file_logical_path(
-    canonical_file: &Path,
-    project_path_resolver: &ProjectPathResolver,
-) -> Result<String, SourceDiscoveryError> {
-    let logical = project_path_resolver
-        .logical_path_for_canonical_file(canonical_file)
-        .map_err(SourceDiscoveryError::from)?;
-    let mut logical_text = String::with_capacity(logical.as_os_str().len());
-    for (index, component) in logical.components().enumerate() {
-        if index > 0 {
-            logical_text.push('/');
-        }
-        let component_text = component.as_os_str().to_str().ok_or_else(|| {
-            SourceDiscoveryError::from(InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, &logical, format!(
-                "Source file logical path {logical:?} contains a non-UTF-8 component; Moth identity requires UTF-8 paths."
-            )))
-        })?;
-        logical_text.push_str(component_text);
-    }
-    Ok(logical_text)
 }
 
 // -------------------------

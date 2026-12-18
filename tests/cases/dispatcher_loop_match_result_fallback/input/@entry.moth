@@ -1,11 +1,11 @@
 -- Loop + match + result fallback combined inside a dispatcher path.
 
-step_value |i I32| -> I32, Error!:
+step_value {i I32  -> I32, Error!:
     if i is 2:
         return! Error("fail")
     ;
     return i * 10
-;
+}
 
 i ~= 0
 sum ~= 0

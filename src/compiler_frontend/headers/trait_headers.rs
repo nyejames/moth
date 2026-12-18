@@ -162,6 +162,7 @@ pub(super) fn parse_trait_declaration(
                     body_opening_span,
                     closer_index,
                     closer_span,
+                    None,
                 ) {
                     return Err(HeaderParseFailure::Diagnostic(diagnostic));
                 }
@@ -249,6 +250,7 @@ fn parse_trait_requirement(
         context.string_table,
         method_path,
         context.path_fork,
+        context.pending_defaults,
     )?;
     *cursor = declaration_cursor.canonical_cursor();
 

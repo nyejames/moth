@@ -54,7 +54,7 @@ A root marker may be a symlink, but every root must resolve to a distinct physic
 
 ### The root vocabulary is closed
 
-Apart from the reserved `@config.moth`, only `@mod.moth`, `@package.moth` and `@entry.moth` are authored root files. Any other `.moth` filename whose stem starts with `@`, `+` or `#` is a Stage 0 structure error:
+Apart from the reserved `@config.moth`, only `@mod.moth`, `@package.moth` and `@entry.moth` are authored root files. Any other `.moth` filename whose stem starts with `@`, `+` or `#` is a project structure error:
 
 [codeblock, $code "text":
     @page.moth          rejected
@@ -104,6 +104,11 @@ In this layout `shared.moth` can expose `site_label` to every root, but no root 
 `@mod.moth` and `@package.moth` carry declarations and function bodies. They use `$export` before each declaration or direct-selection dependency clause they publish. They reject top-level runtime statements, direct const fragments, runtime fragments and builder-slot contributions. A rejected top-level runtime body reports `MOTH-RULE-0023`. Functions declared inside a facade remain ordinary callable functions when reachable through the API.
 
 `@entry.moth` carries private declarations, top-level runtime statements, direct compile-time and runtime fragments and registered direct builder slots. It owns the module's implicit `start`. It rejects `$export` because entry roots have no public surface.
+
+Bare direct fragments are const-required. Parameterless `$runtime` above a
+direct entry body fragment explicitly chooses runtime execution for that
+fragment. Named builder slots remain const-required. See
+@#entry-runtime-and-fragments (Entry runtime and fragments).
 
 An API facade has no implicit start, route metadata or entry lifecycle. An entry root publishes no importable interface. Only the two facades publish APIs.
 

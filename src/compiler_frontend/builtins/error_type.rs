@@ -14,7 +14,6 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::ParameterContractKind;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
@@ -49,10 +48,12 @@ impl ErrorFieldType {
     }
 
     fn canonical_type(&self) -> CanonicalTypeIdentity {
-        CanonicalTypeIdentity::Builtin(match *self {
-            Self::String => CanonicalBuiltinType::String,
-            Self::Unsigned { scalar, .. } => CanonicalBuiltinType::FixedScalar(scalar),
-        })
+        match *self {
+            Self::String => CanonicalTypeIdentity::string(),
+            Self::Unsigned { scalar, .. } => {
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(scalar))
+            }
+        }
     }
 }
 
@@ -102,10 +103,6 @@ pub(crate) struct BuiltinErrorManifest {
 
 pub(crate) fn is_reserved_builtin_symbol(name: &str) -> bool {
     matches!(name, ERROR_TYPE_NAME)
-}
-
-pub(crate) fn is_reserved_parameter_contract_symbol(name: &str) -> bool {
-    ParameterContractKind::from_spelling(name).is_some()
 }
 
 pub(crate) fn builtin_error_type_path(
@@ -204,12 +201,6 @@ fn resolve_builtin_named_type(
                 format!(
                     "Builtin type '{type_name}' resolved to a pending numeric binding at {span:?}."
                 ),
-            ));
-        }
-        ScopeDeclarationRef::RouteParameter(_) => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Builtin type '{type_name}' resolved to a Route parameter at {span:?}."),
             ));
         }
     };

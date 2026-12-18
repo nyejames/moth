@@ -19,21 +19,29 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 #[test]
 fn computed_place_helpers_capture_base_storage() {
     let source = lower_minimal_module("main");
-    let field = helper_source(&source, "__moth_field");
-    let index = helper_source(&source, "__moth_index");
+    let driver = r#"
+const original = { field: 1 };
+const replacement = { field: 9 };
+const base = __moth_binding(original);
+const field = __moth_field(base, "field");
+__moth_write(base, replacement);
+const beforeField = __moth_read(field);
+__moth_write(field, 3);
+console.log(beforeField, original.field, replacement.field);
 
-    assert!(
-        field.contains("const base = __moth_read(baseRef);")
-            && field.contains("return base[field];")
-            && field.contains("base[field] = value;"),
-        "__moth_field must capture its base storage once so a rebound base slot cannot retarget it"
-    );
-    assert!(
-        index.contains("const base = __moth_read(baseRef);")
-            && index.contains("return base[index];")
-            && index.contains("base[index] = value;"),
-        "__moth_index must capture its base storage once so a rebound base slot cannot retarget it"
-    );
+for (const wrap of [items => items, items => __moth_fixed_collection(items, 3)]) {
+    const originalItems = [2];
+    const replacementItems = [8];
+    const base = __moth_binding(wrap(originalItems));
+    const index = __moth_index(base, 0);
+    __moth_write(base, wrap(replacementItems));
+    const beforeIndex = __moth_read(index);
+    __moth_write(index, 4);
+    console.log(beforeIndex, originalItems[0], replacementItems[0]);
+}
+"#;
+    let output = run_javascript(&format!("{source}\n{driver}"));
+    assert_eq!(output, "1 3 9\n2 4 8\n2 4 8\n");
 }
 
 /// Verifies that generic string conversion does not fall through to JS object formatting for maps.
@@ -589,6 +597,29 @@ fn map_remove_returns_removed_and_deletes_key() {
     );
 }
 
+/// Verifies insertion order through replacement, removal and reinsertion. [map]
+#[test]
+fn map_helpers_keep_replacement_position_and_append_reinsertion() {
+    let source = lower_minimal_map_module("main");
+    let script = format!(
+        "{source}
+        const map = __moth_map_new([[\"Priya\", 7], [\"Rob\", 3], [\"Emmy\", 5]]);
+        const order = () => [...map.map.keys()].join(\",\");
+        const seen = [order()];
+        __moth_map_set(map, \"Rob\", 30);
+        seen.push(order());
+        __moth_map_remove(map, \"Priya\");
+        seen.push(order());
+        __moth_map_set(map, \"Priya\", 70);
+        seen.push(order());
+        console.log(seen.join(\"|\"));"
+    );
+    assert_eq!(
+        run_javascript(&script).trim(),
+        "Priya,Rob,Emmy|Priya,Rob,Emmy|Rob,Emmy|Rob,Emmy,Priya"
+    );
+}
+
 /// Verifies that `__moth_map_contains` is an infallible plain helper. [map]
 #[test]
 fn map_contains_is_plain_infallible_helper() {
@@ -720,6 +751,10 @@ fn emitted_error_producers_preserve_u32_codes() {
     );
     // Collection positions are exactly I32, so the driver passes Number indexes.
     let (zero_index, out_of_bounds_index) = ("0", "1");
+    let message_field = format!(
+        "{:?}",
+        crate::backends::js::builtin_error_message_js_field_name(false)
+    );
     let driver = r#"
 delete globalThis.window;
 delete globalThis.document;
@@ -736,7 +771,8 @@ const results = [
     __moth_map_get(__moth_map_new([]), "missing"),
     __moth_map_remove(null, "missing"),
     __moth_map_remove(__moth_map_new([["present", 1]]), "missing"),
-    __moth_io_input_new()
+    __moth_io_input_new(),
+    { tag: "err", value: { [ERROR_MESSAGE_FIELD]: __moth_retained_text("authored text"), [ERROR_CODE_FIELD]: 503 } }
 ];
 for (const result of results) {
     const error = result.value;
@@ -754,6 +790,7 @@ for (const result of results) {
 "#
     .replace("INDEX_ZERO", zero_index)
     .replace("INDEX_OUT_OF_BOUNDS", out_of_bounds_index)
+    .replace("ERROR_MESSAGE_FIELD", &message_field)
     .replace("ERROR_CODE_FIELD", &code_field);
 
     let output = run_javascript(&format!("{source}\n{driver}"));
@@ -770,6 +807,7 @@ for (const result of results) {
             r#"["err","Map operation expects an ordered map","number","110","number","111",110]"#,
             r#"["err","Map key not found","number","111","number","112",111]"#,
             r#"["err","Unsupported operation","number","1","number","2",1]"#,
+            r#"["err","authored text","number","503","number","504",503]"#,
         ],
         "generated error records must retain U32-number codes"
     );

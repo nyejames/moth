@@ -124,9 +124,7 @@ pub(super) fn typed_lane_has_opaque_stores(
 #[cfg(test)]
 #[test]
 fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
-    use crate::compiler_frontend::canonical_type_identity::{
-        CanonicalBuiltinType, CanonicalTypeIdentity,
-    };
+    use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
     use crate::compiler_frontend::public_call_summary::typed::{
         FamilyPort, FamilyPost, OpaqueClause, OpaqueSources, PortId, Post, ReachBound, ReachKind,
         SupportId, TypedCallAllocationFacts,
@@ -165,7 +163,7 @@ fn typed_store_refusal_is_limited_to_selected_guard_and_outcome() {
             opaque(OpaqueDestination::WritableReach(ReachBound {
                 roots: vec![receiver],
                 region: ReachKind::Cell,
-                types: vec![CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)],
+                types: vec![CanonicalTypeIdentity::string()],
             })),
             true,
         ),

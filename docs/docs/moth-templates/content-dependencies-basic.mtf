@@ -5,10 +5,11 @@ Bind Moth template content with normal extensionless dependency clauses.
 [codeblock, $code "moth":
     @docs/intro content as intro
 
-    [: [intro] ]
+    [..intro]
 ]
 
-The `content` constant is a compile-time string. Insert it wherever you want.
+The `content` constant is a compile-time string. Spread its characters with
+`..` to emit it as a page fragment. Inside a text body, write `["[intro]"]`.
 
 ### Do not include the extension
 

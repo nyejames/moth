@@ -1,20 +1,20 @@
 @html-assembly-and-output content as reference_content
-@docs_styles navbar, section, theme_css, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
 
 [$in title:["18. HTML assembly and output"]]
 [$in description:["How the HTML builder assembles and owns the generated page, its resources and its output manifest."]]
 [$in head:<style>[theme_css] [diagrams_css]</style>]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 
 [section, $md:
     The HTML builder assembles records into a document and owned output set, ending at the greeting fragment.
 ]
 
-[section, reference_content]
+[section, reference_content:]
 
 [section, $md:
     @../ (Compiler design) / @../backend-lowering (Previous)

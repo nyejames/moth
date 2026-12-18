@@ -7,6 +7,7 @@ use crate::compiler_frontend::style_directives::builtins::frontend_built_in_dire
 use crate::compiler_frontend::style_directives::specs::{
     DirectiveOccurrence, StyleDirectiveKind, StyleDirectiveSpec,
 };
+use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 
@@ -39,6 +40,14 @@ impl StyleDirectiveRegistry {
 
     pub fn find(&self, name: &str) -> Option<&StyleDirectiveSpec> {
         self.ordered.iter().find(|spec| spec.name == name)
+    }
+
+    /// The listing highlighter uses the same built-in body modes as the lexer.
+    pub(crate) fn built_in_body_mode(name: &str) -> Option<TemplateBodyMode> {
+        BUILT_IN_SPECS
+            .iter()
+            .find(|spec| spec.name == name)?
+            .body_mode
     }
 
     /// Render the deterministic directive list that may appear at `occurrence`.

@@ -6,10 +6,10 @@
 -- must reach the ordinary source diagnostic for that shape rather than panic
 -- while it projects the empty result list.
 
-touch |value I32|:
-;
+touch {value I32 :
+}
 
-zero_result_producer |ready Bool| -> String:
+zero_result_producer {ready Bool  -> String:
     origin = 1
     first, second = if ready:
         then touch(origin), 0
@@ -17,6 +17,6 @@ zero_result_producer |ready Bool| -> String:
         then "fallback", 0
     ;
     return first
-;
+}
 
 ~[: [zero_result_producer(true)]]

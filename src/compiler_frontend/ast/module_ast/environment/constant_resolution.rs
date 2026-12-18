@@ -23,21 +23,25 @@ use crate::compiler_frontend::ast::const_eval::{
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::{
+    has_deferred_required_call, required_const_callees,
+};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, OccurrenceFacts,
+    AstExpressionBuilder, OccurrenceFacts,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
     ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures,
-    FileValueResolutionServices, ScopeContext,
+    FileValueResolutionServices, ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::declarations::{
     DeclarationLowering, DeclarationLoweringTables, resolve_declaration_syntax,
@@ -117,6 +121,8 @@ pub(crate) struct ConstantResolutionSessionInput {
 /// session must not retain handles to those tables. Holding one would both go stale and force
 /// the builder's next `Rc::make_mut` to clone the whole table.
 pub(crate) struct ConstantHeaderInput<'a> {
+    pub schedule_const_calls: bool,
+    pub directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
     /// Current declaration table. The builder commits each resolved constant to it, so the
     /// session takes a fresh handle per constant rather than retaining one.
     pub top_level_declarations: Rc<TopLevelDeclarationTable>,
@@ -125,6 +131,7 @@ pub(crate) struct ConstantHeaderInput<'a> {
     pub resolved_type_aliases: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
     pub resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
     pub choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
+    pub receiver_methods: Option<Rc<ReceiverMethodCatalog>>,
     pub file_visibility: &'a Arc<FileVisibility>,
     /// Canonical logical source path for this header's owning prepared file.
     ///
@@ -146,8 +153,18 @@ struct ConstantHeaderScopeInput<'a> {
     resolved_type_aliases: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
     resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
     choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
+    receiver_methods: Option<Rc<ReceiverMethodCatalog>>,
     file_visibility: &'a Arc<FileVisibility>,
     source_file_scope: PathId,
+}
+
+/// The scheduler owns a typed initializer until its resolved callees can execute.
+pub(crate) enum ResolvedConstantHeader {
+    Ready(Declaration),
+    Pending {
+        declaration: Declaration,
+        dependencies: Vec<PathId>,
+    },
 }
 
 /// One session for a single dependency-ordered Stage 3 declaration walk.
@@ -171,20 +188,24 @@ impl ConstantResolutionSession {
 
     /// Parse and fold one constant header initializer.
     ///
-    /// The returned declaration is fully resolved. The caller commits it to the declaration
-    /// table and resolved-constant path set before resolving the next header.
+    /// A pending declaration retains its typed initializer. The scheduler supplies it again
+    /// once its callees are ready, so config resolution and constant publication occur once.
     pub(crate) fn resolve_constant_header(
         &mut self,
         header: &Header,
         input: ConstantHeaderInput<'_>,
+        pending: Option<Declaration>,
         string_table: &mut StringTable,
-    ) -> Result<Declaration, ExpressionParseError> {
+    ) -> Result<ResolvedConstantHeader, ExpressionParseError> {
         let ConstantHeaderInput {
+            schedule_const_calls,
+            directive_resume,
             top_level_declarations,
             resolved_constants,
             resolved_type_aliases,
             resolved_struct_fields_by_path,
             choice_variant_shells_by_path,
+            receiver_methods,
             file_visibility,
             source_file_scope,
             type_environment,
@@ -194,14 +215,6 @@ impl ConstantResolutionSession {
             path_fork,
         } = input;
 
-        let HeaderKind::Constant { declaration, .. } = &header.kind else {
-            let error = InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "Constant header resolver called for a non-constant header.",
-            );
-            return Err(error.into());
-        };
-
         let mut scope_context = self.constant_header_scope(
             header,
             ConstantHeaderScopeInput {
@@ -210,232 +223,88 @@ impl ConstantResolutionSession {
                 resolved_type_aliases,
                 resolved_struct_fields_by_path,
                 choice_variant_shells_by_path,
+                receiver_methods,
                 file_visibility,
                 source_file_scope,
             },
         );
+        if let Some(wait) = directive_resume {
+            scope_context.resume_directive(*wait)?;
+        }
 
         let mut type_interner =
             AstTypeInterner::new(type_environment, &mut self.compatibility_cache);
-        let file_owner = self
-            .module_view
-            .source_token_owners
-            .get(&header.tokens.source());
-        let file_tokens = file_owner.map(|owner| owner.tokens_ref());
-        let payload = header.synthetic_content_payload;
-        if matches!(payload, Some(SyntheticContentPayload::RenderedHtml(_))) && file_owner.is_some()
-        {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "RenderedHtml synthetic content retained a canonical source token owner",
-            )
-            .into());
+        // Mandatory defaults finish while typing the initializer. Only then may
+        // either declaration path execute the enclosing expression's arguments.
+        if schedule_const_calls {
+            scope_context.schedule_declaration_calls();
+        } else if scope_context.has_const_functions() {
+            scope_context.retain_declaration_calls();
         }
-        if file_tokens.is_none()
-            && !matches!(payload, Some(SyntheticContentPayload::RenderedHtml(_)))
-        {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "constant header has no canonical source token owner for its retained syntax",
-            )
-            .into());
-        }
-
-        let mut declaration = match payload {
-            Some(SyntheticContentPayload::RenderedHtml(rendered_html)) => Declaration {
-                id: header.declaration_path,
-                type_syntax: None,
-                type_id: builtin_type_ids::STRING,
-                value_mode: ValueMode::ImmutableOwned,
-                value: DeclarationValue::Initializer(
-                    expression_builder
-                        .string_slice(const_values, rendered_html, None, ValueMode::ImmutableOwned)?
-                        .id(),
-                ),
-                binding_span: None,
-                config_contract: declaration.config_contract,
-            },
-            Some(SyntheticContentPayload::MothTemplate { markdown_directive }) => {
-                let owner = file_owner.ok_or_else(|| {
-                    ExpressionParseError::from(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "MothTemplate synthetic content has no canonical source token owner",
-                    ))
-                })?;
-                let directive_name = string_table.resolve(markdown_directive);
-                if self
-                    .module_view
-                    .style_directives
-                    .find(directive_name)
-                    .is_none()
-                {
-                    return Err(templates::invalid_template_directive(
-                    Some(markdown_directive),
-                    crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason::UnknownDirective,
-                    None,
-                )
-                .into());
+        let (mut declaration, complete) = if let Some(declaration) = pending {
+            (declaration, true)
+        } else {
+            let declaration = match Self::parse_initializer(
+                &self.module_view,
+                header,
+                &mut scope_context,
+                &mut type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            ) {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    for warning in scope_context.take_emitted_warnings() {
+                        warnings.push(warning);
+                    }
+                    wait.scope = Some(scope_context.suspend());
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
                 }
-
-                let mut donor_cursor = if let Some(sequence) = header.token_sequence {
-                AstCursor::from_source_sequence(owner.tokens(), sequence)
-            } else {
-                AstCursor::from_source_tokens(owner.tokens(), header.tokens)
-            }
-            .map_err(|error| {
-                ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "MothTemplate synthetic body range is outside its canonical source owner: {error:?}"
-                )))
-            })?;
-                let template_context = scope_context.new_template_parsing_context();
-                let construction =
-                crate::compiler_frontend::ast::templates::template::Template::new_moth_content_constant_with_type_interner(
-                    &mut donor_cursor,
-                    header.declaration_path,
-                    &template_context,
-                    &mut type_interner,
-                    expression_builder,
-                    const_values,
-                    vec![],
-                    string_table,
-                    path_fork,
-                    None,
-                )
-                .map_err(ExpressionParseError::from)?;
-                let template = construction.template;
-                let preparation = construction.preparation;
-                let template_span = template.span;
-                let template_kind = {
-                    let store = template_context.template_ir_store.borrow();
-                    store
-                        .get_template(template.tir_reference.root)
-                        .map(|template_ir| template_ir.kind.clone())
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                "Parsed template kind was missing from its module-local TIR store.",
-                            )
-                        })?
-                };
-                let value = if matches!(template_kind, TemplateType::String)
-                    && matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
-                    && !matches!(
-                        preparation.facts.final_value_kind,
-                        TemplateConstValueKind::WrapperTemplate
-                    ) {
-                    let reference = template.tir_reference;
-                    let store = template_context.template_ir_store.borrow();
-                    let view = TirView::with_minimum_phase(
-                        &store,
-                        reference.root,
-                        reference.phase,
-                        TemplateTirPhase::Composed,
-                        reference.context,
-                    )?;
-                    let mut fold_context = template_context.new_tir_fold_context(
-                        string_table,
-                        expression_builder,
-                        const_values,
-                    );
-                    let fold_result =
-                        fold_prepared_template(&preparation, view, &mut fold_context)?;
-                    if fold_result.refusal.is_some() {
-                        // Structural text has no characters until the owning output boundary
-                        // supplies them, so the template survives as a runtime value.
-                        drop(fold_context);
-                        expression_builder.template(template, ValueMode::ImmutableOwned)?
-                    } else {
-                        let value = match fold_result.emission {
-                            TemplateEmission::Output(value) => value,
-                            TemplateEmission::NoOutput => {
-                                ConstStringValue::Text(fold_context.string_table.intern(""))
-                            }
-                        };
-                        let value = const_values.insert_resolved(
-                            builtin_type_ids::STRING,
-                            ConstValuePayload::String(value),
-                            template_span,
-                        )?;
-                        let folded_expression = expression_builder.constant(
-                            value,
-                            builtin_type_ids::STRING,
-                            template_span,
-                            ValueMode::ImmutableOwned,
-                        )?;
-                        let mut input = expression_builder
-                            .view_owned(folded_expression)?
-                            .to_completed_input(expression_builder)?;
-                        input.occurrence = Some(OccurrenceFacts {
-                            provenance: fold_result.provenance,
-                            diagnostic_spelling: None,
+                result => result?,
+            };
+            let mut complete = false;
+            if let Some(initializer) = declaration.value.initializer() {
+                if schedule_const_calls {
+                    let dependencies =
+                        required_const_callees(initializer, expression_builder, &scope_context)?;
+                    if !dependencies.is_empty() {
+                        for warning in scope_context.take_emitted_warnings() {
+                            warnings.push(warning);
+                        }
+                        return Ok(ResolvedConstantHeader::Pending {
+                            declaration,
+                            dependencies,
                         });
-                        expression_builder.commit_replacement(input)?
                     }
                 } else {
-                    expression_builder.template(template, ValueMode::ImmutableOwned)?
-                };
-                Declaration {
-                    id: header.declaration_path,
-                    type_syntax: None,
-                    type_id: expression_builder.view_owned(value)?.value_type_id()?,
-                    value_mode: expression_builder.view_owned(value)?.value_mode(),
-                    value: DeclarationValue::Initializer(value.id()),
-                    binding_span: None,
-                    config_contract: declaration.config_contract,
+                    complete = has_deferred_required_call(
+                        initializer,
+                        expression_builder,
+                        &scope_context,
+                    )?;
                 }
             }
-            None => {
-                // Retain the canonical source owner for bounded initializer handoffs. This path never
-                // reads parser facts from the cursor, so avoid materialising its initial token window
-                // for every ordinary constant header.
-                let body_cursor = file_owner
-                .map(|owner| -> Result<AstCursor<'_>, ExpressionParseError> {
-                    let tokens = owner.tokens_ref();
-                    let full = tokens.full_range().map_err(|error| {
-                        ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "constant header source range could not be constructed: {error:?}"
-                        )))
-                    })?;
-                    AstCursor::from_source_tokens_for_handoff(owner.tokens(), full).map_err(
-                        |error| {
-                            ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "constant header source range is outside its source owner: {error:?}"
-                            )))
-                        },
-                    )
-                })
-                .transpose()?;
-                let declaration_syntax = declaration.clone();
-                match resolve_declaration_syntax(
-                    declaration_syntax,
-                    header.declaration_path.to_owned(),
-                    // The top-level constant's binding anchor is its header name token; the
-                    // lowering path itself leaves the anchor empty for every `Ready` outcome.
-                    header.name_span,
-                    body_cursor.as_ref(),
-                    &mut scope_context,
-                    &mut type_interner,
-                    expression_builder,
-                    const_values,
-                    DeclarationLoweringTables {
-                        string_table,
-                        path_fork,
-                    },
-                )? {
-                    DeclarationLowering::Ready(declaration) => declaration,
-                    // A constant header is parsed in `ContextKind::ConstantHeader`, so its
-                    // declaration lowering never retains a pending numeric origin: compile-time
-                    // constants fold at their own boundary and cannot return pending state.
-                    DeclarationLowering::PendingNumeric(_) => {
-                        return Err(ExpressionParseError::from(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "a numeric-dependent declaration outcome reached a constant header \
-                             boundary, which cannot retain or complete it before the body root",
-                        )));
-                    }
-                }
-            }
+            (declaration, complete)
         };
+        if complete {
+            let initializer = declaration.value.initializer().ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Pending constant header lost its typed initializer.",
+                )
+            })?;
+            let root = complete_required_const_calls(
+                &scope_context,
+                expression_builder.own(initializer),
+                type_interner.environment(),
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )?;
+            declaration.value = DeclarationValue::Initializer(root.id());
+        }
 
         // Top-level constant binding anchor is the header name token, not the initializer value
         // span left empty by synthetic content lowering.
@@ -501,10 +370,6 @@ impl ConstantResolutionSession {
             .into());
         }
         let authored = initializer.id();
-        let authored_is_template = matches!(
-            expression_builder.view(authored)?.operation(),
-            ExpressionOperationView::Template(_)
-        );
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -517,13 +382,274 @@ impl ConstantResolutionSession {
         let bound = bound_constant_initializer(
             &declaration,
             authored,
-            authored_is_template,
+            const_values,
             content,
             expression_builder,
         )?;
         declaration.value = DeclarationValue::Initializer(bound);
 
         increment_ast_counter(AstCounter::ConstantsResolved);
+
+        Ok(ResolvedConstantHeader::Ready(declaration))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "parsing borrows the module view and distinct mutable AST construction owners"
+    )]
+    fn parse_initializer(
+        module_view: &ConstantResolutionSessionInput,
+        header: &Header,
+        scope_context: &mut ScopeContext,
+        type_interner: &mut AstTypeInterner<'_>,
+        expression_builder: &mut AstExpressionBuilder,
+        const_values: &mut ConstValueStore,
+        string_table: &mut StringTable,
+        path_fork: &mut PathInternerFork,
+    ) -> Result<Declaration, ExpressionParseError> {
+        let HeaderKind::Constant { declaration, .. } = &header.kind else {
+            let error = InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Constant header resolver called for a non-constant header.",
+            );
+            return Err(error.into());
+        };
+
+        let file_owner = module_view.source_token_owners.get(&header.tokens.source());
+        let file_tokens = file_owner.map(|owner| owner.tokens_ref());
+        let payload = header.synthetic_content_payload;
+        if matches!(payload, Some(SyntheticContentPayload::RenderedHtml(_))) && file_owner.is_some()
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "RenderedHtml synthetic content retained a canonical source token owner",
+            )
+            .into());
+        }
+        if file_tokens.is_none()
+            && !matches!(payload, Some(SyntheticContentPayload::RenderedHtml(_)))
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "constant header has no canonical source token owner for its retained syntax",
+            )
+            .into());
+        }
+
+        let declaration = match payload {
+            Some(SyntheticContentPayload::RenderedHtml(rendered_html)) => Declaration {
+                id: header.declaration_path,
+                type_syntax: None,
+                type_id: builtin_type_ids::STRING,
+                value_mode: ValueMode::ImmutableOwned,
+                value: DeclarationValue::Initializer(
+                    expression_builder
+                        .string_slice(const_values, rendered_html, None, ValueMode::ImmutableOwned)?
+                        .id(),
+                ),
+                binding_span: None,
+                config_contract: declaration.config_contract,
+            },
+            Some(SyntheticContentPayload::MothTemplate { markdown_directive }) => {
+                let owner = file_owner.ok_or_else(|| {
+                    ExpressionParseError::from(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "MothTemplate synthetic content has no canonical source token owner",
+                    ))
+                })?;
+                let directive_name = string_table.resolve(markdown_directive);
+                if module_view.style_directives.find(directive_name).is_none() {
+                    return Err(templates::invalid_template_directive(
+                    Some(markdown_directive),
+                    crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason::UnknownDirective,
+                    None,
+                )
+                .into());
+                }
+
+                let mut donor_cursor = if let Some(sequence) = header.token_sequence {
+                AstCursor::from_source_sequence(owner.tokens(), sequence)
+            } else {
+                AstCursor::from_source_tokens(owner.tokens(), header.tokens)
+            }
+            .map_err(|error| {
+                ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                    "MothTemplate synthetic body range is outside its canonical source owner: {error:?}"
+                )))
+            })?;
+                let template_context = scope_context.new_template_parsing_context();
+                let construction =
+                crate::compiler_frontend::ast::templates::template::Template::new_moth_content_constant_with_type_interner(
+                    &mut donor_cursor,
+                    header.declaration_path,
+                    &template_context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                    None,
+                )
+                .map_err(ExpressionParseError::from)?;
+                let template = construction.template;
+                let preparation = construction.preparation;
+                let template_span = template.span;
+                let template_kind = {
+                    let store = template_context.template_ir_store.borrow();
+                    store
+                        .get_template(template.tir_reference.root)
+                        .map(|template_ir| template_ir.kind.clone())
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Parsed template kind was missing from its module-local TIR store.",
+                            )
+                        })?
+                };
+                let value = if matches!(template_kind, TemplateType::String)
+                    && !has_deferred_required_call(
+                        template.tir_reference,
+                        expression_builder,
+                        &template_context,
+                    )?
+                    && matches!(preparation.outcome, TemplatePreparationOutcome::Foldable)
+                    && !matches!(
+                        preparation.facts.final_value_kind,
+                        TemplateConstValueKind::WrapperTemplate
+                    ) {
+                    let reference = template.tir_reference;
+                    let store = template_context.template_ir_store.borrow();
+                    let view = TirView::with_minimum_phase(
+                        &store,
+                        reference.root,
+                        reference.phase,
+                        TemplateTirPhase::Composed,
+                        reference.context,
+                    )?;
+                    let mut fold_context = template_context.new_tir_fold_context(
+                        string_table,
+                        expression_builder,
+                        const_values,
+                    );
+                    let fold_result =
+                        fold_prepared_template(&preparation, view, &mut fold_context)?;
+                    if fold_result.refusal.is_some() {
+                        // Structural text has no characters until the owning output boundary
+                        // supplies them, so the template survives as a runtime value.
+                        drop(fold_context);
+                        expression_builder.template(template, ValueMode::ImmutableOwned)?
+                    } else {
+                        let empty = fold_context.string_table.intern("");
+                        drop(fold_context);
+                        let folded_expression = match fold_result.emission {
+                            TemplateEmission::Output(value) => {
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(value),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
+                            TemplateEmission::NoOutput => {
+                                let value = const_values.insert_resolved(
+                                    builtin_type_ids::STRING,
+                                    ConstValuePayload::String(ConstStringValue::Text(empty)),
+                                    template_span,
+                                )?;
+                                expression_builder.constant(
+                                    value,
+                                    builtin_type_ids::STRING,
+                                    template_span,
+                                    ValueMode::ImmutableOwned,
+                                )?
+                            }
+                            TemplateEmission::Collection { .. } => {
+                                return Err(InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Synthetic Text initializer produced ordered output.",
+                                )
+                                .into());
+                            }
+                        };
+                        let mut input = expression_builder
+                            .view_owned(folded_expression)?
+                            .to_completed_input(expression_builder)?;
+                        input.occurrence = Some(OccurrenceFacts {
+                            provenance: fold_result.provenance,
+                            diagnostic_spelling: None,
+                        });
+                        expression_builder.commit_replacement(input)?
+                    }
+                } else {
+                    expression_builder.template(template, ValueMode::ImmutableOwned)?
+                };
+                Declaration {
+                    id: header.declaration_path,
+                    type_syntax: None,
+                    type_id: expression_builder.view_owned(value)?.value_type_id()?,
+                    value_mode: expression_builder.view_owned(value)?.value_mode(),
+                    value: DeclarationValue::Initializer(value.id()),
+                    binding_span: None,
+                    config_contract: declaration.config_contract,
+                }
+            }
+            None => {
+                // Retain the canonical source owner for bounded initializer handoffs. This path never
+                // reads parser facts from the cursor, so avoid materialising its initial token window
+                // for every ordinary constant header.
+                let body_cursor = file_owner
+                .map(|owner| -> Result<AstCursor<'_>, ExpressionParseError> {
+                    let tokens = owner.tokens_ref();
+                    let full = tokens.full_range().map_err(|error| {
+                        ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                            "constant header source range could not be constructed: {error:?}"
+                        )))
+                    })?;
+                    AstCursor::from_source_tokens_for_handoff(owner.tokens(), full).map_err(
+                        |error| {
+                            ExpressionParseError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "constant header source range is outside its source owner: {error:?}"
+                            )))
+                        },
+                    )
+                })
+                .transpose()?;
+                let declaration_syntax = declaration.clone();
+                match resolve_declaration_syntax(
+                    declaration_syntax,
+                    header.declaration_path.to_owned(),
+                    // The top-level constant's binding anchor is its header name token; the
+                    // lowering path itself leaves the anchor empty for every `Ready` outcome.
+                    header.name_span,
+                    body_cursor.as_ref(),
+                    scope_context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    DeclarationLoweringTables {
+                        string_table,
+                        path_fork,
+                    },
+                )? {
+                    DeclarationLowering::Ready(declaration) => declaration,
+                    // A constant header is parsed in `ContextKind::ConstantHeader`, so its
+                    // declaration lowering never retains a pending numeric origin: compile-time
+                    // constants fold at their own boundary and cannot return pending state.
+                    DeclarationLowering::PendingNumeric(_) => {
+                        return Err(ExpressionParseError::from(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "a numeric-dependent declaration outcome reached a constant header \
+                             boundary, which cannot retain or complete it before the body root",
+                        )));
+                    }
+                }
+            }
+        };
 
         Ok(declaration)
     }
@@ -545,6 +671,7 @@ impl ConstantResolutionSession {
             resolved_type_aliases,
             resolved_struct_fields_by_path,
             choice_variant_shells_by_path,
+            receiver_methods,
             file_visibility,
             source_file_scope,
         } = input;
@@ -581,6 +708,9 @@ impl ConstantResolutionSession {
         .with_choice_variant_shells_by_path(choice_variant_shells_by_path)
         .with_nominal_type_ids_by_path(Rc::clone(&module_view.nominal_type_ids_by_path))
         .with_trait_environment(Rc::clone(&module_view.trait_environment));
+        if let Some(receiver_methods) = receiver_methods {
+            context = context.with_receiver_methods(receiver_methods);
+        }
         if let Some(services) = &self.module_view.file_value_resolution {
             context = context.with_file_value_resolution(Rc::clone(services));
         }

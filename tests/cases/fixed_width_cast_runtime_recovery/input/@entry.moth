@@ -4,58 +4,58 @@ CastReport = |
     recovered ~String,
 |
 
-capture_i8 |value I64, report ~CastReport|:
+capture_i8 {value I64, report ~CastReport :
     recovered I8 = cast value catch |i8_error|:
         ~report.code = i8_error.code
         ~report.message = i8_error.message
         then 0
     ;
     ~report.recovered = cast recovered
-;
+}
 
-capture_f16_range |value F64, report ~CastReport|:
+capture_f16_range {value F64, report ~CastReport :
     recovered F16 = cast value catch |f16_range_error|:
         ~report.code = f16_range_error.code
         ~report.message = f16_range_error.message
         then 0.0
     ;
     ~report.recovered = cast recovered
-;
+}
 
-capture_i64_range |value F64, report ~CastReport|:
+capture_i64_range {value F64, report ~CastReport :
     recovered I64 = cast value catch |i64_range_error|:
         ~report.code = i64_range_error.code
         ~report.message = i64_range_error.message
         then 0
     ;
     ~report.recovered = cast recovered
-;
+}
 
-capture_u64_parse |text String, report ~CastReport|:
+capture_u64_parse {text String, report ~CastReport :
     recovered U64 = cast text catch |u64_parse_error|:
         ~report.code = u64_parse_error.code
         ~report.message = u64_parse_error.message
         then 0
     ;
     ~report.recovered = cast recovered
-;
+}
 
-capture_f16_parse |text String, report ~CastReport|:
+capture_f16_parse {text String, report ~CastReport :
     recovered F16 = cast text catch |f16_parse_error|:
         ~report.code = f16_parse_error.code
         ~report.message = f16_parse_error.message
         then 0.0
     ;
     ~report.recovered = cast recovered
-;
+}
 
-propagate_i8 |value I64| -> I8, Error!:
+propagate_i8 {value I64  -> I8, Error!:
     return cast value
-;
+}
 
-overflow_i64 |value I64| -> I64, Error!:
+overflow_i64 {value I64  -> I64, Error!:
     return value + 1
-;
+}
 
 report ~CastReport = CastReport(code = 0, message = "", recovered = "")
 

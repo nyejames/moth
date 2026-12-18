@@ -55,7 +55,6 @@ fn struct_blueprint() -> NominalMaterialisationBlueprint {
         .into_boxed_slice(),
         definition: NominalMaterialisationDefinition::Struct {
             fields: vec![field()].into_boxed_slice(),
-            const_record: false,
         },
     }
 }
@@ -115,15 +114,6 @@ fn nominal_blueprint_agreement_ignores_provenance_but_checks_identity() {
         FixedScalarValue::signed(FixedScalar::I32, 8).expect("8 fits I32"),
     ));
     assert!(source != different_default);
-
-    let mut different_const_record = source.clone();
-    let NominalMaterialisationDefinition::Struct { const_record, .. } =
-        &mut different_const_record.definition
-    else {
-        unreachable!();
-    };
-    *const_record = true;
-    assert!(source != different_const_record);
 
     let mut different_parameter_name = source.clone();
     different_parameter_name.generic_parameters[0].name = "U".to_owned();

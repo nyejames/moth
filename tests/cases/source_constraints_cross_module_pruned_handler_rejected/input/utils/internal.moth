@@ -1,9 +1,9 @@
-calm |value I32| -> I32:
+calm {value I32  -> I32:
     return value
-;
+}
 
 $fast_math
-guard_pruned |limit I32| -> Bool:
+guard_pruned {limit I32  -> Bool:
     result = calm(1) < calm(2) catch |error|:
         loop 0 to limit by 1:
             io.line("x")
@@ -11,4 +11,4 @@ guard_pruned |limit I32| -> Bool:
         return false
     ;
     return result
-;
+}

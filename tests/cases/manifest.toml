@@ -1021,6 +1021,13 @@ contract = "language.choices.structural_equality_truth_table"
 role = "boundary"
 
 [[case]]
+id = "choice_unit_equality_in_forward_const_function_return"
+path = "choice_unit_equality_in_forward_const_function_return"
+tags = ["integration","language","choices","equality"]
+contract = "language.choices.structural_equality_truth_table"
+role = "smoke"
+
+[[case]]
 id = "choice_payload_equality_side_effects_evaluated_once"
 path = "choice_payload_equality_side_effects_evaluated_once"
 tags = ["integration","language","choices","equality","js-backend"]
@@ -1089,6 +1096,13 @@ path = "choice_recursive_direct_declaration_deferred"
 tags = ["integration","diagnostics","choices"]
 contract = "language.choices.recursive_declaration_rejected"
 role = "primary"
+
+[[case]]
+id = "choice_recursive_direct_declaration_before_unknown_payload_type"
+path = "choice_recursive_direct_declaration_before_unknown_payload_type"
+tags = ["integration","diagnostics","choices"]
+contract = "language.choices.recursive_declaration_rejected"
+role = "boundary"
 
 [[case]]
 id = "generic_choice_declaration_parse_success"
@@ -1805,6 +1819,13 @@ contract = "language.generics.fallible_error_slot_inference"
 role = "boundary"
 
 [[case]]
+id = "generic_builtin_error_constructor_runtime"
+path = "generic_builtin_error_constructor_runtime"
+tags = ["integration","generics","functions","results"]
+contract = "language.generics.builtin_error_constructor"
+role = "primary"
+
+[[case]]
 id = "generic_fallible_body_specialization_rejected"
 path = "generic_fallible_body_specialization_rejected"
 tags = ["integration","generics","functions","results","diagnostics"]
@@ -1915,6 +1936,13 @@ path = "generic_missing_args_rejected"
 tags = ["integration","generics","choices"]
 contract = "language.generics.missing_type_arguments_rejected"
 role = "primary"
+
+[[case]]
+id = "generic_choice_bare_self_reference_requires_type_arguments"
+path = "generic_choice_bare_self_reference_requires_type_arguments"
+tags = ["integration","generics","choices","diagnostics"]
+contract = "language.generics.missing_type_arguments_rejected"
+role = "boundary"
 
 [[case]]
 id = "generic_nongeneric_of_rejected"
@@ -2743,6 +2771,160 @@ contract = "language.collections.ordered_runtime_operations"
 role = "boundary"
 
 [[case]]
+id = "ordered_construction_runtime_parity"
+path = "ordered_construction_runtime_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "primary"
+
+[[case]]
+id = "receiverless_construction_audit_parity"
+path = "receiverless_construction_audit_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_construction_ordered_replay_parity"
+path = "receiverless_construction_ordered_replay_parity"
+tags = ["integration", "collections", "templates", "js-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_named_wrapper_control_is_independent"
+path = "receiverless_named_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_dotted_wrapper_controls_are_independent"
+path = "receiverless_dotted_wrapper_controls_are_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_namespace_wrapper_control_is_independent"
+path = "receiverless_namespace_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_nested_inline_wrapper_control_is_independent"
+path = "receiverless_nested_inline_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_grouped_wrapper_control_is_independent"
+path = "receiverless_grouped_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_fresh_does_not_establish_text"
+path = "receiverless_fresh_does_not_establish_text"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_slot_does_not_establish_text"
+path = "receiverless_slot_does_not_establish_text"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_inline_literal_spread_wrapper_control_is_independent"
+path = "receiverless_inline_literal_spread_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_inline_named_spread_wrapper_control_is_independent"
+path = "receiverless_inline_named_spread_wrapper_control_is_independent"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "receiverless_construction_catch_field_rejected"
+path = "receiverless_construction_catch_field_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "ordered_construction_retained_row_conflict"
+path = "ordered_construction_retained_row_conflict"
+tags = ["integration", "collections", "borrows", "diagnostics"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "ordered_construction_wasm_rejected"
+path = "ordered_construction_wasm_rejected"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "backend"
+
+[[case]]
+id = "ordered_construction_wasm_splice_rejected"
+path = "ordered_construction_wasm_splice_rejected"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.ordered_structural_construction"
+role = "backend"
+
+[[case]]
+id = "ordered_construction_generic_roles"
+path = "ordered_construction_generic_roles"
+tags = ["integration", "collections", "generics", "imports"]
+contract = "language.collections.ordered_structural_construction"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_parity"
+path = "collection_spread_parity"
+tags = ["integration", "collections", "templates", "generics", "js-backend"]
+contract = "language.collections.one_level_spread"
+role = "primary"
+
+[[case]]
+id = "collection_spread_retained_row"
+path = "collection_spread_retained_row"
+tags = ["integration", "collections", "borrows", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_guard_custom_error"
+path = "collection_spread_guard_custom_error"
+tags = ["integration", "collections", "templates", "js-backend", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_argument_guard_custom_error"
+path = "collection_spread_argument_guard_custom_error"
+tags = ["integration", "collections", "templates", "js-backend", "diagnostics"]
+contract = "language.collections.one_level_spread"
+role = "boundary"
+
+[[case]]
+id = "collection_spread_wasm"
+path = "collection_spread_wasm"
+tags = ["integration", "collections", "wasm-backend"]
+contract = "language.collections.one_level_spread"
+role = "backend"
+
+[[case]]
 id = "fixed_collection_js_runtime_capacity"
 path = "fixed_collection_js_runtime_capacity"
 tags = ["integration", "collections", "js-backend", "fixed-collections"]
@@ -2834,10 +3016,10 @@ contract = "language.collections.fixed_capacity_must_be_int_constant"
 role = "primary"
 
 [[case]]
-id = "fixed_collection_shorthand_success"
-path = "fixed_collection_shorthand_success"
+id = "fixed_collection_local_capacity_success"
+path = "fixed_collection_local_capacity_success"
 tags = ["integration", "collections", "fixed-collections"]
-contract = "language.collections.fixed_shorthand_capacity"
+contract = "language.collections.fixed_local_capacity"
 role = "primary"
 
 [[case]]
@@ -2957,20 +3139,6 @@ id = "fixed_collection_exact_capacity_mismatch_rejected"
 path = "fixed_collection_exact_capacity_mismatch_rejected"
 tags = ["integration", "collections", "fixed-collections", "diagnostics"]
 contract = "language.collections.fixed_capacity_mismatch_rejected"
-role = "primary"
-
-[[case]]
-id = "fixed_collection_shorthand_empty_literal_rejected"
-path = "fixed_collection_shorthand_empty_literal_rejected"
-tags = ["integration", "collections", "fixed-collections", "diagnostics"]
-contract = "language.collections.fixed_shorthand_empty_literal_rejected"
-role = "primary"
-
-[[case]]
-id = "fixed_collection_shorthand_non_literal_rhs_rejected"
-path = "fixed_collection_shorthand_non_literal_rhs_rejected"
-tags = ["integration", "collections", "fixed-collections", "diagnostics"]
-contract = "language.collections.fixed_shorthand_non_literal_rhs_rejected"
 role = "primary"
 
 [[case]]
@@ -3240,10 +3408,87 @@ contract = "language.config.multiple_errors_reported"
 role = "boundary"
 
 [[case]]
+id = "config_portable_fixed_input_precedes_schema"
+path = "config_portable_fixed_input_precedes_schema"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_portable_fixed_input_precedes_field_shape"
+path = "config_portable_fixed_input_precedes_field_shape"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_aggregates_errors"
+path = "config_typed_helper_aggregates_errors"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_fixed_input_precedes_siblings"
+path = "config_typed_helper_fixed_input_precedes_siblings"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_shape_errors_skip_sibling_application"
+path = "config_typed_helper_shape_errors_skip_sibling_application"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_outputs_follow_config_errors"
+path = "config_typed_helper_outputs_follow_config_errors"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.multiple_errors_reported"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_dev_no_collision"
+path = "config_typed_helper_rejected_dev_no_collision"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_roots_must_be_distinct"
+role = "boundary"
+
+[[case]]
+id = "config_typed_helper_rejected_release_no_collision"
+path = "config_typed_helper_rejected_release_no_collision"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.output_roots_must_be_distinct"
+role = "boundary"
+
+[[case]]
+id = "config_string_slot_default_message"
+path = "config_string_slot_default_message"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.templates.slot_default_type"
+role = "primary"
+
+[[case]]
+id = "typed_slot_default_message"
+path = "typed_slot_default_message"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.slot_default_type"
+role = "boundary"
+
+[[case]]
 id = "config_unknown_key_rejected"
 path = "config_unknown_key_rejected"
 tags = ["integration", "config", "diagnostics"]
 contract = "language.config.unknown_key_rejected"
+role = "primary"
+
+[[case]]
+id = "config_project_unknown_field_rejected"
+path = "config_project_unknown_field_rejected"
+tags = ["integration", "config", "diagnostics"]
+contract = "language.config.project_unknown_field_rejected"
 role = "primary"
 
 [[case]]
@@ -3562,10 +3807,10 @@ contract = "language.scopes.no_code_after_scope_closer"
 role = "primary"
 
 [[case]]
-id = "diagnostic_multiline_closer_after_code"
-path = "diagnostic_multiline_closer_after_code"
-tags = ["integration", "diagnostics"]
-contract = "language.scopes.multiline_closer_must_stand_alone"
+id = "callable_multiline_inline_closer"
+path = "callable_multiline_inline_closer"
+tags = ["integration", "functions", "runtime"]
+contract = "language.functions.multiline_closer_may_follow_final_statement"
 role = "primary"
 
 [[case]]
@@ -4502,6 +4747,13 @@ contract = "backend.html_wasm.hashmap_construction_rejected"
 role = "backend"
 
 [[case]]
+id = "hashmap_wasm_folded_constant_rejected"
+path = "hashmap_wasm_folded_constant_rejected"
+tags = ["integration", "wasm-backend", "hashmaps"]
+contract = "backend.html_wasm.hashmap_construction_rejected"
+role = "backend"
+
+[[case]]
 id = "hashmap_wasm_reachable_operation_rejected"
 path = "hashmap_wasm_reachable_operation_rejected"
 tags = ["integration", "wasm-backend", "hashmaps"]
@@ -4542,6 +4794,13 @@ path = "hashmap_duplicate_key_rejected"
 tags = ["integration", "diagnostics", "hashmaps"]
 contract = "language.maps.duplicate_key_rejected"
 role = "primary"
+
+[[case]]
+id = "hashmap_named_key_duplicate_rejected"
+path = "hashmap_named_key_duplicate_rejected"
+tags = ["integration", "diagnostics", "hashmaps"]
+contract = "language.maps.duplicate_key_rejected"
+role = "boundary"
 
 [[case]]
 id = "hashmap_duplicate_fixed_i8_rejected"
@@ -4656,11 +4915,25 @@ contract = "language.maps.fixed_capacity_rejected"
 role = "primary"
 
 [[case]]
-id = "hashmap_const_literal_rejected"
-path = "hashmap_const_literal_rejected"
-tags = ["integration", "diagnostics", "hashmaps"]
-contract = "language.maps.const_literal_rejected"
+id = "hashmap_const_folded_runtime"
+path = "hashmap_const_folded_runtime"
+tags = ["integration", "js-backend", "hashmaps"]
+contract = "language.maps.const_folded_values"
 role = "primary"
+
+[[case]]
+id = "hashmap_body_local_operation_rejected"
+path = "hashmap_body_local_operation_rejected"
+tags = ["integration", "language", "hashmaps", "constants", "diagnostics"]
+contract = "language.maps.const_folded_values"
+role = "boundary"
+
+[[case]]
+id = "hashmap_const_folded_key_mutation_rejected"
+path = "hashmap_const_folded_key_mutation_rejected"
+tags = ["integration", "language", "borrow", "hashmaps", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
 
 [[case]]
 id = "hashmap_equality_rejected"
@@ -6205,7 +6478,7 @@ role = "primary"
 [[case]]
 id = "receiver_method_nonlocal_imported_type_rejected"
 path = "receiver_method_nonlocal_imported_type_rejected"
-tags = ["integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
+tags = ["const", "integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
 contract = "language.generics.nonlocal_receiver_method_rejected"
 role = "boundary"
 
@@ -7302,6 +7575,13 @@ contract = "language.templates.escaped_insert_helper_standalone_rejected"
 role = "boundary"
 
 [[case]]
+id = "template_stored_insert_nested_runtime_rejected"
+path = "template_stored_insert_nested_runtime_rejected"
+tags = ["integration", "templates", "diagnostics", "modules"]
+contract = "language.templates.escaped_insert_helper_standalone_rejected"
+role = "boundary"
+
+[[case]]
 id = "template_runtime_helper_binding_escape_rejected"
 path = "template_runtime_helper_binding_escape_rejected"
 tags = ["integration","templates","diagnostics"]
@@ -7785,6 +8065,90 @@ contract = "language.templates.stored_named_insert_acceptance"
 role = "primary"
 
 [[case]]
+id = "template_stored_insert_direct_composition"
+path = "template_stored_insert_direct_composition"
+tags = ["integration", "templates", "slots", "const-folding", "modules"]
+contract = "language.templates.stored_named_insert_acceptance"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_collection_runtime_rejected"
+path = "template_stored_insert_collection_runtime_rejected"
+tags = ["integration", "templates", "slots", "collections", "const-folding", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_collection_projection_rejected"
+path = "template_stored_insert_collection_projection_rejected"
+tags = ["integration", "templates", "slots", "collections", "modules", "diagnostics"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_collection_const_shape_success"
+path = "template_stored_insert_collection_const_shape_success"
+tags = ["integration", "templates", "slots", "collections", "const-folding"]
+contract = "language.templates.stored_insert_collection_stays_compile_time"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_namespace_rejected"
+path = "template_stored_insert_project_dependency_namespace_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_record_rejected"
+path = "template_stored_insert_project_dependency_record_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_copy_rejected"
+path = "template_stored_insert_project_dependency_copy_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_project_dependency_field_rejected"
+path = "template_stored_insert_project_dependency_field_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_folded_selector_export_rejected"
+path = "template_stored_insert_folded_selector_export_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_hidden_slot_capture_export_rejected"
+path = "template_hidden_slot_capture_export_rejected"
+tags = ["integration", "templates", "slots", "diagnostics", "facade", "configuration"]
+contract = "language.templates.hidden_value_capture_keeps_project_dependency"
+role = "primary"
+
+[[case]]
+id = "template_stored_insert_folded_selector_executable_rejected"
+path = "template_stored_insert_folded_selector_executable_rejected"
+tags = ["integration", "templates", "diagnostics", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
+id = "template_stored_insert_unconsumed_project_dependency_allowed"
+path = "template_stored_insert_unconsumed_project_dependency_allowed"
+tags = ["integration", "templates", "slots", "facade", "configuration"]
+contract = "language.templates.stored_insert_project_dependency_does_not_escape_package"
+role = "boundary"
+
+[[case]]
 id = "template_slot_defaults_per_occurrence_const"
 path = "template_slot_defaults_per_occurrence_const"
 tags = ["integration", "templates", "slots", "const-folding"]
@@ -7806,6 +8170,216 @@ contract = "language.templates.slot_defaults_runtime_application"
 role = "primary"
 
 [[case]]
+id = "template_head_receiver_routing"
+path = "template_head_receiver_routing"
+tags = ["integration", "templates", "slots", "runtime", "imports"]
+contract = "language.templates.head_receiver_routing"
+role = "primary"
+
+[[case]]
+id = "typed_slot_argument_mismatch"
+path = "typed_slot_argument_mismatch"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "text_slot_argument_mismatch"
+path = "text_slot_argument_mismatch"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_control_relays"
+path = "typed_slot_control_relays"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "ordered_named_slot_replay"
+path = "ordered_named_slot_replay"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "primary"
+
+[[case]]
+id = "ordered_child_decorator_grouping"
+path = "ordered_child_decorator_grouping"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
+id = "ordered_child_decorator_routing"
+path = "ordered_child_decorator_routing"
+tags = ["integration", "templates", "slots", "runtime"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
+id = "ordered_child_decorator_runtime_store_chain"
+path = "ordered_child_decorator_runtime_store_chain"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.ordered_named_slot_replay"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_grouped_applications"
+path = "typed_slot_grouped_applications"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.head_receiver_routing"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_publication"
+path = "typed_slot_publication"
+tags = ["integration", "templates", "slots", "imports", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "primary"
+
+[[case]]
+id = "typed_slot_capture"
+path = "typed_slot_capture"
+tags = ["integration", "templates", "slots", "generics", "const", "files", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_publication_lowering"
+path = "typed_slot_publication_lowering"
+tags = ["integration", "templates", "slots", "imports", "resources", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_imported_rejections"
+path = "typed_slot_imported_rejections"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_imported_output_mismatch"
+path = "typed_slot_imported_output_mismatch"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_open_wrapper_import_escape_rejected"
+path = "typed_open_wrapper_import_escape_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_package_donor_label"
+path = "typed_slot_package_donor_label"
+tags = ["integration", "templates", "slots", "packages", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_imported_argument_mismatch"
+path = "typed_slot_imported_argument_mismatch"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_imported_named_mismatch"
+path = "typed_slot_imported_named_mismatch"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_imported_conflict"
+path = "typed_slot_imported_conflict"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_composed_donor_label"
+path = "typed_slot_composed_donor_label"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_nested_decorator_primary"
+path = "typed_slot_nested_decorator_primary"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_nested_decorator_label"
+path = "typed_slot_nested_decorator_label"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_selected_away_show"
+path = "typed_slot_selected_away_show"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_selected_away_loose"
+path = "typed_slot_selected_away_loose"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "template_loop_head_source_capture"
+path = "template_loop_head_source_capture"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_source_capture"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_source_capture_catch"
+path = "template_loop_head_source_capture_catch"
+tags = ["integration", "templates", "slots", "runtime", "control-flow", "error-handling"]
+contract = "language.templates.loop_head_source_capture_catch"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_source_replay"
+path = "template_loop_head_source_replay"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_source_replay"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_first_effect"
+path = "template_loop_head_first_effect"
+tags = ["integration", "templates", "slots", "runtime", "control-flow"]
+contract = "language.templates.loop_head_first_effect"
+role = "primary"
+
+[[case]]
+id = "template_loop_head_live_alias_rejected"
+path = "template_loop_head_live_alias_rejected"
+tags = ["integration", "templates", "slots", "runtime", "control-flow", "borrows"]
+contract = "language.templates.loop_head_live_alias_rejected"
+role = "primary"
+
+[[case]]
+id = "template_prescanned_receiver_nested_namespace_rejected"
+path = "template_prescanned_receiver_nested_namespace_rejected"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.prescanned_receiver_nested_namespace_rejected"
+role = "primary"
+
+[[case]]
 id = "template_slot_defaults_stored_insert"
 path = "template_slot_defaults_stored_insert"
 tags = ["integration", "templates", "slots", "const-folding"]
@@ -7824,6 +8398,209 @@ id = "template_slot_defaults_imported_wrapper"
 path = "template_slot_defaults_imported_wrapper"
 tags = ["integration", "templates", "slots", "imports"]
 contract = "language.templates.slot_defaults_imported_wrapper"
+role = "primary"
+
+[[case]]
+id = "template_settlement_publication"
+path = "template_settlement_publication"
+tags = ["integration", "templates", "slots", "const-folding", "imports"]
+contract = "language.templates.settlement_publishes_completed_values"
+role = "boundary"
+
+[[case]]
+id = "template_open_wrapper_reexport_rejected"
+path = "template_open_wrapper_reexport_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.open_wrapper_escape_after_import"
+role = "boundary"
+
+[[case]]
+id = "template_redundant_colon_settled_alias_rejected"
+path = "template_redundant_colon_settled_alias_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.settled_alias_rejects_redundant_colon"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_argument_escape_rejected"
+path = "template_grouped_argument_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.grouped_argument_rejects_open_wrapper"
+role = "boundary"
+
+[[case]]
+id = "template_settled_empty_reads"
+path = "template_settled_empty_reads"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.completed_empty_binding_contributes_text"
+role = "primary"
+
+[[case]]
+id = "template_grouped_receiver_evidence"
+path = "template_grouped_receiver_evidence"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.receiver_body_does_not_supply_outer_evidence"
+role = "boundary"
+
+[[case]]
+id = "template_bodyless_grouped_helper_escape"
+path = "template_bodyless_grouped_helper_escape"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.bodyless_head_rejects_grouped_helpers"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_settled_alias_colon_rejected"
+path = "template_grouped_settled_alias_colon_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.grouped_settled_alias_rejects_redundant_colon"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_body_and_projection"
+path = "template_grouped_body_and_projection"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.transparent_groups_preserve_body_and_field_reads"
+role = "primary"
+
+[[case]]
+id = "template_const_local_live_ordered_identity"
+path = "template_const_local_live_ordered_identity"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.const_local_literal_and_ordered_collections_share_retained_edges"
+role = "primary"
+
+[[case]]
+id = "template_generic_folded_collection_parity"
+path = "template_generic_folded_collection_parity"
+tags = ["integration", "templates", "generics"]
+contract = "language.templates.specialized_generic_constants_preserve_folded_collection_sharing"
+role = "primary"
+
+[[case]]
+id = "template_const_local_mutable_operand_rejected"
+path = "template_const_local_mutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_local_ordered_construction_rejects_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_mutable_copy_rejected"
+path = "template_const_local_mutable_copy_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_local_ordered_copy_rejects_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_literal_mutable_operand_rejected"
+path = "template_const_local_literal_mutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_collection_literals_reject_mutable_dependencies"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_literal_immutable_operand_rejected"
+path = "template_const_local_literal_immutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_literals_cannot_capture_ordinary_immutable_locals"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_ordered_immutable_operand_rejected"
+path = "template_const_local_ordered_immutable_operand_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_ordered_collections_cannot_capture_ordinary_immutable_locals"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_ordered_parameter_rejected"
+path = "template_const_local_ordered_parameter_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.constants.local_ordered_collections_cannot_capture_function_parameters"
+role = "boundary"
+
+[[case]]
+id = "template_folded_module_identity_isolation"
+path = "template_folded_module_identity_isolation"
+tags = ["integration", "templates", "const", "imports"]
+contract = "language.constants.published_collection_identity_does_not_depend_on_local_declarations"
+role = "primary"
+
+[[case]]
+id = "template_folded_local_loop_identity"
+path = "template_folded_local_loop_identity"
+tags = ["integration", "templates", "const"]
+contract = "language.constants.loop_local_bindings_refresh_only_their_own_allocations"
+role = "primary"
+
+[[case]]
+id = "template_folded_default_allocation_scope"
+path = "template_folded_default_allocation_scope"
+tags = ["integration", "templates", "const", "imports"]
+contract = "language.constants.completed_default_applications_have_independent_allocation_scopes"
+role = "primary"
+
+[[case]]
+id = "template_folded_default_allocation_runtime"
+path = "template_folded_default_allocation_runtime"
+tags = ["integration", "templates", "const"]
+contract = "language.constants.completed_default_applications_have_independent_allocation_scopes"
+role = "boundary"
+
+[[case]]
+id = "template_const_local_live_ordered_stale_control"
+path = "template_const_local_live_ordered_stale_control"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.const_body_ordered_read_retains_mutation_validation"
+role = "boundary"
+
+[[case]]
+id = "template_ordered_const_local_identity"
+path = "template_ordered_const_local_identity"
+tags = ["integration", "templates", "slots", "imports"]
+contract = "language.templates.const_function_ordered_locals_preserve_retained_allocation_identity"
+role = "primary"
+
+[[case]]
+id = "template_ordered_const_local_publication"
+path = "template_ordered_const_local_publication"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.const_function_locals_publish_ordered_membership"
+role = "primary"
+
+[[case]]
+id = "template_frozen_structural_consumers"
+path = "template_frozen_structural_consumers"
+tags = ["integration", "templates", "slots", "resources"]
+contract = "language.templates.frozen_consumers_preserve_open_receivers_and_const_record_reads"
+role = "primary"
+
+[[case]]
+id = "template_grouped_collection_field_return"
+path = "template_grouped_collection_field_return"
+tags = ["integration", "templates", "slots"]
+contract = "language.templates.grouped_const_record_bases_preserve_collection_field_return_types"
+role = "primary"
+
+[[case]]
+id = "template_open_field_body_escape_rejected"
+path = "template_open_field_body_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.transparent_body_projections_diagnose_selected_helper"
+role = "boundary"
+
+[[case]]
+id = "template_grouped_projection_escape_rejected"
+path = "template_grouped_projection_escape_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.transparent_record_projections_diagnose_selected_helper"
+role = "boundary"
+
+[[case]]
+id = "template_body_file_value_comparison"
+path = "template_body_file_value_comparison"
+tags = ["integration", "templates", "resources", "runtime"]
+contract = "language.templates.body_file_value_comparison"
 role = "primary"
 
 [[case]]
@@ -8013,6 +8790,13 @@ id = "template_supplied_wrapper_selection"
 path = "template_supplied_wrapper_selection"
 tags = ["integration", "templates", "slots", "supplied"]
 contract = "language.templates.supplied_wrapper_selection"
+role = "primary"
+
+[[case]]
+id = "template_head_call_argument_colon_rejected"
+path = "template_head_call_argument_colon_rejected"
+tags = ["integration", "templates", "diagnostics"]
+contract = "language.templates.head_call_argument_colon_rejected"
 role = "primary"
 
 [[case]]
@@ -8984,8 +9768,8 @@ role = "boundary"
 [[case]]
 id = "function_trailing_comma_returns"
 path = "function_trailing_comma_returns"
-tags = ["integration","diagnostics"]
-contract = "language.functions.trailing_comma_in_returns_rejected"
+tags = ["integration", "functions", "runtime"]
+contract = "language.functions.callable_heads_allow_trailing_commas"
 role = "primary"
 
 [[case]]
@@ -9255,6 +10039,13 @@ contract = "language.structs.default_pending_constructor"
 role = "primary"
 
 [[case]]
+id = "struct_default_supplied_const_body_success"
+path = "struct_default_supplied_const_body_success"
+tags = ["integration", "structs", "functions", "const"]
+contract = "language.structs.supplied_slot_skips_pending_default_in_const_body"
+role = "primary"
+
+[[case]]
 id = "struct_nominal_type_mismatch_rejected"
 path = "struct_nominal_type_mismatch_rejected"
 tags = ["integration", "structs", "diagnostics", "type-checking"]
@@ -9369,8 +10160,141 @@ role = "primary"
 [[case]]
 id = "receiver_method_scalar_string_rejected"
 path = "receiver_method_scalar_string_rejected"
-tags = ["integration", "receiver-methods", "scalars"]
-contract = "language.structs.receiver_method_on_scalar_rejected"
+tags = ["integration", "receiver-methods", "collections"]
+contract = "language.structs.receiver_unsupported_type_rejected"
+role = "boundary"
+
+[[case]]
+id = "text_collection_unicode"
+path = "text_collection_unicode"
+tags = ["integration", "collections", "text", "wasm-backend", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "primary"
+
+[[case]]
+id = "text_collection_mutation"
+path = "text_collection_mutation"
+tags = ["integration", "collections", "text", "const-functions", "js-backend"]
+contract = "language.strings.place_rewriting"
+role = "primary"
+
+[[case]]
+id = "text_collection_stale_const"
+path = "text_collection_stale_const"
+tags = ["integration", "collections", "text", "const-functions", "diagnostics"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_stale_negative_get"
+path = "text_collection_stale_negative_get"
+tags = ["integration", "collections", "text", "const-functions", "diagnostics"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_nonchar_head"
+path = "text_collection_nonchar_head"
+tags = ["integration", "collections", "text", "diagnostics"]
+contract = "language.strings.head_contribution"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_get_rejected"
+path = "text_collection_wasm_get_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_set_rejected"
+path = "text_collection_wasm_set_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_remove_rejected"
+path = "text_collection_wasm_remove_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.external_collection_calls_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_wasm_projection_rejected"
+path = "text_collection_wasm_projection_rejected"
+tags = ["integration", "collections", "text", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.projected_places_unsupported"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_spread"
+path = "text_collection_deferred_spread"
+tags = ["integration", "text", "collections", "paths", "const-functions"]
+contract = "language.strings.deferred_spread"
+role = "primary"
+
+[[case]]
+id = "text_collection_deferred_observation"
+path = "text_collection_deferred_observation"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_eager_loop_rejected"
+path = "text_collection_deferred_eager_loop_rejected"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_deferred_eager_field_rejected"
+path = "text_collection_deferred_eager_field_rejected"
+tags = ["integration", "text", "collections", "paths", "const-functions", "diagnostics"]
+contract = "language.strings.deferred_spread"
+role = "boundary"
+
+[[case]]
+id = "text_collection_long_literal"
+path = "text_collection_long_literal"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "boundary"
+
+[[case]]
+id = "text_collection_compact_transfer"
+path = "text_collection_compact_transfer"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.place_rewriting"
+role = "boundary"
+
+[[case]]
+id = "text_collection_host_retention"
+path = "text_collection_host_retention"
+tags = ["integration", "text", "collections", "js-backend"]
+contract = "language.strings.collection_identity"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_assignment_rejected"
+path = "text_collection_fixed_assignment_rejected"
+tags = ["integration", "text", "collections", "diagnostics"]
+contract = "language.strings.fixed_buffer_not_text"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_equality_rejected"
+path = "text_collection_fixed_equality_rejected"
+tags = ["integration", "text", "collections", "diagnostics"]
+contract = "language.strings.fixed_buffer_not_text"
+role = "boundary"
+
+[[case]]
+id = "text_collection_fixed_config_rejected"
+path = "text_collection_fixed_config_rejected"
+tags = ["integration", "text", "collections", "config", "diagnostics"]
+contract = "language.configuration.source_config_unsupported_type_rejected"
 role = "boundary"
 
 [[case]]
@@ -9418,7 +10342,7 @@ role = "primary"
 [[case]]
 id = "receiver_direct_selection_method_alias_rejected"
 path = "receiver_direct_selection_method_alias_rejected"
-tags = ["integration", "receiver-methods", "dependencies", "aliases"]
+tags = ["const", "integration", "receiver-methods", "dependencies", "aliases"]
 contract = "language.structs.receiver_method_alias_dependency_rejected"
 role = "primary"
 
@@ -10357,8 +11281,57 @@ role = "boundary"
 id = "diagnostic_signature_paren_parameters"
 path = "diagnostic_signature_paren_parameters"
 tags = ["integration", "diagnostics"]
-contract = "language.syntax.paren_parameter_list_rejected"
+contract = "language.functions.expected_parameter_at_parenthesis"
 role = "primary"
+
+[[case]]
+id = "callable_stray_semicolon_rejected"
+path = "callable_stray_semicolon_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.stray_semicolon_cannot_close_callable"
+role = "boundary"
+
+[[case]]
+id = "callable_retired_pipe_head_rejected"
+path = "callable_retired_pipe_head_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.pipe_head_is_not_a_declaration"
+role = "boundary"
+
+[[case]]
+id = "callable_missing_parameter_comma_rejected"
+path = "callable_missing_parameter_comma_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.newline_does_not_separate_parameters"
+role = "boundary"
+
+[[case]]
+id = "callable_missing_comma_after_multiline_default_rejected"
+path = "callable_missing_comma_after_multiline_default_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.multiline_default_does_not_consume_next_parameter"
+role = "boundary"
+
+[[case]]
+id = "callable_never_trailing_comma_rejected"
+path = "callable_never_trailing_comma_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.whole_never_has_no_trailing_comma"
+role = "boundary"
+
+[[case]]
+id = "callable_head_without_body_colon_rejected"
+path = "callable_head_without_body_colon_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.head_requires_body_colon_without_return_list"
+role = "boundary"
+
+[[case]]
+id = "callable_closer_after_missing_operand_rejected"
+path = "callable_closer_after_missing_operand_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.callable_closer_does_not_hide_missing_operand"
+role = "boundary"
 
 [[case]]
 id = "diagnostic_statement_comment_slash_slash"
@@ -10478,6 +11451,13 @@ path = "constant_compile_time_runtime_dependency_rejected"
 tags = ["integration", "constants", "diagnostics", "language"]
 contract = "language.constants.runtime_dependency_rejected"
 role = "primary"
+
+[[case]]
+id = "constant_local_mutated_text_head_rejected"
+path = "constant_local_mutated_text_head_rejected"
+tags = ["integration", "constants", "diagnostics", "templates"]
+contract = "language.constants.runtime_dependency_rejected"
+role = "boundary"
 
 [[case]]
 id = "constant_compile_time_parameter_deferred"
@@ -11367,6 +12347,48 @@ id = "source_package_and_external_package"
 path = "source_package_and_external_package"
 tags = ["integration", "source-packages", "dependencies", "external-packages"]
 contract = "language.dependencies.source_and_external_package_acceptance"
+role = "primary"
+
+[[case]]
+id = "package_selection_exact_label_required"
+path = "package_selection_exact_label_required"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.unlabelled_install_does_not_satisfy_labelled_request"
+role = "primary"
+
+[[case]]
+id = "package_selection_labelled_alias_build"
+path = "package_selection_labelled_alias_build"
+tags = ["integration", "external-packages", "package-selection"]
+contract = "project.packages.canonical_labelled_build_preserves_app_settings_and_exposes_aliased_facade"
+role = "primary"
+
+[[case]]
+id = "package_selection_empty_libraries_disabled"
+path = "package_selection_empty_libraries_disabled"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.explicit_empty_libraries_disable_the_default"
+role = "primary"
+
+[[case]]
+id = "package_selection_installed_version_mismatch"
+path = "package_selection_installed_version_mismatch"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.selected_version_metadata_must_match_qualified_request"
+role = "primary"
+
+[[case]]
+id = "package_selection_alias_replaces_canonical_root"
+path = "package_selection_alias_replaces_canonical_root"
+tags = ["integration", "external-packages", "package-selection", "diagnostics"]
+contract = "project.packages.config_alias_replaces_canonical_import_root"
+role = "primary"
+
+[[case]]
+id = "package_selection_private_versions"
+path = "package_selection_private_versions"
+tags = ["integration", "external-packages", "package-selection", "resources"]
+contract = "project.packages.transitive_labelled_builds_keep_private_graphs_and_distinct_resources"
 role = "primary"
 
 [[case]]
@@ -12884,6 +13906,41 @@ role = "boundary"
 [[case]]
 id = "const_record_body_local_used_as_value_rejected"
 path = "const_record_body_local_used_as_value_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_projected_copy_anonymous_rejected"
+path = "const_record_projected_copy_anonymous_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_projected_copy_nominal_rejected"
+path = "const_record_projected_copy_nominal_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_generic_copy_rejected"
+path = "const_record_imported_generic_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_imported_nominal_copy_rejected"
+path = "const_record_imported_nominal_copy_rejected"
+tags = ["integration", "constants", "const-records", "diagnostics"]
+contract = "language.constants.const_record_not_runtime_value_rejected"
+role = "boundary"
+
+[[case]]
+id = "const_record_whole_copy_rejected"
+path = "const_record_whole_copy_rejected"
 tags = ["integration", "constants", "const-records", "diagnostics"]
 contract = "language.constants.const_record_not_runtime_value_rejected"
 role = "boundary"
@@ -15499,6 +16556,13 @@ contract = "language.paths.compile_time_map_resource_key_rejected"
 role = "boundary"
 
 [[case]]
+id = "map_staged_resource_key_rejected"
+path = "map_staged_resource_key_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values", "hashmaps", "const"]
+contract = "language.paths.compile_time_map_resource_key_rejected"
+role = "boundary"
+
+[[case]]
 id = "anonymous_const_record_success"
 path = "anonymous_const_record_success"
 tags = ["const-records"]
@@ -15632,10 +16696,10 @@ contract = "language.constants.anonymous_const_record_return_rejected"
 role = "primary"
 
 [[case]]
-id = "anonymous_const_record_receiver_rejected"
-path = "anonymous_const_record_receiver_rejected"
-tags = ["const-records"]
-contract = "language.constants.anonymous_const_record_receiver_rejected"
+id = "nominal_const_record_runtime_method_rejected"
+path = "nominal_const_record_runtime_method_rejected"
+tags = ["const", "const-records"]
+contract = "language.constants.nominal_const_record_runtime_method_rejected"
 role = "primary"
 
 [[case]]
@@ -15683,6 +16747,20 @@ id = "project_globals_explicit_binding"
 path = "project_globals_explicit_binding"
 tags = ["integration", "configuration", "dependencies"]
 contract = "language.configuration.explicit_project_globals_binding"
+role = "primary"
+
+[[case]]
+id = "project_globals_default_optional_fields"
+path = "project_globals_default_optional_fields"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_default_optional_fields"
+role = "primary"
+
+[[case]]
+id = "project_globals_optional_input_values"
+path = "project_globals_optional_input_values"
+tags = ["integration", "configuration", "dependencies"]
+contract = "language.configuration.project_globals_optional_input_values"
 role = "primary"
 
 [[case]]
@@ -16380,8 +17458,15 @@ role = "boundary"
 [[case]]
 id = "number_wasm_generated_body_number_rejected"
 path = "number_wasm_generated_body_number_rejected"
-tags = ["integration", "numeric", "number", "html-wasm", "generics", "diagnostics"]
+tags = ["integration", "numeric", "number", "html-wasm", "generics", "diagnostics", "dependencies"]
 contract = "backend.html_wasm.generated_body_number_values_rejected"
+role = "backend"
+
+[[case]]
+id = "number_wasm_dormant_imported_generated_body"
+path = "number_wasm_dormant_imported_generated_body"
+tags = ["integration", "numeric", "number", "html-wasm", "generics", "dependencies"]
+contract = "backend.html_wasm.dormant_generated_body_adds_no_number_requirement"
 role = "backend"
 
 [[case]]
@@ -16739,6 +17824,34 @@ id = "implicit_failure_generic_infallible_catch_rejected"
 path = "implicit_failure_generic_infallible_catch_rejected"
 tags = ["integration", "results", "diagnostics", "generics"]
 contract = "language.results.generic_infallible_catch_rejected"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_dormant_generated_catch_rejected"
+path = "implicit_failure_dormant_generated_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "html-wasm"]
+contract = "language.results.dormant_handler_does_not_widen_private_failure"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_inactive_generic_catch_rejected"
+path = "implicit_failure_inactive_generic_catch_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "static-if", "html-wasm"]
+contract = "language.results.inactive_generic_catch_rejected"
+role = "primary"
+
+[[case]]
+id = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+path = "implicit_failure_inactive_catch_in_assertion_validation_rejected"
+tags = ["integration", "results", "diagnostics", "generics", "assertions", "static-if"]
+contract = "language.results.inactive_catch_in_assertion_validation_rejected"
+role = "boundary"
+
+[[case]]
+id = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+path = "implicit_failure_inactive_generic_catch_omits_runtime_work"
+tags = ["integration", "results", "generics", "static-if", "js-backend", "html-wasm"]
+contract = "language.results.inactive_generic_catch_omits_runtime_work"
 role = "primary"
 
 [[case]]
@@ -17937,6 +19050,48 @@ path = "aggregate_late_u64_duplicate_key_rejected"
 tags = ["integration", "numeric", "inference", "hashmaps", "diagnostics"]
 contract = "language.maps.late_u64_duplicate_key_rejected"
 role = "primary"
+
+[[case]]
+id = "runtime_named_constructor_operand_order"
+path = "runtime_named_constructor_operand_order"
+tags = ["integration", "choices", "structs", "runtime"]
+contract = "language.construction.named_operands_follow_authored_order"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_capture"
+path = "runtime_aggregate_operand_capture"
+tags = ["integration", "collections", "hashmaps", "borrows", "runtime"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_failure"
+path = "runtime_aggregate_operand_failure"
+tags = ["integration", "collections", "hashmaps", "catch", "runtime"]
+contract = "language.construction.aggregate_failure_preserves_earlier_effects"
+role = "primary"
+
+[[case]]
+id = "runtime_aggregate_operand_retained_alias_rejected"
+path = "runtime_aggregate_operand_retained_alias_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
+
+[[case]]
+id = "runtime_aggregate_operand_readonly_rejected"
+path = "runtime_aggregate_operand_readonly_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
+
+[[case]]
+id = "runtime_aggregate_copy_operand_live_writer_rejected"
+path = "runtime_aggregate_copy_operand_live_writer_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.construction.aggregate_operands_are_captured_before_later_effects"
+role = "boundary"
 
 [[case]]
 id = "aggregate_bound_integer_decimal_mixed_reverse_rejected"
@@ -19388,682 +20543,54 @@ contract = "language.scenarios.fulfilment_stock_conservation"
 role = "primary"
 
 [[case]]
-id = "wiring_wire_runtime"
-path = "wiring_wire_runtime"
-tags = ["integration", "wiring", "runtime", "html-wasm"]
-contract = "language.wiring.wire_runtime_identity_and_reads"
-role = "primary"
-
-[[case]]
-id = "wiring_route_arrow_and_return_arrow"
-path = "wiring_route_arrow_and_return_arrow"
-tags = ["integration", "wiring", "routes", "runtime"]
-contract = "language.wiring.constructor_route_arguments_runtime"
-role = "primary"
-
-[[case]]
-id = "wiring_route_capture_error_runtime"
-path = "wiring_route_capture_error_runtime"
-tags = ["integration", "wiring", "routes", "runtime", "errors"]
-contract = "language.wiring.route_captures_propagate_errors"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_wire_runtime"
-path = "wiring_generic_wire_runtime"
-tags = ["integration", "wiring", "generics", "runtime"]
-contract = "language.wiring.generic_wire_forwarding"
-role = "primary"
-
-[[case]]
-id = "wiring_import_export"
-path = "wiring_import_export"
-tags = ["integration", "wiring", "dependencies", "runtime"]
-contract = "language.wiring.cross_module_wire_export"
-role = "primary"
-
-[[case]]
-id = "wiring_imported_route_d7"
-path = "wiring_imported_route_d7"
-tags = ["integration", "wiring", "routes", "dependencies", "diagnostics"]
-contract = "language.wiring.route_argument_requires_direct_choice"
+id = "ordinary_wire_and_route_types"
+path = "ordinary_wire_and_route_types"
+tags = ["integration", "structs", "choices", "name-resolution", "runtime"]
+contract = "language.types.former_contract_spellings_resolve_as_forward_nominals"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_partial_outside_rejected"
-path = "wiring_route_partial_outside_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.partial_constructor_requires_route_context"
-role = "primary"
-
-[[case]]
-id = "wiring_route_zero_input_partial_rejected"
-path = "wiring_route_zero_input_partial_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.zero_input_route_requires_complete_constructor"
-role = "primary"
-
-[[case]]
-id = "wiring_route_wasm_rejected"
-path = "wiring_route_wasm_rejected"
-tags = ["integration", "wiring", "routes", "html-wasm"]
-contract = "language.wiring.constructor_routes_rejected_by_wasm"
-role = "primary"
-
-[[case]]
-id = "wiring_route_return_parameter_rejected"
-path = "wiring_route_return_parameter_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_parameters_are_not_ordinary_values"
-role = "primary"
-
-[[case]]
-id = "wiring_route_capture_borrow_conflict_rejected"
-path = "wiring_route_capture_borrow_conflict_rejected"
-tags = ["integration", "wiring", "routes", "borrows", "diagnostics"]
-contract = "language.wiring.route_captures_use_ordinary_borrow_rules"
-role = "primary"
-
-[[case]]
-id = "wiring_route_empty_parentheses_rejected"
-path = "wiring_route_empty_parentheses_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.one_input_route_rejects_empty_parentheses"
-role = "primary"
-
-[[case]]
-id = "wiring_route_excess_capture_rejected"
-path = "wiring_route_excess_capture_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_captures_use_positional_prefix"
+id = "ordinary_wire_and_route_generic_parameters"
+path = "ordinary_wire_and_route_generic_parameters"
+tags = ["integration", "generics", "functions", "name-resolution", "runtime"]
+contract = "language.generics.former_contract_spellings_bind_and_infer"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_forwarding_contract_mismatch_rejected"
-path = "wiring_route_forwarding_contract_mismatch_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_forwarding_requires_exact_contract"
-role = "primary"
-
-[[case]]
-id = "wiring_route_forwarding_postfix_rejected"
-path = "wiring_route_forwarding_postfix_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_argument_requires_direct_choice"
+id = "ordinary_wire_and_route_dependency_aliases"
+path = "ordinary_wire_and_route_dependency_aliases"
+tags = ["integration", "dependencies", "aliases", "name-resolution", "runtime"]
+contract = "language.dependencies.former_contract_spellings_alias_and_reexport"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_choice_value_not_root_rejected"
-path = "wiring_route_choice_value_not_root_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_argument_requires_direct_choice"
+id = "duplicate_wire_type_rejected"
+path = "duplicate_wire_type_rejected"
+tags = ["integration", "name-resolution", "structs", "diagnostics"]
+contract = "language.types.former_contract_spellings_reject_real_duplicates"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_input_field_mismatch_rejected"
-path = "wiring_route_input_field_mismatch_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_input_matches_trailing_field"
-role = "primary"
-
-[[case]]
-id = "wiring_route_missing_capture_rejected"
-path = "wiring_route_missing_capture_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_captures_use_positional_prefix"
+id = "undeclared_wire_parameter_type_rejected"
+path = "undeclared_wire_parameter_type_rejected"
+tags = ["integration", "name-resolution", "functions", "diagnostics"]
+contract = "language.functions.undeclared_wire_is_an_unknown_type"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_named_capture_rejected"
-path = "wiring_route_named_capture_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_captures_use_positional_prefix"
-role = "primary"
-
-[[case]]
-id = "wiring_route_pending_choice_rejected"
-path = "wiring_route_pending_choice_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_argument_requires_direct_choice"
-role = "primary"
-
-[[case]]
-id = "wiring_route_statement_receiver_rejected"
-path = "wiring_route_statement_receiver_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics"]
-contract = "language.wiring.route_parameters_are_not_ordinary_values"
+id = "undeclared_route_parameter_form_rejected"
+path = "undeclared_route_parameter_form_rejected"
+tags = ["integration", "functions", "diagnostics"]
+contract = "language.functions.retired_route_form_is_invalid_ordinary_parameter_syntax"
 role = "boundary"
 
 [[case]]
-id = "wiring_route_wasm_unreachable_accepted"
-path = "wiring_route_wasm_unreachable_accepted"
-tags = ["integration", "wiring", "routes", "html-wasm"]
-contract = "language.wiring.route_wasm_rejection_tracks_reachability"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_underlying_alias_runtime"
-path = "wiring_wire_underlying_alias_runtime"
-tags = ["integration", "wiring", "aliases", "runtime"]
-contract = "language.wiring.underlying_type_alias_in_wire"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_ordinary_parameter_rejected"
-path = "wiring_wire_ordinary_parameter_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_constant_rejected"
-path = "wiring_wire_constant_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
+id = "borrow_shared_first_whole_place_argument_rejected"
+path = "borrow_shared_first_whole_place_argument_rejected"
+tags = ["integration", "borrows", "functions", "diagnostics"]
+contract = "language.borrows.shared_whole_place_argument_excludes_later_mutable_argument"
 role = "boundary"
 
-[[case]]
-id = "wiring_wire_field_projection_rejected"
-path = "wiring_wire_field_projection_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_index_rejected"
-path = "wiring_wire_index_rejected"
-tags = ["integration", "wiring", "collections", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_literal_rejected"
-path = "wiring_wire_literal_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_call_result_rejected"
-path = "wiring_wire_call_result_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_constructor_rejected"
-path = "wiring_wire_constructor_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_computed_rejected"
-path = "wiring_wire_computed_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_mutable_marker_rejected"
-path = "wiring_wire_mutable_marker_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.wire_argument_rejects_mutable_marker"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_parameter_assignment_rejected"
-path = "wiring_wire_parameter_assignment_rejected"
-tags = ["integration", "wiring", "diagnostics", "immutability"]
-contract = "language.wiring.wire_parameters_are_immutable"
-role = "primary"
-
-[[case]]
-id = "wiring_contract_struct_field_rejected"
-path = "wiring_contract_struct_field_rejected"
-tags = ["integration", "wiring", "diagnostics", "structs"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "primary"
-
-[[case]]
-id = "wiring_contract_choice_payload_rejected"
-path = "wiring_contract_choice_payload_rejected"
-tags = ["integration", "wiring", "diagnostics", "choices"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_local_rejected"
-path = "wiring_contract_local_rejected"
-tags = ["integration", "wiring", "diagnostics", "bindings"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_return_rejected"
-path = "wiring_contract_return_rejected"
-tags = ["integration", "wiring", "diagnostics", "functions"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_type_alias_rejected"
-path = "wiring_contract_type_alias_rejected"
-tags = ["integration", "wiring", "diagnostics", "aliases"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_collection_element_rejected"
-path = "wiring_contract_collection_element_rejected"
-tags = ["integration", "wiring", "diagnostics", "collections"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_map_value_rejected"
-path = "wiring_contract_map_value_rejected"
-tags = ["integration", "wiring", "diagnostics", "maps"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_generic_argument_rejected"
-path = "wiring_contract_generic_argument_rejected"
-tags = ["integration", "wiring", "diagnostics", "generics"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_receiver_rejected"
-path = "wiring_contract_receiver_rejected"
-tags = ["integration", "wiring", "diagnostics", "receiver-methods"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_bare_head_rejected"
-path = "wiring_wire_bare_head_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "primary"
-
-[[case]]
-id = "wiring_route_bare_head_rejected"
-path = "wiring_route_bare_head_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_missing_spec_rejected"
-path = "wiring_wire_missing_spec_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_route_missing_spec_rejected"
-path = "wiring_route_missing_spec_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_arrow_rejected"
-path = "wiring_wire_arrow_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_route_repeated_arrow_rejected"
-path = "wiring_route_repeated_arrow_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_route_missing_output_rejected"
-path = "wiring_route_missing_output_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_nested_contract_rejected"
-path = "wiring_nested_contract_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_nested_generic_contract_rejected"
-path = "wiring_nested_generic_contract_rejected"
-tags = ["integration", "wiring", "diagnostics", "generics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_route_invalid_output_rejected"
-path = "wiring_route_invalid_output_rejected"
-tags = ["integration", "wiring", "diagnostics", "routes"]
-contract = "language.wiring.route_output_must_be_choice_or_generic"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_default_rejected"
-path = "wiring_wire_default_rejected"
-tags = ["integration", "wiring", "diagnostics", "defaults"]
-contract = "language.wiring.contract_defaults_forbidden"
-role = "primary"
-
-[[case]]
-id = "wiring_route_default_rejected"
-path = "wiring_route_default_rejected"
-tags = ["integration", "wiring", "diagnostics", "defaults"]
-contract = "language.wiring.contract_defaults_forbidden"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_mutable_parameter_rejected"
-path = "wiring_wire_mutable_parameter_rejected"
-tags = ["integration", "wiring", "diagnostics", "immutability"]
-contract = "language.wiring.contract_parameters_immutable"
-role = "primary"
-
-[[case]]
-id = "wiring_reserved_type_collision_rejected"
-path = "wiring_reserved_type_collision_rejected"
-tags = ["integration", "wiring", "diagnostics", "name-resolution"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "primary"
-
-[[case]]
-id = "wiring_reserved_choice_collision_rejected"
-path = "wiring_reserved_choice_collision_rejected"
-tags = ["integration", "wiring", "diagnostics", "name-resolution"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "boundary"
-
-[[case]]
-id = "wiring_reserved_alias_collision_rejected"
-path = "wiring_reserved_alias_collision_rejected"
-tags = ["integration", "wiring", "diagnostics", "aliases", "name-resolution"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "boundary"
-
-[[case]]
-id = "wiring_reserved_import_alias_collision_rejected"
-path = "wiring_reserved_import_alias_collision_rejected"
-tags = ["integration", "wiring", "diagnostics", "dependencies", "name-resolution"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_multiline_runtime"
-path = "wiring_wire_multiline_runtime"
-tags = ["integration", "wiring", "runtime", "templates"]
-contract = "language.wiring.wire_multiline_call_and_forwarding"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_numeric_binding_runtime"
-path = "wiring_wire_numeric_binding_runtime"
-tags = ["integration", "wiring", "runtime", "numbers"]
-contract = "language.wiring.wire_numeric_binding_identity"
-role = "primary"
-
-[[case]]
-id = "wiring_trait_contract_conformance_runtime"
-path = "wiring_trait_contract_conformance_runtime"
-tags = ["integration", "wiring", "traits", "runtime"]
-contract = "language.wiring.trait_requirement_contract_conformance"
-role = "primary"
-
-[[case]]
-id = "wiring_route_input_only_generic_success"
-path = "wiring_route_input_only_generic_success"
-tags = ["integration", "wiring", "generics", "routes"]
-contract = "language.wiring.route_input_only_generic_signature"
-role = "primary"
-
-[[case]]
-id = "wiring_route_input_only_imported_success"
-path = "wiring_route_input_only_imported_success"
-tags = ["integration", "wiring", "routes", "dependencies"]
-contract = "language.wiring.route_input_only_imported_signature"
-role = "primary"
-
-[[case]]
-id = "wiring_private_trait_route_input_sidecar_success"
-path = "wiring_private_trait_route_input_sidecar_success"
-tags = ["integration", "wiring", "traits", "dependencies", "runtime"]
-contract = "language.wiring.private_trait_route_input_closure"
-role = "primary"
-
-[[case]]
-id = "wiring_route_input_private_export_rejected"
-path = "wiring_route_input_private_export_rejected"
-tags = ["integration", "wiring", "routes", "diagnostics", "visibility"]
-contract = "language.wiring.exported_route_input_privacy"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_optional_exactness_rejected"
-path = "wiring_wire_optional_exactness_rejected"
-tags = ["integration", "wiring", "diagnostics", "types"]
-contract = "language.wiring.wire_underlying_types_are_exact"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_copy_argument_rejected"
-path = "wiring_wire_copy_argument_rejected"
-tags = ["integration", "wiring", "diagnostics", "copies"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_wire_body_constant_rejected"
-path = "wiring_wire_body_constant_rejected"
-tags = ["integration", "wiring", "diagnostics", "constants"]
-contract = "language.wiring.wire_origins_require_local_bindings"
-role = "boundary"
-
-[[case]]
-id = "wiring_trait_contract_requirement_wire_rejected"
-path = "wiring_trait_contract_requirement_wire_rejected"
-tags = ["integration", "wiring", "traits", "diagnostics"]
-contract = "language.wiring.trait_requirement_contract_conformance"
-role = "boundary"
-
-[[case]]
-id = "wiring_trait_contract_implementation_wire_rejected"
-path = "wiring_trait_contract_implementation_wire_rejected"
-tags = ["integration", "wiring", "traits", "diagnostics"]
-contract = "language.wiring.trait_requirement_contract_conformance"
-role = "boundary"
-
-[[case]]
-id = "wiring_trait_contract_export_mismatch_rejected"
-path = "wiring_trait_contract_export_mismatch_rejected"
-tags = ["integration", "wiring", "traits", "diagnostics", "visibility"]
-contract = "language.wiring.trait_requirement_contract_conformance"
-role = "boundary"
-
-[[case]]
-id = "wiring_trait_requirement_receiver_contract_rejected"
-path = "wiring_trait_requirement_receiver_contract_rejected"
-tags = ["integration", "wiring", "traits", "diagnostics"]
-contract = "language.wiring.contracts_only_parameter_position"
-role = "boundary"
-
-[[case]]
-id = "wiring_reserved_wire_parameter_name_rejected"
-path = "wiring_reserved_wire_parameter_name_rejected"
-tags = ["integration", "wiring", "diagnostics", "name-resolution", "parameters"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "boundary"
-
-[[case]]
-id = "wiring_reserved_route_parameter_name_rejected"
-path = "wiring_reserved_route_parameter_name_rejected"
-tags = ["integration", "wiring", "diagnostics", "name-resolution", "parameters"]
-contract = "language.wiring.contract_heads_are_reserved"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_multiple_specification_types_rejected"
-path = "wiring_contract_multiple_specification_types_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_contract_nested_bare_head_rejected"
-path = "wiring_contract_nested_bare_head_rejected"
-tags = ["integration", "wiring", "diagnostics"]
-contract = "language.wiring.invalid_contract_syntax"
-role = "boundary"
-
-[[case]]
-id = "wiring_generic_route_output_runtime"
-path = "wiring_generic_route_output_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.generic_route_output_inferred_immediately"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_route_input_runtime"
-path = "wiring_generic_route_input_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.generic_route_input_inferred_from_trailing_field"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_choice_route_output_runtime"
-path = "wiring_generic_choice_route_output_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.generic_choice_route_output_inferred"
-role = "primary"
-
-[[case]]
-id = "wiring_imported_route_forwarding_runtime"
-path = "wiring_imported_route_forwarding_runtime"
-tags = ["integration", "wiring", "generics", "routes", "dependencies", "runtime"]
-contract = "language.wiring.imported_route_forwarding_and_child_lifting"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_route_cannot_infer_rejected"
-path = "wiring_generic_route_cannot_infer_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.generic_route_requires_call_site_evidence"
-role = "primary"
-
-[[case]]
-id = "wiring_wire_mutable_alias_conflict_rejected"
-path = "wiring_wire_mutable_alias_conflict_rejected"
-tags = ["integration", "wiring", "borrows", "diagnostics"]
-contract = "language.wiring.wire_and_mutable_alias_conflict"
-role = "primary"
-
-[[case]]
-id = "wiring_imported_generic_wire_runtime"
-path = "wiring_imported_generic_wire_runtime"
-tags = ["integration", "wiring", "generics", "dependencies", "borrows", "runtime"]
-contract = "language.wiring.imported_generic_wire_identity"
-role = "primary"
-
-[[case]]
-id = "wiring_route_wasm_generated_rejected"
-path = "wiring_route_wasm_generated_rejected"
-tags = ["integration", "wiring", "generics", "routes", "dependencies", "html-wasm"]
-contract = "language.wiring.route_wasm_rejects_generated_reachable_construction"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_choice_route_input_mismatch_rejected"
-path = "wiring_generic_choice_route_input_mismatch_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.generic_choice_route_input_exact"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_route_retained_capture_runtime"
-path = "wiring_generic_route_retained_capture_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_generic_route_input_and_capture"
-role = "primary"
-
-[[case]]
-id = "wiring_route_retained_input_runtime"
-path = "wiring_route_retained_input_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_route_input_inference"
-role = "primary"
-
-[[case]]
-id = "wiring_route_retained_capture_input_runtime"
-path = "wiring_route_retained_capture_input_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_capture_supplies_route_input_evidence"
-role = "primary"
-
-[[case]]
-id = "wiring_route_forward_retained_runtime"
-path = "wiring_route_forward_retained_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_forwarded_route_input_inference"
-role = "primary"
-
-[[case]]
-id = "wiring_route_forwarded_generic_input_runtime"
-path = "wiring_route_forwarded_generic_input_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.forwarded_route_infers_generic_input"
-role = "primary"
-
-[[case]]
-id = "wiring_route_generic_input_structural_mismatch_rejected"
-path = "wiring_route_generic_input_structural_mismatch_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.generic_route_input_requires_exact_structure"
-role = "primary"
-
-[[case]]
-id = "wiring_route_generic_input_optional_mismatch_rejected"
-path = "wiring_route_generic_input_optional_mismatch_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.generic_route_input_requires_exact_optional"
-role = "primary"
-
-[[case]]
-id = "wiring_route_forwarded_generic_input_structural_mismatch_rejected"
-path = "wiring_route_forwarded_generic_input_structural_mismatch_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.forwarded_generic_route_input_requires_exact_structure"
-role = "primary"
-
-[[case]]
-id = "wiring_route_forwarded_generic_input_optional_mismatch_rejected"
-path = "wiring_route_forwarded_generic_input_optional_mismatch_rejected"
-tags = ["integration", "wiring", "generics", "routes", "diagnostics"]
-contract = "language.wiring.forwarded_generic_route_input_requires_exact_optional"
-role = "primary"
-[[case]]
-id = "wiring_generic_choice_route_retained_sample_runtime"
-path = "wiring_generic_choice_route_retained_sample_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_generic_choice_route_input_sample_inference"
-role = "primary"
-
-[[case]]
-id = "wiring_generic_choice_route_retained_expected_runtime"
-path = "wiring_generic_choice_route_retained_expected_runtime"
-tags = ["integration", "wiring", "generics", "routes", "runtime"]
-contract = "language.wiring.retained_generic_choice_route_input_expected_inference"
-role = "primary"
 [[case]]
 id = "missing_config_input_rejected"
 path = "missing_config_input_rejected"
@@ -20872,6 +21399,13 @@ contract = "language.entry.explicit_single_file_facade_selection_is_not_an_entry
 role = "primary"
 
 [[case]]
+id = "single_file_project_globals_reserved"
+path = "single_file_project_globals_reserved"
+tags = ["integration", "project-structure", "diagnostics", "single-file"]
+contract = "language.configuration.single_file_project_globals_reserved"
+role = "primary"
+
+[[case]]
 id = "single_file_selected_entry_export_directive_rejected"
 path = "single_file_selected_entry_export_directive_rejected"
 tags = ["integration", "html", "single-file", "diagnostics", "root-roles"]
@@ -20897,13 +21431,6 @@ id = "const_function_generic_rejected"
 path = "const_function_generic_rejected"
 tags = ["integration", "functions", "const", "diagnostics"]
 contract = "language.functions.const_function_rejects_generic_parameters"
-role = "primary"
-
-[[case]]
-id = "const_function_receiver_rejected"
-path = "const_function_receiver_rejected"
-tags = ["integration", "functions", "const", "diagnostics"]
-contract = "language.functions.const_function_rejects_receiver_methods"
 role = "primary"
 
 [[case]]
@@ -20977,6 +21504,13 @@ contract = "language.functions.const_body_rejects_runtime_calls_in_unreachable_b
 role = "primary"
 
 [[case]]
+id = "const_function_map_construction_rejected"
+path = "const_function_map_construction_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "hashmaps"]
+contract = "language.functions.const_body_rejects_map_construction_and_operations"
+role = "primary"
+
+[[case]]
 id = "const_function_host_effect_rejected"
 path = "const_function_host_effect_rejected"
 tags = ["integration", "functions", "const", "diagnostics"]
@@ -20988,6 +21522,13 @@ id = "const_function_facade_private_helper_success"
 path = "const_function_facade_private_helper_success"
 tags = ["integration", "functions", "const", "imports", "facade"]
 contract = "language.functions.const_facade_private_helper_executes"
+role = "primary"
+
+[[case]]
+id = "const_function_imported_nominal_graph_success"
+path = "const_function_imported_nominal_graph_success"
+tags = ["integration", "functions", "const", "imports", "facade", "collections"]
+contract = "language.functions.const_imported_named_results_preserve_runtime_graph_identity"
 role = "primary"
 
 [[case]]
@@ -21320,6 +21861,13 @@ contract = "language.functions.const_function_executes_bounded_collection_loop"
 role = "primary"
 
 [[case]]
+id = "const_collection_loop_captured_length_parity"
+path = "const_collection_loop_captured_length_parity"
+tags = ["integration", "functions", "const", "runtime"]
+contract = "language.loops.unstepped_count_only_collection_loop_uses_captured_length"
+role = "primary"
+
+[[case]]
 id = "const_function_loop_control_success"
 path = "const_function_loop_control_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
@@ -21444,6 +21992,27 @@ path = "const_function_float_range_break_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
 contract = "language.functions.const_function_float_range_break_skips_no_progress"
 role = "primary"
+
+[[case]]
+id = "const_function_empty_range_zero_step_rejected"
+path = "const_function_empty_range_zero_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.functions.const_function_range_checks_zero_step_before_emptiness"
+role = "primary"
+
+[[case]]
+id = "const_range_start_before_end_rejected"
+path = "const_range_start_before_end_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "primary"
+
+[[case]]
+id = "const_range_end_before_step_rejected"
+path = "const_range_end_before_step_rejected"
+tags = ["integration", "functions", "const", "diagnostics"]
+contract = "language.loops.const_range_operands_evaluate_in_source_order"
+role = "boundary"
 
 [[case]]
 id = "const_function_deep_call_chain_success"
@@ -21920,7 +22489,7 @@ id = "function_body_balanced_blocks_template_semicolon_success"
 path = "function_body_balanced_blocks_template_semicolon_success"
 tags = ["integration", "functions", "templates"]
 contract = "language.functions.nested_block_closers_preserve_the_function_body"
-role = "smoke"
+role = "primary"
 
 [[case]]
 id = "catch_inside_call_argument_rejected"
@@ -21928,6 +22497,13 @@ path = "catch_inside_call_argument_rejected"
 tags = ["integration", "functions", "diagnostics", "results"]
 contract = "language.results.catch_requires_receiving_site"
 role = "primary"
+
+[[case]]
+id = "template_runtime_fragment_head_catch_rejected"
+path = "template_runtime_fragment_head_catch_rejected"
+tags = ["integration", "templates", "diagnostics", "results"]
+contract = "language.results.catch_requires_receiving_site"
+role = "boundary"
 
 [[case]]
 id = "collection_literal_semicolon_in_function_body_rejected"
@@ -22147,8 +22723,8 @@ contract = "language.syntax.closed_entry_block_keeps_child_scope_and_loop_member
 role = "primary"
 
 [[case]]
-id = "diagnostic_missing_function_closer_labels_opening_colon"
-path = "diagnostic_missing_function_closer_labels_opening_colon"
+id = "diagnostic_missing_function_closer_labels_opening_brace"
+path = "diagnostic_missing_function_closer_labels_opening_brace"
 tags = ["integration", "functions", "diagnostics", "labels"]
 contract = "language.functions.missing_closer_names_the_open_body"
 role = "primary"
@@ -22182,8 +22758,8 @@ contract = "language.syntax.unclosed_parenthesis_names_its_opener"
 role = "primary"
 
 [[case]]
-id = "diagnostic_unclosed_collection_before_function_closer_labels_brace"
-path = "diagnostic_unclosed_collection_before_function_closer_labels_brace"
+id = "diagnostic_unclosed_collection_before_function_closer_labels_bracket"
+path = "diagnostic_unclosed_collection_before_function_closer_labels_bracket"
 tags = ["integration", "collections", "diagnostics", "labels"]
 contract = "language.syntax.unclosed_collection_names_its_opener"
 role = "primary"
@@ -22601,6 +23177,13 @@ path = "source_constraints_safe_math_direct_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
 contract = "language.directives.safe_math_rejects_direct_fast_use"
 role = "primary"
+
+[[case]]
+id = "template_stored_insert_active_fast_math_rejected"
+path = "template_stored_insert_active_fast_math_rejected"
+tags = ["integration", "templates", "directives", "diagnostics", "constraints"]
+contract = "language.directives.safe_math_rejects_direct_fast_use"
+role = "boundary"
 
 [[case]]
 id = "source_constraints_safe_math_fast_range_ordinal_rejected"
@@ -23840,6 +24423,13 @@ path = "runtime_call_mutable_named_projection_rejected"
 tags = ["integration", "functions", "borrows", "diagnostics"]
 contract = "language.functions.call_mutable_projections_keep_authored_places"
 role = "boundary"
+
+[[case]]
+id = "yield_identifier_success"
+path = "yield_identifier_success"
+tags = ["integration", "bindings", "runtime"]
+contract = "language.names.yield_is_an_ordinary_identifier"
+role = "primary"
 
 [[case]]
 id = "runtime_call_mutable_receiver_capture_rejected"
@@ -25205,3 +25795,367 @@ path = "runtime_call_slot_field_relay_accepted"
 tags = ["integration", "functions", "borrows", "runtime"]
 contract = "language.functions.relay_permission_prerequisite_is_conservatively_kept"
 role = "smoke"
+
+[[case]]
+id = "const_receiver_nominal_success"
+path = "const_receiver_nominal_success"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_methods_accept_projected_nominal_records_and_choice_receivers"
+role = "primary"
+
+[[case]]
+id = "const_receiver_template_sites"
+path = "const_receiver_template_sites"
+tags = ["integration", "functions", "const", "receivers", "templates"]
+contract = "language.functions.const_method_template_sites_execute_selected_calls_with_independent_attempts"
+role = "primary"
+
+[[case]]
+id = "const_receiver_carried_import_success"
+path = "const_receiver_carried_import_success"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.const_methods_materialise_carried_struct_and_choice_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutable_rejected"
+path = "const_receiver_mutable_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_shared_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_generic_rejected"
+path = "const_receiver_generic_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_reject_generic_receiver_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_uncalled_runtime_operation_rejected"
+path = "const_receiver_uncalled_runtime_operation_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_check_eligibility_of_uncalled_bodies"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_receiver_rejected"
+path = "const_receiver_runtime_receiver_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_receiver"
+role = "primary"
+
+[[case]]
+id = "const_receiver_runtime_argument_rejected"
+path = "const_receiver_runtime_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_methods_require_a_compile_time_argument"
+role = "primary"
+
+[[case]]
+id = "const_receiver_anonymous_rejected"
+path = "const_receiver_anonymous_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.anonymous_records_cannot_use_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_disjoint_argument_success"
+path = "const_receiver_disjoint_argument_success"
+tags = ["integration", "functions", "const", "receivers", "borrowing"]
+contract = "language.functions.const_method_receiver_survives_disjoint_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_stale_after_argument_rejected"
+path = "const_receiver_stale_after_argument_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_methods_revalidate_held_receiver_after_argument_mutation"
+role = "primary"
+
+[[case]]
+id = "const_receiver_named_order_rejected"
+path = "const_receiver_named_order_rejected"
+tags = ["integration", "functions", "const", "receivers", "diagnostics"]
+contract = "language.functions.const_method_arguments_fail_in_authored_order"
+role = "primary"
+
+[[case]]
+id = "const_function_receiver_trait_evidence_rejected"
+path = "const_function_receiver_trait_evidence_rejected"
+tags = ["integration", "functions", "const", "receivers", "traits", "diagnostics"]
+contract = "language.functions.const_methods_cannot_supply_runtime_trait_evidence"
+role = "primary"
+
+[[case]]
+id = "const_receiver_retained_result_rejected"
+path = "const_receiver_retained_result_rejected"
+tags = ["integration", "functions", "const", "receivers", "borrowing", "diagnostics"]
+contract = "language.functions.const_method_return_keeps_receiver_projection_witness"
+role = "primary"
+
+[[case]]
+id = "const_receiver_forward_dependencies"
+path = "const_receiver_forward_dependencies"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.resolved_nominal_methods_order_independent_declarations"
+role = "primary"
+
+[[case]]
+id = "const_receiver_self_cycle"
+path = "const_receiver_self_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_itself"
+role = "primary"
+
+[[case]]
+id = "const_receiver_called_cycle"
+path = "const_receiver_called_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.required_const_methods_report_an_executing_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_mutual_cycle"
+path = "const_receiver_mutual_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.unused_const_method_cannot_depend_on_a_recursive_free_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_private_generic_context"
+path = "const_receiver_private_generic_context"
+tags = ["integration", "functions", "const", "receivers", "generics", "imports"]
+contract = "language.functions.generic_caller_can_use_declaring_private_nominal_const_methods"
+role = "primary"
+
+[[case]]
+id = "const_receiver_same_name_order"
+path = "const_receiver_same_name_order"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_initializer_orders_only_the_selected_receiver_method"
+role = "primary"
+
+[[case]]
+id = "const_receiver_initializer_cycle"
+path = "const_receiver_initializer_cycle"
+tags = ["integration", "functions", "const", "receivers"]
+contract = "language.functions.const_method_and_initializer_share_one_dependency_cycle"
+role = "primary"
+
+[[case]]
+id = "const_receiver_signature_cycle"
+path = "const_receiver_signature_cycle"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.const_method_signature_capacity_cannot_depend_on_the_same_call"
+role = "primary"
+
+[[case]]
+id = "const_receiver_provider_private_constant"
+path = "const_receiver_provider_private_constant"
+tags = ["integration", "functions", "const", "receivers", "imports"]
+contract = "language.functions.provider_const_method_receiver_can_read_private_nominal_constants"
+role = "primary"
+
+[[case]]
+id = "borrow_direct_aggregate_readonly_child_rejected"
+path = "borrow_direct_aggregate_readonly_child_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.borrows.direct_aggregate_readonly_child_rejected"
+role = "primary"
+
+[[case]]
+id = "borrow_direct_aggregate_copy_and_replace_allowed"
+path = "borrow_direct_aggregate_copy_and_replace_allowed"
+tags = ["integration", "borrows", "runtime"]
+contract = "language.borrows.direct_aggregate_copy_and_replace_allowed"
+role = "primary"
+
+[[case]]
+id = "callback_parameter_deferred"
+path = "callback_parameter_deferred"
+tags = ["integration","diagnostics","functions"]
+contract = "language.functions.callback_parameter_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_struct_field_deferred"
+path = "callback_struct_field_deferred"
+tags = ["integration","diagnostics","structs"]
+contract = "language.structs.callback_field_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_choice_payload_deferred"
+path = "callback_choice_payload_deferred"
+tags = ["integration","diagnostics","choices"]
+contract = "language.choices.callback_payload_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_trait_requirement_deferred"
+path = "callback_trait_requirement_deferred"
+tags = ["integration","diagnostics","traits"]
+contract = "language.traits.callback_parameter_reaches_capability_boundary"
+role = "primary"
+
+[[case]]
+id = "callback_nested_default_dependency_cycle"
+path = "callback_nested_default_dependency_cycle"
+tags = ["integration","diagnostics","functions","const","dependencies"]
+contract = "language.functions.nested_callback_default_adds_const_prerequisite"
+role = "primary"
+
+[[case]]
+id = "text_collection_copied_map_key_rejected"
+path = "text_collection_copied_map_key_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "primary"
+
+[[case]]
+id = "text_collection_observed_map_key_rejected"
+path = "text_collection_observed_map_key_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_get_rejected"
+path = "text_collection_live_key_get_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_set_rejected"
+path = "text_collection_live_key_set_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_remove_rejected"
+path = "text_collection_live_key_remove_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_live_key_call_rejected"
+path = "text_collection_live_key_call_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_exact_effects"
+path = "text_collection_key_exact_effects"
+tags = ["integration", "language", "borrow", "text"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_remove_multiple_rejected"
+path = "text_collection_key_remove_multiple_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_witness_branch_rejected"
+path = "text_collection_key_witness_branch_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "text_collection_key_witness_call_rejected"
+path = "text_collection_key_witness_call_rejected"
+tags = ["integration", "language", "borrow", "text", "diagnostics"]
+contract = "language.collections.text_map_keys_live_nested"
+role = "boundary"
+
+[[case]]
+id = "string_alias_transparency"
+path = "string_alias_transparency"
+tags = ["integration", "language", "string_alias", "generics", "imports"]
+contract = "language.aliases.predefined_text_alias"
+role = "primary"
+
+[[case]]
+id = "string_alias_declaration_shadow_rejected"
+path = "string_alias_declaration_shadow_rejected"
+tags = ["integration", "language", "string_alias", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_generic_shadow_rejected"
+path = "string_alias_generic_shadow_rejected"
+tags = ["integration", "language", "string_alias", "generics", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_import_shadow_rejected"
+path = "string_alias_import_shadow_rejected"
+tags = ["integration", "language", "string_alias", "imports", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_constructor_rejected"
+path = "string_alias_constructor_rejected"
+tags = ["integration", "language", "string_alias", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_bootstrap_config_user_alias_rejected"
+path = "string_alias_bootstrap_config_user_alias_rejected"
+tags = ["integration", "string_alias", "config", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "string_alias_source_config_user_alias_rejected"
+path = "string_alias_source_config_user_alias_rejected"
+tags = ["integration", "string_alias", "config", "diagnostics"]
+contract = "language.aliases.predefined_text_alias"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_bound_overflow_rejected"
+path = "fixed_collection_bound_overflow_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_runtime_wasm_capability"
+path = "fixed_collection_runtime_wasm_capability"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_compact_iteration_wasm_success"
+path = "fixed_collection_compact_iteration_wasm_success"
+tags = ["integration", "collections", "templates", "text"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_imported_wrapper_bound_rejected"
+path = "fixed_collection_imported_wrapper_bound_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"
+
+[[case]]
+id = "fixed_collection_authored_length_wasm_rejected"
+path = "fixed_collection_authored_length_wasm_rejected"
+tags = ["integration", "collections", "diagnostics"]
+contract = "language.collections.fixed_capacity"
+role = "boundary"

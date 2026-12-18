@@ -1,5 +1,7 @@
 //! Frozen artefact reconstruction and generated sidecar input emission.
 use super::super::GenericFunctionTemplate;
+#[cfg(test)]
+use super::MaterialisedGenericAst;
 use super::alias_projection;
 use super::frozen_syntax::MaterialisedBody;
 use super::nominal_blueprints::{
@@ -11,25 +13,23 @@ use super::sidecar_build::{GeneratedSidecarRequest, emit_materialised_sidecar};
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
     GenericTemplateArtefact, MaterialisationNominalSource, StableFunctionReturnContract,
-    StableFunctionSignature, StableFunctionTarget, StableParameterContract,
-    const_store_error_into_prepared_failure, generated_file_value_resolution_services,
-    import_canonical_folded_value,
+    StableFunctionSignature, StableFunctionTarget, const_store_error_into_prepared_failure,
+    generated_file_value_resolution_services, import_canonical_folded_value,
 };
-use super::{MaterialisedGenericAst, ModuleMaterialisationInput};
+use super::{GenericMaterialisationPurpose, MaterialisedGenericBody, ModuleMaterialisationInput};
 use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::AstBuildContext;
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::AstImportedStructDefinition;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
-use crate::compiler_frontend::ast::expressions::expression_store::ExpressionConstructionFailure;
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironment, AstModuleEnvironmentBuilder, AstModuleLookups,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature, ParameterContract,
+    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature,
@@ -104,7 +104,7 @@ pub(crate) struct ModuleMaterialisationContext {
     /// Sorted by `function_path`; exported rows carry their public origin and private helpers
     /// carry `None`. A consumer materialises only the rows reachable from the entries it
     /// requests, and reuses them once per provider identity.
-    pub(super) const_functions: Box<[ConstFunctionArtefact]>,
+    pub(super) const_functions: Arc<[ConstFunctionArtefact]>,
     pub(super) module_origin: Option<StableModuleOriginIdentity>,
     pub(super) frozen_identity_handle: FrozenIdentityHandle,
     /// The complete path table that issued this context's retained `PathId`s.
@@ -187,7 +187,8 @@ fn intern_const_domain_mount(
     let mut components = Vec::with_capacity(8);
     components.push(strings.intern(CONST_DOMAIN_ROOT));
     components.push(strings.intern(package_origin_domain_component(package.origin())));
-    for component in package.name().split('/').filter(|part| !part.is_empty()) {
+    let package_key = package.source_package_key();
+    for component in package_key.split('/').filter(|part| !part.is_empty()) {
         components.push(strings.intern(component));
     }
     components.push(strings.intern(module_role_domain_component(origin.role())));
@@ -210,7 +211,7 @@ impl ModuleMaterialisationContext {
         // Const rows retain paths in their own issuing domain. Publication remaps surrounding
         // module facts, but these rows rebase only when a consumer materialises them.
         if self.const_path_table.is_none() || self.const_source_string_table.is_none() {
-            for function in &mut self.const_functions {
+            for function in Arc::make_mut(&mut self.const_functions) {
                 function.remap_path_ids(remap);
             }
         }
@@ -277,11 +278,26 @@ impl ModuleMaterialisationContext {
     }
 
     /// Materialise the exact template row selected by the boundary publication index.
+    #[cfg(test)]
     pub(crate) fn materialise_ast_at<'a>(
         &self,
         template_index: usize,
         input: ModuleMaterialisationInput<'a>,
     ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        self.materialise_ast_at_for(
+            template_index,
+            input,
+            GenericMaterialisationPurpose::Executable,
+        )
+        .map(MaterialisedGenericBody::into_executable)
+    }
+
+    pub(crate) fn materialise_ast_at_for(
+        &self,
+        template_index: usize,
+        input: ModuleMaterialisationInput<'_>,
+        purpose: GenericMaterialisationPurpose,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let artefact = self.artefacts.get(template_index).ok_or_else(|| {
             PreparedFailure::from(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
@@ -290,7 +306,7 @@ impl ModuleMaterialisationContext {
         })?;
         check_materialisation_row_identity(artefact, input.identity)
             .map_err(PreparedFailure::from)?;
-        artefact.materialise_ast(self, input)
+        artefact.materialise_ast(self, input, purpose)
     }
 
     /// Attach the complete identity tables that issued this context's retained identities.
@@ -507,34 +523,13 @@ pub(super) fn check_materialisation_row_identity(
     Ok(())
 }
 
-/// Converts an expression-store failure raised while materialising a generated constant.
-///
-/// WHY: a rejected generated constant node is an invariant break in the materialised body, not a
-/// user-facing diagnostic. This mirrors the constant-store conversion in `stable_types`.
-fn expression_construction_failure_into_prepared_failure(
-    failure: ExpressionConstructionFailure,
-    string_table: &StringTable,
-    type_environment: &TypeEnvironment,
-) -> PreparedFailure {
-    match failure {
-        ExpressionConstructionFailure::Diagnostic(diagnostic) => {
-            PreparedFailure::capture_diagnosed(
-                DiagnosticBag::from(diagnostic),
-                string_table.clone(),
-                Some(type_environment),
-                None,
-            )
-        }
-        ExpressionConstructionFailure::Invariant(error) => PreparedFailure::Infrastructure(error),
-    }
-}
-
 impl GenericTemplateArtefact {
     fn materialise_ast<'a>(
         &self,
         context: &ModuleMaterialisationContext,
         input: ModuleMaterialisationInput<'a>,
-    ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        purpose: GenericMaterialisationPurpose,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let ModuleMaterialisationInput {
             identity,
             requester_context,
@@ -625,11 +620,14 @@ impl GenericTemplateArtefact {
         module_symbols
             .folded_defaults_by_field_path
             .extend(builtin_manifest.folded_defaults_by_field_path);
+        // HIR registers the canonical builtin layout from these definitions.
+        module_symbols.builtin_struct_ast_nodes = builtin_manifest.ast_struct_nodes;
         let mut environment = AstModuleEnvironmentBuilder::new(&mut phase_context, path_fork_ref)
             .build(
             &[],
             AstEnvironmentInput {
                 module_symbols,
+                declaring_const_methods: Some((context, &self.const_receiver_rows)),
                 binding_environment,
                 source_token_owners: FxHashMap::default(),
             },
@@ -639,7 +637,6 @@ impl GenericTemplateArtefact {
             external_registry: external_package_registry,
             template_ir_store: &phase_context.template_ir_store,
             module_resources: Rc::clone(&module_resources),
-            expression_builder: &mut phase_context.expression_builder,
             const_values: &mut phase_context.const_values,
         };
         self.install_closed_environment(
@@ -651,7 +648,7 @@ impl GenericTemplateArtefact {
             Some(materialised_body),
         )?;
 
-        let (build_result, instance_path) = emit_materialised_sidecar(
+        emit_materialised_sidecar(
             phase_context,
             environment,
             GeneratedSidecarRequest {
@@ -664,11 +661,8 @@ impl GenericTemplateArtefact {
             self,
             path_fork_ref,
             string_table_ref,
-        )?;
-        Ok(MaterialisedGenericAst {
-            build_result,
-            instance_path,
-        })
+            purpose,
+        )
     }
 
     fn materialise_binding_environment(
@@ -798,8 +792,10 @@ impl GenericTemplateArtefact {
                 .is_some()
             {
                 Some(match environment.type_environment.get(type_id) {
-                    Some(TypeDefinition::Struct(_)) => GenericDeclarationKind::Struct,
-                    Some(TypeDefinition::Choice(_)) => GenericDeclarationKind::Choice,
+                    Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
+                        GenericDeclarationKind::Choice
+                    }
+                    Some(TypeDefinition::Custom(_)) => GenericDeclarationKind::Struct,
                     _ => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::GenericMaterialisation,
@@ -940,22 +936,12 @@ impl GenericTemplateArtefact {
                             Some(&environment.type_environment),
                         )
                     })?;
-                let value = services
-                    .expression_builder
-                    .constant(value_id, type_id, span, ValueMode::ImmutableReference)
-                    .map_err(|failure| {
-                        expression_construction_failure_into_prepared_failure(
-                            failure,
-                            string_table,
-                            &environment.type_environment,
-                        )
-                    })?;
                 let declaration = Declaration {
                     id: local_path,
                     type_id,
                     type_syntax: None,
                     value_mode: ValueMode::ImmutableReference,
-                    value: DeclarationValue::Initializer(value.id()),
+                    value: DeclarationValue::Default(value_id),
                     binding_span: span,
                     config_contract: None,
                 };
@@ -989,7 +975,37 @@ impl GenericTemplateArtefact {
             }
         }
 
+        for (path, _) in &self.const_receiver_rows {
+            let lookups = Rc::get_mut(&mut environment.lookups)
+                .expect("AST environment lookups are uniquely owned before materialisation");
+            let resolved = lookups
+                .resolved_function_signatures_by_path
+                .get(path)
+                .cloned()
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Captured const method has no restored signature",
+                    )
+                })?;
+            let receiver =
+                materialised_receiver_key(&resolved.signature, &environment.type_environment)?;
+            register_materialised_receiver_method(
+                lookups,
+                *path,
+                receiver,
+                resolved.signature,
+                path_fork,
+                true,
+                resolved.evaluation,
+            )?;
+        }
+
         for method in &self.visibility.receiver_methods {
+            // Const methods have already been restored through retained rows or nominal imports.
+            if method.evaluation == CallableEvaluation::Const {
+                continue;
+            }
             let method_path = method.local_path;
             if context
                 .artefacts
@@ -1078,6 +1094,7 @@ impl GenericTemplateArtefact {
                     signature.clone(),
                     path_fork,
                     true,
+                    CallableEvaluation::Runtime,
                 )?;
             }
             Rc::make_mut(&mut lookups.declaration_semantics)
@@ -1156,8 +1173,7 @@ impl GenericTemplateArtefact {
                 })?;
                 let nominal_parameter_list_id =
                     match environment.type_environment.get(nominal_type_id) {
-                        Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-                        Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+                        Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
                         _ => {
                             return Err(InfrastructureFailure::internal(
                                 CompilerStage::GenericMaterialisation,
@@ -1404,6 +1420,7 @@ impl GenericTemplateArtefact {
                     signature.clone(),
                     path_fork,
                     value_carried,
+                    CallableEvaluation::Runtime,
                 )?;
             }
             if lookups
@@ -1490,10 +1507,12 @@ impl GenericTemplateArtefact {
                         "Materialised callable nominal has no generated nominal path",
                     )
                 })?;
-            if matches!(
-                environment.type_environment.get(type_id),
-                Some(TypeDefinition::Choice(_))
-            ) {
+            let Some(TypeDefinition::Custom(definition)) =
+                environment.type_environment.get(type_id)
+            else {
+                continue;
+            };
+            if definition.has_variants() {
                 if !environment
                     .lookups
                     .imported_choice_definitions
@@ -1505,12 +1524,6 @@ impl GenericTemplateArtefact {
                         .imported_choice_definitions
                         .push(crate::compiler_frontend::ast::AstChoiceDefinition { nominal_path });
                 }
-                continue;
-            }
-            if !matches!(
-                environment.type_environment.get(type_id),
-                Some(TypeDefinition::Struct(_))
-            ) {
                 continue;
             }
             if environment
@@ -1591,6 +1604,7 @@ fn register_materialised_receiver_method(
     signature: FunctionSignature,
     path_fork: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     value_carried: bool,
+    evaluation: CallableEvaluation,
 ) -> Result<(), InfrastructureFailure> {
     let method_name = path_fork.component(function_path).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -1600,7 +1614,9 @@ fn register_materialised_receiver_method(
     })?;
     let entry = ReceiverMethodEntry {
         function_path,
-        receiver: receiver.clone(),
+        evaluation,
+        imported_origin: None,
+        receiver,
         source_file: path_fork.parent(function_path).unwrap_or(PathId::ROOT),
         receiver_mutable: signature
             .parameters
@@ -1609,22 +1625,7 @@ fn register_materialised_receiver_method(
         value_carried,
         signature,
     };
-    let receiver_methods = Rc::make_mut(&mut lookups.receiver_methods);
-    receiver_methods
-        .by_receiver_and_name
-        .entry((receiver, method_name))
-        .or_default()
-        .push(entry.clone());
-    receiver_methods
-        .by_method_name
-        .entry(method_name)
-        .or_default()
-        .push(entry.clone());
-    if receiver_methods
-        .by_function_path
-        .insert(function_path, entry)
-        .is_some()
-    {
+    if !Rc::make_mut(&mut lookups.receiver_methods).insert_unique(method_name, entry) {
         return Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
             "Materialised receiver method path was registered more than once",
@@ -1695,33 +1696,6 @@ impl StableFunctionSignature {
                     Some(context.type_environment),
                 )
             })?;
-            let contract = match &parameter.contract {
-                StableParameterContract::Value => ParameterContract::Value,
-                StableParameterContract::Wire => ParameterContract::Wire,
-                StableParameterContract::Route { input } => ParameterContract::Route {
-                    input: input
-                        .as_ref()
-                        .map(|input| {
-                            intern_materialisation_type_blueprint(
-                                input,
-                                context.generic_parameter_type_ids,
-                                context.nominal_source,
-                                context.type_environment,
-                                context.external_package_registry,
-                                context.string_table,
-                                context.path_fork,
-                            )
-                            .map_err(|error| {
-                                const_store_error_into_prepared_failure(
-                                    error,
-                                    context.string_table,
-                                    Some(context.type_environment),
-                                )
-                            })
-                        })
-                        .transpose()?,
-                },
-            };
             let name = context.string_table.intern(&parameter.name);
             let parameter_path = context
                 .path_fork
@@ -1771,7 +1745,6 @@ impl StableFunctionSignature {
                 value_mode: parameter.value_mode,
                 default,
                 binding_span: parameter_span,
-                contract,
             });
         }
         let return_contract = match &self.return_contract {

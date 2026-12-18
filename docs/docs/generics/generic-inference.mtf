@@ -1,25 +1,32 @@
-Generic calls use ordinary syntax. Ordinary type parameters come from immediate
-evidence. A bounded numeric-origin exception lets an existing numeric unknown
-pass through a generic signature's parameter and result before the caller body
-defaults it.
+A generic function call uses ordinary call syntax. Its declared signature
+relates the types of its arguments and results. Each call resolves its own
+parameters. The limit checks the selected type and never chooses it.
 
 ### Inference sources
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A:
+    A = ANY
+
+    identity {
+        value A -> A
+    :
         return value
-    ;
+    }
 
-    empty type A || -> {A}:
-        return {}
-    ;
+    empty {
+        -> [A]
+    :
+        return []
+    }
 
-    accept_u64 |value U64|:
-    ;
+    accept_u64 {
+        value U64
+    :
+    }
 
     value = identity(42)
     typed_value I32 = identity(42)
-    items {I32} = empty()
+    items [I32] = empty()
 
     forwarded = identity(1)
     accept_u64(forwarded)
@@ -39,46 +46,107 @@ select a numeric type. Generic declarations, instances and public interfaces
 contain declared type parameters or completed exact types, never pending
 numeric identities.
 
-### What inference does not use
+### Nested calls
+
+An independently known parameter type can supply the expected success
+result of a nested call. Another argument can provide that type through
+the outer signature. Either argument order works.
 
 [codeblock, $code "moth":
-    -- Error: T has no immediate evidence and no numeric origin.
-    values = empty()
-]
+    Item = ANY
 
-Outside the bounded numeric-origin relation above, later use does not infer a
-generic parameter. In particular, inference does not search:
+    empty {
+        -> [Item]
+    :
+        return []
+    }
 
-- later mutation or later reads to create an otherwise missing type
-- whole-program uses, another function body or HIR
-- borrow validation or trait implementations
-- distant return uses
-- an outer call's parameter context into a nested generic call
-- backward from an operation result into already named operands
+    consume {
+        values [I32]
+    :
+    }
 
-An existing numeric origin can be shared through a known collection, map,
-nominal/generic or optional shape while the shape, capacity, key restrictions,
-constructor identity and nonnumeric types remain fixed. This does not infer
-anonymous structure or turn an empty container into a numeric origin.
+    pick {
+        left Item, right Item -> Item
+    :
+        return left
+    }
 
-Use an intermediate annotation when a nested generic call has no immediate
-evidence.
-
-[codeblock, $code "moth":
-    empty type A || -> {A}:
-        return {}
-    ;
-
-    consume |values {I32}|:
-    ;
-
-    -- Rejected: the outer parameter context does not solve the nested call.
     consume(empty())
 
-    -- Valid: annotate the nested result first.
-    items {I32} = empty()
-    consume(items)
+    known [I32] = [1, 2]
+    first = pick(empty(), known)
+    second = pick(known, empty())
+
+    -- Rejected: neither argument supplies an element type.
+    -- unknown = pick(empty(), empty())
+    resolved [I32] = pick(empty(), empty())
 ]
+
+`pick` takes a whole collection for `Item`. Each call to `empty` uses its
+own `Item` for the element type. An annotation, field, concrete default
+context, return slot or already resolved call parameter can supply the
+expected result through nested signatures. Each success slot keeps its own
+type and position. An error channel stays separate.
+
+All concrete requirements for one parameter must agree. Moth won't widen an
+`I32` argument to satisfy an `I64` result. Moth evaluates the arguments once
+in source order even when the last argument supplies the first one's type.
+
+### Inference boundaries
+
+A call such as `values = empty()` has neither an element type nor a numeric
+origin. A later use cannot supply the missing type. Moth doesn't infer a
+parameter from an omitted argument's default, a callee body, available
+methods, trait implementations, possible conversions or target capabilities.
+
+An existing numeric origin can pass through a known collection, map,
+generic instance or optional shape. The shape, capacity, key restrictions,
+constructor identity and nonnumeric types stay fixed. This doesn't infer
+anonymous structure, work backwards through arithmetic on named operands
+or turn an empty collection into a numeric origin.
+
+### Generic constructors and declared children
+
+[codeblock, $code "moth":
+    Item = ANY
+    Envelope of Item = (payload = (value Item))
+
+    envelope Envelope of String = Envelope(payload = (value = "Hello"))
+]
+
+`Envelope of String` establishes the type of `payload` and its `value`
+field. Omitting the annotation here would leave the constructor without a
+receiving type. A same-shaped anonymous value from a distinct const origin
+cannot stand in for this child. Defaults may not depend on a generic parameter
+for their type, evaluation or construction. See
+@../custom-types/#construction-and-fields (Construction and fields).
+
+### Constructing generic sequences
+
+[codeblock, $code "moth":
+    T = ANY
+
+    pair {
+        left T, right T -> [T]
+    :
+        return [left, right]
+    }
+
+    join {
+        left [T], right [T] -> [T]
+    :
+        return [..left, ..right]
+    }
+
+    parts = pair("Moth", "docs")     -- [String]
+    title = join("Moth", "docs")     -- "Mothdocs"
+]
+
+`pair` takes two elements, so `T` is `String`. Its result contains two
+strings. `join` takes two collections. Since `String` is `["[Char]"]`,
+`T` is `Char` and the result is one string. The arguments supply all the
+type information in both calls.
 
 ### Never generic calls
 
@@ -87,9 +155,13 @@ immediate arguments only. There is no expected result type to solve a
 parameter.
 
 [codeblock, $code "moth":
-    abort type A |value A| -> !:
+    A = ANY
+
+    abort {
+        value A -> !
+    :
         assert(false, "aborted")
-    ;
+    }
 
     abort("unreachable")
 ]
@@ -102,20 +174,29 @@ receiving site that would otherwise supply result evidence.
 Generic functions may return optional or fallible values when the concrete envelope is solved by immediate evidence.
 
 [codeblock, $code "moth":
-    wrap_optional type T |value T| -> T?:
-        return value
-    ;
+    T = ANY
+    E = ANY
 
-    always_fail type T, E |fallback T, err E| -> T, E!:
+    wrap_optional {
+        value T -> T?
+    :
+        return value
+    }
+
+    always_fail {
+        fallback T, err E -> T, E!
+    :
         return! err
-    ;
+    }
 
     maybe_name String? = wrap_optional("Priya")
 
     value = always_fail(7, Error("bad")) catch |err| then 0
 ]
 
-A bare `none` cannot infer an otherwise unknown parameter by itself.
+A bare `none` cannot infer an otherwise unknown parameter by itself. A
+declared error slot is present in every instance, even when a particular
+instance cannot fail.
 
 ### Imported generic functions
 
@@ -133,10 +214,14 @@ classifies the completed source/target pair.
 A concrete callee error type does not specialise an otherwise unsolved generic error parameter merely because it appears inside the generic body. Immediate declaration and call-site evidence must still solve the parameter.
 
 [codeblock, $code "moth":
+    E = ANY
+
     -- Rejected: E is not solved by the concrete Error inside the body.
-    generic_fail type E || -> I32, E!:
+    generic_fail {
+        -> I32, E!
+    :
         return! Error("bad")
-    ;
+    }
 ]
 
 A generic error parameter must be solved by immediate call-site evidence, like any other generic parameter.

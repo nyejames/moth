@@ -22,9 +22,15 @@ the permitted receiving and peer constraints have resolved its exact type.
 
 ### Body-local constraints
 
-Each runtime function body forms an inference boundary, including nested blocks,
-branches, loops and handlers. The implicit root runtime body follows the same
-rule. Each binding has one static type across all writes and control-flow paths.
+Each runtime callable body forms an inference boundary, including its nested
+plain scopes, branches, loops and handlers. A closure body has its own boundary
+and receives parameter and result types from its callback signature. The
+implicit root runtime body follows the same rule. Each binding has one static
+type across all writes and control-flow paths.
+An outer numeric binding captured by a closure completes in its owning body
+before the closure checks uses of that capture. Receivers inside the closure
+cannot choose the outer binding's type. Local bindings first declared after
+formation remain unavailable to the closure.
 Compile-time declarations resolve at their own declaration boundary, so later
 runtime uses cannot retype a named constant. Each concrete generic instance
 gets its own body-local inference state.
@@ -151,8 +157,8 @@ whole and decimal/exponent literals select the binary-float family regardless
 of order:
 
 [codeblock, $code "moth":
-    values = {1, 2.5}
-    samples = {2.5, 1}
+    values = [1, 2.5]
+    samples = [2.5, 1]
 ]
 
 Both default to `F64` unless a receiver selects another binary-float precision.
@@ -160,7 +166,7 @@ A bound integer never changes family to fit:
 
 [codeblock, $code "moth":
     count = 1
-    mixed = {count, 2.5} -- Rejected: count remains an integer.
+    mixed = [count, 2.5] -- Rejected: count remains an integer.
 ]
 
 An empty collection creates no numeric unknown and keeps its existing explicit

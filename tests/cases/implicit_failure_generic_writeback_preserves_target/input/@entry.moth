@@ -1,10 +1,10 @@
-bump type T |marker T, target ~U8, amount U8| -> U8:
+bump type T {marker T, target ~U8, amount U8  -> U8:
     ~target += amount
     return target
-;
-safe_bump |target ~U8, amount U8| -> U8, Error!:
+}
+safe_bump {target ~U8, amount U8  -> U8, Error!:
     return bump(0, ~target, amount)
-;
+}
 kept ~U8 = 200
 code ~U32 = 0
 recovered = safe_bump(~kept, 100) catch |err|:
@@ -13,13 +13,13 @@ recovered = safe_bump(~kept, 100) catch |err|:
 ;
 exact_target ~U8 = 200
 exact = safe_bump(~exact_target, 50) catch then 0
-mixed_bump type T |marker T, target ~U8, amount U16| -> U8:
+mixed_bump type T {marker T, target ~U8, amount U16  -> U8:
     ~target += amount
     return target
-;
-safe_mixed_bump |target ~U8, amount U16| -> U8, Error!:
+}
+safe_mixed_bump {target ~U8, amount U16  -> U8, Error!:
     return mixed_bump(0, ~target, amount)
-;
+}
 mixed_target ~U8 = 200
 mixed_code ~U32 = 0
 mixed_recovered = safe_mixed_bump(~mixed_target, 100) catch |mixed_err|:

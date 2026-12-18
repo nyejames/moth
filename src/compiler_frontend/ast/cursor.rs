@@ -3,18 +3,26 @@
 //! Canonical parser paths borrow one [`TokenCursor`] over [`SourceTokens`]. Retained parser
 //! payloads stay in the canonical source owner and are read through checked [`TokenRef`] views.
 
+use crate::compiler_frontend::ast::templates::template_head_parser::PrescannedHeadRole;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::{ChoiceVariantSeparatorGap, DiagnosticToken};
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDefaultTokens, SignatureDefaultView,
+};
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntax, PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::{
+    FrozenStringTable, StringId, StringTable,
+};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
     TokenRef, TokenSequenceId, TokenTag, TokenViewError,
 };
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// Mutable AST parser position over a canonical source-token view.
@@ -29,12 +37,15 @@ pub(crate) struct AstCursor<'a> {
     ///
     /// The cursor keeps provenance in the donor `SourceTokens` and translates only payloads that a
     /// requester explicitly reads through the `*_in` accessors.
-    payload_origin: Option<TokenPayloadOrigin<'a>>,
+    payload_strings: Option<&'a Arc<FrozenStringTable>>,
     /// Synthetic parser EOF observed at the end of a bounded canonical range.
     ///
     /// WHAT: reports the declaration EOF span without materialising a trailing token.
     /// WHY: canonical initializer cursors share source storage; the EOF is parser data only.
     synthetic_eof: Option<SourceSpan>,
+    /// Retains structural evidence so nested-control lookahead and head intake agree.
+    head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
+    callable_closer: Option<TokenIndex>,
 }
 
 impl<'a> AstCursor<'a> {
@@ -42,8 +53,10 @@ impl<'a> AstCursor<'a> {
         Self {
             cursor,
             canonical_owner,
-            payload_origin: None,
+            payload_strings: None,
             synthetic_eof: None,
+            callable_closer: None,
+            head_roles: RefCell::default(),
         }
     }
 
@@ -105,9 +118,13 @@ impl<'a> AstCursor<'a> {
         ))
     }
 
-    pub(crate) fn with_payload_origin(mut self, origin: TokenPayloadOrigin<'a>) -> Self {
-        self.payload_origin = Some(origin);
+    pub(crate) fn with_payload_strings(mut self, strings: &'a Arc<FrozenStringTable>) -> Self {
+        self.payload_strings = Some(strings);
         self
+    }
+
+    pub(crate) fn payload_strings(&self) -> Option<&'a Arc<FrozenStringTable>> {
+        self.payload_strings
     }
     pub(crate) fn with_synthetic_eof_span(mut self, span: SourceSpan) -> Self {
         self.synthetic_eof = Some(span);
@@ -129,6 +146,21 @@ impl<'a> AstCursor<'a> {
     /// Exclusive end of the active parser view.
     pub(crate) fn active_end(&self) -> usize {
         self.cursor.parser_length()
+    }
+
+    /// Preserve the owning callable's excluded brace across narrower body cursors.
+    pub(crate) fn record_callable_closer(&mut self) {
+        let boundary = self.cursor.range().end();
+        self.callable_closer = self
+            .source_tokens()
+            .token(boundary)
+            .ok()
+            .filter(|token| token.tag() == TokenTag::CLOSE_CURLY)
+            .map(|token| token.index());
+    }
+
+    pub(crate) fn callable_closer(&self) -> Option<TokenIndex> {
+        self.callable_closer
     }
 
     pub(crate) fn current(&self) -> Option<TokenRef<'a>> {
@@ -180,6 +212,68 @@ impl<'a> AstCursor<'a> {
         self.visible_at(index, token)
     }
 
+    /// Looks through parsed groups that contain just the current operand.
+    /// A partial result exposes a postfix inside an outer group without treating
+    /// that outer expression as transparent.
+    pub(crate) fn after_transparent_groups(
+        &self,
+        mut position: usize,
+        count: usize,
+    ) -> (usize, bool) {
+        for _ in 0..count {
+            let closer = self.after_newlines(position);
+            if self.token_ref_at(closer).map(|token| token.tag())
+                != Some(TokenTag::CLOSE_PARENTHESIS)
+            {
+                return (closer, false);
+            }
+            position = closer + 1;
+        }
+        (position, true)
+    }
+
+    pub(crate) fn after_newlines(&self, mut position: usize) -> usize {
+        while self.token_ref_at(position).map(|token| token.tag()) == Some(TokenTag::NEWLINE) {
+            position += 1;
+        }
+        position
+    }
+
+    /// Returns the canonical closer and its parser position, if visible.
+    /// Start bodies and signature defaults keep each bracket pair in one run.
+    /// A narrower view can omit the closer: it still bounds lookahead, not cursor movement.
+    pub(crate) fn bracket_closer_at(
+        &self,
+        opening_position: usize,
+    ) -> Option<(TokenIndex, Option<usize>)> {
+        let opening = self.token_ref_at(opening_position)?;
+        if opening.tag() != TokenTag::TEMPLATE_HEAD {
+            return None;
+        }
+        let opening = opening.index();
+        let closing = self.source_tokens().bracket_closer(opening)?;
+        let position = opening_position + (closing.index() - opening.index());
+        let visible = self
+            .token_ref_at(position)
+            .filter(|token| token.index() == closing)
+            .map(|_| position);
+        Some((closing, visible))
+    }
+
+    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
+        let (_, visible) = self.bracket_closer_at(opening_position)?;
+        visible
+    }
+
+    /// Skip a lexically complete child bracket, leaving its inner delimiters to its parser.
+    pub(crate) fn skip_current_bracket(&mut self) -> Result<bool, InfrastructureFailure> {
+        let Some(closing) = self.bracket_closer_position(self.position()) else {
+            return Ok(false);
+        };
+        self.set_position(closing + 1)?;
+        Ok(true)
+    }
+
     /// Borrow one token by canonical source index, without parser-coordinate translation.
     ///
     /// Canonical ranges such as declaration initializer ranges carry raw source indexes. Segmented
@@ -203,10 +297,10 @@ impl<'a> AstCursor<'a> {
         let Some(id) = token.string_id() else {
             return Ok(None);
         };
-        let Some(origin) = self.payload_origin else {
+        let Some(strings) = self.payload_strings else {
             return Ok(Some(id));
         };
-        let spelling = origin.strings.try_resolve(id).ok_or_else(|| {
+        let spelling = strings.try_resolve(id).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!("donor string handle {id:?} is outside its issuing frozen table"),
@@ -278,7 +372,7 @@ impl<'a> AstCursor<'a> {
             .map(|token| {
                 DiagnosticToken::try_from_token_ref_in(
                     token,
-                    self.payload_origin.map(|origin| origin.strings),
+                    self.payload_strings.map(Arc::as_ref),
                     destination,
                 )
             })
@@ -293,9 +387,9 @@ impl<'a> AstCursor<'a> {
         let Some(token) = self.current() else {
             return Ok(None);
         };
-        match self.payload_origin {
-            Some(origin) => token
-                .numeric_literal_in(origin.strings, destination)
+        match self.payload_strings {
+            Some(strings) => token
+                .numeric_literal_in(strings.as_ref(), destination)
                 .map_err(|error| {
                     InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -346,6 +440,11 @@ impl<'a> AstCursor<'a> {
         }
     }
 
+    /// Structural head evidence resolved while looking ahead on this cursor.
+    pub(crate) fn head_roles(&self) -> &RefCell<FxHashMap<usize, PrescannedHeadRole>> {
+        &self.head_roles
+    }
+
     pub(crate) fn position(&self) -> usize {
         self.cursor.parser_position()
     }
@@ -360,7 +459,10 @@ impl<'a> AstCursor<'a> {
     }
 
     pub(crate) fn declaration_cursor(&self) -> DeclarationCursor<'_> {
-        DeclarationCursor::new(self.cursor).with_payload_origin(self.payload_origin)
+        DeclarationCursor::new(self.cursor).with_payload_origin(
+            self.payload_strings
+                .map(|strings| TokenPayloadOrigin { strings }),
+        )
     }
 
     pub(crate) fn set_position(&mut self, position: usize) -> Result<(), InfrastructureFailure> {
@@ -467,7 +569,33 @@ impl<'a> AstCursor<'a> {
 
         let nested = self.nested(range)?;
         let mut cursor = Self::new_with_owner(nested, self.canonical_owner.clone());
-        cursor.payload_origin = self.payload_origin;
+        cursor.payload_strings = self.payload_strings;
+        cursor.callable_closer = self.callable_closer;
+        Ok(cursor)
+    }
+
+    /// Use the declaration parser's whitespace-free head runs without copying their tokens.
+    pub(crate) fn signature_default_cursor(
+        &self,
+        default: SignatureDefaultTokens,
+    ) -> Result<Self, InfrastructureFailure> {
+        let view = default.view(self.source_tokens())?;
+        let mut cursor = self.nested_cursor(view.source_extent()).map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!(
+                    "signature default expression range is outside its source owner: {error:?}"
+                ),
+            )
+        })?;
+        if let SignatureDefaultView::Sequence(sequence) = view {
+            cursor.cursor = sequence.cursor().map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!("signature default expression token runs are invalid: {error:?}"),
+                )
+            })?;
+        }
         Ok(cursor)
     }
 
@@ -494,8 +622,9 @@ impl<'a> AstCursor<'a> {
         }
 
         let mut child = Self::new_with_owner(self.cursor, self.canonical_owner.clone());
-        child.payload_origin = self.payload_origin;
+        child.payload_strings = self.payload_strings;
         child.synthetic_eof = self.synthetic_eof;
+        child.callable_closer = self.callable_closer;
         child.set_position(start)?;
         child.cursor.narrow_parser_window(start, end)?;
         Ok(child)

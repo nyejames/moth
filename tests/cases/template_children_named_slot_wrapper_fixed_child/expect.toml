@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<tr style=\"background: red;\">fixed</tr><tr style=\"background: red;\">contributed</tr><tr style=\"background: red;\">shown</tr><tr style=\"background: red;\">row-0row-1</tr>"
+rendered_output_exact = "<tr style=\"background: red;\">fixed</tr><tr style=\"background: red;\">contributed</tr><tr style=\"background: red;\">shown</tr><tr style=\"background: red;\">row-0row-1</tr>\nx|{v}|{v}\nBxb/Bxb|Bxb/Bxb|Bxb/Bxb\nBxb/Bxb|Bxb/Bxb|Bxb/Bxb\nBxBy|BxBy|Bxy\nBG5bBzb|BG5bBzb|Ax\nBxb|Bxb|{}|{}"

@@ -1,4 +1,4 @@
-//! AST-stage template parsing, composition, formatting, folding, and handoff.
+//! AST-stage template construction, composition, folding and handoff.
 //!
 //! One module build owns one `TemplateIrStore`. Parser and composition code emit
 //! structural TIR into that store, then consume exact `TirView` values through
@@ -9,15 +9,14 @@
 //!
 //! ```text
 //! tokens
-//!   -> head/body parsers and `TemplateConstructionContext`
-//!   -> committed expression IDs in the paired phase expression builder
-//!   -> module-local `TemplateIrStore`
-//!   -> composition, render-unit construction, and formatting
-//!   -> exact `TirView` reads
-//!   -> `preparation.rs`
+//!   -> head and body intake in `TemplateConstructionContext`
+//!   -> receiving context and authored evidence select the output
+//!   -> complete operands and install roles, replaying retained recipes as needed
+//!   -> compose and format render units, then publish the template reference
+//!   -> semantic preparation reads the exact `TirView`
 //!      -> `fold_prepared_template` for constants
 //!      -> `tir/handoff_materialization.rs` for prepared runtime values
-//!   -> folded strings or `runtime_handoff.rs` owned payloads
+//!   -> folded strings, folded ordered values or owned runtime payloads
 //!   -> HIR
 //! ```
 //!
@@ -28,19 +27,18 @@
 //! the structural-child, wrapper, resolved-source, helper, and nested-value
 //! transition rules.
 //!
-//! `preparation.rs` is the sole exhaustive semantic preparation owner. It
-//! validates reachable structure and produces the foldable, runtime, or helper
-//! result consumed by the final reducer. `fold_prepared_template` is the sole
-//! prepared constant-fold entry. Template values cross the AST/HIR boundary
-//! only as folded strings or neutral owned payloads from `runtime_handoff.rs`.
+//! Preparation validates reachable structure and classifies foldable values,
+//! runtime values and helpers. `fold_prepared_template` is the sole prepared
+//! constant-fold entry. Runtime values leave AST as neutral `runtime_handoff.rs`
+//! payloads. TIR itself never reaches HIR.
 //!
 //! ## Module map
 //!
 //! | Module | Responsibility |
 //! |---|---|
-//! | `create_template_node.rs` | Coordinate head/body parsing and finish parser TIR construction |
-//! | `template_head_parser/` | Parse directives, head expressions, slots, and control-flow suffixes |
-//! | `template_body_parser.rs` | Parse body text, nested templates, and expression splices |
+//! | `create_template_node.rs` | Coordinate intake, retained completion and TIR publication |
+//! | `template_head_parser/` | Parse directives, head expressions, slots and control-flow suffixes |
+//! | `template_body_parser.rs` | Parse body contributions and complete their receiving roles |
 //! | `template_build_state.rs` | Hold parser-local template construction state |
 //! | `template.rs` | Define the thin `Template` handle and shared template vocabulary |
 //! | `template_control_flow/` | Define template `if`/`loop` metadata, validation, and const helpers |
@@ -50,7 +48,7 @@
 //! | `formatter_contract.rs` | Define formatter input/output and anchor boundaries |
 //! | `template_folding.rs` | Own AST folding context and final value-boundary policy |
 //! | `top_level_templates.rs` | Collect top-level constant fragments |
-//! | `template_renderability.rs` | Resolve template-head renderability from semantic types |
+//! | `template_renderability.rs` | Builtin formatting for text bodies and slots |
 //! | `runtime_handoff.rs` | Define neutral owned runtime-template and slot payloads for HIR |
 //! | `tir/` | Own module-local TIR storage, views, preparation, folding, formatting, and materialization |
 //! | `error.rs` | Define the local template diagnostic/infrastructure boundary |

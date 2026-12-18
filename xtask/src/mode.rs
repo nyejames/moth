@@ -5,6 +5,7 @@
 //!      and replaces raw string matching with a descriptive enum.
 
 use crate::profile::{ProfileOptions, ProfileParseResult, parse_profile_args};
+use crate::release::ReleaseCheckTarget;
 use crate::stress::DEFAULT_STRESS_REPEATS;
 
 pub(crate) const TOP_LEVEL_USAGE: &str = "\
@@ -32,6 +33,8 @@ Modes:
   honesty-audit        Classify the test-honesty findings and write the canonical inventory
                        (use --update-evidence to refresh the tracked durable copy)
   cache-maintain       Prune old timing reports and report the target size budget
+  release-check        Check VERSION and release history ([--revision <sha> | --tag <tag>])
+  release-tag          Tag and push a validated revision (<sha>)
   span-census          Measure LocalSpan bit-split candidates over the corpus";
 
 /// Distinguishes the supported xtask benchmark modes.
@@ -66,6 +69,10 @@ pub enum BenchmarkMode {
     BenchScaling,
     /// Prune old timing reports while retaining all Cargo build artifacts.
     CacheMaintain,
+    /// Validate the pinned release against candidate or tagged-release context.
+    ReleaseCheck(ReleaseCheckTarget),
+    /// Tag and push the revision after full validation.
+    ReleaseTag(String),
     /// Run Samply-backed profiling on benchmark cases.
     BenchProfile(ProfileOptions),
     /// Prove that a no-timer release binary contains no timer-only markers.
@@ -148,6 +155,32 @@ impl BenchmarkMode {
                 ));
             }
             return ModeParseResult::Mode(mode);
+        }
+
+        if mode_str == "release-check" {
+            let target = match &args[1..] {
+                [] => ReleaseCheckTarget::Candidate,
+                [flag, revision] if flag == "--revision" => {
+                    ReleaseCheckTarget::Revision(revision.clone())
+                }
+                [flag, tag] if flag == "--tag" => ReleaseCheckTarget::Tag(tag.clone()),
+                _ => {
+                    return ModeParseResult::Error(
+                        "Mode 'release-check' accepts only '--revision <sha>' or '--tag <tag>'."
+                            .to_string(),
+                    );
+                }
+            };
+            return ModeParseResult::Mode(BenchmarkMode::ReleaseCheck(target));
+        }
+
+        if mode_str == "release-tag" {
+            return match &args[1..] {
+                [revision] => ModeParseResult::Mode(BenchmarkMode::ReleaseTag(revision.clone())),
+                _ => ModeParseResult::Error(
+                    "Mode 'release-tag' requires exactly one revision.".to_string(),
+                ),
+            };
         }
 
         if mode_str == "honesty-audit" {

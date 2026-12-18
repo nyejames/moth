@@ -12,8 +12,10 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
@@ -22,22 +24,22 @@ use crate::compiler_frontend::ast::expressions::function_calls::const_argument_k
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BindingContinuation, DeferredExpressionSuffix, NumericContinuation, NumericContinuationId,
-    classify_recipe, register_binding_annotation,
+    BindingContinuation, NumericContinuation, NumericContinuationId, classify_recipe,
+    register_binding_annotation,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::directed_recipe_shape;
-use crate::compiler_frontend::ast::statements::collections::{CurlyLiteral, new_curly_literal};
 use crate::compiler_frontend::ast::statements::functions::{
-    SignatureDefaultMode, SignatureTypeFallbackPolicy, signature_member_to_declaration,
+    SignatureDefaultMode, SignatureTypeFallbackPolicy, deferred_callback_slots,
+    signature_member_to_declaration,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
-    TypeResolutionContext, TypeResolutionContextInputs, fold_collection_capacity,
-    resolve_parsed_type_annotation,
+    TypeResolutionContext, TypeResolutionContextInputs, resolve_parsed_type_annotation,
 };
 use crate::compiler_frontend::ast::{
     ContextKind, ScopeContext,
@@ -60,7 +62,6 @@ use crate::compiler_frontend::compiler_messages::{
 
 use crate::compiler_frontend::build_config::BuildInputName;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
-use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::{
     build_input_type_from_parsed, parsed_type_span,
 };
@@ -74,12 +75,11 @@ use crate::compiler_frontend::symbols::identifier_policy::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::syntax_errors::signature_position::check_signature_common_mistake;
+use crate::compiler_frontend::syntax_errors::signature_position::misplaced_binding_as;
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenTag};
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedCollectionContext, ExpectedCurlyLiteralContext, ExpectedType,
-    cast_target_context_for_type_id, parse_expectation_for_type_id,
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 
@@ -90,21 +90,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// emission as `InfrastructureFailure`, not become an authored declaration diagnostic.
 type DeclarationResult<T> = Result<T, ExpressionParseError>;
 
-/// Returns `Some(capacity)` when the parsed type is a capacity-only shorthand `{N}`.
-///
-/// WHAT: detects shorthand collection annotations where the element type is inferred.
-/// WHY: shorthand declarations need special handling to fold capacity first and
-///      parse the initializer as a collection literal with capacity context.
-fn capacity_only_shorthand(type_ref: &ParsedTypeRef) -> Option<&ParsedCollectionCapacity> {
-    match type_ref {
-        ParsedTypeRef::Collection {
-            element,
-            fixed_capacity: Some(capacity),
-            ..
-        } if matches!(element.as_ref(), ParsedTypeRef::Inferred) => Some(capacity),
-        _ => None,
-    }
-}
 /// Inspect the first authored initializer token in canonical source coordinates.
 fn initializer_starts_with_type_parameter(source: &AstCursor, range: Option<TokenRange>) -> bool {
     let Some(range) = range else {
@@ -127,10 +112,17 @@ fn initializer_is_compile_time_constant(
     context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
+    path_fork: &PathInternerFork,
 ) -> Result<bool, TemplateError> {
-    const_argument_kind(initializer, context, expression_builder, const_values)
-        .map(|kind| kind.is_compile_time_value())
-        .map_err(TemplateError::from)
+    const_argument_kind(
+        initializer,
+        context,
+        expression_builder,
+        const_values,
+        path_fork,
+    )
+    .map(|kind| kind.is_compile_time_value())
+    .map_err(TemplateError::from)
 }
 
 /// Body-local declaration plus syntax-origin facts that are not stored on `Declaration`.
@@ -263,18 +255,6 @@ pub(crate) fn new_declaration(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> DeclarationResult<NewDeclarationOutcome> {
-    // Functions and generic declaration headers belong to module-level declaration parsing.
-    if matches!(
-        token_stream.peek_next_tag(),
-        Some(TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE)
-    ) {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::DeclarationRequiresModuleTopLevel,
-            Some(symbol_id),
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
     let declaration_name = string_table.resolve(symbol_id).to_owned();
     ensure_not_keyword_shadow_identifier(
         symbol_id,
@@ -305,7 +285,7 @@ pub(crate) fn new_declaration(
         .try_intern_child(context.scope, symbol_id)
         .ok_or_else(token_lexical::logical_path_capacity)?;
 
-    if let Some(error) = check_signature_common_mistake(token_stream) {
+    if let Some(error) = misplaced_binding_as(token_stream) {
         return Err(error.into());
     }
 
@@ -349,6 +329,7 @@ pub(crate) fn new_declaration(
         context.emit_warning(warning);
     }
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
+    let first_local_definition = const_values.value_count();
     let mut declaration = match resolve_declaration_syntax(
         declaration_syntax,
         qualified_name,
@@ -373,10 +354,6 @@ pub(crate) fn new_declaration(
     // body-local path; restore the exact anchor here.
     declaration.binding_span = binding_span;
     if is_compile_time_binding && let Some(authored) = declaration.value.initializer() {
-        let authored_is_template = matches!(
-            expression_builder.view(authored)?.operation(),
-            ExpressionOperationView::Template(_)
-        );
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -385,11 +362,11 @@ pub(crate) fn new_declaration(
             &*context,
             string_table,
         )?;
-        const_values.bind_body_local(declaration.id, content)?;
+        const_values.bind_body_local(declaration.id, content, first_local_definition)?;
         let bound = bound_constant_initializer(
             &declaration,
             authored,
-            authored_is_template,
+            const_values,
             content,
             expression_builder,
         )?;
@@ -452,9 +429,9 @@ pub fn resolve_declaration_syntax(
         path_fork,
     } = tables;
     let config_contract = declaration_syntax.config_contract;
-    let config_constant_context = matches!(context.kind, ContextKind::ConstantHeader);
+    let constant_header = matches!(context.kind, ContextKind::ConstantHeader);
     let has_config_resolution = context.shared.config_resolution.is_some();
-    let config_resolution_context = config_constant_context && has_config_resolution;
+    let config_resolution_context = constant_header && has_config_resolution;
     let source_build_config_contract_name = path_fork
         .component(qualified_name)
         .and_then(|name| BuildInputName::new(string_table.resolve(name)).ok());
@@ -467,10 +444,10 @@ pub fn resolve_declaration_syntax(
                 .as_ref()
                 .is_some_and(|name| names.contains(name))
         });
-    let source_build_config_context = config_constant_context && has_source_build_config_contract;
+    let source_build_config_context = constant_header && has_source_build_config_contract;
     if declaration_syntax.config_contract.is_some()
         && (config_resolution_context || source_build_config_context)
-        && build_input_type_from_parsed(&declaration_syntax.type_annotation).is_none()
+        && build_input_type_from_parsed(&declaration_syntax.type_annotation, string_table).is_none()
     {
         return Err(project_config::invalid_config_reason(
             path_fork.component(qualified_name),
@@ -515,135 +492,6 @@ pub fn resolve_declaration_syntax(
     // ----------------------------
     //  Resolve declared type
     // ----------------------------
-
-    if let Some(capacity) = capacity_only_shorthand(&declaration_syntax.type_annotation) {
-        let folded_capacity = fold_collection_capacity(
-            capacity,
-            Some(&*context),
-            type_interner.environment_mut_for_derived_types(),
-            const_values,
-        )?;
-
-        let mut initializer_stream = declaration_initializer_stream(
-            source_owner,
-            declaration_syntax.initializer_range,
-            declaration_syntax.span,
-        )?;
-
-        // Shorthand requires an immediate collection literal initializer.
-        if initializer_stream.current_tag() != TokenTag::OPEN_CURLY {
-            return Err(calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                Some(initializer_stream.current_span()),
-            )
-            .into());
-        }
-
-        let collection_context = ExpectedCollectionContext::CapacityOnlyShorthand {
-            fixed_capacity: folded_capacity,
-        };
-        let literal_span = Some(initializer_stream.current_span());
-        let parsed_literal = new_curly_literal(
-            &mut initializer_stream,
-            ExpectedCurlyLiteralContext::Collection(collection_context),
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            &value_mode,
-            string_table,
-            path_fork,
-            TypeMismatchContext::Declaration,
-            retain_pending_origin,
-        )?;
-
-        // The collection literal parser stops at the closing `}` without consuming it.
-        // Advance past it so the remainder of the declaration validation sees EOF.
-        if initializer_stream.current_tag() == TokenTag::CLOSE_CURLY {
-            initializer_stream.advance();
-        }
-
-        let parsed_initializer = match parsed_literal {
-            CurlyLiteral::Ready(expression) => expression,
-            CurlyLiteral::Retained(deferred) => {
-                if !retain_pending_origin {
-                    let deferral =
-                        ExpressionParseError::NumericDeferral(Box::new(NumericDeferral {
-                            items: vec![ExpressionRpnItem::PendingNumericExpression {
-                                expression: Box::new(deferred),
-                                span: literal_span,
-                            }],
-                            expected: ExpectedType::Infer,
-                            value_mode: value_mode.to_owned(),
-                            span: literal_span,
-                            suffix: DeferredExpressionSuffix::None,
-                            complete_fragment: true,
-                        }));
-                    return Err(deferral.reject_at_boundary_without_numeric_retention(
-                        "the collection initializer of a declaration",
-                    ));
-                }
-                ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-                let continuation = register_pending_declaration(
-                    context,
-                    type_interner,
-                    expression_builder,
-                    path_fork,
-                    qualified_name,
-                    declaration_syntax.span,
-                    binding_span,
-                    value_mode.to_owned(),
-                    declaration_syntax.binding_mode.is_mutable(),
-                    vec![ExpressionRpnItem::PendingNumericExpression {
-                        expression: Box::new(deferred),
-                        span: literal_span,
-                    }],
-                    None,
-                )?;
-                return Ok(DeclarationLowering::PendingNumeric(continuation));
-            }
-        };
-
-        // Shorthand already rejected empty literals during parsing, but immutable
-        // empty fixed collections are also invalid for explicit fixed annotations.
-        // Post-parse validation for token consumption and constant folding.
-        let initializer_is_compile_time_constant =
-            if declaration_syntax.binding_mode.is_compile_time() {
-                initializer_is_compile_time_constant(
-                    expression_builder.view_owned(parsed_initializer)?,
-                    context,
-                    expression_builder,
-                    const_values,
-                )?
-            } else {
-                true
-            };
-
-        if declaration_syntax.binding_mode.is_compile_time()
-            && !initializer_is_compile_time_constant
-        {
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                path_fork.component(qualified_name),
-                declaration_syntax.span,
-            )
-            .into());
-        }
-
-        ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-
-        return Ok(DeclarationLowering::Ready(Declaration {
-            id: qualified_name,
-            type_id: expression_builder
-                .view_owned(parsed_initializer)?
-                .require_single(ValueReceiverContext::Declaration)?,
-            type_syntax: None,
-            value_mode: value_mode.to_owned(),
-            value: DeclarationValue::Initializer(parsed_initializer.id()),
-            binding_span: None,
-            config_contract,
-        }));
-    }
 
     let resolved_annotation = {
         let mut type_resolution_context =
@@ -768,6 +616,16 @@ pub fn resolve_declaration_syntax(
     )?;
 
     let parsed_initializer = match initializer_stream.current_tag() {
+        // Module constants have no owner for executing a value block or
+        // resuming a suspended declaration operand inside one of its arms.
+        TokenTag::IF if constant_header && declaration_syntax.binding_mode.is_compile_time() => {
+            return Err(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::ModuleConstantValueBlock,
+                path_fork.component(qualified_name),
+                Some(initializer_stream.current_span()),
+            )
+            .into());
+        }
         // A leading `|` opens a struct definition; parenthesized const records parse
         // through the ordinary expression grammar below.
         TokenTag::TYPE_PARAMETER_BRACKET => {
@@ -784,6 +642,7 @@ pub fn resolve_declaration_syntax(
                         &mut field_warnings,
                         qualified_name,
                         path_fork,
+                        &mut Vec::new(),
                     )?;
                     (field_syntax, declaration_cursor.position())
                 };
@@ -799,6 +658,13 @@ pub fn resolve_declaration_syntax(
                     "struct field defaults have no canonical source token owner",
                 )
             })?;
+
+            // Check the whole field list before lowering so the first callback cannot hide a sibling.
+            let mut diagnostics = DiagnosticBag::new();
+            diagnostics.extend(deferred_callback_slots(&field_syntax));
+            if diagnostics.has_errors() {
+                return Err(ExpressionParseError::Diagnostics(diagnostics));
+            }
 
             let mut params = Vec::with_capacity(field_syntax.len());
             for field in &field_syntax {
@@ -878,6 +744,12 @@ pub fn resolve_declaration_syntax(
                 && !context.kind.is_constant_context()
             {
                 expression_context.kind = ContextKind::Constant;
+                expression_context.mark_local_const_initializer(context);
+                if context.has_const_functions() && !context.is_const_body() {
+                    // Ordinary bodies already have the complete executable registry.
+                    // Keep calls typed until the whole initializer can select them.
+                    expression_context.retain_declaration_calls();
+                }
             } else {
                 expression_context.kind = context.kind.clone();
             }
@@ -957,6 +829,9 @@ pub fn resolve_declaration_syntax(
                     false,
                 )
                 .with_mismatch_context(TypeMismatchContext::Declaration);
+                if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
+                    input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+                }
                 if retain_pending_origin {
                     // The initializer is the position's whole authored syntax and it owns its
                     // deferred fragment, so completion may splice it verbatim at the body root.
@@ -1004,6 +879,25 @@ pub fn resolve_declaration_syntax(
                 }
             };
 
+            let expression = if expression_context.is_local_const_initializer()
+                && has_deferred_required_call(
+                    expression.id(),
+                    expression_builder,
+                    &expression_context,
+                )? {
+                complete_required_const_calls(
+                    &expression_context,
+                    expression,
+                    type_interner.environment(),
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?
+            } else {
+                expression
+            };
+
             if config_resolution_context && declaration_syntax.config_contract.is_some() {
                 // Config bootstrap validates the authored fallback itself. Do not let the
                 // declaration's explicit annotation coerce or reject the fallback first, because
@@ -1030,15 +924,17 @@ pub fn resolve_declaration_syntax(
         .view(parsed_initializer)?
         .require_single(ValueReceiverContext::Declaration)?;
 
-    // Body-local compile-time constants must fully fold after parsing and coercion.
-    let initializer_is_compile_time_constant = initializer_is_compile_time_constant(
-        expression_builder.view(parsed_initializer)?,
-        context,
-        expression_builder,
-        const_values,
-    )?;
-
-    if declaration_syntax.binding_mode.is_compile_time() && !initializer_is_compile_time_constant {
+    // Body-local compile-time constants use the same folded binding regardless of syntax.
+    if declaration_syntax.binding_mode.is_compile_time()
+        && !has_deferred_required_call(parsed_initializer, expression_builder, context)?
+        && !initializer_is_compile_time_constant(
+            expression_builder.view(parsed_initializer)?,
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
+    {
         return Err(choices_control_flow::compile_time_evaluation_error(
             CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
             path_fork.component(qualified_name),
@@ -1110,9 +1006,8 @@ pub fn resolve_declaration_syntax(
 /// Requires a declaration initializer to end after its single expression.
 ///
 /// WHAT: skips trailing newlines and reports any leftover token as an unexpected token.
-/// WHY: the expression parser stops at a token it cannot continue with, and shorthand literals
-///      bypass it entirely, so every declaration boundary must check the remaining tokens itself,
-///      including one whose numeric fragment is retained for body completion.
+/// WHY: the expression parser stops at a token it cannot continue with, so every declaration
+///      boundary checks the remaining tokens, including when numeric completion is deferred.
 fn ensure_initializer_stream_ends(
     initializer_stream: &mut AstCursor<'_>,
     string_table: &mut StringTable,

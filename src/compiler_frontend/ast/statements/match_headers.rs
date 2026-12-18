@@ -47,10 +47,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, InvalidMatchArmReason, InvalidMatchPatternReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::datatypes::queries::TypeKind;
 use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -441,12 +440,12 @@ fn parse_match_pattern_header(
         }
     };
 
-    // Choice scrutinees resolve symbols to variants; all other scrutinees stay literal-only.
+    // Variant-bearing scrutinees resolve symbols to variants. All other scrutinees stay
+    // literal-only. A generic instance follows its base, so the closed variant set decides.
     let type_environment = type_interner.environment();
-    let is_choice = matches!(
-        type_environment.type_kind(subject_type_id),
-        Some(TypeKind::Choice | TypeKind::GenericInstance)
-    );
+    let is_choice = type_environment
+        .custom_type_for(subject_type_id)
+        .is_some_and(CustomTypeDefinition::has_variants);
 
     let (pattern, matched_choice_variant, pattern_span, arm_scope) = if is_choice {
         let type_environment = type_interner.environment();
@@ -1020,11 +1019,12 @@ fn choice_variants_for_type(type_id: TypeId, env: &TypeEnvironment) -> Vec<Choic
         .unwrap_or_default()
 }
 
-fn convert_choice_payload(payload: &ChoiceVariantPayloadDefinition) -> ChoiceVariantPayload {
-    match payload {
-        ChoiceVariantPayloadDefinition::Unit => ChoiceVariantPayload::Unit,
-        ChoiceVariantPayloadDefinition::Record { fields } => ChoiceVariantPayload::Record {
-            fields: fields
+fn convert_choice_payload(payload: &[FieldDefinition]) -> ChoiceVariantPayload {
+    if payload.is_empty() {
+        ChoiceVariantPayload::Unit
+    } else {
+        ChoiceVariantPayload::Record {
+            fields: payload
                 .iter()
                 .map(|field| Declaration {
                     id: field.name,
@@ -1036,6 +1036,6 @@ fn convert_choice_payload(payload: &ChoiceVariantPayloadDefinition) -> ChoiceVar
                     config_contract: None,
                 })
                 .collect(),
-        },
+        }
     }
 }

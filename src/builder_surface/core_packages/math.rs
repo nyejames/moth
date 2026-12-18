@@ -213,7 +213,6 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
                         js: Some(ExternalJsLowering::InlineExpression(
                             function.js_lowering.to_owned(),
                         )),
-                        wasm: None,
                     },
                 },
             )

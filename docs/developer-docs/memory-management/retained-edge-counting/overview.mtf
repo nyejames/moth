@@ -32,8 +32,6 @@ Every REC family keeps its statically proven fallback lifetime region. REC can o
 
 REC is selected only after affine cleanup, inferred regions, cleanup frontiers, declared regions, field-sensitive splitting and cheap bounded retention have all failed to give a precise enough answer. It is a precision mechanism inside a statically safe collector-free system, not the correctness fallback.
 
-Implementation of this analysis is deferred.
-
 ## Read next
 
 - `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`

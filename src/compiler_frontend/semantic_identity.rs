@@ -22,8 +22,12 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use obver_parser::{Version, VersionDiagnostic};
 
-use std::path::{Component, Path};
+use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// Stable declaration target for one generated generic function.
 ///
@@ -141,20 +145,48 @@ pub(crate) enum ModulePrivateExecutableCategory {
     GenericFunction,
 }
 
+/// A complete canonical ObVer build identifier, including its optional label.
+///
+/// Ordering is lexical for deterministic keys only, not ObVer precedence.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ExactPackageBuild(Box<str>);
+
+impl ExactPackageBuild {
+    pub(crate) fn parse(spelling: &str) -> Result<Self, VersionDiagnostic> {
+        let version = Version::parse(spelling)?;
+        Ok(Self(version.to_string().into_boxed_str()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Owned, hashable, cross-build identity for one source package within one build boundary.
 ///
-/// WHAT: carries the package origin and the canonical package/project name. For the project
-/// graph it is constructed from [`PackageOrigin::ProjectLocal`] and the exact configured
-/// `Config.project_name`. It stores neither absolute filesystem paths nor process-local
-/// string-table IDs, so the same logical package resolves to the same identity across checkout
-/// roots, processes and cosmetic root-filename suffixes.
+/// Includes the exact build for selected external packages. Consumer aliases, filesystem paths
+/// and process-local string IDs are not part of the identity.
 /// WHY: later exported declaration identities embed the package identity so origin identities
 /// remain stable when source moves across machines or checkouts. Identity is never inferred from
 /// checkout-directory names or absolute paths.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct StablePackageIdentity {
     origin: PackageOrigin,
+    name: StablePackageName,
+}
+
+// Keep the common identity as narrow as before: stable origins are embedded in dense borrow
+// analysis rows. Only selected identities need a shared, separately allocated build.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum StablePackageName {
+    Unversioned(Box<str>),
+    Exact(Arc<ExactPackageName>),
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct ExactPackageName {
     name: String,
+    build: ExactPackageBuild,
 }
 
 impl StablePackageIdentity {
@@ -165,7 +197,7 @@ impl StablePackageIdentity {
     pub(crate) fn project_local(project_name: &str) -> Self {
         Self {
             origin: PackageOrigin::ProjectLocal,
-            name: project_name.to_owned(),
+            name: StablePackageName::Unversioned(project_name.into()),
         }
     }
 
@@ -183,7 +215,15 @@ impl StablePackageIdentity {
     pub(crate) fn source_package(origin: PackageOrigin, package_prefix: &str) -> Self {
         Self {
             origin,
-            name: package_prefix.to_owned(),
+            name: StablePackageName::Unversioned(package_prefix.into()),
+        }
+    }
+
+    /// A selected external source package, using its declared canonical name rather than an alias.
+    pub(crate) fn external_package(name: String, build: ExactPackageBuild) -> Self {
+        Self {
+            origin: PackageOrigin::Dependency,
+            name: StablePackageName::Exact(Arc::new(ExactPackageName { name, build })),
         }
     }
 
@@ -195,7 +235,7 @@ impl StablePackageIdentity {
     pub(crate) fn binding(origin: PackageOrigin, canonical_package_path: &str) -> Self {
         Self {
             origin,
-            name: canonical_package_path.to_owned(),
+            name: StablePackageName::Unversioned(canonical_package_path.into()),
         }
     }
 
@@ -206,8 +246,138 @@ impl StablePackageIdentity {
 
     /// The canonical package/project name spelling.
     pub(crate) fn name(&self) -> &str {
-        &self.name
+        match &self.name {
+            StablePackageName::Unversioned(name) => name,
+            StablePackageName::Exact(package) => &package.name,
+        }
     }
+
+    pub(crate) fn exact_build(&self) -> Option<&ExactPackageBuild> {
+        match &self.name {
+            StablePackageName::Unversioned(_) => None,
+            StablePackageName::Exact(package) => Some(&package.build),
+        }
+    }
+
+    /// The canonical boundary key, not the consumer's source-visible import root.
+    ///
+    /// `#` is forbidden in builder registrations, so even their arbitrary `::` spellings
+    /// cannot collide with exact source-package keys.
+    pub(crate) fn source_package_key(&self) -> Cow<'_, str> {
+        match self.exact_build() {
+            Some(build) => Cow::Owned(format!("#{}::{}", self.name(), build.as_str())),
+            None => Cow::Borrowed(self.name()),
+        }
+    }
+
+    /// Encode the entire identity as a portable mount with bounded components.
+    ///
+    /// Oversized encodings have disjoint roots and are length-framed so one package's mount
+    /// cannot be an ancestor of another.
+    pub(crate) fn portable_mount_path(&self) -> PathBuf {
+        const MAX_COMPONENT: usize = 128;
+        let origin = self.origin_tag();
+        let name = self.name();
+        let build = self.exact_build().map(ExactPackageBuild::as_str);
+        let build_capacity = build.map_or(0, |build| 1 + build.len() * 2);
+        let capacity = origin.len() + 2 + name.len() * 2 + build_capacity;
+
+        if let Some(build) = build
+            && capacity > MAX_COMPONENT
+        {
+            // The two byte lengths fix the component count and the name/build boundary. Keep
+            // the canonical ASCII build verbatim rather than doubling its contribution to
+            // the full filesystem path.
+            let mut path = PathBuf::from(format!("exact-{origin}-{}-{}", name.len(), build.len()));
+            let mut component = String::with_capacity(MAX_COMPONENT);
+            push_mount_name(&mut path, &mut component, name, MAX_COMPONENT);
+            for chunk in build.as_bytes().chunks(MAX_COMPONENT - 2) {
+                // The numeric prefix (the only part with dots) is shorter than a chunk.
+                // Prefix each fragment so a label suffix like `con` is also portable.
+                component.push_str("v-");
+                component.push_str(std::str::from_utf8(chunk).expect("canonical ObVer is ASCII"));
+                path.push(&component);
+                component.clear();
+            }
+            return path;
+        }
+
+        let mut component = String::with_capacity(capacity);
+        component.push_str(origin);
+        component.push_str("-p");
+        append_mount_hex(&mut component, name.as_bytes());
+        if let Some(build) = build {
+            component.push('-');
+            append_mount_hex(&mut component, build.as_bytes());
+        }
+        if component.len() <= MAX_COMPONENT {
+            return PathBuf::from(component);
+        }
+        let mut path = PathBuf::from(format!("long-{}", component.len()));
+        for chunk in component.as_bytes().chunks(MAX_COMPONENT) {
+            path.push(std::str::from_utf8(chunk).expect("hex package encoding is ASCII"));
+        }
+        path
+    }
+
+    pub(crate) fn origin_tag(&self) -> &'static str {
+        match self.origin {
+            PackageOrigin::Core => "core",
+            PackageOrigin::Builder => "builder",
+            PackageOrigin::ProjectLocal => "project-local",
+            PackageOrigin::Dependency => "dependency",
+        }
+    }
+}
+
+fn append_mount_hex(component: &mut String, bytes: &[u8]) {
+    for byte in bytes {
+        let _ = write!(component, "{byte:02x}");
+    }
+}
+
+/// Encode the identifier's scalar values without filesystem casefold or normalization. ASCII
+/// identifier characters take seven bits; other scalars use a prefix and an 11-, 16- or 21-bit
+/// value. At most seven bits per UTF-8 byte leaves room for asset names and the output root.
+fn push_mount_name(path: &mut PathBuf, component: &mut String, name: &str, max_component: usize) {
+    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    component.push_str("n-");
+    let mut push_symbol = |symbol: u8| {
+        if component.len() == max_component {
+            path.push(&component);
+            component.clear();
+            component.push_str("n-");
+        }
+        component.push(char::from(symbol));
+    };
+
+    // The disjoint leading bit patterns are 0, 10, 110 and 111. The mount header's UTF-8
+    // byte count distinguishes the real identifier from any final zero padding.
+    let mut bits = 0u32;
+    let mut remaining = 0;
+    for character in name.chars() {
+        let scalar = u32::from(character);
+        let (code, width) = match character {
+            'a'..='z' => (scalar - u32::from('a'), 7),
+            'A'..='Z' => (26 + scalar - u32::from('A'), 7),
+            '0'..='9' => (52 + scalar - u32::from('0'), 7),
+            '_' => (62, 7),
+            _ if scalar < (1 << 11) => ((0b10 << 11) | scalar, 13),
+            _ if scalar < (1 << 16) => ((0b110 << 16) | scalar, 19),
+            _ => ((0b111 << 21) | scalar, 24),
+        };
+        bits = (bits << width) | code;
+        remaining += width;
+        while remaining >= 5 {
+            remaining -= 5;
+            push_symbol(ALPHABET[((bits >> remaining) & 31) as usize]);
+        }
+    }
+    if remaining != 0 {
+        push_symbol(ALPHABET[((bits << (5 - remaining)) & 31) as usize]);
+    }
+    path.push(&component);
+    component.clear();
 }
 
 /// The structural role of one canonical module origin.

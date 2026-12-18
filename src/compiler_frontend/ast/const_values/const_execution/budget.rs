@@ -15,8 +15,11 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetUnit, ConstantFoldError,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
+    ConstAttemptCounters, ConstMemoryCharge, ConstRowDestination, ConstStringPiece, ConstValue,
+    ConstValueField, ConstValueMetadata, StagedValueBudget,
 };
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::folded_template::LocalTemplateSites;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
@@ -42,6 +45,10 @@ pub(super) struct ExecutionBudget {
     pub(super) retained_values: usize,
     /// Work steps and live bytes for this attempt, shared with template folds and scratch.
     pub(super) attempt: Rc<ConstAttemptCounters>,
+    /// The attempt's live arena is discarded at the rewrite boundary. Published values and
+    /// their destination backing can outlive it in the module store.
+    arena_bytes: usize,
+    arena_values: usize,
     /// Contiguous const-value index range charged in this attempt.
     pub(super) charged_values: Option<(usize, usize)>,
     /// Active interpreted function calls with their call sites, outermost first.
@@ -50,6 +57,127 @@ pub(super) struct ExecutionBudget {
     /// the budget rather than with control-flow state. A frame keeps only compact body paths;
     /// owned donor handles are resolved when a diagnostic escapes.
     pub(super) call_stack: Vec<ConstCallFrame>,
+}
+
+/// Charges eager ordered publication using the enclosing fold's counters.
+/// Temporary accounting is refunded unless its completed payload is published.
+pub(crate) struct EagerOrderedPublication {
+    execution: ExecutionBudget,
+    scratch: usize,
+}
+
+impl EagerOrderedPublication {
+    pub(crate) fn new(work: &TemplateWorkBudget, span: Option<SourceSpan>) -> Self {
+        let execution = ExecutionBudget {
+            meter: Rc::clone(&work.meter),
+            attempt: Rc::clone(&work.attempt),
+            span: span.or(work.span),
+            retained_values: 0,
+            charged_values: None,
+            arena_bytes: 0,
+            arena_values: 0,
+            call_stack: Vec::new(),
+        };
+        Self {
+            execution,
+            scratch: 0,
+        }
+    }
+
+    pub(crate) fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), TemplateError> {
+        if values.len() == values.capacity() {
+            let old = values.capacity();
+            let new = (old * 2).max(4);
+            let size = std::mem::size_of::<T>();
+            self.charge_scratch(new * size)?;
+            values.reserve_exact(new - old);
+            self.release_scratch(old * size);
+        }
+        values.push(value);
+        Ok(())
+    }
+
+    pub(in crate::compiler_frontend::ast::const_values) fn reserve_map<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+        held: &mut usize,
+    ) -> Result<(), TemplateError> {
+        let previous = *held;
+        self.execution.reserve_table_scratch(table, held)?;
+        self.scratch += *held - previous;
+        Ok(())
+    }
+
+    pub(crate) fn retain_text_value(
+        &mut self,
+        value: &ConstStringValue,
+        strings: &StringTable,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), TemplateError> {
+        let backing = match value {
+            ConstStringValue::Text(_) => 0,
+            ConstStringValue::Pieces(pieces) => {
+                pieces.capacity() * std::mem::size_of::<ConstStringPiece>()
+            }
+        };
+        self.charge_scratch(
+            backing
+                .saturating_add(string_bytes(value, strings))
+                .saturating_add(provenance.owned_allocation_bytes()),
+        )
+    }
+
+    pub(super) fn publish(
+        mut self,
+        constants: &mut ConstValueStore,
+        metadata: ConstValueMetadata,
+        payload: ConstValuePayload,
+    ) -> Result<ConstValueId, TemplateError> {
+        let value = constants.insert_budgeted_value(metadata, payload, &mut self)?;
+        self.commit();
+        Ok(value)
+    }
+
+    pub(crate) fn commit(mut self) {
+        // The staging walk has released its row backing and traversal scratch.
+        // The remaining charge belongs to the promoted payloads.
+        self.scratch = 0;
+    }
+}
+
+impl Drop for EagerOrderedPublication {
+    fn drop(&mut self) {
+        self.execution.release_memory_bytes(self.scratch);
+    }
+}
+
+impl StagedValueBudget<TemplateError> for EagerOrderedPublication {
+    fn step(&mut self) -> Result<(), TemplateError> {
+        Ok(self.execution.step()?)
+    }
+
+    fn charge_scratch(&mut self, bytes: usize) -> Result<(), TemplateError> {
+        Ok(self.execution.charge_scratch(&mut self.scratch, bytes)?)
+    }
+
+    fn release_scratch(&mut self, bytes: usize) {
+        self.scratch -= bytes;
+        self.execution.release_memory_bytes(bytes);
+    }
+
+    fn prepare_destination(
+        &mut self,
+        previous_spare: &mut Option<ConstMemoryCharge>,
+        live_bytes: usize,
+        destination: ConstRowDestination,
+    ) -> Result<(), TemplateError> {
+        Ok(self.execution.prepare_destination(
+            previous_spare,
+            live_bytes,
+            destination,
+            &mut self.scratch,
+        )?)
+    }
 }
 
 /// One active interpreted call: where it is written and which body contains that site.
@@ -87,6 +215,8 @@ impl ExecutionBudget {
             retained_values: 0,
             attempt: Rc::new(ConstAttemptCounters::default()),
             charged_values: None,
+            arena_bytes: 0,
+            arena_values: 0,
             call_stack: Vec::new(),
         }
     }
@@ -191,13 +321,36 @@ impl ExecutionBudget {
         bytes: usize,
         span: Option<SourceSpan>,
     ) -> Result<(), ConstantFoldError> {
-        let mut meter = self.meter.borrow_mut();
-        let attempt = self.retained_memory_bytes().saturating_add(bytes);
+        Self::retain_attempt_memory(&self.meter, &self.attempt, bytes, span)
+    }
+
+    pub(super) fn retain_attempt_memory(
+        meter: &Rc<RefCell<ConstExecutionMeter>>,
+        counters: &ConstAttemptCounters,
+        bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        let mut meter = meter.borrow_mut();
+        let attempt = counters.memory_bytes.get().saturating_add(bytes);
         let total = meter.retained_memory_bytes.saturating_add(bytes);
         Self::check_memory_bytes(&meter, attempt, total, span)?;
-        self.attempt.memory_bytes.set(attempt);
+        counters.memory_bytes.set(attempt);
         meter.retained_memory_bytes = total;
         Ok(())
+    }
+
+    pub(super) fn check_text_bytes(
+        &self,
+        bytes: usize,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ConstantFoldError> {
+        let meter = self.meter.borrow();
+        Self::check_memory_bytes(
+            &meter,
+            self.attempt.memory_bytes.get().saturating_add(bytes),
+            meter.retained_memory_bytes.saturating_add(bytes),
+            span,
+        )
     }
 
     fn check_memory_bytes(
@@ -293,18 +446,29 @@ impl ExecutionBudget {
         &mut self,
         previous_spare: &mut Option<ConstMemoryCharge>,
         live_bytes: usize,
-        spare_bytes: usize,
-        overlap_bytes: usize,
+        destination: ConstRowDestination,
         scratch: &mut usize,
     ) -> Result<(), ConstantFoldError> {
-        // Credit the already charged part of the old allocation. Without growth the
-        // new rows fill spare slots; with growth the old backing overlaps in full.
-        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
-            (spare.attempt_bytes(&self.attempt), spare.bytes())
+        // Preserve the original owner of unused spare and never charge existing
+        // unmetered backing unless a new allocation actually replaces it.
+        let preserved = previous_spare.as_ref().map_or(0, |spare| {
+            if destination.grows {
+                0
+            } else {
+                spare.bytes().min(destination.spare_bytes)
+            }
         });
-        let peak = live_bytes
-            .saturating_add(spare_bytes)
-            .saturating_add(overlap_bytes);
+        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
+            let reused = spare.bytes() - preserved;
+            (reused.min(spare.attempt_bytes(&self.attempt)), reused)
+        });
+        let peak = if destination.grows {
+            live_bytes
+                .saturating_add(destination.spare_bytes)
+                .saturating_add(destination.overlap_bytes)
+        } else {
+            live_bytes
+        };
         {
             let meter = self.meter.borrow();
             Self::check_memory_bytes(
@@ -314,11 +478,14 @@ impl ExecutionBudget {
                 self.span,
             )?;
         }
-        drop(previous_spare.take());
+        if let Some(spare) = previous_spare {
+            spare.release_to(preserved);
+        }
         self.add_memory_bytes(&mut self.meter.borrow_mut(), peak);
-        *scratch += overlap_bytes;
-        if spare_bytes != 0 {
-            *previous_spare = Some(self.memory_charge(spare_bytes));
+        *scratch += destination.overlap_bytes;
+        if destination.grows {
+            *previous_spare =
+                (destination.spare_bytes != 0).then(|| self.memory_charge(destination.spare_bytes));
         }
         Ok(())
     }
@@ -345,19 +512,94 @@ impl ExecutionBudget {
         additional: usize,
         held: &mut usize,
     ) -> Result<(), ConstantFoldError> {
-        let required = buffer.len() + additional;
-        let capacity = buffer.capacity();
-        if required > capacity {
-            let target = required.max(capacity.saturating_mul(2)).max(4);
-            let slot = std::mem::size_of::<T>();
-            self.charge_scratch(held, target.saturating_mul(slot))?;
-            buffer.reserve_exact(target - buffer.len());
-            debug_assert_eq!(buffer.capacity(), target);
-            let old_bytes = capacity * slot;
-            *held -= old_bytes;
-            self.release_memory_bytes(old_bytes);
+        let required = buffer.len().saturating_add(additional);
+        if required > buffer.capacity() {
+            let target = required.max(buffer.capacity().saturating_mul(2)).max(4);
+            *held += self.grow_vec(buffer, target)?;
         }
         Ok(())
+    }
+
+    /// The old backing can remain allocated while its replacement is being obtained.
+    fn grow_vec<T>(
+        &mut self,
+        buffer: &mut Vec<T>,
+        target: usize,
+    ) -> Result<usize, ConstantFoldError> {
+        let old = buffer.capacity() * size_of::<T>();
+        let new = target.saturating_mul(size_of::<T>());
+        self.retain_memory_bytes(new, self.span)?;
+        buffer.reserve_exact(target - buffer.len());
+        debug_assert_eq!(buffer.capacity(), target);
+        self.release_memory_bytes(old);
+        Ok(new - old)
+    }
+
+    pub(super) fn reserve_arena<T>(
+        &mut self,
+        buffer: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), ConstantFoldError> {
+        let required = buffer.len().saturating_add(additional);
+        if required > buffer.capacity() {
+            // Constructors know the full initial edge count. Later pushes grow a full buffer.
+            let target = if buffer.capacity() == 0 {
+                required
+            } else {
+                required.checked_next_power_of_two().unwrap_or(required)
+            };
+            self.arena_bytes += self.grow_vec(buffer, target)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve_arena_table<K: Eq + Hash, V>(
+        &mut self,
+        table: &mut FxHashMap<K, V>,
+    ) -> Result<(), ConstantFoldError> {
+        if table.len() == table.capacity() {
+            self.arena_bytes += self.grow_table(table)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn release_arena_bytes(&mut self, bytes: usize) {
+        self.arena_bytes -= bytes;
+        self.release_memory_bytes(bytes);
+    }
+
+    pub(super) fn check_arena_values(&self, values: usize) -> Result<(), ConstantFoldError> {
+        Self::check_retained_values(
+            self.retained_values.saturating_add(values),
+            self.meter.borrow().retained_values.saturating_add(values),
+            self.span,
+        )
+    }
+
+    /// Reserve logical slots across fallible preparation that may itself construct other
+    /// arena rows. Completed subsidiary work keeps its backing and its own charges.
+    pub(super) fn with_arena_values<T>(
+        &mut self,
+        count: usize,
+        prepare: impl FnOnce(&mut Self) -> Result<T, ConstantFoldError>,
+    ) -> Result<T, ConstantFoldError> {
+        self.retain_arena_values(count)?;
+        let result = prepare(self);
+        if result.is_err() {
+            self.release_arena_values(count);
+        }
+        result
+    }
+
+    pub(super) fn retain_arena_values(&mut self, values: usize) -> Result<(), ConstantFoldError> {
+        self.retain_values(values, self.span)?;
+        self.arena_values += values;
+        Ok(())
+    }
+
+    pub(super) fn release_arena_values(&mut self, values: usize) {
+        self.arena_values -= values;
+        self.release_values(values);
     }
 
     /// Preflight the replacement backing of an insert-only Fx table before growing it.
@@ -368,17 +610,16 @@ impl ExecutionBudget {
     ) -> Result<(), ConstantFoldError> {
         let len = table.len();
         if len == table.capacity() {
-            self.grow_table_scratch(table, held)?;
+            *held += self.grow_table(table)?;
         }
         Ok(())
     }
 
     #[cold]
-    fn grow_table_scratch<K: Eq + Hash, V>(
+    fn grow_table<K: Eq + Hash, V>(
         &mut self,
         table: &mut FxHashMap<K, V>,
-        held: &mut usize,
-    ) -> Result<(), ConstantFoldError> {
+    ) -> Result<usize, ConstantFoldError> {
         // std's SwissTable uses 4 and 8 buckets for the first two allocations,
         // then powers of two with a 7/8 load bound. These tables never remove entries.
         let old_capacity = table.capacity();
@@ -400,13 +641,13 @@ impl ExecutionBudget {
             let aligned = entries.saturating_add(align - 1) & !(align - 1);
             aligned.saturating_add(buckets).saturating_add(16)
         };
-        self.charge_scratch(held, bytes(buckets))?;
+        let new = bytes(buckets);
+        self.retain_memory_bytes(new, self.span)?;
         table.reserve(1);
         debug_assert_eq!((table.capacity() + 1).next_power_of_two(), buckets);
         let old_bytes = bytes(old_buckets);
-        *held -= old_bytes;
         self.release_memory_bytes(old_bytes);
-        Ok(())
+        Ok(new - old_bytes)
     }
 
     pub(super) fn with_scratch<T>(
@@ -444,11 +685,22 @@ impl ExecutionBudget {
             return Err(CallDepthRefusal { span, owner_body });
         }
         self.call_stack.push(ConstCallFrame { span, owner_body });
+        #[cfg(test)]
+        {
+            self.meter.borrow_mut().entered_calls += 1;
+        }
         Ok(())
     }
 
     pub(super) fn leave_call(&mut self) {
         self.call_stack.pop();
+    }
+}
+
+impl Drop for ExecutionBudget {
+    fn drop(&mut self) {
+        self.release_memory_bytes(self.arena_bytes);
+        self.release_values(self.arena_values);
     }
 }
 
@@ -661,7 +913,7 @@ pub(super) fn value_own_allocation(
 }
 
 /// Account for new work: text and inline child links count even though they are not heap backing.
-fn value_payload_allocation(
+pub(super) fn value_payload_allocation(
     payload: &ConstValuePayload,
     string_table: &StringTable,
 ) -> (usize, usize) {
@@ -683,6 +935,9 @@ fn value_payload_allocation(
             items.len() * std::mem::size_of::<ConstValueId>(),
             items.len(),
         ),
+        ConstValuePayload::Map(entries) => {
+            (std::mem::size_of_val(entries.as_slice()), entries.len() * 2)
+        }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => (
             fields.len() * std::mem::size_of::<ConstValueField>(),
             fields.len(),
@@ -699,6 +954,12 @@ fn value_payload_allocation(
     }
 }
 
+/// Heap a cloned template's boxed sites own: the site record and its boxed receiver records,
+/// including each receiver's owner.
+fn template_sites_allocation(sites: &LocalTemplateSites) -> usize {
+    std::mem::size_of_val(sites).saturating_add(std::mem::size_of_val(sites.receivers.as_ref()))
+}
+
 /// Cloning an occurrence reuses interned text and inline child links but retains structural slots.
 pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usize, usize) {
     fn folded_pieces(string: &ConstStringValue) -> (usize, usize) {
@@ -709,14 +970,28 @@ pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usi
     match payload {
         ConstValuePayload::String(string) => folded_pieces(string),
         ConstValuePayload::Template { template, folded } => {
+            use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
             let (bytes, slots) = folded.as_ref().map_or((0, 0), folded_pieces);
-            (
-                bytes.saturating_add(template.cloned_allocation_bytes()),
-                slots,
-            )
+            // The AST store owns a local schema allocation before const execution.
+            let template_bytes = match template {
+                StoredConstTemplate::Portable { pattern, sites, .. } => {
+                    std::mem::size_of_val(&**pattern)
+                        .saturating_add(pattern.cloned_allocation_bytes())
+                        .saturating_add(sites.as_deref().map_or(0, template_sites_allocation))
+                }
+                StoredConstTemplate::Local { pattern, sites, .. } => {
+                    std::mem::size_of_val(&**pattern)
+                        .saturating_add(pattern.cloned_allocation_bytes())
+                        .saturating_add(template_sites_allocation(sites))
+                }
+            };
+            (bytes.saturating_add(template_bytes), slots)
         }
         ConstValuePayload::Collection(items) => {
             (std::mem::size_of_val(items.as_slice()), items.len())
+        }
+        ConstValuePayload::Map(entries) => {
+            (std::mem::size_of_val(entries.as_slice()), entries.len() * 2)
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             (std::mem::size_of_val(fields.as_slice()), fields.len())

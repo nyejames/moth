@@ -3,15 +3,15 @@ Status ::
     Waiting,
 ;
 
-score_for |status Status| -> I32:
+score_for {status Status  -> I32:
     score = if status is Ready then 1 else 0
     return score
-;
+}
 
-qualified_score_for |status Status| -> I32:
+qualified_score_for {status Status  -> I32:
     score = if status is Status::Ready then 1 else 0
     return score
-;
+}
 
 io.line("value_if_inline_choice_predicate")
 bare_ready = score_for(Status::Ready)

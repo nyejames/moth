@@ -32,13 +32,13 @@ const INVALID_SOURCE: &str = "value = (\n";
 
 /// Two independent ordinary bodies that fail on unknown value names.
 const TWO_FAILING_BODIES_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 ";
 
 /// Directory-project config retaining one module error before discovery stops.
@@ -238,7 +238,7 @@ fn paired_provider_check_only_uses_the_selected_surface() {
     write_source(
         &project,
         "consumer/orphan.moth",
-        "@pkg support_only\norphan || -> String:\n    return support_only\n;\n",
+        "@pkg support_only\norphan {  -> String:\n    return support_only\n}\n",
     );
     write_source(
         &project,
@@ -263,7 +263,7 @@ fn paired_provider_check_only_uses_the_selected_surface() {
     write_source(
         &project,
         "consumer/orphan.moth",
-        "@pkg normal_only\norphan || -> String:\n    return normal_only\n;\n",
+        "@pkg normal_only\norphan {  -> String:\n    return normal_only\n}\n",
     );
     let wrong_surface = run_moth_from_dir(&project, &["check", ".", "--terse"]);
     let report = format!(
@@ -502,10 +502,15 @@ fn unknown_check_and_build_flags_exit_with_failure() {
 }
 
 #[test]
-fn version_exits_successfully() {
-    let output = run_moth(&["--version"]);
+fn version_flags_report_the_pinned_moth_release() {
+    let expected = format!("moth {}\n", moth::RELEASE_VERSION);
+    for flag in ["--version", "-v", "-V"] {
+        let output = run_moth(&[flag]);
 
-    assert!(output.status.success());
+        assert!(output.status.success(), "{flag}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+    }
 }
 
 #[cfg(unix)]
@@ -915,7 +920,7 @@ fn check_only_shared_helper_rejects_lateral_support_import() {
     write_source(
         &project,
         "shared.moth",
-        "@pkg support_only\n\nhelper || -> String:\n    return support_only\n;\n",
+        "@pkg support_only\n\nhelper {  -> String:\n    return support_only\n}\n",
     );
     write_source(
         &project,

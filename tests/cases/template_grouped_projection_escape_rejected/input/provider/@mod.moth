@@ -1,0 +1,3 @@
+card #String = [:[$slot]]
+$export
+holder #= (open = card, done = "imported")

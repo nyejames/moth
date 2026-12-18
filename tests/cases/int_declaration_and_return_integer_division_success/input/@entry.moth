@@ -1,8 +1,8 @@
 value I32 = 5 // 2
 
-calc || -> I32:
+calc {  -> I32:
     return 9 // 4
-;
+}
 
 result I32 = calc()
 

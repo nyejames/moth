@@ -183,7 +183,8 @@ fn child_node_ids(kind: &TemplateIrNodeKind) -> Vec<TemplateIrNodeId> {
         | TemplateIrNodeKind::AggregateOutput
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-        | TemplateIrNodeKind::RetainedNumericIntake(_) => Vec::new(),
+        | TemplateIrNodeKind::RetainedNumericIntake(_)
+        | TemplateIrNodeKind::Provenance(_) => Vec::new(),
     }
 }
 
@@ -217,9 +218,10 @@ pub(crate) fn expand_tir_slot_placeholders(
         expressions,
         const_values,
         wrapper_template_id,
-        routed_contributions,
+        &routed_contributions.replay_buckets(),
         string_table,
     )
+    .map(|(root, _)| root)
 }
 
 pub(crate) fn wrap_tir_node_in_wrappers(
@@ -593,7 +595,8 @@ where
             | TemplateIrNodeKind::Slot { .. }
             | TemplateIrNodeKind::AggregateOutput
             | TemplateIrNodeKind::RuntimeSlotContributionSource { .. }
-            | TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(Vec::new()),
+            | TemplateIrNodeKind::RetainedNumericIntake(_)
+            | TemplateIrNodeKind::Provenance(_) => Ok(Vec::new()),
         }
     }
 

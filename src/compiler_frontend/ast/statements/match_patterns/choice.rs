@@ -18,7 +18,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, DiagnosticToken, InvalidMatchPatternReason,
 };
-use crate::compiler_frontend::datatypes::definitions::ChoiceVariantPayloadDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
@@ -117,18 +116,16 @@ pub(in crate::compiler_frontend::ast::statements) fn finish_pending_choice_patte
 
     let mut captures = Vec::with_capacity(pattern.captures.len());
     for capture in pattern.captures {
-        let field_type_id = match &variant.payload {
-            ChoiceVariantPayloadDefinition::Record { fields } => {
-                fields.get(capture.field_index).map(|field| field.type_id)
-            }
-            ChoiceVariantPayloadDefinition::Unit => None,
-        }
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "a pending choice capture names a field its variant lacks",
-            )
-        })?;
+        let field_type_id = variant
+            .payload
+            .get(capture.field_index)
+            .map(|field| field.type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "a pending choice capture names a field its variant lacks",
+                )
+            })?;
 
         captures.push(ChoicePayloadCapture {
             field_index: capture.field_index,
@@ -462,12 +459,7 @@ fn parse_variant_name(
 
                 let expected_choice_name = path_fork.component(*choice_nominal_path);
                 if expected_choice_name.is_some_and(|expected| first_name != expected)
-                    && !qualifier_resolves_to_choice(
-                        match_context,
-                        first_name,
-                        first_span,
-                        choice_nominal_path,
-                    )?
+                    && !qualifier_resolves_to_choice(match_context, first_name, choice_nominal_path)
                 {
                     return Err(choices_control_flow::invalid_match_pattern(
                         InvalidMatchPatternReason::QualifierDoesNotMatchScrutinee,
@@ -536,15 +528,15 @@ fn parse_variant_name(
 fn qualifier_resolves_to_choice(
     match_context: &ScopeContext,
     qualifier: StringId,
-    qualifier_span: Option<SourceSpan>,
     choice_nominal_path: &PathId,
-) -> ChoicePatternResult<bool> {
-    match match_context.get_value_reference(&qualifier, qualifier_span)? {
-        Some(reference) => Ok(reference
-            .ready_declaration()
-            .is_some_and(|declaration| declaration.id == *choice_nominal_path)),
-        None => Ok(false),
-    }
+) -> bool {
+    match_context
+        .get_reference(&qualifier)
+        .is_some_and(|reference| {
+            reference
+                .ready_declaration()
+                .is_some_and(|declaration| declaration.id == *choice_nominal_path)
+        })
 }
 
 /// Look up a variant name in the declared choice variant list and return its positional tag.

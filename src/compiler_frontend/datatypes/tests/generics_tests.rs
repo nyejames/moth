@@ -2,7 +2,7 @@
 
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::{StructTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::{
@@ -53,12 +53,12 @@ fn register_empty_generic_struct(
     let path = path_builder
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    let (nominal_id, _) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (nominal_id, _) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        fields: Box::new([]),
         generic_parameters: Some(generic_parameters),
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     nominal_id
 }
@@ -132,7 +132,7 @@ fn generic_scope_accepts_pascal_case_and_single_uppercase_names() {
 }
 
 #[test]
-fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
+fn generic_parameters_protect_predefined_names_and_reclaim_number_names() {
     use crate::compiler_frontend::compiler_messages::DiagnosticBag;
     use crate::compiler_frontend::compiler_messages::diagnostics::{
         families::names_declarations::{self, InvalidDeclarationCode, InvalidDeclarationView},
@@ -140,7 +140,7 @@ fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
     };
 
     for name in [
-        "Dec", "dec", "DEC", "_Dec", "__dec0", "Dec2", "DEC256", "Dec01", "Dec257",
+        "Dec", "dec", "DEC", "_Dec", "__dec0", "Dec2", "DEC256", "Dec01", "Dec257", "String",
     ] {
         let mut string_table = StringTable::new();
         let (list, _) = single_generic_parameter_list(name, &mut string_table);
@@ -173,7 +173,14 @@ fn generic_parameters_reserve_dec_family_and_reclaim_number_names() {
         );
     }
 
-    for name in ["DecBox", "Decimal", "Number", "Number2", "Number256"] {
+    for name in [
+        "DecBox",
+        "Decimal",
+        "Number",
+        "Number2",
+        "Number256",
+        "StringBox",
+    ] {
         let mut string_table = StringTable::new();
         let (list, parameter_name) = single_generic_parameter_list(name, &mut string_table);
         let scope = GenericParameterScope::from_parameter_list(
@@ -232,7 +239,10 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
         .try_intern_portable_path("Pair", &mut string_table)
         .expect("test path fits");
     let int_key = TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let string_key = TypeIdentityKey::Builtin(BuiltinTypeKey::String);
+    let string_key = TypeIdentityKey::Collection {
+        element: Box::new(TypeIdentityKey::Builtin(BuiltinTypeKey::Char)),
+        fixed_capacity: None,
+    };
 
     let int_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path.to_owned(),
@@ -244,19 +254,19 @@ fn type_identity_keys_distinguish_nominal_generic_arguments() {
     });
     let string_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: box_path,
-        arguments: vec![string_key],
+        arguments: vec![string_key.clone()],
     });
     let pair_int_string = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path.to_owned(),
         arguments: vec![
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key.clone(),
         ],
     });
     let pair_string_int = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
         base_path: pair_path,
         arguments: vec![
-            TypeIdentityKey::Builtin(BuiltinTypeKey::String),
+            string_key,
             TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
         ],
     });

@@ -1,6 +1,6 @@
-pair || -> String, I32:
+pair {  -> String, I32:
     return "Priya", 1
-;
+}
 
 name,
     = pair()

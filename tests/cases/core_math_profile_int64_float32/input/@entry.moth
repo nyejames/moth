@@ -1,8 +1,8 @@
 @core/math as math
 
-to_f32 |value F64| -> F32, Error!:
+to_f32 {value F64  -> F32, Error!:
     return cast value
-;
+}
 
 pi #F64 = math.PI
 absolute_pi F64 = math.abs(math.PI)

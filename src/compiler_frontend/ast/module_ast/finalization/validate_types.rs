@@ -494,9 +494,7 @@ fn expand_expression<'a>(
                 push_expression(entry.value().id(), context, out);
             }
         }
-        Operation::Struct { fields }
-        | Operation::Choice { fields, .. }
-        | Operation::RouteConstruct { fields, .. } => {
+        Operation::Struct { fields } | Operation::Choice { fields, .. } => {
             for field in fields.iter() {
                 push_expression(field.value().id(), context, out);
             }
@@ -687,10 +685,23 @@ fn expand_owned_runtime_template_node<'a>(
     out: &mut Vec<Step<'a>>,
 ) -> Result<(), InfrastructureFailure> {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
             push_expression(*expression, context, out);
             Ok(())
         }
+
+        OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            element_type,
+            ..
+        } => {
+            validate_type_id(*collection_type, context)?;
+            validate_type_id(*element_type, context)
+        }
+        OwnedRuntimeTemplateNode::FixedText {
+            collection_type, ..
+        } => validate_type_id(*collection_type, context),
 
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             expand_template_branch_selector(selector, context, out)
@@ -699,12 +710,23 @@ fn expand_owned_runtime_template_node<'a>(
         OwnedRuntimeTemplateNode::Loop { header, .. } => {
             expand_template_loop_header(header, context, out)
         }
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            if let Some(element) = head.aggregate_element {
+                validate_type_id(element, context)?;
+            }
+            Ok(())
+        }
 
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
         | OwnedRuntimeTemplateNode::ConstantText { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
         | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }

@@ -27,13 +27,13 @@ use crate::compiler_frontend::builtins::casts::targets::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::TypeId;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirVariantFieldRange;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX,
+    ValueKind,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -109,6 +109,13 @@ impl<'a> HirBuilder<'a> {
         let value = store.fold_value_graph(value_id, &mut |metadata, event| {
             self.lower_const_graph_node(&mut graph, span, metadata, event)
         });
+        if value.is_ok()
+            && let Some(provenance) = store.folded_string_provenance(value_id)
+        {
+            // A named read, copy, or projection reaches this same selected value. Record its
+            // emitted dependency in the block that materialises it without walking its siblings.
+            self.accumulate_block_provenance(provenance.as_ref());
+        }
         self.module_const_values = store;
         Ok(LoweredExpression {
             prelude: graph.prelude,
@@ -141,6 +148,13 @@ impl<'a> HirBuilder<'a> {
                 values.push(value?);
                 Ok::<_, HirConstructionFailure>(())
             });
+        if result.is_ok() {
+            for &root in roots {
+                if let Some(provenance) = store.folded_string_provenance(root) {
+                    self.accumulate_block_provenance(provenance.as_ref());
+                }
+            }
+        }
         self.module_const_values = store;
         result?;
         Ok(LoweredResults {
@@ -208,7 +222,7 @@ impl<'a> HirBuilder<'a> {
                     span: None,
                 };
                 self.side_table.map_statement(*span, &statement);
-                self.record_match_guard_graph_definition(statement.id);
+                self.record_match_guard_pure_definition(statement.id);
                 graph.prelude.push(statement);
                 if index >= graph.definitions.len() {
                     graph.definitions.resize(index + 1, None);
@@ -277,6 +291,24 @@ impl<'a> HirBuilder<'a> {
                 value_kind = self.const_payload_value_kind(may_load, values.iter().copied());
                 HirExpressionKind::Collection(
                     self.module.expressions.append_values(&values, *span)?,
+                )
+            }
+            Value::Map(entries) => {
+                value_kind = self.const_payload_value_kind(
+                    may_load,
+                    entries.iter().flat_map(|entry| [entry.key, entry.value]),
+                );
+                let entries = entries
+                    .into_iter()
+                    .map(|entry| HirMapEntry {
+                        key: entry.key,
+                        value: entry.value,
+                    })
+                    .collect::<Vec<_>>();
+                HirExpressionKind::MapLiteral(
+                    self.module
+                        .expressions
+                        .append_map_entries(&entries, *span)?,
                 )
             }
             Value::Record(fields) => {
@@ -422,36 +454,23 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         type_id: TypeId,
     ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
-        if let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        {
-            let nominal_path = self
-                .type_environment
-                .nominal_path(type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::HirConstruction,
-                        "HIR const record generic instance has no nominal path",
-                    )
-                })?
-                .to_owned();
-            return self.resolve_or_register_generic_struct(&key, &nominal_path, type_id);
-        }
-
-        let TypeDefinition::Struct(definition) =
-            self.type_environment.get(type_id).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "HIR const record has unknown type",
-                )
-            })?
+        let Some(definition) = self
+            .type_environment
+            .custom_type_for(type_id)
+            .filter(|definition| definition.is_field_only())
         else {
             return Err(InfrastructureFailure::hir_transformation(
                 "HIR invariant: const record value does not carry a struct type",
             )
             .into());
         };
-        self.resolve_struct_id_from_nominal_path(&definition.path)
+        let nominal_path = definition.path;
+        if let Some(TypeIdentityKey::GenericInstance(key)) =
+            self.type_environment.type_id_to_type_identity_key(type_id)
+        {
+            return self.resolve_or_register_generic_struct(&key, &nominal_path, type_id);
+        }
+        self.resolve_struct_id_from_nominal_path(&nominal_path)
     }
 
     fn resolve_const_choice_id(
@@ -494,7 +513,8 @@ impl<'a> HirBuilder<'a> {
 
         let fields = self
             .type_environment
-            .struct_definition_for(frontend_type_id)
+            .custom_type_for(frontend_type_id)
+            .filter(|definition| definition.is_field_only())
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::HirConstruction,
@@ -655,7 +675,9 @@ impl<'a> HirBuilder<'a> {
         };
 
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, None));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, None));
 
         let entry_block_id = self.allocate_block_id();
         let entry_block = crate::compiler_frontend::hir::blocks::HirBlock {

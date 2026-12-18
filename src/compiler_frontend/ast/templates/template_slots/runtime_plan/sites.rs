@@ -5,14 +5,11 @@
 //!
 //! WHY: runtime applications must evaluate each source once while repeated slot
 //! placeholders can still carry different child-wrapper and `$fresh`
-//! metadata. Ordinary contributions compose wrappers around the source marker;
-//! control-flow contributions attach them conditionally to the marker's fresh
-//! template root so a skipped source emits no wrapper. Named markers carry their
-//! source's shape and control-flow class so wrapper-local named slots make the
-//! same wrapper decisions as structural expansion. Each exact wrapper reference
-//! is prepared once per receiving application: its shared prefix/suffix edges and
-//! named content stay resolved, and every child rebuilds only the implicit
-//! loose-fill path instead of descending the whole decorator composite again.
+//! metadata. A site decorates the replayed child only when it emitted output;
+//! a direct nonblank text child already proves emission. Named markers carry the
+//! source's shape and control-flow class so nested slots make the same decisions
+//! as structural expansion. Replaying a shared wrapper reference prepares its
+//! named content and fixed prefix/suffix once per receiving application.
 
 use super::push_named_source_markers;
 use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotSiteId};
@@ -20,6 +17,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateWrapperReference,
 };
@@ -28,11 +26,11 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplateIrSummary, TemplateSlotPlanId, TemplateSlotSitePlan,
     TemplateWrapperSetId, TirCopyState, TirSlotPlaceholder, TirSlotPlaceholderRef,
     apply_slot_wrapper_sets_to_deferred_fill, attach_conditional_wrapper_set,
-    collect_tir_slot_layout_from_root, collect_tir_slot_layout_with_context,
-    conditional_wrapper_set_for_control_flow, copy_tir_subtree_with_active_slot_plan,
+    collect_tir_slot_placeholders, collect_tir_slot_schema_with_context,
+    conditional_wrapper_set_for_contribution, copy_tir_subtree_with_active_slot_plan,
     fill_direct_child_wrapper_names_into, fill_named_slots_in_wrapper_root,
     fill_named_slots_in_wrapper_template, push_runtime_slot_contribution_source,
-    summarize_existing_root,
+    rewrite_slot_control, summarize_existing_root,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -42,11 +40,6 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-
-struct RuntimeSlotSiteDraft {
-    site: RuntimeSlotSiteId,
-    placeholder: TirSlotPlaceholderRef,
-}
 
 /// Plan-qualified contribution markers keyed by receiving slot name.
 type NamedSlotMarkers = FxHashMap<StringId, Vec<TemplateIrNodeId>>;
@@ -100,9 +93,9 @@ pub(super) struct RuntimeWrapperSitePlanBuilder<'a> {
     pub(super) expressions: &'a AstExpressionBuilder,
     pub(super) const_values: &'a ConstValueStore,
     pub(super) string_table: &'a StringTable,
-    /// Prepared wrappers keyed by the exact reference this application receives.
-    /// The builder is scoped to one receiving application, so the plan identity
-    /// and named markers behind every entry are identical.
+    /// References and conditional sets share the same plan-qualified named sources
+    /// across all sites. Render roots remain distinct for every occurrence.
+    pub(super) resolved_wrapper_sets: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
     pub(super) resolved_wrappers: FxHashMap<TemplateWrapperReference, PreparedRuntimeWrapper>,
 }
 
@@ -110,65 +103,42 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
     pub(super) fn build_slot_sites(
         mut self,
         wrapper_tir_root: TemplateIrNodeId,
+        output: ConstructionOutput,
     ) -> Result<Vec<TemplateSlotSitePlan>, TemplateError> {
-        let mut drafts = Vec::new();
-        self.collect_site_drafts(wrapper_tir_root, &mut drafts)?;
+        // The conversion cursor consumes these IDs in the same document order.
+        let placeholders = collect_tir_slot_placeholders(self.store, wrapper_tir_root, output)?;
 
-        let mut slot_sites = Vec::with_capacity(drafts.len());
-        for draft in drafts {
-            let render_root =
-                self.build_site_render_root(&draft.placeholder, draft.placeholder.span)?;
+        let mut slot_sites = Vec::with_capacity(placeholders.len());
+        for (site_index, placeholder) in placeholders.into_iter().enumerate() {
+            let render_root = self.build_site_render_root(&placeholder)?;
             slot_sites.push(TemplateSlotSitePlan {
-                site: draft.site,
-                key: draft.placeholder.key.clone(),
+                site: RuntimeSlotSiteId(site_index),
+                key: placeholder.key,
+                output: placeholder.output,
                 render_root,
-                span: draft.placeholder.span,
+                span: placeholder.span,
             });
         }
 
         Ok(slot_sites)
     }
 
-    fn collect_site_drafts(
-        &mut self,
-        wrapper_tir_root: TemplateIrNodeId,
-        drafts: &mut Vec<RuntimeSlotSiteDraft>,
-    ) -> Result<(), TemplateError> {
-        // Walk the TIR tree in document order to discover every unresolved slot
-        // placeholder, including those nested inside child templates,
-        // conditionals and loops. TIR is the sole authority for slot-placeholder
-        // discovery.
-        // Site IDs are assigned in traversal order, matching the cursor-based
-        // assignment the final materialization pass will use.
-        let layout = collect_tir_slot_layout_from_root(self.store, wrapper_tir_root)?;
-
-        for placeholder in layout.placeholders {
-            let site = RuntimeSlotSiteId(drafts.len());
-            drafts.push(RuntimeSlotSiteDraft { site, placeholder });
-        }
-
-        Ok(())
-    }
-
     fn build_site_render_root(
         &mut self,
         placeholder: &TirSlotPlaceholderRef,
-        span: Option<crate::compiler_frontend::source::SourceSpan>,
     ) -> Result<TemplateIrNodeId, TemplateError> {
         let mut fill_roots = Vec::new();
 
-        // Every source of one site replays the same conditional wrapper sets against the
-        // same plan sources, so one resolution per distinct set is enough for this site.
-        let mut resolved_wrapper_sets: FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId> =
-            FxHashMap::default();
-
-        for source_index in 0..self.sources.len() {
-            if self.sources[source_index].source.target != placeholder.key {
+        for source in self.sources {
+            if source.source.target != placeholder.key {
                 continue;
             }
 
-            let source = self.sources[source_index].clone();
-            let source_has_control_flow = source.control_flow;
+            // A plain direct text child already proves output. All other child
+            // sources select their decorators at replay, not when the slot routes them.
+            let conditionally_wrapped = source.control_flow
+                || source.shape.is_child_template_contribution()
+                    && !self.source_is_visible_text(source.source.render_root);
             let source_root = push_runtime_slot_contribution_source(
                 self.store,
                 self.slot_plan_id,
@@ -177,24 +147,21 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                 source.control_flow,
                 source.source.span,
             );
-            let wrapped_root = if source_has_control_flow {
-                if let Some(wrapper_set_id) = conditional_wrapper_set_for_control_flow(
+            let wrapped_root = if conditionally_wrapped {
+                if let Some(wrapper_set_id) = conditional_wrapper_set_for_contribution(
                     self.store,
                     placeholder.child_wrapper_set,
                     placeholder.applied_child_wrapper_set,
                     placeholder.skip_parent_child_wrappers,
                     source.shape,
                 )? {
-                    let wrapper_set_id = self.fill_named_markers_in_wrapper_set(
-                        &mut resolved_wrapper_sets,
-                        wrapper_set_id,
-                    )?;
+                    let wrapper_set_id = self.fill_named_markers_in_wrapper_set(wrapper_set_id)?;
                     attach_conditional_wrapper_set(self.store, source_root, wrapper_set_id)?
                 } else {
                     source_root
                 }
             } else {
-                self.apply_site_wrappers(placeholder, &source, source_root)?
+                self.apply_site_wrappers(placeholder, source, source_root)?
             };
             fill_roots.push(wrapped_root);
         }
@@ -206,7 +173,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
             && let Some(default) = placeholder.default
         {
             let mut default_placeholder = TirSlotPlaceholder::with_wrapper_sets(
-                placeholder.key.clone(),
+                placeholder.key,
                 self.store.next_slot_occurrence_id(),
                 Some(default),
                 None,
@@ -220,11 +187,31 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                 TemplateIrNodeKind::Slot {
                     placeholder: default_placeholder,
                 },
-                span,
+                placeholder.span,
             )));
         }
 
-        Ok(collapse_render_roots(fill_roots, span, self.store))
+        Ok(collapse_render_roots(
+            fill_roots,
+            placeholder.span,
+            self.store,
+        ))
+    }
+
+    fn source_is_visible_text(&self, root: TemplateIrNodeId) -> bool {
+        let Some(TemplateIrNodeKind::ChildTemplate { reference, .. }) =
+            self.store.get_node(root).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        let Some(template) = self.store.get_template(reference.root) else {
+            return false;
+        };
+        matches!(
+            self.store.get_node(template.root).map(|node| &node.kind),
+            Some(TemplateIrNodeKind::Text { text, .. })
+                if !self.string_table.resolve(*text).trim().is_empty()
+        )
     }
 
     fn apply_site_wrappers(
@@ -321,14 +308,14 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
 
     /// Resolves one wrapper reference for this application exactly once.
     ///
-    /// WHAT: collects the reference's exact layout, builds one plan marker per named
+    /// WHAT: collects the reference's exact schema, builds one plan marker per named
     ///       source the wrapper declares, resolves structural named occurrences and
     ///       inherited overlay contexts into a named-filled template, settles every
     ///       non-target slot, records the target's fill paths, and records the exact
     ///       reference transition the application must carry.
     /// WHY: inherited overlay wrappers keep named occurrences outside the wrapper's
     ///      structural root, and a wrapper value can contain nested decorated helpers.
-    ///      The named fill must see the same exact reference context as the layout used
+    ///      The named fill must see the same exact reference context as the schema used
     ///      for routing; doing it once per application leaves only the implicit loose
     ///      fill and slot-owned child wrappers for each child.
     fn prepare_wrapper_reference(
@@ -348,13 +335,13 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
                 wrapper_template.summary.clone(),
             )
         };
-        let layout = collect_tir_slot_layout_with_context(
+        let schema = collect_tir_slot_schema_with_context(
             self.store,
             wrapper_ref.root,
             wrapper_ref.context,
         )?;
 
-        if !layout.schema.has_any_slots() {
+        if !schema.has_any_slots() {
             return Ok(PreparedRuntimeWrapper {
                 wrapper_root: source_root,
                 wrapper_span,
@@ -366,7 +353,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
             });
         }
 
-        let Some(target_key) = layout.schema.loose_fill_target_key() else {
+        let Some(target_key) = schema.loose_fill_target_key() else {
             return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
                 "Runtime slot site planning could not apply a TIR slot wrapper to a loose contribution.",
             )
@@ -374,7 +361,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         };
 
         let named_fill =
-            push_named_source_markers(self.store, self.slot_plan_id, self.sources, &layout.schema);
+            push_named_source_markers(self.store, self.slot_plan_id, self.sources, &schema);
 
         // Resolve every named occurrence and composition-owned child-edge overlay
         // once. Slot-owned wrapper sets stay with the per-fill pass: they wrap this
@@ -384,7 +371,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
             self.expressions,
             self.const_values,
             wrapper_ref.root,
-            &layout.schema,
+            &schema,
             &named_fill,
             self.string_table,
         )?;
@@ -436,7 +423,7 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         // Reusing the markers keeps one plan source per named contribution while still
         // replaying it at every wrapper occurrence this application owns. A wrapper with no
         // named targets has nothing to fill, so the overlay walk is skipped.
-        let prepared_context = if layout.schema.named_slots.is_empty() {
+        let prepared_context = if schema.named_slots.is_empty() {
             wrapper_ref.context
         } else {
             fill_direct_child_wrapper_names_into(
@@ -530,34 +517,78 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         self.push_composed_wrapper_child(wrapper_ref, injected.root, summary, wrapper_span)
     }
 
-    /// Derives each wrapper in a set with its own named slot markers filled.
-    ///
-    /// WHAT: builds markers per wrapper from that wrapper's declared names, fills that
-    ///       wrapper's structural occurrences, slot-owned wrapper sets and wrapper-local
-    ///       direct-child overlay, and returns the replacement set. Resolutions are
-    ///       memoised in the caller's per-site wrapper-set map.
-    /// WHY: conditional wrapper application stores only wrapper references, and its
-    ///       injection happens at runtime handoff after the store becomes read-only.
-    ///       Keeping the fill per wrapper prevents two wrappers that declare the same name
-    ///       from replaying each other's markers inside one occurrence. A wrapper's fixed
-    ///       direct children carry nested wrapper sets in its reference context,
-    ///       and wrappers stored on its slots are applied only once a runtime child is
-    ///       injected, so both paths need the markers before handoff begins.
+    /// Resolve each conditional set once per application and plan, while the store is
+    /// still mutable. Each wrapper receives only the names it declares, including in
+    /// slot-owned wrappers and fixed-child overlays. Handoff can only replay these
+    /// references.
     fn fill_named_markers_in_wrapper_set(
         &mut self,
-        resolved_wrapper_sets: &mut FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
         wrapper_set_id: TemplateWrapperSetId,
     ) -> Result<TemplateWrapperSetId, TemplateError> {
-        fill_named_markers_in_wrapper_set(
-            self.store,
-            self.slot_plan_id,
-            self.sources,
-            self.expressions,
-            self.const_values,
-            self.string_table,
-            resolved_wrapper_sets,
-            wrapper_set_id,
-        )
+        if let Some(resolved_set_id) = self.resolved_wrapper_sets.get(&wrapper_set_id) {
+            return Ok(*resolved_set_id);
+        }
+
+        let mut wrappers = self
+            .store
+            .get_wrapper_set(wrapper_set_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(CompilerStage::AstConstruction,
+                    "Runtime slot site planning found a wrapper set that was not present in the TIR store.",
+                )
+            })?
+            .wrappers
+            .to_vec();
+
+        let mut changed = false;
+        for wrapper in &mut wrappers {
+            let schema =
+                collect_tir_slot_schema_with_context(self.store, wrapper.root, wrapper.context)?;
+
+            if schema.named_slots.is_empty() {
+                continue;
+            }
+
+            let named_fill =
+                push_named_source_markers(self.store, self.slot_plan_id, self.sources, &schema);
+
+            // An empty marker set still fixes the wrapper's unfilled named occurrences:
+            // handoff cannot derive templates, so their fallbacks must be settled now.
+            let filled_root = fill_named_slots_in_wrapper_template(
+                self.store,
+                self.expressions,
+                self.const_values,
+                wrapper.root,
+                &named_fill,
+                self.string_table,
+            )?;
+            let filled_context = fill_direct_child_wrapper_names_into(
+                self.store,
+                self.expressions,
+                self.const_values,
+                wrapper.context,
+                &named_fill,
+                self.string_table,
+            )?;
+
+            if filled_root.is_some() || filled_context != wrapper.context {
+                changed = true;
+                *wrapper = TemplateWrapperReference::new(
+                    filled_root.unwrap_or(wrapper.root),
+                    wrapper.phase,
+                    filled_context,
+                );
+            }
+        }
+
+        let resolved_set_id = if changed {
+            self.store.push_or_reuse_wrapper_set(&wrappers)
+        } else {
+            wrapper_set_id
+        };
+        self.resolved_wrapper_sets
+            .insert(wrapper_set_id, resolved_set_id);
+        Ok(resolved_set_id)
     }
 
     fn push_composed_wrapper_child(
@@ -633,21 +664,23 @@ struct RuntimeSlotInjectionResult {
 #[derive(Default)]
 struct RuntimeFillSummaryDelta {
     removed_slots: u32,
+    removed_closed_slots: u32,
     added: TemplateIrSummary,
     max_depth: usize,
 }
 
 impl RuntimeFillSummaryDelta {
     /// Records one `Slot` replaced by a fill root at this pass's relative depth.
-    fn record_fill(&mut self, fill: &TemplateIrSummary) {
-        self.removed_slots += 1;
+    fn record_fill(&mut self, fill: &TemplateIrSummary, closed: bool) {
+        self.record_removed_slot(closed);
         self.added.add_fill_facts(fill);
         self.max_depth = self.max_depth.max(fill.max_depth);
     }
 
     /// Records one unmatched `Slot` resolved to empty output.
-    fn record_removed_slot(&mut self) {
+    fn record_removed_slot(&mut self, closed: bool) {
         self.removed_slots += 1;
+        self.removed_closed_slots += u32::from(closed);
     }
 
     /// Folds a rebuilt structural child into this template scope.
@@ -660,6 +693,7 @@ impl RuntimeFillSummaryDelta {
         child: RuntimeFillSummaryDelta,
     ) -> Result<(), InfrastructureFailure> {
         self.removed_slots += child.removed_slots;
+        self.removed_closed_slots += child.removed_closed_slots;
         self.added.add_fill_facts(&child.added);
         let child_depth = child.max_depth.checked_add(1).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -677,7 +711,12 @@ fn apply_fill_summary(
     mut source: TemplateIrSummary,
     delta: &RuntimeFillSummaryDelta,
 ) -> Result<TemplateIrSummary, TemplateError> {
-    source.apply_fill_replacements(delta.removed_slots, &delta.added, delta.max_depth)?;
+    source.apply_fill_replacements(
+        delta.removed_slots,
+        delta.removed_closed_slots,
+        &delta.added,
+        delta.max_depth,
+    )?;
     Ok(source)
 }
 
@@ -695,110 +734,6 @@ struct RuntimeSlotFillWrappers<'a> {
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
     string_table: &'a StringTable,
-}
-
-/// Derives each wrapper in a set with its own named slot markers filled.
-///
-/// WHAT: builds markers per wrapper from that wrapper's declared names, fills that
-///       wrapper's structural occurrences, slot-owned wrapper sets and wrapper-local
-///       direct-child overlay, and returns the replacement set. One resolution per
-///       distinct set is memoised in the caller's per-site wrapper-set map.
-/// WHY: conditional wrapper application stores only wrapper references, and its
-///       injection happens at runtime handoff after the store becomes read-only.
-///       Keeping the fill per wrapper prevents two wrappers that declare the same name
-///       from replaying each other's markers inside one occurrence. A wrapper's fixed
-///       direct children carry nested wrapper sets in its reference context,
-///       and wrappers stored on its slots are applied only once a runtime child is
-///       injected, so both paths need the markers before handoff begins. Sibling
-///       sources of one site replay the same set against the same sources, and every
-///       repeat fill within that site would otherwise publish equivalent derived
-///       templates that the store cannot deduplicate by identity.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "resolving a set needs the store, plan sources, expression/constant/string owners, the per-site resolution map and the set ID"
-)]
-fn fill_named_markers_in_wrapper_set(
-    store: &mut TemplateIrStore,
-    slot_plan_id: TemplateSlotPlanId,
-    sources: &[RuntimeSlotContributionSourceDraft],
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    string_table: &StringTable,
-    resolved_wrapper_sets: &mut FxHashMap<TemplateWrapperSetId, TemplateWrapperSetId>,
-    wrapper_set_id: TemplateWrapperSetId,
-) -> Result<TemplateWrapperSetId, TemplateError> {
-    // The plan may have no named source at all, but a wrapper can still declare
-    // named occurrences that need missing-name closure before handoff. The
-    // per-wrapper layout below is the fast path: it skips preparation only when
-    // that wrapper declares no named target.
-    if let Some(resolved_set_id) = resolved_wrapper_sets.get(&wrapper_set_id) {
-        return Ok(*resolved_set_id);
-    }
-
-    let wrappers = store
-        .get_wrapper_set(wrapper_set_id)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                "Runtime slot site planning found a wrapper set that was not present in the TIR store.",
-            )
-        })?
-        .wrappers
-        .to_vec();
-
-    let mut filled = Vec::with_capacity(wrappers.len());
-    let mut changed = false;
-    for wrapper in wrappers {
-        let layout = collect_tir_slot_layout_with_context(store, wrapper.root, wrapper.context)?;
-
-        // The collected layout already proves there is no named target to resolve.
-        // Skip both preparation walks; an empty marker set only has closure work when
-        // the wrapper actually declares named occurrences.
-        if layout.schema.named_slots.is_empty() {
-            filled.push(wrapper);
-            continue;
-        }
-
-        let named_fill = push_named_source_markers(store, slot_plan_id, sources, &layout.schema);
-
-        // An empty marker set still fixes the wrapper's unfilled named occurrences:
-        // handoff cannot derive templates, so their fallbacks must be settled now.
-        let filled_root = fill_named_slots_in_wrapper_template(
-            store,
-            expressions,
-            const_values,
-            wrapper.root,
-            &named_fill,
-            string_table,
-        )?;
-        let filled_context = fill_direct_child_wrapper_names_into(
-            store,
-            expressions,
-            const_values,
-            wrapper.context,
-            &named_fill,
-            string_table,
-        )?;
-
-        if filled_root.is_none() && filled_context == wrapper.context {
-            filled.push(wrapper);
-            continue;
-        }
-
-        changed = true;
-        filled.push(TemplateWrapperReference::new(
-            filled_root.unwrap_or(wrapper.root),
-            wrapper.phase,
-            filled_context,
-        ));
-    }
-
-    let resolved_set_id = if changed {
-        store.push_or_reuse_wrapper_set(&filled)
-    } else {
-        wrapper_set_id
-    };
-    resolved_wrapper_sets.insert(wrapper_set_id, resolved_set_id);
-    Ok(resolved_set_id)
 }
 
 /// Records every node on a path from `root` to an occurrence of `target_key`.
@@ -843,21 +778,16 @@ fn collect_fill_paths(
             collect_fill_paths(store, child_template.root, target_key, paths)?
         }
 
-        TemplateIrNodeKind::Conditional { body, .. } => {
-            collect_fill_paths(store, *body, target_key, paths)?
-        }
-
-        TemplateIrNodeKind::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let body_contains = collect_fill_paths(store, *body, target_key, paths)?;
-            let aggregate_contains = match aggregate_wrapper {
-                Some(wrapper_id) => collect_fill_paths(store, *wrapper_id, target_key, paths)?,
-                None => false,
-            };
-            body_contains || aggregate_contains
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let mut found = false;
+            if let Some((body, wrapper)) = node.kind.control_roots() {
+                for child in std::iter::once(body).chain(wrapper) {
+                    found |= collect_fill_paths(store, child, target_key, paths)?;
+                }
+            }
+            found
         }
 
         _ => false,
@@ -936,7 +866,7 @@ fn inject_runtime_slot_fill(
                 }
 
                 let mut summary_delta = RuntimeFillSummaryDelta::default();
-                summary_delta.record_removed_slot();
+                summary_delta.record_removed_slot(placeholder.closed);
                 return Ok(RuntimeSlotInjectionResult {
                     root: empty_render_root(store, span),
                     changed: true,
@@ -967,7 +897,7 @@ fn inject_runtime_slot_fill(
             // changes, so its established facts are all a version needs to know.
             let fill_summary = summarize_existing_root(store, root)?;
             let mut summary_delta = RuntimeFillSummaryDelta::default();
-            summary_delta.record_fill(&fill_summary);
+            summary_delta.record_fill(&fill_summary, placeholder.closed);
 
             Ok(RuntimeSlotInjectionResult {
                 root,
@@ -1076,106 +1006,31 @@ fn inject_runtime_slot_fill(
             })
         }
 
-        TemplateIrNodeKind::Conditional {
-            selector,
-            selector_site_id,
-            body,
-        } => {
-            let injected_body = inject_runtime_slot_fill(
-                body,
-                injections,
-                slot_wrappers,
-                preserve_key,
-                fill_paths,
-                store,
-                copy_state,
-            )?;
-
-            if !injected_body.changed {
-                return Ok(RuntimeSlotInjectionResult {
-                    root: wrapper_root,
-                    changed: false,
-                    summary_delta: RuntimeFillSummaryDelta::default(),
-                });
-            }
-
+        TemplateIrNodeKind::Conditional { .. }
+        | TemplateIrNodeKind::Loop { .. }
+        | TemplateIrNodeKind::RetainedNumericIntake(_) => {
             let mut summary_delta = RuntimeFillSummaryDelta::default();
-            summary_delta.merge_structural_child(injected_body.summary_delta)?;
-            copy_state.record_control_flow();
-            Ok(RuntimeSlotInjectionResult {
-                root: store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::Conditional {
-                        selector,
-                        selector_site_id,
-                        body: injected_body.root,
-                    },
-                    span,
-                )),
-                changed: true,
-                summary_delta,
-            })
-        }
-
-        TemplateIrNodeKind::Loop {
-            header,
-            header_sites,
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            let injected_body = inject_runtime_slot_fill(
-                body,
-                injections,
-                slot_wrappers,
-                preserve_key,
-                fill_paths,
-                store,
-                copy_state,
-            )?;
-            let mut changed = injected_body.changed;
-            let mut summary_delta = RuntimeFillSummaryDelta::default();
-            if injected_body.changed {
-                summary_delta.merge_structural_child(injected_body.summary_delta)?;
-            }
-            let injected_aggregate = match aggregate_wrapper {
-                Some(wrapper_id) => {
-                    let injected_aggregate = inject_runtime_slot_fill(
-                        wrapper_id,
-                        injections,
-                        slot_wrappers,
-                        preserve_key,
-                        fill_paths,
-                        store,
-                        copy_state,
-                    )?;
-                    changed |= injected_aggregate.changed;
-                    if injected_aggregate.changed {
-                        summary_delta.merge_structural_child(injected_aggregate.summary_delta)?;
-                    }
-                    Some(injected_aggregate.root)
+            let derived = rewrite_slot_control(store, wrapper_root, node, |store, child| {
+                let injected = inject_runtime_slot_fill(
+                    child,
+                    injections,
+                    slot_wrappers,
+                    preserve_key,
+                    fill_paths,
+                    store,
+                    copy_state,
+                )?;
+                if injected.changed {
+                    summary_delta.merge_structural_child(injected.summary_delta)?;
                 }
-                None => None,
-            };
-            if !changed {
-                return Ok(RuntimeSlotInjectionResult {
-                    root: wrapper_root,
-                    changed: false,
-                    summary_delta: RuntimeFillSummaryDelta::default(),
-                });
+                Ok(injected.root)
+            })?;
+            if derived.is_some() {
+                copy_state.record_control_flow();
             }
-
-            copy_state.record_control_flow();
             Ok(RuntimeSlotInjectionResult {
-                root: store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::Loop {
-                        header,
-                        header_sites,
-                        body: injected_body.root,
-                        aggregate_wrapper: injected_aggregate,
-                    },
-                    span,
-                )),
-                changed: true,
+                root: derived.unwrap_or(wrapper_root),
+                changed: derived.is_some(),
                 summary_delta,
             })
         }

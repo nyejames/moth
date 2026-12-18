@@ -9,17 +9,17 @@ Point = |
 value = Point(x = cast "1", y = 0)
 assert(value.x is 1)
 
-runtime_text |text String| -> String:
+runtime_text {text String  -> String:
     return text
-;
+}
 
-typed_point_field || -> I32, Error!:
+typed_point_field {  -> I32, Error!:
     return! Error("constructor argument", 73)
-;
+}
 
-private_point_field |text String| -> I32:
+private_point_field {text String  -> I32:
     return cast text
-;
+}
 
 -- Constructor arguments keep authored operations and actual failure protection,
 -- even though their calls don't count at the constructor's call-count level.

@@ -1,0 +1,2 @@
+@values record
+value = copy record.nested

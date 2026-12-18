@@ -40,7 +40,7 @@ use crate::compiler_frontend::ast::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::CompactDiagnosticBagForTest;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
@@ -130,7 +130,6 @@ fn assert_stale_template_directive_argument_is_infrastructure(source: &str) {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -289,7 +288,6 @@ fn parse_template_error(source: &str) -> CompactDiagnosticBagForTest {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -328,13 +326,13 @@ fn parse_control_flow_template_after_composition(
         &mut type_interner,
         expression_builder,
         const_values,
-        Vec::new(),
         NestedTemplateParseOptions::runtime_capable(),
         TemplatePathTables {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
         },
     )
+    .and_then(|child| child.into_prepared())
     .expect("control-flow template should parse through composition")
     .template;
 
@@ -373,7 +371,6 @@ fn parse_control_flow_template_after_composition_error(
             &mut type_interner,
             &mut expression_builder,
             &mut const_values,
-            Vec::new(),
             NestedTemplateParseOptions::runtime_capable(),
             TemplatePathTables {
                 string_table: &mut string_table,
@@ -414,6 +411,8 @@ fn parse_runtime_template_without_validation(
         Some(token_stream.current_span()),
     );
 
+    construction_context
+        .set_output(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text);
     let opening_span = Some(token_stream.current_span());
     let parsed_head = parse_template_head(
         &mut token_stream,
@@ -428,6 +427,8 @@ fn parse_runtime_template_without_validation(
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     )
     .expect("template head should parse");
@@ -438,12 +439,12 @@ fn parse_runtime_template_without_validation(
         &mut construction_context,
         TemplateBodyParseRequest {
             context: &context,
+            head_receiver_output: None,
             end_policy: TemplateBodyEndPolicy::RequireClose,
             type_interner: &mut type_interner,
             expression_builder,
             const_values,
             body_mode: parsed_head.body_mode,
-            direct_child_wrappers: &[],
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             string_table: &mut string_table,
             path_fork: &mut path_fork,
@@ -541,7 +542,6 @@ fn const_required_construction(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -575,7 +575,6 @@ fn parse_const_required_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -611,7 +610,6 @@ fn parse_const_required_template_error(source: &str) -> CompactDiagnosticBagForT
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -742,7 +740,7 @@ fn find_slot_occurrence_id_in_subtree(
     let node = store.get_node(node_id)?;
     match &node.kind {
         TemplateIrNodeKind::Slot { placeholder } => {
-            Some((placeholder.occurrence_id, placeholder.key.clone()))
+            Some((placeholder.occurrence_id, placeholder.key))
         }
         TemplateIrNodeKind::Sequence { children } => children
             .iter()
@@ -932,7 +930,7 @@ fn collect_static_tir_fragments(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
         // A retained position has no static fragment yet: its value is installed by body-root
         // numeric completion.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {}
     }
 }
 
@@ -986,7 +984,7 @@ fn tir_subtree_contains_slot(
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => false,
         // A retained position is not an unresolved slot declaration.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => false,
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => false,
     }
 }
 

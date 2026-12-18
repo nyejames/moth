@@ -12,8 +12,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeKind {
     Builtin,
-    Struct,
-    Choice,
+    Custom,
     Constructed,
     Function,
     External,

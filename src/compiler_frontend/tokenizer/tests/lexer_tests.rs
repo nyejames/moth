@@ -93,6 +93,13 @@ fn expect_lexical_diagnostic(failure: TokenizeFailure) -> CompactDiagnosticBagFo
 }
 
 fn tokenize_source_error(source: &str) -> (CompactDiagnosticBagForTest, StringTable) {
+    tokenize_source_error_in_mode(source, TokenizerEntryMode::SourceFile)
+}
+
+fn tokenize_source_error_in_mode(
+    source: &str,
+    mode: TokenizerEntryMode,
+) -> (CompactDiagnosticBagForTest, StringTable) {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -103,7 +110,7 @@ fn tokenize_source_error(source: &str) -> (CompactDiagnosticBagForTest, StringTa
     let Err(diagnostic) = tokenize(
         source,
         source_path,
-        TokenizerEntryMode::SourceFile,
+        mode,
         &style_directives,
         &mut string_table,
         &mut path_fork,
@@ -703,7 +710,7 @@ fn tokenizes_lowercase_exponent_literals() {
 
 #[test]
 fn tokenizes_signed_numeric_literals() {
-    let (file_tokens, string_table) = tokenize_source("value = {-1, -1.5, -1e6}\n");
+    let (file_tokens, string_table) = tokenize_source("value = [-1, -1.5, -1e6]\n");
     let numeric_texts: Vec<String> = token_refs(file_tokens.tokens.as_ref())
         .filter_map(numeric_payload)
         .map(|token| string_table.resolve(token.normalized_text).to_owned())
@@ -1344,7 +1351,7 @@ fn uppercase_exponent_on_signed_literal_preserves_authored_text() {
 
 #[test]
 fn tokenizer_does_not_steal_parser_owned_punctuation_diagnostics() {
-    tokenize_source(r#"scores = {"Priya" =}"#);
+    tokenize_source(r#"scores = ["Priya" =]"#);
 }
 
 #[test]
@@ -1371,6 +1378,20 @@ fn tokenizes_generic_keywords_as_reserved_tokens() {
 }
 
 #[test]
+fn text_alias_spelling_lexes_like_an_identifier_without_changing_quoted_text() {
+    let (lexed, string_table) = tokenize_source("String string _string \"String\\n\"\n");
+    let tokens = lexed.tokens.as_ref();
+    for (index, name) in ["String", "string", "_string"].into_iter().enumerate() {
+        let token = token_at(tokens, index + 1);
+        assert_eq!(token.tag(), TokenTag::SYMBOL);
+        assert!(token_string_is(token, &string_table, name));
+    }
+    let literal = token_at(tokens, 4);
+    assert_eq!(literal.tag(), TokenTag::STRING_SLICE_LITERAL);
+    assert!(token_string_is(literal, &string_table, "String\n"));
+}
+
+#[test]
 fn tokenizes_lowercase_this_as_reserved_receiver_keyword() {
     let (file_tokens, string_table) = tokenize_source("this this_value This _this\n");
     let tokens = file_tokens.tokens.as_ref();
@@ -1391,7 +1412,7 @@ fn tokenizes_lowercase_this_as_reserved_receiver_keyword() {
 
 #[test]
 fn tokenizes_declared_region_names_as_symbols_and_semantic_scope_words_as_keywords() {
-    let (file_tokens, string_table) = tokenize_source("block group region checked async\n");
+    let (file_tokens, string_table) = tokenize_source("block group region checked async yield\n");
     let tokens = file_tokens.tokens.as_ref();
 
     for (index, word) in [(1, "block"), (2, "group"), (3, "region")] {
@@ -1403,6 +1424,8 @@ fn tokenizes_declared_region_names_as_symbols_and_semantic_scope_words_as_keywor
     }
     assert_eq!(token_at(tokens, 4).tag(), TokenTag::CHECKED);
     assert_eq!(token_at(tokens, 5).tag(), TokenTag::ASYNC);
+    assert_eq!(token_at(tokens, 6).tag(), TokenTag::SYMBOL);
+    assert!(token_string_is(token_at(tokens, 6), &string_table, "yield"));
 }
 
 #[test]
@@ -1659,6 +1682,100 @@ fn tokenizes_qualified_choice_inside_nested_template_head_before_body_delimiter(
 }
 
 #[test]
+fn bracket_heads_own_body_colons_independently_of_enclosing_groups() {
+    let (lexed, strings) = tokenize_source("[f([:inner]):outer]");
+    let tokens: Vec<_> = token_refs(&lexed.tokens).skip(1).collect();
+    assert_eq!(
+        tokens.iter().map(|token| token.tag()).collect::<Vec<_>>(),
+        [
+            TokenTag::TEMPLATE_HEAD,
+            TokenTag::SYMBOL,
+            TokenTag::OPEN_PARENTHESIS,
+            TokenTag::TEMPLATE_HEAD,
+            TokenTag::START_TEMPLATE_BODY,
+            TokenTag::STRING_SLICE_LITERAL,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::CLOSE_PARENTHESIS,
+            TokenTag::START_TEMPLATE_BODY,
+            TokenTag::STRING_SLICE_LITERAL,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::EOF,
+        ],
+    );
+    assert_eq!(token_byte_range(tokens[4]), (4, 5));
+    assert!(token_string_is(tokens[5], &strings, "inner"));
+    assert_eq!(token_byte_range(tokens[8]), (12, 13));
+    assert!(token_string_is(tokens[9], &strings, "outer"));
+}
+
+#[test]
+fn bracket_head_groups_keep_single_colons_as_code() {
+    for (source, expected) in [
+        (
+            "[f(Status::Ready)]",
+            &[(TokenTag::DOUBLE_COLON, (9, 11))][..],
+        ),
+        (
+            "[f(arg: value), {head: value}:outer]",
+            &[
+                (TokenTag::COLON, (6, 7)),
+                (TokenTag::COLON, (21, 22)),
+                (TokenTag::START_TEMPLATE_BODY, (29, 30)),
+            ],
+        ),
+        (
+            "[f({value):first}:second]",
+            &[(TokenTag::COLON, (10, 11)), (TokenTag::COLON, (17, 18))],
+        ),
+    ] {
+        let (lexed, _) = tokenize_source(source);
+        let colons: Vec<_> = token_refs(&lexed.tokens)
+            .filter(|token| {
+                matches!(
+                    token.tag(),
+                    TokenTag::COLON | TokenTag::DOUBLE_COLON | TokenTag::START_TEMPLATE_BODY
+                )
+            })
+            .map(|token| (token.tag(), token_byte_range(token)))
+            .collect();
+        assert_eq!(colons, expected, "{source}");
+    }
+}
+
+#[test]
+fn nested_directive_cannot_change_the_owning_brackets_body_mode() {
+    let (lexed, strings) = tokenize_source("[f($note: arg), {$code: arg}:outer[:inner]]");
+    let tokens = &lexed.tokens;
+    let colons: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::COLON)
+        .map(token_byte_range)
+        .collect();
+    assert_eq!(colons, [(8, 9), (22, 23)]);
+    let body_literals: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| strings.resolve(token.string_id().expect("body text handle")))
+        .collect();
+    assert_eq!(body_literals, ["outer", "inner"]);
+}
+
+#[test]
+fn unclosed_group_before_a_bracket_close_keeps_its_authored_tokens() {
+    let (lexed, strings) = tokenize_source("[f([g(1: arg], 2):outer]");
+    let tokens = &lexed.tokens;
+    let opener = token_at(tokens, 6);
+    assert_eq!(opener.tag(), TokenTag::OPEN_PARENTHESIS);
+    assert_eq!(token_byte_range(opener), (5, 6));
+    let colon = token_at(tokens, 8);
+    assert_eq!(colon.tag(), TokenTag::COLON);
+    assert_eq!(token_byte_range(colon), (7, 8));
+    let closer = token_at(tokens, 10);
+    assert_eq!(closer.tag(), TokenTag::TEMPLATE_CLOSE);
+    assert_eq!(token_byte_range(closer), (12, 13));
+    assert_eq!(token_at(tokens, 14).tag(), TokenTag::START_TEMPLATE_BODY);
+    assert!(token_string_is(token_at(tokens, 15), &strings, "outer"));
+}
+
+#[test]
 fn rejects_legacy_reset_style_directive_name() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1816,7 +1933,7 @@ fn rejects_legacy_style_child_template_prefix_syntax() {
 fn rejects_removed_reactive_binding_spellings_as_unknown_directives() {
     for source in [
         "value $String = \"name\"\n",
-        "read_name |value $String| -> String:\n;\n",
+        "read_name {value $String  -> String:\n}\n",
     ] {
         assert_unknown_directive(source, "String", DirectiveOccurrence::Source);
     }
@@ -2017,15 +2134,14 @@ fn css_template_body_keeps_selector_brackets_as_literal_text() {
     );
     assert_eq!(template_closes, 1);
 
-    let body_literal = token_refs(tokens)
-        .find_map(|token| {
-            (token.tag() == TokenTag::STRING_SLICE_LITERAL)
-                .then(|| string_table.resolve(token.string_id().expect("literal string handle")))
-        })
-        .filter(|value| value.contains("[data-kind=\"cta\"]"))
-        .expect("expected css template body text to include selector brackets");
-
-    assert!(body_literal.contains(".button"));
+    let body_literals: Vec<_> = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| string_table.resolve(token.string_id().expect("literal string handle")))
+        .collect();
+    assert_eq!(
+        body_literals,
+        ["\n.button[data-kind=\"cta\"] { color: red; }\n"]
+    );
 }
 
 #[test]
@@ -2044,6 +2160,16 @@ fn balanced_child_mode_does_not_escape_its_template_frame() {
                 .string_id()
                 .is_some_and(|id| strings.resolve(id).contains("after"))
     }));
+}
+
+#[test]
+fn balanced_child_directive_owns_its_body_inside_an_enclosing_group() {
+    let (lexed, strings) = tokenize_source("[f([$code \"text\": [literal]]):outer]");
+    let bodies: Vec<_> = token_refs(&lexed.tokens)
+        .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
+        .map(|token| strings.resolve(token.string_id().expect("body text handle")))
+        .collect();
+    assert_eq!(bodies, ["text", " [literal]", "outer"]);
 }
 
 #[test]
@@ -3055,18 +3181,129 @@ fn qualified_reference_path_and_selected_symbol_are_separate_tokens() {
     assert_eq!(token_at(tokens, 3).tag(), TokenTag::OPEN_PARENTHESIS);
 }
 
-/// A physical newline ends the qualified reference before the next symbol.
-///
-/// WHAT: `@math` followed by a newline and `square` keeps a NEWLINE token between them.
-/// WHY: same-line termination is the only thing that distinguishes `@math square` from two
-///      statements, so the lexer must keep that boundary observable.
 #[test]
-fn newline_between_path_and_symbol_keeps_them_separate_statements() {
-    let source = "@math\nsquare\n";
-    let (file_tokens, _string_table) = tokenize_source(source);
-    let tokens = file_tokens.tokens.as_ref();
+fn build_qualifiers_are_rejected_on_ordinary_source_paths() {
+    for source in [
+        "@renderer::2026.32.0",
+        "@renderer \t::2026.32.0",
+        "value = @rénderer::2027.2-debug draw",
+        "logo #= @icons/logo.svg::2027.2-preview_1",
+    ] {
+        let (diagnostics, _) = tokenize_source_error(source);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_dependency_clause.build_qualifier_not_allowed"),
+            "{source}"
+        );
+        let start = source.find("::").unwrap() as u32;
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start, start + 2),
+            "{source}"
+        );
+    }
+}
 
-    assert_eq!(token_at(tokens, 1).tag(), TokenTag::PATH);
-    assert_eq!(token_at(tokens, 2).tag(), TokenTag::NEWLINE);
-    assert_eq!(token_at(tokens, 3).tag(), TokenTag::SYMBOL);
+#[test]
+fn a_single_colon_after_a_path_still_opens_the_template_body() {
+    let source = "fragment = [@icons/logo.svg: body]";
+    let (file, _) = tokenize_source(source);
+    let path = find_token_index(&file.tokens, |token| token.tag() == TokenTag::PATH);
+    let delimiter = token_at(&file.tokens, path + 1);
+    assert_eq!(delimiter.tag(), TokenTag::START_TEMPLATE_BODY);
+    let start = source.find(':').unwrap() as u32;
+    assert_eq!(token_byte_range(delimiter), (start, start + 1));
+}
+
+#[test]
+fn config_path_requires_an_attached_separator_and_digit_initial_build() {
+    for source in [
+        "@renderer::",
+        "@renderer::🦋",
+        "@renderer:: 2027.2",
+        "@renderer \t::🦋",
+        "@renderer ::2027.2",
+    ] {
+        let (diagnostics, _) =
+            tokenize_source_error_in_mode(source, TokenizerEntryMode::ProjectConfig);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_dependency_clause.expected_build_qualifier"),
+            "{source}"
+        );
+        let start = source.find("::").unwrap() as u32;
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start, start + 2),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn config_path_retains_the_lossless_build_qualifier_as_path_syntax() {
+    let source = "@renderer::2027.2.0-preview_1 as graphics\n@audio::2027.2-debug-- 🦋\n";
+    let mut strings = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let file = tokenize(
+        source,
+        PathId::ROOT,
+        TokenizerEntryMode::ProjectConfig,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut strings,
+        &mut path_fork,
+        SourceId::COMPILATION_ROOT,
+        &mut spans,
+    )
+    .unwrap();
+    let path = token_at(&file.tokens, 1);
+    let qualifier = file
+        .path_syntax
+        .build_qualifier(path.path_syntax_id().unwrap())
+        .unwrap();
+    assert_eq!(&*qualifier.spelling, "2027.2.0-preview_1");
+    let text = |span| {
+        let range =
+            SourceSpan::new(file.file_id, span).resolve_with(spans.resolver_for(file.file_id));
+        &source[range.start() as usize..range.end() as usize]
+    };
+    assert_eq!(text(path.span()), "@renderer::2027.2.0-preview_1");
+    assert_eq!(text(qualifier.path_span), "@renderer");
+    assert_eq!(text(qualifier.span), "2027.2.0-preview_1");
+    assert_eq!(token_at(&file.tokens, 2).tag(), TokenTag::AS);
+    let alias = token_at(&file.tokens, 3);
+    assert!(token_string_is(alias, &strings, "graphics"));
+    assert_eq!(text(alias.span()), "graphics");
+
+    let commented_path = token_at(&file.tokens, 5);
+    let qualifier = file
+        .path_syntax
+        .build_qualifier(commented_path.path_syntax_id().unwrap())
+        .unwrap();
+    assert_eq!(text(commented_path.span()), "@audio::2027.2-debug");
+    assert_eq!(&*qualifier.spelling, "2027.2-debug");
+}
+
+/// A physical newline keeps a following symbol or `::` outside the path.
+#[test]
+fn a_newline_ends_the_path_before_following_tokens() {
+    for (source, follower) in [
+        ("@math\nsquare\n", TokenTag::SYMBOL),
+        ("@math\n::Square\n", TokenTag::DOUBLE_COLON),
+        ("@math\r ::Square\n", TokenTag::DOUBLE_COLON),
+    ] {
+        let (file, _) = tokenize_source(source);
+        assert_eq!(token_at(&file.tokens, 1).tag(), TokenTag::PATH, "{source}");
+        assert_eq!(
+            token_at(&file.tokens, 2).tag(),
+            TokenTag::NEWLINE,
+            "{source}"
+        );
+        assert_eq!(token_at(&file.tokens, 3).tag(), follower, "{source}");
+    }
 }

@@ -9,17 +9,16 @@ use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::expressions::parse_expression::complete_pending_expression;
 use crate::compiler_frontend::ast::place_access::{
     ReceiverSourceState, classify_expression_source_state,
 };
-use crate::compiler_frontend::ast::templates::template::TemplateType;
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -31,13 +30,12 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, InvalidFieldAccessReason, InvalidReceiverCallReason,
     InvalidTemplateStructureReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::collection_builtin::parse_collection_builtin_member_typed;
@@ -91,101 +89,217 @@ fn next_token_is_assignment_operator(next_token: Option<TokenTag>) -> bool {
     next_token.is_some_and(TokenTag::is_assignment_operator)
 }
 
-/// Builds the expression payload for a declaration reference without choosing an AST node shape.
-///
-/// WHAT: preserves constant-context inlining, placeholder typing and value shape for the
-/// field-access receiver path.
-/// WHY: expression and place parsing share declaration inlining policy, while postfix members
-/// bind the completed receiver ID through the same phase owner.
-pub(crate) fn reference_expression_from_declaration(
-    reference_arg: &Declaration,
-    context: &ScopeContext,
-    _type_interner: &AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    base_span: Option<SourceSpan>,
-) -> Result<OwnedExpr, ExpressionParseError> {
-    declaration_reference_expression(
-        reference_arg,
-        context,
-        expression_builder,
-        const_values,
-        string_table,
-        base_span,
-        context.kind.is_constant_context(),
-    )
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoredTemplateRole {
+    Ordinary,
+    ProjectionBase,
+    TemplateHead,
+    BodyInterpolation,
+    ConstantComposition,
+    Spread,
 }
 
-/// Rejects a stored `$in` helper read outside a composition context.
-///
-/// WHAT: callers classify the read value as a helper first. Identifier, namespace leaf and
-///       const-record field reads all report through this one rule.
-/// WHY: composition stays legal in template and constant contexts, while a runtime value read
-///      is rejected here rather than reaching HIR as a non-renderable template.
-pub(super) fn reject_runtime_slot_insert_helper(
-    context: &ScopeContext,
-    span: Option<SourceSpan>,
-) -> Result<(), ExpressionParseError> {
-    if context.kind.admits_structural_helpers() {
-        return Ok(());
+/// A structural consumption site and the transparent groups between it and its operand.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StoredTemplateUse {
+    role: StoredTemplateRole,
+    groups: usize,
+}
+
+impl StoredTemplateUse {
+    pub(crate) const ORDINARY: Self = Self::new(StoredTemplateRole::Ordinary);
+    pub(crate) const PROJECTION_BASE: Self = Self::new(StoredTemplateRole::ProjectionBase);
+    pub(crate) const TEMPLATE_HEAD: Self = Self::new(StoredTemplateRole::TemplateHead);
+    pub(crate) const BODY_INTERPOLATION: Self = Self::new(StoredTemplateRole::BodyInterpolation);
+    pub(crate) const CONSTANT_COMPOSITION: Self =
+        Self::new(StoredTemplateRole::ConstantComposition);
+    pub(crate) const SPREAD: Self = Self::new(StoredTemplateRole::Spread);
+
+    const fn new(role: StoredTemplateRole) -> Self {
+        Self { role, groups: 0 }
     }
-    Err(templates::invalid_template_structure(
-        InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
-        span,
-    )
-    .into())
+
+    pub(crate) fn inside_group(self) -> Self {
+        Self {
+            groups: self.groups + 1,
+            ..self
+        }
+    }
+
+    /// A complete head item can end at the first non-newline token after the read.
+    ///
+    /// Ordinary expression completion consumes trailing newlines at the same boundary. Looking
+    /// through them here still requires a head separator, so a continued operator or postfix
+    /// cannot turn its left operand into an insert contribution.
+    pub(crate) fn head_item_terminator(
+        token_stream: &AstCursor<'_>,
+        position: usize,
+    ) -> Option<TokenTag> {
+        Self::head_terminator_from(token_stream, position + 1)
+    }
+
+    fn head_terminator_from(token_stream: &AstCursor<'_>, position: usize) -> Option<TokenTag> {
+        let tag = token_stream
+            .token_ref_at(token_stream.after_newlines(position))?
+            .tag();
+        matches!(
+            tag,
+            TokenTag::TEMPLATE_CLOSE | TokenTag::START_TEMPLATE_BODY | TokenTag::COMMA
+        )
+        .then_some(tag)
+    }
+
+    pub(crate) fn at_reference(token_stream: &AstCursor<'_>, use_site: Self) -> Self {
+        use_site.at_operand_boundary(token_stream, token_stream.position() + 1)
+    }
+
+    pub(crate) fn projects_through_groups(self, token_stream: &AstCursor<'_>) -> bool {
+        self.groups != 0 && self.at_completed_operand(token_stream) == Self::PROJECTION_BASE
+    }
+
+    pub(crate) fn at_completed_operand(self, token_stream: &AstCursor<'_>) -> Self {
+        self.at_operand_boundary(token_stream, token_stream.position())
+    }
+
+    pub(crate) fn at_operand_boundary(self, token_stream: &AstCursor<'_>, position: usize) -> Self {
+        let (boundary, complete) = token_stream.after_transparent_groups(position, self.groups);
+        let tag_at = |position| token_stream.token_ref_at(position).map(|token| token.tag());
+        let next = tag_at(boundary);
+        if next == Some(TokenTag::DOT) && tag_at(boundary + 2) != Some(TokenTag::OPEN_PARENTHESIS) {
+            return Self::PROJECTION_BASE;
+        }
+        if !complete {
+            return Self::ORDINARY;
+        }
+        match self.role {
+            StoredTemplateRole::TemplateHead | StoredTemplateRole::Spread
+                if Self::head_terminator_from(token_stream, boundary).is_some() =>
+            {
+                Self::new(self.role)
+            }
+            StoredTemplateRole::BodyInterpolation
+                if tag_at(token_stream.after_newlines(boundary))
+                    == Some(TokenTag::TEMPLATE_CLOSE) =>
+            {
+                Self::BODY_INTERPOLATION
+            }
+            StoredTemplateRole::ConstantComposition
+                if match next {
+                    None | Some(TokenTag::EOF | TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS) => {
+                        true
+                    }
+                    Some(TokenTag::NEWLINE) => !tag_at(token_stream.after_newlines(boundary))
+                        .is_some_and(TokenTag::continues_expression),
+                    _ => false,
+                } =>
+            {
+                Self::CONSTANT_COMPOSITION
+            }
+            _ => Self::ORDINARY,
+        }
+    }
+
+    pub(crate) fn validate(
+        self,
+        reason: Option<InvalidTemplateStructureReason>,
+        span: Option<SourceSpan>,
+        classify_direct: impl FnOnce() -> Result<
+            Option<InvalidTemplateStructureReason>,
+            ExpressionParseError,
+        >,
+    ) -> Result<(), ExpressionParseError> {
+        if let Some(reason) = reason {
+            let reason = match (self, reason) {
+                (Self::SPREAD, InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody) => {
+                    InvalidTemplateStructureReason::SpreadRequiresCompletedValue
+                }
+                (Self::ORDINARY | Self::PROJECTION_BASE | Self::SPREAD, reason) => reason,
+                (
+                    Self::BODY_INTERPOLATION,
+                    InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
+                ) if classify_direct()? == Some(reason) => {
+                    return Ok(());
+                }
+                (Self::BODY_INTERPOLATION, reason) => reason,
+                _ => return Ok(()),
+            };
+            return Err(templates::invalid_template_structure(reason, span).into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_expression(
+        self,
+        expression: ExprId,
+        context: &ScopeContext,
+        expression_builder: &AstExpressionBuilder,
+        const_values: &ConstValueStore,
+        span: Option<SourceSpan>,
+    ) -> Result<(), ExpressionParseError> {
+        if matches!(
+            self,
+            Self::ORDINARY | Self::SPREAD | Self::BODY_INTERPOLATION
+        ) {
+            let reason = expression_template_escape(
+                expression,
+                context,
+                expression_builder,
+                const_values,
+                true,
+            )?;
+            let span = if reason == Some(InvalidTemplateStructureReason::HelperOutsideWrapperSlot)
+                && let ExpressionOperationView::Template(template) =
+                    expression_builder.view(expression)?.operation()
+            {
+                template
+                    .slot_insert_diagnostic_span(&context.template_ir_store.borrow())
+                    .or(span)
+            } else {
+                span
+            };
+            self.validate(reason, span, || {
+                expression_template_escape(
+                    expression,
+                    context,
+                    expression_builder,
+                    const_values,
+                    false,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn reports_record_escape(self) -> bool {
+        matches!(self, Self::ORDINARY | Self::BODY_INTERPOLATION)
+    }
 }
 
-fn declaration_is_slot_insert_helper(
-    declaration: &Declaration,
-    context: &ScopeContext,
-    expression_builder: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-) -> Result<bool, ExpressionParseError> {
-    let Some(initializer) = declaration.value.initializer() else {
-        return Ok(declaration
-            .value
-            .default()
-            .is_some_and(|id| const_values.is_slot_insert_template(id)));
-    };
-    expression_is_slot_insert_helper(initializer, context, expression_builder, const_values)
-}
-
-/// Classifies an authored value as a stored `$in` helper.
-///
-/// WHAT: reads a same-store template root's `SlotInsert` kind, or a stored constant's
-///       `SlotInsertTemplate` kind through `Coerce` views and `Coerced` wrappers.
-pub(super) fn expression_is_slot_insert_helper(
+/// Classify the effective expression, not the spelling of its reference or its output type.
+pub(super) fn expression_template_escape(
     expression: ExprId,
     context: &ScopeContext,
     expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-) -> Result<bool, ExpressionParseError> {
-    let view = expression_builder.view(expression)?;
-    match view.operation() {
-        ExpressionOperationView::Constant(id) => Ok(const_values.is_slot_insert_template(id)),
-        ExpressionOperationView::Coerce { value, .. } => {
-            expression_is_slot_insert_helper(value.id(), context, expression_builder, const_values)
+    include_record_members: bool,
+) -> Result<Option<InvalidTemplateStructureReason>, ExpressionParseError> {
+    match expression_builder.view(expression)?.operation() {
+        ExpressionOperationView::Constant(id) => {
+            Ok(const_values.stored_template_escape(id, include_record_members))
         }
-        ExpressionOperationView::Template(template_value) => {
-            let is_slot_insert = context
-                .template_ir_store
-                .borrow()
-                .get_template(template_value.tir_reference.root)
-                .map(|template_ir| matches!(template_ir.kind, TemplateType::SlotInsert(_)))
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Identifier template reference pointed at a missing same-store template.",
-                    )
-                })?;
-            Ok(is_slot_insert)
-        }
-        // WHY: only a stored constant, a coerced view of one, or a template can classify as a
-        //      slot-insert helper; walking every other composite here would charge each runtime
-        //      reference for classifying its whole initializer.
-        _ => Ok(false),
+        ExpressionOperationView::Coerce { value, .. } => expression_template_escape(
+            value.id(),
+            context,
+            expression_builder,
+            const_values,
+            include_record_members,
+        ),
+        ExpressionOperationView::Template(template) => Ok(context
+            .template_ir_store
+            .borrow()
+            .stored_template_kind(template.tir_reference)
+            .map(|kind| kind.escape_reason())),
+        _ => Ok(None),
     }
 }
 
@@ -206,14 +320,14 @@ pub(crate) fn constant_reference_expression_from_declaration(
     string_table: &mut StringTable,
     base_span: Option<SourceSpan>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    let resolved = declaration_reference_expression(
+    let resolved = reference_expression_from_declaration(
         reference_arg,
         context,
         expression_builder,
         const_values,
         string_table,
         base_span,
-        true,
+        StoredTemplateUse::CONSTANT_COMPOSITION,
     )?;
     materialize_constant_template_expression(
         resolved,
@@ -231,9 +345,8 @@ pub(crate) fn constant_reference_expression_from_declaration(
 ///       authored template expression keeps wrapper identity. This includes a same-module alias
 ///       of a constant and a projected record field. Rebuild that projection exactly like an
 ///       imported template so wrapper composition sees template semantics.
-/// WHY: only `ExpressionOperationView::Template` carries wrapper and slot identity to consumers
-///      that require a compile-time template value, such as child decorators; a bare `Constant`
-///      cannot supply a `TemplateWrapperReference`.
+/// WHY: composition consumers need the template root to route insert contributions and apply
+///      wrappers. A folded constant alone carries neither TIR identity.
 pub(crate) fn materialize_constant_template_expression(
     expression: OwnedExpr,
     context: &ScopeContext,
@@ -243,20 +356,19 @@ pub(crate) fn materialize_constant_template_expression(
     base_span: Option<SourceSpan>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let expression_id = expression.id();
-    let ExpressionOperationView::Constant(value) =
+    let ExpressionOperationView::Constant(original) =
         expression_builder.view(expression_id)?.operation()
     else {
         return Ok(expression);
     };
-    let is_template_wrapper = const_values
-        .metadata(value)
-        .is_some_and(|metadata| metadata.value_kind == ConstValueKind::TemplateWrapper);
-    if !is_template_wrapper
-        || !matches!(
-            const_values.payload(value),
-            Some(ConstValuePayload::Template { .. })
-        )
-    {
+    let mut value = original;
+    while let Some(ConstValuePayload::Coerced(inner)) = const_values.payload(value) {
+        value = *inner;
+    }
+    if !matches!(
+        const_values.payload(value),
+        Some(ConstValuePayload::Template { .. })
+    ) {
         return Ok(expression);
     }
 
@@ -267,10 +379,6 @@ pub(crate) fn materialize_constant_template_expression(
             &mut store,
             expression_builder,
             const_values,
-            context
-                .file_value_resolution
-                .as_ref()
-                .map(|services| &*services.module_resources),
             string_table,
             base_span,
         )?
@@ -278,36 +386,72 @@ pub(crate) fn materialize_constant_template_expression(
     let Some(template) = rebuilt else {
         return Ok(expression);
     };
-    // WHY: the constant occurrence's synthetic provenance must reach the rebuilt template
-    //      expression exactly as the canonical imported-template branch preserves it.
+    // Rebuilding the transparent inner payload must preserve the original value's provenance.
     let provenance = const_values
-        .metadata(value)
+        .metadata(original)
         .map(|metadata| metadata.synthetic_interface_provenance.clone())
         .unwrap_or_default();
-    let template = expression_builder.template(template, ValueMode::ImmutableOwned)?;
+    let type_id = expression_builder.view(expression_id)?.value_type_id()?;
+    let template =
+        expression_builder.typed_template(template, type_id, ValueMode::ImmutableOwned)?;
     Ok(expression_builder.with_synthetic_interface_provenance(template, provenance)?)
 }
 
-/// Shared declaration-reference builder; `resolve_constant` selects whether the consumer's
-/// value contract requires the declaration's compile-time content or the surrounding context's
-/// ordinary reference policy.
-fn declaration_reference_expression(
+/// Resolves one authored declaration read, retaining constant content only when its use needs it.
+pub(crate) fn reference_expression_from_declaration(
     reference_arg: &Declaration,
     context: &ScopeContext,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     base_span: Option<SourceSpan>,
-    resolve_constant: bool,
+    stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    // WHY: classification also validates that a same-store template authority still exists, so
-    //      it runs in every context, and only the rejection is limited to runtime values.
-    if declaration_is_slot_insert_helper(reference_arg, context, expression_builder, const_values)?
-    {
-        reject_runtime_slot_insert_helper(context, base_span)?;
-    }
-    let initializer = reference_arg.value.initializer();
+    let folded = const_values.value_for_path(&reference_arg.id);
     let default = reference_arg.value.default();
+    let classify = |include_record_members| {
+        if let Some(value) = folded.or(default) {
+            Ok(const_values.stored_template_escape(value, include_record_members))
+        } else if let Some(initializer) = reference_arg.value.initializer() {
+            expression_template_escape(
+                initializer,
+                context,
+                expression_builder,
+                const_values,
+                include_record_members,
+            )
+        } else {
+            Ok(None)
+        }
+    };
+    let stored_structure = if stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION {
+        None
+    } else {
+        classify(stored_template_use.reports_record_escape())?
+    };
+    stored_template_use.validate(stored_structure, base_span, || classify(false))?;
+    let initializer = reference_arg.value.initializer();
+    // Ordered sites in a const body read the allocation already bound by the interpreter.
+    // Structural helpers still need their authored template for composition.
+    let live_local = stored_structure.is_none()
+        && stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+        && !context.is_local_const_initializer()
+        && context.is_const_body()
+        && context.is_body_local_declaration(reference_arg);
+    let resolve_constant = context.inlines_authored_constants()
+        && context.is_explicit_compile_time_constant(reference_arg)
+        || !live_local
+            && (context.kind.is_constant_context()
+                || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
+                || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
+                    && stored_structure.is_some())
+                || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                    && (stored_structure.is_some()
+                        || context.is_explicit_compile_time_constant(reference_arg))));
+    // A settled named String reads its binding, not the syntax that produced it.
+    let default = folded
+        .filter(|&id| matches!(const_values.payload(id), Some(ConstValuePayload::String(_))))
+        .or(default);
     let const_record_state = match (initializer, default) {
         (Some(id), _) => {
             expression_builder
@@ -346,6 +490,9 @@ fn declaration_reference_expression(
         }
         if const_record_state != ConstRecordState::ConstRecord
             && let Some(initializer) = initializer
+            && !default.is_some_and(|id| {
+                matches!(const_values.payload(id), Some(ConstValuePayload::String(_)))
+            })
         {
             let mut input = expression_builder
                 .view(initializer)?
@@ -367,10 +514,6 @@ fn declaration_reference_expression(
                     &mut template_store,
                     expression_builder,
                     const_values,
-                    context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| &*services.module_resources),
                     string_table,
                     base_span,
                 )?
@@ -383,9 +526,11 @@ fn declaration_reference_expression(
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
             let reference = match rebuilt {
-                Some(template) => {
-                    expression_builder.template(template, ValueMode::ImmutableOwned)?
-                }
+                Some(template) => expression_builder.typed_template(
+                    template,
+                    reference_arg.type_id,
+                    ValueMode::ImmutableOwned,
+                )?,
                 None => expression_builder.constant(
                     default,
                     reference_arg.type_id,
@@ -415,43 +560,28 @@ fn declaration_reference_expression(
 fn receiver_reference_node(
     reference_arg: &Declaration,
     context: &ScopeContext,
-    type_interner: &AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     base_span: Option<SourceSpan>,
+    stored_template_use: StoredTemplateUse,
 ) -> Result<AstNode, ExpressionParseError> {
     Ok(AstNode {
         kind: NodeKind::ExpressionStatement(
             reference_expression_from_declaration(
                 reference_arg,
                 context,
-                type_interner,
                 expression_builder,
                 const_values,
                 string_table,
                 base_span,
+                stored_template_use,
             )?
             .id(),
         ),
         scope: context.scope.to_owned(),
         span: base_span,
     })
-}
-
-fn receiver_node_type_id(
-    node: &AstNode,
-    expression_builder: &AstExpressionBuilder,
-) -> Result<TypeId, ExpressionParseError> {
-    let NodeKind::ExpressionStatement(expression) = &node.kind else {
-        crate::compiler_bug!(
-            CompilerStage::AstConstruction,
-            "postfix receiver must be an expression statement",
-        );
-    };
-    Ok(expression_builder
-        .view(*expression)?
-        .require_single(ValueReceiverContext::ReceiverBase)?)
 }
 
 pub(super) fn type_id_is_external(type_id: TypeId, type_interner: &AstTypeInterner<'_>) -> bool {
@@ -471,6 +601,7 @@ pub(crate) fn parse_postfix_chain_expression(
     receiver_span: Option<SourceSpan>,
     chain_access: PostfixChainAccess,
     allow_boundary_catch: bool,
+    stored_template_use: StoredTemplateUse,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -490,6 +621,7 @@ pub(crate) fn parse_postfix_chain_expression(
         receiver_node,
         chain_access,
         allow_boundary_catch,
+        stored_template_use,
         context,
         type_interner,
         expression_builder,
@@ -532,6 +664,7 @@ fn parse_postfix_chain_typed(
     mut receiver_node: AstNode,
     chain_access: PostfixChainAccess,
     allow_boundary_catch: bool,
+    stored_template_use: StoredTemplateUse,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -549,6 +682,7 @@ fn parse_postfix_chain_typed(
     while token_stream.position() < token_stream.length()
         && token_stream.current_tag() == TokenTag::DOT
     {
+        let position = token_stream.position();
         token_stream.advance();
 
         // An access that ends immediately after the authored dot has no member name. The dot
@@ -571,7 +705,10 @@ fn parse_postfix_chain_typed(
         }
 
         let member_name = parse_member_name_typed(token_stream, &mut *string_table)?;
-        let receiver_type_id = receiver_node_type_id(&receiver_node, expression_builder)?;
+        let receiver = expression_from_postfix_node(&receiver_node)?;
+        let receiver_type_id = expression_builder
+            .view(receiver)?
+            .require_single(ValueReceiverContext::ReceiverBase)?;
         let member_span = Some(token_stream.current_span());
         let member_context = MemberStepContext {
             receiver_node: &receiver_node,
@@ -586,6 +723,7 @@ fn parse_postfix_chain_typed(
         if let Some(field_access) = parse_field_member_access_typed(
             token_stream,
             member_context.to_owned(),
+            StoredTemplateUse::at_reference(token_stream, stored_template_use),
             type_interner,
             expression_builder,
             const_values,
@@ -595,6 +733,21 @@ fn parse_postfix_chain_typed(
             continue;
         }
 
+        // The receiver can itself have consumed calls or constructors. Only
+        // the interrupted member can be re-entered with the saved arguments.
+        let save_receiver = |mut error: ExpressionParseError| {
+            if let ExpressionParseError::DirectiveOperand(wait) = &mut error {
+                wait.frames.push(
+                    crate::compiler_frontend::ast::directive_wait::DirectiveFrame::Postfix {
+                        position,
+                        receiver,
+                        span: receiver_node.span,
+                        usage: stored_template_use,
+                    },
+                );
+            }
+            error
+        };
         if let Some(collection_builtin_call) = parse_collection_builtin_member_typed(
             token_stream,
             member_context.to_owned(),
@@ -603,7 +756,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match collection_builtin_call {
                 ParsedBuiltinMemberCall::Completed(node) => {
                     receiver_node = node;
@@ -638,7 +793,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match map_builtin_call {
                 ParsedBuiltinMemberCall::Completed(node) => {
                     receiver_node = node;
@@ -671,7 +828,9 @@ fn parse_postfix_chain_typed(
             const_values,
             string_table,
             path_fork,
-        )? {
+        )
+        .map_err(save_receiver)?
+        {
             match receiver_method_call {
                 ParsedReceiverMethodCall::Value(node) => {
                     receiver_node = node;
@@ -709,8 +868,8 @@ fn parse_postfix_chain_typed(
         let next_token = next_token_tag(token_stream);
         let reason = if type_interner
             .environment()
-            .variants_for(receiver_type_id)
-            .is_some()
+            .custom_type_for(receiver_type_id)
+            .is_some_and(CustomTypeDefinition::has_variants)
             && next_token != Some(TokenTag::OPEN_PARENTHESIS)
         {
             if next_token_is_assignment_operator(next_token) {
@@ -814,7 +973,6 @@ fn continue_retained_operand(
         &mut expression,
         super::retained_postfix::RetainedOperandInput {
             chain_access,
-            expected: ExpectedType::Infer,
             value_mode: &ValueMode::ImmutableOwned,
         },
         context,
@@ -869,11 +1027,19 @@ pub fn parse_field_access(
 
     let postfix_node = match postfix {
         ParsedPostfixChain::Node(node) => node,
-        ParsedPostfixChain::Terminating(never_call) => {
+        ParsedPostfixChain::Terminating(mut never_call) => {
             // The chain parsed under a pending typed-error context; this early outcome has no
             // enclosing expression to close it, so the authored receiver and arguments are
             // validated here unless an outer protected parse owns that boundary.
             if !context.defer_typed_error_validation {
+                never_call.complete_operand_calls(
+                    context,
+                    type_interner.environment(),
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?;
                 never_call.validate_typed_errors(expression_builder)?;
             }
             return Ok(ParsedPostfixExpression::Terminating(never_call));
@@ -883,7 +1049,21 @@ pub fn parse_field_access(
         }
     };
 
-    let expression = expression_builder.own(expression_from_postfix_node(&postfix_node)?);
+    let mut expression = expression_builder.own(expression_from_postfix_node(&postfix_node)?);
+    if deferred_context.is_some()
+        && context.completes_calls_eagerly()
+        && !context.stages_expression_calls()
+    {
+        expression = complete_required_const_calls(
+            context,
+            expression,
+            type_interner.environment(),
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+    }
     if token_stream.current_tag().is_assignment_operator() {
         return Ok(ParsedPostfixExpression::Value(expression));
     }
@@ -917,6 +1097,13 @@ fn parse_field_access_with_receiver_access(
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedPostfixChain, ExpressionParseError> {
     let base_span = previous_token_span(token_stream).or_else(|| Some(token_stream.current_span()));
+    let stored_template_use = if token_stream.token_ref_at_offset(2).map(|token| token.tag())
+        == Some(TokenTag::OPEN_PARENTHESIS)
+    {
+        StoredTemplateUse::ORDINARY
+    } else {
+        StoredTemplateUse::PROJECTION_BASE
+    };
 
     // `parse_field_access` completes the chain at the expression-statement boundary, which allows
     // an authored boundary catch there.
@@ -925,14 +1112,15 @@ fn parse_field_access_with_receiver_access(
         receiver_reference_node(
             base_arg,
             context,
-            type_interner,
             expression_builder,
             const_values,
             string_table,
             base_span,
+            stored_template_use,
         )?,
         chain_access,
         true,
+        StoredTemplateUse::ORDINARY,
         context,
         type_interner,
         expression_builder,
@@ -963,11 +1151,11 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
     let receiver_expression = reference_expression_from_declaration(
         base_arg,
         context,
-        type_interner,
         expression_builder,
         const_values,
         string_table,
         base_span,
+        StoredTemplateUse::ORDINARY,
     )?;
 
     parse_postfix_chain_expression(
@@ -976,6 +1164,7 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
         base_span,
         chain_access,
         allow_boundary_catch,
+        StoredTemplateUse::ORDINARY,
         context,
         type_interner,
         expression_builder,

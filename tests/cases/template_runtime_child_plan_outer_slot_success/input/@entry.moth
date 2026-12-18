@@ -5,12 +5,12 @@
 -- This proves the foreign-target rejection is not an over-broad refusal of
 -- named content whenever a nested runtime plan is present.
 
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
-inner #= [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
+inner #String = [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
 
-rows = [:$html:<div data-label="[$slot label]">[inner:[$in tone:inner-red][:[identity("body")]]]</div>[$slot]]
+rows #= [:$html:<div data-label="[$slot label]">[$slot child]</div>[$slot]]
 
-~[rows:[$in label:[identity("outer-label")]][:outer-body]]
+~[rows:[$in child:[inner:[$in tone:inner-red][:[identity("body")]]]][$in label:[identity("outer-label")]][:outer-body]]

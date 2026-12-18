@@ -1,0 +1,46 @@
+@facade/provider as imported
+@facade as forwarded
+
+open #String = [:[$supplied who:Yes]]
+closed #= [open:]
+box #String = [$before "<b>", $after "</b>":[$slot]]
+
+named #= [:[box:[closed]]/[box:[imported.closed]]/[box:[forwarded.closed]]]
+direct #= [:[box:[open:]]/[box:[imported.open:]]/[box:[forwarded.open:]]]
+nested #= [:[box:[[open:]]]/[box:[([open:])]]/[box:[[imported.open:]]]/[box:[([forwarded.open:])]]]
+
+runtime {show Bool -> String:
+    return [:[box:[closed][if show:extra]]/[box:[imported.closed][if show:extra]]/[box:[forwarded.closed][if show:extra]]]
+}
+
+runtime_direct {show Bool -> String:
+    return [:[box:[open:][if show:extra]]/[box:[imported.open:][if show:extra]]/[box:[forwarded.open:][if show:extra]]]
+}
+
+runtime_nested {show Bool -> String:
+    return [:[box:[[open:]][if show:extra]]/[box:[([open:])][if show:extra]]/[box:[[imported.open:]][if show:extra]]/[box:[([forwarded.open:])][if show:extra]]]
+}
+
+TextPair = |direct String, nested [String]|
+
+observe #{value TextPair -> I32:
+    owned ~= copy value
+    writer ~= owned.direct
+    ~writer.push('x')
+    retained = owned.nested.get(0) catch then ""
+    return retained.length()
+}
+
+settled_allocations #{-> I32:
+    row #String = [open:]
+    literal #[String] = [row]
+    ordered #[String] = [:[row]]
+    control [String] = [:[row]]
+    quoted #String = ""
+    empty #[String] = [quoted]
+    return observe(TextPair(row, literal)) * 1000 + observe(TextPair(row, ordered)) * 100 + observe(TextPair(row, control)) * 10 + observe(TextPair(quoted, empty))
+}
+
+identity #= settled_allocations()
+
+~[:[named]|[runtime(false)]|[direct]|[runtime_direct(false)]|[nested]|[runtime_nested(false)]|[runtime_nested(true)]|[identity]]

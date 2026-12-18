@@ -66,8 +66,8 @@ pub(crate) enum CanonicalTypeIdentity {
     /// Public-interface projection never constructs this variant.
     ModulePrivateNominal(ModulePrivateNominalIdentity),
     ExternalOpaque(ExternalOpaqueTypeIdentity),
-    /// Collection identity includes fixed capacity: `None` is growable `{T}`, while `Some(cap)`
-    /// is fixed `{N T}`. Capacity is semantic identity, not an allocation hint.
+    /// Collection identity includes fixed capacity: `None` is growable `[T]`, while `Some(cap)`
+    /// is fixed `[N T]`. Capacity is semantic identity, not an allocation hint.
     Collection {
         element: Box<CanonicalTypeIdentity>,
         fixed_capacity: Option<usize>,
@@ -97,6 +97,21 @@ pub(crate) enum CanonicalTypeIdentity {
 }
 
 impl CanonicalTypeIdentity {
+    pub(crate) fn string() -> Self {
+        Self::Collection {
+            element: Box::new(Self::Builtin(CanonicalBuiltinType::Char)),
+            fixed_capacity: None,
+        }
+    }
+
+    pub(crate) fn is_string(&self) -> bool {
+        matches!(
+            self,
+            Self::Collection { element, fixed_capacity: None }
+                if **element == Self::Builtin(CanonicalBuiltinType::Char)
+        )
+    }
+
     /// Visit this identity and every recursively contained canonical type exactly once per
     /// structural occurrence.
     ///
@@ -170,7 +185,6 @@ impl ModulePrivateNominalIdentity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum CanonicalBuiltinType {
     Bool,
-    String,
     Char,
     Range,
     None,
@@ -633,28 +647,15 @@ pub(crate) fn project_type_id_to_canonical_identity(
         TypeDefinition::Builtin(builtin) => Ok(CanonicalTypeIdentity::Builtin(
             canonical_builtin_for_key(builtin.key),
         )),
-        TypeDefinition::Struct(def) => {
+        TypeDefinition::Custom(def) => {
             let origin = context
                 .nominal_origins
                 .resolve_nominal_origin(def.id)
                 .map_err(|error| {
+                    let kind = if def.has_variants() { "choice" } else { "struct" };
                     InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                         "canonical type projection could not resolve a source-nominal origin for \
-                         struct NominalTypeId({}): {error_msg}",
-                        def.id.0,
-                        error_msg = error.message
-                    ))
-                })?;
-            Ok(CanonicalTypeIdentity::SourceNominal(origin))
-        }
-        TypeDefinition::Choice(def) => {
-            let origin = context
-                .nominal_origins
-                .resolve_nominal_origin(def.id)
-                .map_err(|error| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "canonical type projection could not resolve a source-nominal origin for \
-                         choice NominalTypeId({}): {error_msg}",
+                         {kind} NominalTypeId({}): {error_msg}",
                         def.id.0,
                         error_msg = error.message
                     ))
@@ -725,7 +726,6 @@ pub(crate) fn project_type_id_to_canonical_identity(
 pub(crate) fn canonical_builtin_for_key(key: BuiltinTypeKey) -> CanonicalBuiltinType {
     match key {
         BuiltinTypeKey::Bool => CanonicalBuiltinType::Bool,
-        BuiltinTypeKey::String => CanonicalBuiltinType::String,
         BuiltinTypeKey::Char => CanonicalBuiltinType::Char,
         BuiltinTypeKey::Range => CanonicalBuiltinType::Range,
         BuiltinTypeKey::None => CanonicalBuiltinType::None,
@@ -748,7 +748,6 @@ pub(crate) fn builtin_key_for_canonical_builtin(
 ) -> Option<BuiltinTypeKey> {
     Some(match builtin {
         CanonicalBuiltinType::Bool => BuiltinTypeKey::Bool,
-        CanonicalBuiltinType::String => BuiltinTypeKey::String,
         CanonicalBuiltinType::Char => BuiltinTypeKey::Char,
         CanonicalBuiltinType::Range => BuiltinTypeKey::Range,
         CanonicalBuiltinType::None => BuiltinTypeKey::None,
@@ -909,26 +908,23 @@ fn validate_generic_instance_base_arity(
     nominal_id: NominalTypeId,
     type_environment: &TypeEnvironment,
 ) -> Result<usize, InfrastructureFailure> {
-    let (generic_parameters, kind) = match (
-        type_environment.struct_definition(nominal_id),
-        type_environment.choice_definition(nominal_id),
-    ) {
-        (Some(def), _) => (def.generic_parameters, "struct"),
-        (None, Some(def)) => (def.generic_parameters, "choice"),
-        (None, None) => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "canonical type projection found a generic-instance base NominalTypeId({}) that \
+    let Some(definition) = type_environment.custom_type_definition(nominal_id) else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "canonical type projection found a generic-instance base NominalTypeId({}) that \
                  is neither a registered struct nor a choice; a generic instance must be built \
                  from a known nominal base",
-                    nominal_id.0
-                ),
-            ));
-        }
+                nominal_id.0
+            ),
+        ));
     };
-
-    let list_id = generic_parameters.ok_or_else(|| {
+    let kind = if definition.has_variants() {
+        "choice"
+    } else {
+        "struct"
+    };
+    let list_id = definition.generic_parameters.ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(

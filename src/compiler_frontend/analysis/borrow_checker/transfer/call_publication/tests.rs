@@ -128,8 +128,9 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
 fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
     use super::super::OperationView;
     use super::super::access::operand_index::{AccessReservation, StatementAccessTracker};
-    use super::super::observations::ValueObservations;
-    use super::super::observations::record_call_observations;
+    use super::super::observations::{
+        CallObservationEffects, ValueObservations, record_call_observations,
+    };
     use super::apply_captured_call_batch;
     use crate::compiler_frontend::analysis::borrow_checker::transfer::call_publication::{
         CapturedCallBatch, CapturedDestination,
@@ -422,13 +423,28 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
                 whole_reservation: false,
             });
             let mut observation = ValueObservations::default();
-            let checkpoints =
-                record_call_observations(&mut observation, &state, &tracker, 0, None, false, true);
+            let checkpoints = record_call_observations(
+                &mut observation,
+                &state,
+                &tracker,
+                0,
+                None,
+                CallObservationEffects {
+                    user_call: false,
+                    reads_map_entries: false,
+                    key_writes: None,
+                    defer_writes: true,
+                },
+            );
             if live {
                 let read = state.resolve_place_path(read_local, operations.local_mutable, read_key);
-                observation
-                    .tail
-                    .observe(&state, &footprint(&read, PlaceUse::Read), true, None);
+                observation.tail.observe(
+                    &state,
+                    &footprint(&read, PlaceUse::Read),
+                    true,
+                    None,
+                    None,
+                );
             }
             let conflicts = checkpoints.iter().any(|checkpoint| {
                 checkpoint
@@ -741,7 +757,7 @@ fn publication_distinguishes_identical_old_and_new_carriers() {
             actor: None,
             span: None,
             candidates: Demand::default(),
-            pending: Demand::default(),
+            pending: Default::default(),
         })
     };
 
@@ -762,12 +778,13 @@ fn publication_distinguishes_identical_old_and_new_carriers() {
     observations.split(checkpoint(1));
     observations.tail.read([carrier(cell), carrier(detached)]);
 
-    let mut demand = Demand::default();
+    let mut demand = Default::default();
     observations.backward(&mut demand, |checkpoint, demand| {
         assert!(demand.contains(&carrier(detached)));
         assert_eq!(demand.contains(&carrier(cell)), checkpoint.order == 1);
     });
-    assert_eq!(demand, [carrier(detached)].into_iter().collect());
+    assert_eq!(demand.len(), 1);
+    assert!(demand.contains(&carrier(detached)));
 
     let mut weak = PublicationCarriers::default();
     weak.record(
@@ -788,15 +805,15 @@ fn fresh_call_stores_at_a_collapsed_entry_selector_are_not_singular() {
     };
 
     let source = "\
-Holder = |items {I32}|\n\
-fill |rows ~{Holder}|:\n\
-    ~rows.push(Holder({1}))\n\
-    ~rows.push(Holder({2}))\n\
-;\n\
-probe |rows ~{Holder}| -> I32:\n\
+Holder = |items [I32]|\n\
+fill {rows ~[Holder] :\n\
+    ~rows.push(Holder([1]))\n\
+    ~rows.push(Holder([2]))\n\
+}\n\
+probe {rows ~[Holder]  -> I32:\n\
     fill(~rows)\n\
     return rows.length()\n\
-;";
+}";
     let fixture = PreparedHirFixture::new(source);
     let module = &fixture.hir;
     let types = &module.type_environment;
@@ -851,6 +868,7 @@ probe |rows ~{Holder}| -> I32:\n\
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: None,
+        retention_ports: None,
         scoped_operand_holders: None,
         type_environment: types,
         type_projection: fixture.type_projection(),

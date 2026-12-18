@@ -43,6 +43,7 @@ pub(crate) use specs::{
 pub use specs::{
     CoreStyleDirectiveKind, SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
     StyleDirectiveArgumentValue, StyleDirectiveHandlerSpec, StyleDirectiveKind, StyleDirectiveSpec,
+    TemplateOutputRequirement,
 };
 
 #[cfg(test)]

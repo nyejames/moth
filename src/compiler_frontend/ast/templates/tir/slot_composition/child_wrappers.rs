@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
-use crate::compiler_frontend::ast::templates::tir::slot_layout::collect_tir_slot_layout_with_context;
+use crate::compiler_frontend::ast::templates::tir::slot_layout::collect_tir_slot_schema_with_context;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIr, TemplateIrId, TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
@@ -19,7 +19,8 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 
 use rustc_hash::FxHashMap;
 
-use super::head_chain::HeadChainResolutionInputs;
+use super::contributions::route_tir_fill_nodes_against_schema;
+use super::helpers::WrapperApplicationInputs;
 use super::helpers::{compose_wrapper_application, internal_infrastructure_failure};
 
 type ChildWrapperResult<T> = Result<T, TemplateError>;
@@ -51,16 +52,23 @@ pub(crate) fn wrap_tir_node_in_wrappers_into(
     let mut current_child_node_id = child_node_id;
 
     for wrapper_reference in wrapper_references {
-        let layout = collect_tir_slot_layout_with_context(
+        let schema = collect_tir_slot_schema_with_context(
             store,
             wrapper_reference.root,
             wrapper_reference.context,
         )?;
 
-        if layout.schema.has_any_slots() {
+        if schema.has_any_slots() {
+            let routed = route_tir_fill_nodes_against_schema(
+                store,
+                &schema,
+                &[current_child_node_id],
+                child_span,
+                string_table,
+            )?;
             let resolved = compose_wrapper_application(
                 store,
-                &HeadChainResolutionInputs {
+                &WrapperApplicationInputs {
                     string_table,
                     expressions,
                     const_values,
@@ -68,10 +76,10 @@ pub(crate) fn wrap_tir_node_in_wrappers_into(
                     allow_runtime_plans: false,
                 },
                 *wrapper_reference,
-                &layout,
-                vec![current_child_node_id],
+                &schema,
+                routed,
                 named_fill,
-                child_span,
+                None,
             )?;
 
             let occurrence_id = store.next_child_template_occurrence_id();

@@ -6,15 +6,15 @@ Outcome type T ::
     Empty,
 ;
 
-read_u64 |value U64| -> String:
+read_u64 {value U64  -> String:
     return cast value
-;
-read_outcome |value Outcome of U64| -> String:
+}
+read_outcome {value Outcome of U64  -> String:
     return if value is:
         Some(value as payload) => then read_u64(payload)
         Empty => then "missing"
     ;
-;
+}
 
 empty = Outcome::Empty
 text = read_outcome(empty)

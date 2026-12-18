@@ -45,13 +45,11 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
-    parse_call_arguments_typed_with_expectations,
     parse_call_arguments_typed_with_numeric_retention, parse_call_arguments_without_expectations,
-    parse_generic_call_arguments_typed,
+    parse_generic_call_arguments_typed, parse_source_receiver_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
-    ExpectedParameterType, expectations_from_receiver_method_signature,
-    generic_template_expectations,
+    ExpectedParameterType, expectations_from_source_parameters, generic_template_expectations,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -96,6 +94,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -819,13 +818,9 @@ fn retained_pending_numeric_call(item: &ExpressionRpnItem) -> bool {
 
 /// The authored access and receiving facts of one retained operand member chain.
 ///
-/// WHAT: the chain's own access (`.` or an authored `~` marker), plus the expected type and value
-///       mode the operand position receives.
-/// WHY: those facts describe one operand site and are read together when the retained steps and
-///      their invalid-member occurrence are built, so they travel as one record.
+/// Member bases keep their access and value mode, never the selected result's type.
 pub(crate) struct RetainedOperandInput<'a> {
     pub(crate) chain_access: PostfixChainAccess,
-    pub(crate) expected: ExpectedType,
     pub(crate) value_mode: &'a ValueMode,
 }
 
@@ -857,8 +852,7 @@ pub(crate) fn retain_pending_operand_member_access(
 ) -> Result<(), ExpressionParseError> {
     let RetainedOperandInput {
         chain_access,
-        expected: operand_expected,
-        value_mode: operand_value_mode,
+        value_mode,
     } = input;
     let Some(operand_start) = trailing_operand_start(expression)? else {
         crate::compiler_bug!(
@@ -915,8 +909,7 @@ pub(crate) fn retain_pending_operand_member_access(
                 member_name,
                 member_span,
             },
-            operand_expected,
-            operand_value_mode,
+            value_mode,
             expression_builder,
         )?);
         return Ok(());
@@ -940,20 +933,15 @@ pub(crate) fn retain_pending_operand_member_access(
         path_fork,
     )?;
     expression.push(match invalid_member {
-        Some(occurrence) => invalid_member_operand(
-            operand,
-            steps,
-            occurrence,
-            operand_expected,
-            operand_value_mode,
-            expression_builder,
-        )?,
+        Some(occurrence) => {
+            invalid_member_operand(operand, steps, occurrence, value_mode, expression_builder)?
+        }
         None => retained_operand_item(
             operand,
             steps,
             DeferredExpressionSuffix::None,
-            operand_expected,
-            operand_value_mode,
+            ExpectedType::Infer,
+            value_mode,
             expression_builder,
         )?,
     });
@@ -1439,11 +1427,12 @@ pub(crate) fn retain_operand_handling_suffix(
         return Ok(());
     }
 
+    let expected = operand_evaluation_expected(&operand, expected_type);
     expression.push(retained_operand_item(
         operand,
         Vec::new(),
         suffix,
-        expected_type,
+        expected,
         value_mode,
         expression_builder,
     )?);
@@ -1486,10 +1475,7 @@ fn retained_operand_item(
     Ok(ExpressionRpnItem::PendingNumericExpression {
         expression: Box::new(DeferredExpression::OperandContinuation(Box::new(
             RetainedOperandContinuation {
-                // A group carries the authored receiving context its own fragment completes with;
-                // every other operand completes with its own value so the fragment boundary still
-                // owns the coercion of the suffix result.
-                expected: operand_evaluation_expected(&operand, expected),
+                expected,
                 operand,
                 steps,
                 suffix,
@@ -1512,7 +1498,6 @@ fn invalid_member_operand(
     operand: Vec<ExpressionRpnItem>,
     steps: Vec<RetainedPostfixStep>,
     occurrence: body_symbol::PendingNumericMemberAccess,
-    expected: ExpectedType,
     value_mode: &ValueMode,
     expression_builder: &AstExpressionBuilder,
 ) -> Result<ExpressionRpnItem, ExpressionParseError> {
@@ -1520,7 +1505,7 @@ fn invalid_member_operand(
     Ok(ExpressionRpnItem::PendingNumericExpression {
         expression: Box::new(DeferredExpression::OperandContinuation(Box::new(
             RetainedOperandContinuation {
-                expected: operand_evaluation_expected(&operand, expected),
+                expected: ExpectedType::Infer,
                 operand,
                 steps,
                 suffix: DeferredExpressionSuffix::None,
@@ -1545,7 +1530,7 @@ pub(crate) fn grouped_evaluation_expected(outer_expected: ExpectedType) -> Expec
     }
 }
 
-/// The receiving context one retained operand's own fragment completes with.
+/// The receiving context for a retained handling suffix without member steps.
 ///
 /// WHY: only a grouped operand inherits the authored receiving context. Every other operand completes
 ///      with its own value, so the fragment boundary still owns the coercion of the suffix result.
@@ -2075,8 +2060,9 @@ fn parse_retained_postfix_steps(
                 scope_context,
                 declared_owner_id,
                 member_name,
+                member_span,
                 type_interner.environment(),
-            )
+            )?
             && let Some(template) =
                 scope_context.lookup_generic_function_template(&method_entry.function_path)
         {
@@ -2467,8 +2453,9 @@ fn parse_retained_postfix_steps(
                 scope_context,
                 type_id,
                 member_name,
+                member_span,
                 type_interner.environment(),
-            )
+            )?
         {
             if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
                 return Err(calls_data::invalid_receiver_call(
@@ -2496,9 +2483,11 @@ fn parse_retained_postfix_steps(
                 member_span,
             )?;
 
-            let initial_expectations = expectations_from_receiver_method_signature(
+            let initial_expectations = expectations_from_source_parameters(
                 &method_entry.signature.parameters[1..],
                 path_fork,
+                method_entry.function_path,
+                scope_context,
             );
             let argument_syntax = CallArgumentSyntax::Supported {
                 callee_name: Some(member_name),
@@ -2508,7 +2497,7 @@ fn parse_retained_postfix_steps(
             let (method_path, signature, generic_request, arguments) = if let Some(template) =
                 generic_template
             {
-                let raw_arguments = parse_call_arguments_typed_with_expectations(
+                let raw_arguments = parse_source_receiver_arguments_ready(
                     token_stream,
                     scope_context,
                     type_interner,
@@ -2516,7 +2505,7 @@ fn parse_retained_postfix_steps(
                     const_values,
                     string_table,
                     &initial_expectations,
-                    argument_syntax,
+                    member_name,
                     path_fork,
                 )?;
                 let instantiation =
@@ -2610,6 +2599,7 @@ fn parse_retained_postfix_steps(
                 DeferredReceiverCall {
                     method_path,
                     method_name: member_name,
+                    evaluation: method_entry.evaluation,
                     callee: DeferredReceiverCallee::Concrete(signature),
                     unchanged_expectations: if generic_template.is_none() {
                         Some(initial_expectations)
@@ -2709,8 +2699,8 @@ fn unknown_member_diagnostic(
 ) -> ExpressionParseError {
     let reason = if type_interner
         .environment()
-        .variants_for(receiver_type_id)
-        .is_some()
+        .custom_type_for(receiver_type_id)
+        .is_some_and(CustomTypeDefinition::has_variants)
         && next_token != Some(TokenTag::OPEN_PARENTHESIS)
     {
         if next_token.is_some_and(TokenTag::is_assignment_operator) {

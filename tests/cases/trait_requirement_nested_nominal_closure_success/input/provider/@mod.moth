@@ -19,12 +19,12 @@ Maker = |
 |
 
 $export
-make_maker || -> Maker:
+make_maker {  -> Maker:
     return Maker(label = "maker")
-;
+}
 
-boxed |this Maker| -> Box of Helper:
+boxed {this Maker  -> Box of Helper:
     return Box(Helper(text = this.label))
-;
+}
 
 Maker must BOX_SOURCE

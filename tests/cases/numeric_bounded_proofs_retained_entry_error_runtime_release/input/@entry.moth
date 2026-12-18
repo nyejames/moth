@@ -4,23 +4,23 @@
 -- profiles: the U8 plus I8 operation completes in I16, which the bounded Wasm scalar step
 -- does not lower.
 
-u8_sum |left U8, right I8| -> I16:
+u8_sum {left U8, right I8  -> I16:
     return left + right
-;
+}
 
-i64_identity |value I64| -> I64:
+i64_identity {value I64  -> I64:
     return value + 0
-;
+}
 
-power_u8 |base U8, exponent U8| -> U32:
+power_u8 {base U8, exponent U8  -> U32:
     wide U32 = cast base
     power U32 = cast exponent
     return wide ^ power
-;
+}
 
-increment_u32 |value U32| -> U32:
+increment_u32 {value U32  -> U32:
     return value + 1
-;
+}
 
 exact_sum = u8_sum(200, 100)
 exact_identity = i64_identity(-9223372036854775808)

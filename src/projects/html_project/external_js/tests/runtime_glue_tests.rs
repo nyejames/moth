@@ -263,10 +263,7 @@ fn generate_module_glue_rejects_missing_js_lowering_but_accepts_nonmodule_loweri
                 return_contract: external_returns(Vec::new(), None),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
-                lowerings: ExternalFunctionLowerings {
-                    js: lowering,
-                    wasm: None,
-                },
+                lowerings: ExternalFunctionLowerings { js: lowering },
             })
             .expect("test function should register");
 
@@ -636,7 +633,6 @@ fn generate_module_glue_projects_never_external_exports() {
                     js: Some(ExternalJsLowering::ExternalModuleExport {
                         export_name: "halt".to_owned(),
                     }),
-                    wasm: None,
                 },
             },
         )
@@ -1646,7 +1642,6 @@ fn create_registry_with_export(
                     js: Some(ExternalJsLowering::ExternalModuleExport {
                         export_name: export_name.to_owned(),
                     }),
-                    wasm: None,
                 },
             },
         )

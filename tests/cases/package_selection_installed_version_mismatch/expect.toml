@@ -1,0 +1,17 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-CONFIG-0001"]
+message_contains = [
+    "'2027.2' for config setting 'version'",
+    "Expected 2027.2-debug.",
+]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+reason = "invalid_config.invalid_project_setting_value"
+path = "input/packages/renderer/2027.2-debug/@config.moth"
+line = 3
+column = 15

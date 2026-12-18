@@ -57,6 +57,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::templates::template::Template;
 
 use super::node::{TemplateIr, TemplateIrNode, TirSlotPlaceholder};
+use crate::compiler_frontend::source::SourceSpan;
 
 use super::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirSlotResolution, TirSlotResolutionOverlay,
@@ -423,6 +424,30 @@ impl<'a> TirView<'a> {
         self.store.slot_placeholder(occurrence)
     }
 
+    /// A forwarded receiver is filled by the outer application, not by
+    /// the declaration that supplied its capacity. An ordinary child starts
+    /// an independent construction and must not inherit that attribution.
+    pub(super) fn receiver_span(
+        &self,
+        node: &TemplateIrNode,
+        enclosing: Option<SourceSpan>,
+    ) -> Result<Option<SourceSpan>, InfrastructureFailure> {
+        if node.inherits_slot_contract {
+            // A guard shares its parent's proof. A projected receiver
+            // also carries the original application site, even when local
+            // reconstruction has flattened the enclosing construction.
+            return Ok(if node.is_head_receiver_application {
+                enclosing.or(node.span)
+            } else {
+                enclosing
+            });
+        }
+        if node.is_head_receiver_application {
+            return Ok(enclosing.or(self.root_template()?.span).or(node.span));
+        }
+        Ok(None)
+    }
+
     /// Resolves the root template or reports broken store authority.
     pub(crate) fn root_template(&self) -> Result<&'a TemplateIr, InfrastructureFailure> {
         self.store.get_template(self.identity.root).ok_or_else(|| {
@@ -431,6 +456,19 @@ impl<'a> TirView<'a> {
                 self.identity.root
             ))
         })
+    }
+
+    /// Plan markers refer to render roots owned by the application, not
+    /// by each replay site. Visit those roots once under this exact view.
+    pub(in crate::compiler_frontend::ast::templates) fn render_roots(
+        &self,
+    ) -> Result<impl Iterator<Item = TemplateIrNodeId> + 'a, InfrastructureFailure> {
+        let template = self.root_template()?;
+        let plan = template
+            .runtime_slot_plan
+            .map(|id| super::slot_plan::runtime_slot_plan_roots(self.store, id))
+            .transpose()?;
+        Ok(std::iter::once(template.root).chain(plan.into_iter().flatten()))
     }
 
     /// Returns an immutable borrow of the effective node at `node_ref`.

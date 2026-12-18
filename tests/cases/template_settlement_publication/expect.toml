@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<p>Draft</p>|<p>Draft</p>|<p>Draft</p>|21\n|<p></p>|<p></p>|<p></p>\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>\n|//\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>|<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>|chosen/chosen/chosen|Draft/Draft/Draft/Draft/Draft/Draft\n|<b>0 </b>/<b>0 </b>/<b>0 </b>|///\n|<b></b>/<b></b>/<b></b>|<b>0 </b>/<b>0 </b>/<b>0 </b>|///|<p>Draft</p>\n<p>Head</p>/<p>Head</p>/<p>Head</p>|<p>Head</p>/<p>Head</p>/<p>Head</p>\nok/ok/ok|ok/ok/ok|LXR/LXR/LXR/LXR|LX/LX|Draft/Draft|<p>Draft</p>"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<p>Draft</p>|<p>Draft</p>|<p>Draft</p>|21\n|<p></p>|<p></p>|<p></p>\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>\n|//\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>\n|<b></b>/<b></b>/<b></b>|<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>/<p>Draft</p>|chosen/chosen/chosen|Draft/Draft/Draft/Draft/Draft/Draft\n|<b>0 </b>/<b>0 </b>/<b>0 </b>|///\n|<b></b>/<b></b>/<b></b>|<b>0 </b>/<b>0 </b>/<b>0 </b>|///|<p>Draft</p>\n<p>Head</p>/<p>Head</p>/<p>Head</p>|<p>Head</p>/<p>Head</p>/<p>Head</p>\nok/ok/ok|ok/ok/ok|LXR/LXR/LXR/LXR|LX/LX|Draft/Draft|<p>Draft</p>"

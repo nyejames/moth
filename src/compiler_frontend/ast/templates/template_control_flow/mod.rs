@@ -9,14 +9,17 @@ mod const_folding;
 mod types;
 mod validation;
 
+pub(super) use validation::find_in_expression_templates;
+
 pub(crate) use const_eval::{
     collect_option_capture_binding_path, inline_source_consts_for_const_required_expression,
     inline_source_consts_for_const_required_if_condition, loop_body_const_evaluation_bindings,
 };
 pub(crate) use const_folding::{
-    ConstCollectionCursor, ConstRangeCursor, TemplateBindingValue, TemplateFoldBinding,
-    build_collection_iteration_bindings, build_range_iteration_bindings, const_collection_items,
-    const_collection_step, const_iteration_index,
+    ConstCollectionCursor, ConstRangeCursor, ConstRangeOperands, TemplateBindingValue,
+    TemplateFoldBinding, build_collection_iteration_bindings, build_range_iteration_bindings,
+    const_collection_items, const_collection_step, const_iteration_index,
+    const_range_operand_value, constant_range_count,
 };
 pub(crate) use types::{
     TemplateBodyParseMode, TemplateBranchSelector, TemplateBranchSelectorDraft,

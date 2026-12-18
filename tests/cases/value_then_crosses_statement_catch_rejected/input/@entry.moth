@@ -1,6 +1,6 @@
-can_error || -> Error!:
+can_error {  -> Error!:
     return! Error("bad")
-;
+}
 
 value = if true:
     can_error() catch:

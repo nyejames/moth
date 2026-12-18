@@ -1,0 +1,6 @@
+@project version, author, license
+
+version_text = if version is |value| then value else "unversioned"
+author_text = if author is |value| then value else "no author"
+license_text = if license is |value| then value else "no license"
+~[:<p>[version_text]:[author_text]:[license_text]</p>]

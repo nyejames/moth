@@ -91,8 +91,9 @@ pub(super) fn parse_receiver_method_call_typed(
         scope_context,
         receiver_type_id,
         member_name,
+        member_span,
         type_interner.environment(),
-    ) {
+    )? {
         let node = source_methods::parse_source_receiver_method_target_call_typed(
             source_methods::SourceReceiverMethodCallInput {
                 token_stream,

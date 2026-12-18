@@ -37,7 +37,7 @@ pub(crate) fn lower_terminator(
         } => {
             let lowered_condition = lower_expression(context, *condition, statements)?;
             Ok(WasmLirTerminator::Branch {
-                condition: lowered_condition.value,
+                condition: lowered_condition,
                 then_block: resolve_block_id(context, *then_block)?,
                 else_block: resolve_block_id(context, *else_block)?,
             })
@@ -50,7 +50,7 @@ pub(crate) fn lower_terminator(
                 .values(*values);
             let mut lowered_values = Vec::with_capacity(values.len());
             for value in values {
-                lowered_values.push(lower_expression(context, *value, statements)?.value);
+                lowered_values.push(lower_expression(context, *value, statements)?);
             }
             Ok(WasmLirTerminator::Return {
                 values: lowered_values,
@@ -73,7 +73,7 @@ pub(crate) fn lower_terminator(
             let values = context.module_context.hir_module.expressions.values(*args);
             let mut lowered_args = Vec::with_capacity(values.len());
             for value in values {
-                lowered_args.push(lower_expression(context, *value, statements)?.value);
+                lowered_args.push(lower_expression(context, *value, statements)?);
             }
             let callee = lower_call_callee(context, target)?;
             statements.push(WasmLirStmt::Call {
@@ -142,7 +142,7 @@ pub(crate) fn lower_terminator(
             statements.push(WasmLirStmt::Call {
                 results: Vec::new(),
                 callee: WasmCalleeRef::Import(import),
-                args: vec![message.value],
+                args: vec![message],
             });
 
             // A returning host must still end this unrecoverable invocation.

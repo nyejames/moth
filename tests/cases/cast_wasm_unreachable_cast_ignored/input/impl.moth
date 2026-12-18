@@ -1,25 +1,25 @@
-unused_helper |value I32| -> String:
+unused_helper {value I32  -> String:
     text String = cast value
     return text
-;
-left || -> I32:
+}
+left {  -> I32:
     return 1
-;
+}
 
-right || -> I32:
+right {  -> I32:
     return 1
-;
+}
 
 -- Only the eliminated handler requests this instance and implicit failure lane.
-pruned_materialisation type T |value T| -> String:
+pruned_materialisation type T {value T  -> String:
     return "dead-handler-materialisation"
-;
+}
 
-parse_unreachable |text String| -> I32:
+parse_unreachable {text String  -> I32:
     return cast text
-;
+}
 
-compare |value I32| -> Bool:
+compare {value I32  -> Bool:
     result = left() is right() catch |caught_error|:
         ignored_code U32 = caught_error.code
         text String = cast value
@@ -29,4 +29,4 @@ compare |value I32| -> Bool:
         then false
     ;
     return result
-;
+}

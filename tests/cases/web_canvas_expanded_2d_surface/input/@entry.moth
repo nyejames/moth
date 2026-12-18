@@ -1,6 +1,6 @@
 @builder/web/canvas
 
-run |id String| -> String, Error!:
+run {id String  -> String, Error!:
     canvas_ref ~= canvas.get_canvas(id)!
     canvas.set_canvas_size(~canvas_ref, 320, 180)
 
@@ -60,7 +60,7 @@ run |id String| -> String, Error!:
     canvas.restore(~ctx)
 
     return "expanded_canvas_ok"
-;
+}
 
 result = run("game") catch:
     then "expanded_canvas_error"

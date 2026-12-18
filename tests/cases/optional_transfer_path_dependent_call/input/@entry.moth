@@ -1,5 +1,5 @@
-consume |value ~String|:
-;
+consume {value ~String :
+}
 
 data ~= "hello"
 flag = false

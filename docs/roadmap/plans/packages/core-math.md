@@ -16,10 +16,10 @@ an explicit dependency clause.
 ### Current-state capsule
 
 ```text
-STATUS: the accepted scalar expansion is delivered; package programme remains active in parallel
+STATUS: the accepted scalar expansion is delivered. The main roadmap controls when package work resumes.
 CURRENT_SLICE: exact F64-only API migration delivered through shared numeric/binding owners
-BLOCKERS: compile-time folding waits for Core const evaluation and its accepted Math precision contract
-NEXT_ACTION: retain coverage and finite-boundary ownership; consume later generic/precision work and Wasm Math delivery through their owners
+BLOCKERS: Math folding needs an accepted compile-time F64 precision and numeric-failure contract
+NEXT_ACTION: consume the coordinated lowercase constant-name cutover, retaining coverage and finite-boundary ownership, then later generic/precision work and Wasm Math delivery through their owners
 ```
 
 Math was activated ahead of `@core/random`, `@core/time` and the queued `@core/text` v1 slice because
@@ -38,11 +38,21 @@ implementation-relevant facts are:
   `acosh`, `atanh` are unary; `atan2(y, x)`, `pow(base, exponent)`, `hypot(x, y)`, `min(a, b)`,
   `max(a, b)` are binary; `clamp(x, min, max)` is ternary.
 - Every parameter and result has exact Moth `F64` and ABI `F64`, positional-only arguments, shared access and a fresh result. No function declares an error channel.
-- `PI`, `TAU`, `E`, `SQRT_2`, `LN_2` and `LN_10` are compile-time `F64` constants that fold into
+- The current compiler registers `PI`, `TAU`, `E`, `SQRT_2`, `LN_2` and `LN_10` as compile-time `F64` constants that fold into
   expressions and produce no runtime lookup.
 - Each function lowers to one `ExternalJsLowering::InlineExpression` over the host `Math` object;
   `clamp` lowers to `Math.min(Math.max(x, min), max)`. No Math runtime helper module exists.
 - No function has a Wasm lowering, so HTML-Wasm rejects any reachable Math call before lowering.
+
+### Accepted source-name cutover
+
+The final naming contract exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and
+`ln_10`. All ordinary Moth value constants use `snake_case`. The coordinated
+source cutover changes registrations, imports, aliases and executable cases
+together, without compatibility aliases. Preserve each exact F64 value and
+host implementation identity. The uppercase source names in the current
+inventory and recorded evidence below describe the pre-cutover compiler.
+They do not override the [canonical Math contract](../../../docs/packages/core/math/math.mtf).
 
 ### Numeric checkpoint handoff
 
@@ -97,8 +107,8 @@ numerical contract, not a transliteration of the JS expressions.
 
 ### Constant evaluation boundary
 
-Math folding waits for the shared Core const-eval prerequisite **and** for an accepted compile-time
-contract covering exact F64 semantics and numeric failure. An eligible scalar signature alone does not settle
+The shared Core evaluator is available. Math folding still needs an accepted compile-time
+contract for exact F64 semantics and numeric failure. An eligible scalar signature alone does not settle
 that contract. Add no Math-local interpreter, callback registry, package-name dispatch or
 placeholder evaluator metadata.
 

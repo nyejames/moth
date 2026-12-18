@@ -4,7 +4,7 @@ use super::*;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
-    SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenTag,
+    SourceTokens, TestSourceTokensBuilder, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::TokenFactView;
 use std::sync::Arc;
@@ -55,8 +55,21 @@ fn runtime_binding_is_a_statement_but_not_a_header_declaration() {
 
 #[test]
 fn function_and_compile_time_bindings_are_header_declarations() {
-    assert!(classify_after(vec![TokenTag::TYPE_PARAMETER_BRACKET]).starts_header_declaration());
-    assert!(classify_after(vec![TokenTag::HASH]).starts_header_declaration());
+    for tags in [
+        vec![TokenTag::OPEN_CURLY],
+        vec![TokenTag::HASH, TokenTag::OPEN_CURLY],
+        vec![TokenTag::TYPE],
+    ] {
+        assert_eq!(classify_after(tags), SymbolStatementStart::Function);
+    }
+    assert_eq!(
+        classify_after(vec![TokenTag::HASH]),
+        SymbolStatementStart::CompileTimeBinding
+    );
+    assert_eq!(
+        classify_after(vec![TokenTag::TYPE_PARAMETER_BRACKET]),
+        SymbolStatementStart::Other
+    );
 }
 
 #[test]
@@ -67,12 +80,6 @@ fn qualified_match_arm_is_not_a_choice_declaration() {
     let classification = classify_symbol_statement_start_at_source(&owner, 0);
     assert_eq!(classification, SymbolStatementStart::Other);
     assert!(!classification.starts_header_declaration());
-
-    let current_index = TokenIndex::try_from_index(0).expect("test cursor index should fit");
-    assert!(
-        !starts_duplicate_top_level_header_declaration_at_source(&owner, current_index),
-        "qualified match arms in the entry body are not choice declarations"
-    );
 }
 
 #[test]

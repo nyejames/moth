@@ -6,9 +6,9 @@ nested #= [:<aside>[$slot note]</aside>]
 [$in head:<meta name="builder-direct" content="builder-root-head-sentinel">]
 [:<p>body alpha</p>]
 
-runtime_message || -> String:
+runtime_message {  -> String:
     return "runtime omega"
-;
+}
 
 message = runtime_message()
 ~[: [message]]

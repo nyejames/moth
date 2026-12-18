@@ -5,5 +5,5 @@ looped #= [:<ul>[loop 0 to 2 |i|:[$slot x]]</ul>]
 
 name = "Priya"
 
-~[:[name]|[looped]]
+~[:[name]|[looped:]]
 ~[:[looped:[$in x:"*"]]]

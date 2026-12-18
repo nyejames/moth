@@ -4,9 +4,9 @@ LABEL_TEXT must:
     text |This| -> String
 ;
 
-text |this Label| -> String:
+text {this Label  -> String:
     return this.value
-;
+}
 
 Label must LABEL_TEXT
 

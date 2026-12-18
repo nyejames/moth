@@ -3,13 +3,13 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 ### Two ways to produce text
 
 [codeblock, $code "moth":
-    TEXT must:
-        text |This| -> String
-    ;
+    TEXT = {
+        text {This -> String},
+    }
 
-    FALLIBLE_TEXT must:
-        try_text |This| -> String, Error!
-    ;
+    FALLIBLE_TEXT = {
+        try_text {This -> String, Error!},
+    }
 
     TEXT must not FALLIBLE_TEXT
 ]
@@ -18,4 +18,5 @@ Some trait contracts are mutually exclusive. A type cannot claim both.
 
 ### Symmetric
 
-The relation goes both ways. Saying `A must not B` also means `B must not A` in effect.
+The relation goes both ways. Saying `A must not B` also means `B must not A`.
+Every eligible type satisfies `ANY`, so neither side can name it.

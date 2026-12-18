@@ -353,7 +353,7 @@ fn copy_tir_node_with_active_slot_plan(
 
     let span = source_node.span;
 
-    match source_node.kind {
+    let copied: Result<_, TemplateError> = match source_node.kind {
         TemplateIrNodeKind::Text {
             text,
             byte_len,
@@ -383,14 +383,19 @@ fn copy_tir_node_with_active_slot_plan(
             if let Some(identity_remap) = identity_remap.as_deref_mut() {
                 identity_remap.record_expression_site(site_id, copied_site_id);
             }
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::DynamicExpression {
                     expression,
                     origin,
                     site_id: copied_site_id,
                 },
                 span,
-            ));
+            );
+            node.ordered_role = source_node.ordered_role;
+            node.authored_spread = source_node.authored_spread;
+            node.ordinary_head_item = source_node.ordinary_head_item;
+            node.is_head_text_operand = source_node.is_head_text_operand;
+            let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)
                 .map_err(TemplateError::from)?;
@@ -417,7 +422,7 @@ fn copy_tir_node_with_active_slot_plan(
                 ));
             }
 
-            copy_state.record_slot();
+            copy_state.record_slot(placeholder.closed);
             let source_occurrence_id = placeholder.occurrence_id;
             let copied_occurrence_id = store.next_slot_occurrence_id();
             if let Some(identity_remap) = identity_remap.as_deref_mut() {
@@ -517,14 +522,17 @@ fn copy_tir_node_with_active_slot_plan(
             let reference = reference
                 .with_root(new_child_id)
                 .with_context(reference_context);
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut node = TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference,
                     occurrence_id: copied_occurrence_id,
                 },
                 span,
-            ));
-            Ok(node_id)
+            );
+            node.is_head_receiver_application = source_node.is_head_receiver_application;
+            node.inherits_slot_contract = source_node.inherits_slot_contract;
+            node.ordered_role = source_node.ordered_role;
+            Ok(store.push_node(node))
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {
@@ -668,20 +676,24 @@ fn copy_tir_node_with_active_slot_plan(
             Ok(node_id)
         }
 
-        TemplateIrNodeKind::AggregateOutput => {
-            let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::AggregateOutput,
-                span,
-            ));
-            Ok(node_id)
-        }
+        // The immutable marker identifies its owning loop through forwarding
+        // and scratch copies. It has no occurrence or expression site to remint.
+        TemplateIrNodeKind::AggregateOutput => Ok(source_node_id),
 
         // A copied retained position is its own document-order splice: the copy re-mints every
         // expression site the position owns, copies the subtree its role names, and registers its
         // own intake under the same body domain.
+        TemplateIrNodeKind::Provenance(_) => Ok(source_node_id),
         TemplateIrNodeKind::RetainedNumericIntake(role) => {
             let copied_role = match role {
-                RetainedNumericIntakeRole::HeadExpression { expression_site } => {
+                RetainedNumericIntakeRole::Expression {
+                    expression_site,
+                    origin,
+                    output,
+                    routed_argument,
+                    receiver_witness,
+                    text_body_interpolation,
+                } => {
                     copy_state.record_dynamic_expression();
 
                     let copied_site = remap_expression_site_id(store);
@@ -689,8 +701,13 @@ fn copy_tir_node_with_active_slot_plan(
                         identity_remap.record_expression_site(expression_site, copied_site);
                     }
 
-                    RetainedNumericIntakeRole::HeadExpression {
+                    RetainedNumericIntakeRole::Expression {
                         expression_site: copied_site,
+                        origin,
+                        output,
+                        routed_argument,
+                        receiver_witness,
+                        text_body_interpolation,
                     }
                 }
 
@@ -809,16 +826,27 @@ fn copy_tir_node_with_active_slot_plan(
                 }
             };
 
-            let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::RetainedNumericIntake(copied_role),
-                span,
-            ));
+            let mut node =
+                TemplateIrNode::new(TemplateIrNodeKind::RetainedNumericIntake(copied_role), span);
+            node.authored_spread = source_node.authored_spread;
+            node.ordinary_head_item = source_node.ordinary_head_item;
+            node.is_head_text_operand = source_node.is_head_text_operand;
+            let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)
                 .map_err(TemplateError::from)?;
             Ok(node_id)
         }
+    };
+    let copied = copied?;
+    if let Some(capture) = source_node.ordered_slot_capture {
+        store.node_mut(copied)?.ordered_slot_capture = Some(capture);
+        copy_state
+            .ordered_capture_remaps
+            .entry(source_node_id)
+            .or_insert(copied);
     }
+    Ok(copied)
 }
 
 /// Copies a retained control-flow body and its optional prepared loop wrapper.
@@ -840,6 +868,7 @@ fn copy_retained_control_flow_body(
     )?;
 
     let copied_render_unit = match render_unit {
+        Some(RetainedControlFlowRenderUnit::Ordered) => render_unit,
         Some(RetainedControlFlowRenderUnit::Conditional) => {
             Some(RetainedControlFlowRenderUnit::Conditional)
         }
@@ -934,6 +963,10 @@ fn copy_tir_template_with_active_slot_plan(
         new_root,
         crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
     )?;
+    store.remap_ordered_slot_fold_sources(template_id, &child_state.ordered_capture_remaps);
+    copy_state
+        .ordered_capture_remaps
+        .extend(child_state.ordered_capture_remaps);
     if let Some(identity_remap) = identity_remap {
         identity_remap
             .reachability

@@ -36,16 +36,18 @@ value = [$in style: color: red;]
 
 #[test]
 fn standalone_supplied_guard_value_is_rejected() {
-    let source = r#"
-value = [$supplied title: hi]
-"#;
-
-    let failure = parse_single_file_ast_diagnostic(source);
-    crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
+    for source in [
+        "value = [$supplied title: hi]\n",
+        "read {-> String:\n amount = 2\n return [$supplied title:[amount]] }\n",
+        "identity #{n I32 -> I32: return n}\nread {-> String:\n amount = 2\n return [$supplied title:[amount + identity(2)]] }\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.wrong_context"),
+        );
+    }
 }
 
 #[test]

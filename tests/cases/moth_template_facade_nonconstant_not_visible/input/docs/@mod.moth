@@ -7,6 +7,6 @@ LocalCard = |
 |
 
 $export
-render_local || -> String:
+render_local {  -> String:
     return "runtime"
-;
+}

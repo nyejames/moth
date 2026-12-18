@@ -1,4 +1,4 @@
-display |maybe_name String?| -> String:
+display {maybe_name String?  -> String:
     name = "outer"
     label = if maybe_name is |name|:
         then name
@@ -6,4 +6,4 @@ display |maybe_name String?| -> String:
         then "guest"
     ;
     return label
-;
+}

@@ -8,6 +8,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::field_access::project_explicit_const_record_field;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, StatementExpression,
 };
@@ -30,6 +31,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -83,7 +85,7 @@ pub(crate) fn parse_if_suffix(
 
     ensure_suffix_ends_at_body_start(token_stream)?;
     token_stream.advance(); // consume `:`
-    let (mut condition, then_context) = match parsed_header {
+    let (mut condition, mut then_context) = match parsed_header {
         ParsedIfHeader::BoolCondition { condition } => {
             let then_context =
                 context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
@@ -181,6 +183,15 @@ pub(crate) fn parse_if_suffix(
         };
     }
 
+    // Required declarations and interpreted bodies already own selection.
+    // Runtime intake normally completes calls eagerly, before TIR exists.
+    if context.completes_calls_eagerly()
+        && let TemplateBranchSelectorDraft::Concrete(selector) = &condition
+        && selector.skips_body(expression_builder, const_values)?
+    {
+        then_context.discard_payload();
+    }
+
     Ok(TemplateBodyParseMode::If(Box::new(
         TemplateIfBodyParseInput {
             selector: condition,
@@ -241,9 +252,17 @@ pub(crate) fn parse_loop_suffix(
         .span_at(body_start_index.saturating_sub(1))
         .unwrap_or_else(|| SourceSpan::new(token_stream.source_id(), marker_span));
     let mut window = window.with_synthetic_eof_span(eof_span);
-    let (parsed_header, body_context) = parse_loop_header_cursor(
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    let header_context = if let Some(DirectiveFrame::LoopScope(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopScope(_)))
+    {
+        saved.resume(context)
+    } else {
+        context.new_child_control_flow(ContextKind::Loop, string_table, path_fork)?
+    };
+    let (parsed_header, mut body_context) = parse_loop_header_cursor(
         &mut window,
-        context.new_child_control_flow(ContextKind::Loop, string_table, path_fork)?,
+        header_context,
         type_interner,
         expression_builder,
         const_values,
@@ -304,6 +323,30 @@ pub(crate) fn parse_loop_suffix(
             step_marker_span,
             pending_item,
         } => {
+            // Select stored text before TIR classifies the header, preserving the
+            // authored field span and the projected constant's provenance.
+            let iterable = match iterable {
+                StatementExpression::Built(source)
+                    if expression_builder.view(source)?.success_types()
+                        == [builtin_type_ids::STRING] =>
+                {
+                    let original = expression_builder.own(source);
+                    let projected = project_explicit_const_record_field(
+                        original,
+                        context,
+                        path_fork,
+                        expression_builder,
+                        const_values,
+                    )?;
+                    StatementExpression::Built(match projected {
+                        Some(projected) => expression_builder
+                            .preserve_authored_metadata(projected, original)?
+                            .id(),
+                        None => source,
+                    })
+                }
+                other => other,
+            };
             let retained_step = step
                 .as_ref()
                 .is_some_and(|slot| matches!(slot, StatementExpression::Retained(_)));
@@ -355,6 +398,12 @@ pub(crate) fn parse_loop_suffix(
     token_stream
         .set_position(body_start_index + 1)
         .map_err(TemplateError::from)?;
+
+    if context.completes_calls_eagerly()
+        && header.skips_body(context, expression_builder, const_values, string_table)?
+    {
+        body_context.discard_payload();
+    }
 
     Ok(TemplateBodyParseMode::Loop(Box::new(
         TemplateLoopBodyParseInput {

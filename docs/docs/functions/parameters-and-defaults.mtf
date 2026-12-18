@@ -1,11 +1,24 @@
-Every ordinary function parameter has a name and an explicit exact value type
-or parameter capability contract.
+A function signature gives each value parameter a name and an exact type.
 
 [codeblock, $code "moth":
-    describe |prefix String, subject String| -> String:
-        return [prefix, ": ", subject]
-    ;
+    describe {
+        prefix String, subject String -> String
+    :
+        return [:[prefix]: [subject]]
+    }
 ]
+
+### Callable heads and contextual captures
+
+A named function declares parameter names and types in its braced head. A
+callback slot declares a nested head-only braced signature. Loops, patterns
+and `catch` keep pipes for their contextual bindings.
+
+A function can declare a callback parameter such
+as `format_label {text String -> String}`. The callback has its own parameter
+list inside the function's signature. A caller can supply a closure such as
+`{caption: return caption}` to that slot. See @../closures/#closures-reference (Closures)
+for capture, invocation and storage in a declared Custom Type field.
 
 ### Parameter forms
 
@@ -21,22 +34,20 @@ or parameter capability contract.
 - Parameter names follow the no-shadowing rule.
 - Each parameter name must be unique in the signature.
 
-`Wire of T` and the zero/one-input `Route of ...` forms are separate parameter
-contracts, not ordinary wrapper types or mutable access modes. They have no
-defaults and `$` supplies no parameter mode. Their exact receiving and forwarding
-rules belong to the @https://github.com/nyejames/moth/blob/main/docs/docs/wiring/wiring.mtf (Wiring reference).
-
-Directive calls share the ordinary argument parser and slot routing. Ordinary `f()`
-remains valid. Only directive syntax rejects an authored empty `()`.
+Calls use parentheses, including an empty `f()`. Directives have their own
+operand syntax under @../directives (Directives), without a parenthesised
+argument list.
 
 ### Defaults
 
 A default belongs to the declaration.
 
 [codeblock, $code "moth":
-    describe |prefix String = "item", subject String| -> String:
-        return [prefix, ": ", subject]
-    ;
+    describe {
+        prefix String = "item", subject String -> String
+    :
+        return [:[prefix]: [subject]]
+    }
 ]
 
 A caller can omit a defaulted parameter.
@@ -52,16 +63,21 @@ the call needs to reach a later parameter.
 
 ### Default value constraints
 
-A parameter default must be a compile-time value.
+A parameter default must be checked in its declaring environment against the
+parameter's declared type and completed as a compile-time value. Every authored
+default receives this validation and completion, even when every call supplies
+that parameter.
 
 Accepted:
 
 [codeblock, $code "moth":
-    DEFAULT_PREFIX #= "item"
+    default_prefix #= "item"
 
-    describe |prefix String = DEFAULT_PREFIX, subject String| -> String:
-        return [prefix, ": ", subject]
-    ;
+    describe {
+        prefix String = default_prefix, subject String -> String
+    :
+        return [:[prefix]: [subject]]
+    }
 ]
 
 Rejected:
@@ -70,18 +86,89 @@ Rejected:
 - runtime function calls
 - references to other parameters
 
-Struct fields share the same `= default` syntax, but struct defaults have their
-own compile-time rule. Choice payload fields do not support defaults.
+These rules also apply to ordinary value parameters inside callback receiving
+signatures. Defaults belong to the receiving declaration and invocation fills
+omissions before running the body. Callback slots themselves remain required
+and cannot default to closure literals. See @../closures/#closures-reference
+(Closures) for nested signatures, forwarding and executable compatibility.
 
-Pipes declare parameters or typed fields. Supplied values use
-@../language-overview/#mon-syntax (MON syntax). An anonymous const record requires
-an initializer for every field and declares no constructable type. Its entries
-are values, not parameters or defaults. See @../constants/#const-records (Const records).
+Custom Type fields can also declare compile-time defaults. Inline anonymous
+field declarations can derive a default from their children's defaults.
+@../custom-types/#construction-and-fields (Construction and fields) owns those
+rules, including required optional fields and the absence of default variant
+selection.
 
-Declaration lists remain flat. Nesting a legal value expression in a default does
-not introduce a nested type declaration or make an anonymous record compatible
-with a named parameter type.
+Anonymous literal entries supply values, while an inline anonymous field
+declaration supplies a hidden nominal type. A value default can contain nested
+construction but does not declare a type or convert a same-shaped value to a
+named parameter type. See @../custom-types/#anonymous-custom-types
+(Anonymous custom types).
+
+### Default completion and cycles
+
+A supplied argument needs the slot's exact type and access contract, not its
+default. An omitted argument also needs the completed default. Required
+parameter and result types, callable bodies and default values retain their
+own dependencies.
+
+The following declarations are legal:
+
+[codeblock, $code "moth":
+    select_value #{
+        value I32 = make_default() -> I32
+    :
+        return value
+    }
+
+    make_default #{
+        -> I32
+    :
+        return select_value(1)
+    }
+]
+
+Completing the default calls `make_default`, which calls `select_value` with
+`value` supplied. The parameter type and `select_value` body are independent of
+the default being completed. The default therefore completes as `1`.
+
+Replacing `make_default` with the following body is invalid:
+
+[codeblock, $code "moth":
+    make_default #{
+        -> I32
+    :
+        return select_value()
+    }
+]
+
+The omitted argument needs the same unfinished default, so its completion
+depends on itself. The cycle is rejected even if other calls always supply
+`value`. Every authored default still needs a completed value.
+
+Cycles in required type or constant dependencies remain invalid. Supplying an
+argument does not remove those dependencies. Direct and mutual recursion
+between executable const bodies also remain invalid under
+@#function-declarations (Function declarations). These rules concern the
+actual prerequisites, not a cycle inferred only from the enclosing function
+names.
+
+### Default and prerequisite diagnostics
+
+An invalid default points at the failing expression and identifies its
+parameter declaration. A cycle diagnostic identifies the exact source uses
+that require an unfinished default, type or constant, labels the relevant
+declarations or defaults and explains the dependency chain. It distinguishes
+an omitted-default dependency from recursive body calls or a type prerequisite.
+
+The remedy should break the reported dependency. For a default cycle, suggest
+supplying an independent argument at the call that needs the unfinished
+default or removing that dependency from the default expression. For a type
+or capacity cycle, identify the type or value that needs an independent
+definition. Increasing interpreter limits does not repair a dependency cycle.
 
 ### MON data boundary
 
-Source parameter defaults above are unchanged. MON schema defaults are a separate serialised-data contract documented by reference: defaults are prevalidated data applied only at the exact missing field, a supplied `none` is validated as `none` and never replaced, and a supplied nested record is never deep-merged with a default. Only an explicit field default permits omission, and choice payload fields still have no defaults. That contract is Rust-only serialised-data documentation. See @../mon/#mon-format (MON format) and @../errors/#options (Options).
+A MON schema applies a validated default only to an omitted field. A supplied
+`none` stays absent and a supplied nested value uses its own field rules.
+The codec does not derive inline source defaults. See @../mon/#mon-format
+(MON format) and @../errors/#options (Options).

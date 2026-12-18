@@ -2,7 +2,7 @@ A Moth project is the directory you select. That directory is both the build roo
 
 ### Starter config
 
-`@config.moth` uses two ordinary named records:
+`@config.moth` groups settings in anonymous custom values:
 
 [codeblock, $code "moth":
     project #= (

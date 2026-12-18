@@ -1,4 +1,4 @@
 $export
-narrow |wide U16| -> U8:
+narrow {wide U16  -> U8:
     return cast wide
-;
+}

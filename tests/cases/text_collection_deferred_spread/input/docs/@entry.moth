@@ -1,0 +1,11 @@
+@donor asset
+
+count #{texts [String] -> I32:
+    return texts.length()
+}
+
+sources #[String] = [asset, [..asset]]
+spread #[String] = [..sources]
+length #I32 = count(spread)
+output #String = [..asset:/nested/[length]]
+[:[output]]

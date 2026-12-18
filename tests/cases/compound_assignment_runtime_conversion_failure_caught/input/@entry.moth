@@ -1,7 +1,7 @@
-divide |value ~I32, divisor I32| -> I32, Error!:
+divide {value ~I32, divisor I32  -> I32, Error!:
     ~value /= divisor
     return value
-;
+}
 
 target ~= -2147483648
 error_code ~U32 = 0

@@ -1,27 +1,33 @@
-A payload capture alias renames a choice payload field inside one match arm. It is the third narrow `as` surface in Moth.
+A field capture alias gives a declared common or selected payload field a local
+name inside a pattern. It is the third narrow `as` surface in Moth.
 
-### Payload capture alias syntax
+### Field capture alias syntax
 
 [codeblock, $code "moth":
-    if response is:
-        Err(message as error_message) => io.line(error_message)
-        Success(value as body) => io.line(body)
-    ;
+    if response {
+        case Err |message as error_message|:
+            io.line(error_message)
+        case Success |value as body|:
+            io.line(body)
+    }
 ]
 
-The name before `as` is the declared payload field name. The name after `as` is an arm-local binding.
+The name before `as` is the declared field name. The name after `as` is a local
+binding. Captures select fields by name, so they can omit fields and appear in
+any order.
 
-### Exact payload capture alias contract
+### Exact field capture alias contract
 
-- The name before `as` must be the declared payload field name.
-- The name after `as` is an arm-local binding.
+- The name before `as` must be a declared common or selected payload field.
+- The name after `as` is local to that matched arm, predicate body or iteration.
 - The alias does not rename the field.
 - The alias does not leak into other arms.
 - The alias is visible in the arm guard and body.
 - Without `as`, the field name becomes the local binding.
 - The local binding follows naming and no-shadowing rules.
-- Duplicate local bindings in the same arm are invalid.
-- Payload capture aliases do not create value aliases.
+- Repeated source fields and duplicate local bindings in the same pattern are invalid.
+- `~field as local_name` requests the ordinary mutable capture under the new local name.
+- Renaming preserves the capture's shared or mutable alias behaviour and does not copy the value.
 - `value as Type` is not cast syntax.
 - Expression aliases are unsupported.
 
@@ -32,15 +38,29 @@ Use a capture alias when the field name would collide with an existing variable 
 [codeblock, $code "moth":
     message = "outer message"
 
-    if response is:
-        Err(message as error_message) => io.line(error_message)
-        else => io.line(message)
-    ;
+    if response {
+        case Err |message as error_message|:
+            io.line(error_message)
+        else:
+            io.line(message)
+    }
 ]
 
 Inside the first arm, `error_message` holds the payload. In the `else` arm, `message` still refers to the outer binding.
 
-### Concepts related to payload capture aliases
+A mutable alias uses the same `as` order:
 
-- For choice declarations and variants see @../choices (Choices).
+[codeblock, $code "moth":
+    if response is Err |~code as failure_code| {
+        ~failure_code = 503
+    }
+]
+
+The capture remains read-only during a guard. Its requested mutable access
+activates only for the selected body. @../branching/#pattern-matching
+(Pattern matching) owns that execution order.
+
+### Concepts related to field capture aliases
+
+- For declarations and variants see @../custom-types (Custom Types).
 - For pattern matching and exhaustiveness see @../branching (Branching).

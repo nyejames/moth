@@ -1,7 +1,7 @@
-increment |value ~I32| -> I32:
+increment {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 x ~= 10
 result = increment(value = ~x)

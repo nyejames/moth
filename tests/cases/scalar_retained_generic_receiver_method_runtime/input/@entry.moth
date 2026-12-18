@@ -6,21 +6,21 @@ Label = |
     text String,
 |
 
-label type A |this Box of A| -> A:
+label type A {this Box of A  -> A:
     return this.value
-;
+}
 
-choose type A |this Box of A, fallback Label| -> A:
+choose type A {this Box of A, fallback Label  -> A:
     return this.value
-;
+}
 
-make_box |seed I32| -> Box of String:
+make_box {seed I32  -> Box of String:
     return Box(value = "retained generic")
-;
+}
 
-make_label_box |seed I32| -> Box of Label:
+make_label_box {seed I32  -> Box of Label:
     return Box(value = Label(text = "field projection"))
-;
+}
 
 seed = 1
 boxed ~= make_box(seed)

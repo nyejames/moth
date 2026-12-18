@@ -1,8 +1,7 @@
 //! Type definition shapes stored in `TypeEnvironment`.
 //!
 //! WHAT: describes the payload stored for each canonical type.
-//! WHY: nominal definitions (structs, choices) live here instead of being
-//!      cloned into every expression node.
+//! WHY: nominal Custom Type definitions live here instead of being cloned into every expression node.
 
 use crate::compiler_frontend::external_packages::ExternalTypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -23,8 +22,7 @@ use super::ids::{
 #[derive(Debug, Clone)]
 pub enum TypeDefinition {
     Builtin(BuiltinTypeDefinition),
-    Struct(StructTypeDefinition),
-    Choice(ChoiceTypeDefinition),
+    Custom(CustomTypeDefinition),
     Constructed(ConstructedTypeDefinition),
     Function(FunctionTypeDefinition),
     External(ExternalTypeDefinition),
@@ -48,26 +46,37 @@ pub struct BuiltinTypeDefinition {
     pub key: BuiltinTypeKey,
 }
 
-/// Struct type definition.
+/// One nominal Custom Type: ordered common fields and an optional closed variant set.
+///
+/// Empty `variants` is field-only. An empty variant payload is a bare variant. Variants have no
+/// `TypeId`, and constness is not a type flag. A shell carries its variant names and tags from
+/// registration, while payloads and common fields stay unpublished until strict completion. The
+/// nominal registration owns that completion state, read through `fields_for`, `variants_for` and
+/// `custom_members_published`.
 #[derive(Debug, Clone)]
-pub struct StructTypeDefinition {
+pub struct CustomTypeDefinition {
     pub id: NominalTypeId,
     pub path: PathId,
+    pub generic_parameters: Option<GenericParameterListId>,
+    /// Declaration-order common fields. Empty for a variant-only declaration.
     pub fields: Box<[FieldDefinition]>,
-    pub generic_parameters: Option<GenericParameterListId>,
-    pub const_record: bool,
+    /// Closed variants in declaration order. Empty for a field-only declaration.
+    pub variants: Box<[CustomVariantDefinition]>,
 }
 
-/// Choice type definition.
-#[derive(Debug, Clone)]
-pub struct ChoiceTypeDefinition {
-    pub id: NominalTypeId,
-    pub path: PathId,
-    pub variants: Box<[ChoiceVariantDefinition]>,
-    pub generic_parameters: Option<GenericParameterListId>,
+impl CustomTypeDefinition {
+    /// Field-only when the closed variant set is absent.
+    pub fn is_field_only(&self) -> bool {
+        self.variants.is_empty()
+    }
+
+    /// Variant-bearing when the closed variant set is present.
+    pub fn has_variants(&self) -> bool {
+        !self.variants.is_empty()
+    }
 }
 
-/// Field inside a struct or choice payload record.
+/// Field inside a Custom Type, either a common field or a variant payload field.
 #[derive(Debug, Clone)]
 pub struct FieldDefinition {
     pub name: PathId,
@@ -78,23 +87,17 @@ pub struct FieldDefinition {
     pub span: Option<SourceSpan>,
 }
 
-/// Variant inside a choice definition.
+/// One closed variant of a Custom Type. The tag is the declaration index.
 #[derive(Debug, Clone)]
-pub struct ChoiceVariantDefinition {
+pub struct CustomVariantDefinition {
     pub name: StringId,
     pub tag: usize,
-    pub payload: ChoiceVariantPayloadDefinition,
+    /// Payload fields in declaration order. Empty means a bare variant.
+    pub payload: Box<[FieldDefinition]>,
     /// Exact authored variant-name span, when the owning source identity is available.
     ///
     /// Imported, materialized, and synthetic variants intentionally leave this unset.
     pub span: Option<SourceSpan>,
-}
-
-/// Payload shape of a choice variant.
-#[derive(Debug, Clone)]
-pub enum ChoiceVariantPayloadDefinition {
-    Unit,
-    Record { fields: Box<[FieldDefinition]> },
 }
 
 /// Constructed type definition (collection, option, result, nominal generic instance).

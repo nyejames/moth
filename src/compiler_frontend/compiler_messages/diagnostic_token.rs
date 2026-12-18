@@ -66,13 +66,10 @@ impl DiagnosticToken {
         Self::static_token(tag)
     }
 
-    /// Checked projection from a short-lived canonical token view.
+    /// Project a canonical token into a test diagnostic using local string identities.
     ///
-    /// WHAT: copies only the stable tag plus the one immediate payload the
-    ///       renderer needs, borrowing cold numeric rows instead of cloning them.
-    /// WHY: diagnostics must outlive the source token buffer without retaining
-    ///      its lifetime, cloning the live token view, or materializing path tables.
-    ///      `Path` keeps only its stable tag; the dense path handle is dropped.
+    /// The result retains the tag and at most one immediate payload. A path token retains
+    /// only its tag.
     #[cfg(test)]
     pub(crate) fn try_from_token_ref(token: TokenRef<'_>) -> Result<Self, TokenViewError> {
         Self::try_project_token_ref(token, None, None)
@@ -163,13 +160,10 @@ impl DiagnosticToken {
         }
     }
 
-    /// Infallible projection over validated source token stores.
+    /// Project a validated local token in a test fixture and fail the test on an invalid view.
     ///
-    /// WHAT: copies the compact tag/payload pair from the validated view.
-    /// WHY: `SourceTokens` validates every shape and cold-store handle at
-    ///      construction/publication, so the checked views above hold. Callers
-    ///      with unvalidated views must use `try_from_token_ref` and map the
-    ///      `TokenViewError` into the compiler-invariant error lane.
+    /// Production callers use `try_from_token_ref_in` to propagate `TokenViewError` and transfer
+    /// donor strings when needed.
     #[cfg(test)]
     pub(crate) fn from_token_ref(token: TokenRef<'_>) -> Self {
         Self::try_from_token_ref(token)
@@ -193,8 +187,8 @@ impl DiagnosticToken {
     }
 
     pub(crate) fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        // The remap set is derived from the shared descriptor authority so it cannot drift
-        // from the projection below: every payload that carries a `StringId` is remapped.
+        // Select the descriptor payload kinds whose diagnostic projection stores a StringId.
+        // Numeric literals store the ID of their authored text.
         if matches!(
             self.tag().descriptor().payload(),
             TokenDescriptorPayload::Symbol

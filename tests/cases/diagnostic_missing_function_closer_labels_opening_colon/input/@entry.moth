@@ -1,2 +1,0 @@
-compute || -> I32:
-    return 1

@@ -440,7 +440,7 @@ fn comma_continued_into_declaration_reports_continuation_entered_statement() {
         ),
         (
             "function declaration",
-            "@core/html/tables data,\nrow |value I32| -> String:\n    return value\n;\n",
+            "@core/html/tables data,\nrow {value I32  -> String:\n    return value\n}\n",
             "row",
         ),
         (

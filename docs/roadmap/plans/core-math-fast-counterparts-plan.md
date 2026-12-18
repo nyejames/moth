@@ -15,10 +15,10 @@
 ## Global constraints
 
 - Follow `AGENTS.md`, `index.md`, the developer style/testing/validation guides, `docs/compiler-design-overview.md` and `docs/build-system-design.md`. Read `docs/docs/packages/core/math/math.mtf` and `docs/roadmap/plans/packages/core-math.md` for the existing Math contract.
-- Read the permanent constraints and numeric backend contracts delivered by the constraints and fast arithmetic work. Numeric optimisation's final checked-carrier behaviour is the performance baseline. Do not reinterpret the `$fast_math`, `$safe_math`, `$infallible` or ordinary numeric contracts.
+- Consume the delivered `must` constraint contracts, existing trusted-call summaries and the permanent numeric backend contract. Numeric optimisation's final checked-carrier behaviour is the performance baseline. Do not reinterpret the `$fast_math`, `NOT_USE_FAST_MATH`, `NOT_FAIL` or ordinary numeric contracts.
 - Keep the existing `@core/math` origin, explicit dependency, F64-only positional signatures, shared parameters, fresh returns and absence of a declared Error slot. Keep all current ordinary function bodies, names and numerical guarantees.
 - A `fast_*` function is **explicitly selected by its name**, callable with or without `$fast_math` on the caller. `$fast_math` does not rewrite ordinary `sqrt`, `hypot` or other calls into fast counterparts.
-- Registered fast helpers contribute fast-math use to `$safe_math` and their potential semantic traps to `$infallible`, through trusted per-callable metadata, regardless of calling scope, alias, facade or re-export. Do not infer those facts from the `fast_` prefix or package path.
+- Registered fast helpers contribute fast-math use to `NOT_USE_FAST_MATH` and their potential semantic traps to `NOT_FAIL`, through trusted per-callable metadata, regardless of calling scope, alias, facade or re-export. Do not infer those facts from the `fast_` prefix or package path.
 - NaN and infinity must never become Moth F64 values. Fast numerical invalidity is a semantic trap, **never an implicit recoverable Error**, including from inside a function that declares `Error!` or a surrounding `catch`. The builder-selected execution-instance fault policy is the one established by that work.
 - No F16/F32 overloads, generic Math, new approximations with unapproved bounds, Dec fast mode, separate Math error ABI, new Wasm Math lowerings or custom constant evaluator.
 
@@ -61,13 +61,13 @@ After the subset is sealed, the remaining tasks implement **only** those names. 
 
 - Every selected fast helper declares normal `F64` success slots without a typed Error return, matching ordinary Math.
 - The *validated* host result must be finite before publication. Ordinary Math keeps its current shared boundary and conditional recoverable code 304. Selected fast helpers use semantic-trap delivery at that same boundary, even in an enclosing builtin `Error!` function.
-- `catch` cannot convert a fast helper's trap into Error. A `$safe_math` boundary rejects transitive fast-helper use even when the result happens to be finite or the call is later folded away.
-- `$infallible` accepts a fast-helper call only if the existing mandatory semantic proof policy can exclude every possible trap. A syntactically valid F64 signature or optional `NumericProofs` entry is not such proof. Do not add a special transcendental solver.
+- `catch` cannot convert a fast helper's trap into Error. A `NOT_USE_FAST_MATH` boundary rejects transitive fast-helper use even when the result happens to be finite or the call is later folded away.
+- `NOT_FAIL` accepts a fast-helper call only if the existing mandatory semantic proof policy can exclude every possible trap. A syntactically valid F64 signature or optional `NumericProofs` entry is not such proof. Do not add a special transcendental solver.
 - Keep the regular `sqrt`, `log`, `exp`, `pow` and `hypot` APIs unchanged. Ordinary calls inside `$fast_math` remain ordinary calls with the regular Error/guard boundary.
 
 ### Target contract
 
-V1 executes on the existing HTML-JS Core Math path. The current registry has `wasm: None` for Math and `src/backends/external_package_validation.rs` rejects reachable unsupported calls before lowering (`MOTH-RULE-0058`). Preserve that rule for fast counterparts. Do not introduce a Wasm import stub, a new Wasm Math capability or an alternate result to force fast calls to compile. Inactive/unreachable calls retain the existing reachability policy.
+V1 executes on the existing HTML-JS Core Math path. `src/backends/external_package_validation.rs` currently rejects reachable external Math calls on Wasm before lowering (`MOTH-RULE-0058`). Preserve that rule for fast counterparts. Do not introduce a Wasm import stub, a new Wasm Math capability or an alternate result to force fast calls to compile. Inactive/unreachable calls retain the existing reachability policy.
 
 ## 2. Existing owners and smallest implementation shape
 
@@ -95,7 +95,7 @@ Reconfirm locators when the plan activates. These paths were checked against mai
 ### Task 1 - Registry, trust and source-level constraints
 
 - [ ] Add failing registration and frontend tests for each sealed name's F64 signature, arity, fresh success result, lack of Error slot, explicit Core dependency and access through direct/aliased/re-exported imports.
-- [ ] Add failing `$safe_math` and `$infallible` tests. Fast helpers contribute fast use independent of caller mode. Potential invalid inputs contribute a semantic trap. Regular Math calls inside a fast scope retain their ordinary contract. Unknown external wrappers remain conservative.
+- [ ] Add failing `must NOT_USE_FAST_MATH` and `must NOT_FAIL` tests. Fast helpers contribute fast use independent of caller mode. Potential invalid inputs contribute a semantic trap. Regular Math calls inside a fast scope retain their ordinary contract. Unknown external wrappers remain conservative.
 - [ ] Extend the existing `MathFunctionSpec` table and one registration loop, using the delivered trusted per-callable facts. Validate those facts at the existing provider boundary. Keep regular row metadata unchanged and preserve current public interface/fingerprint propagation.
 - [ ] Run the focused registry/frontend tests and review emitted public contract facts and diagnostic witnesses for a private helper changed from ordinary to fast.
 

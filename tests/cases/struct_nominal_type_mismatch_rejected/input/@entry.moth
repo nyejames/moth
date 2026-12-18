@@ -6,8 +6,8 @@ B = |
     x I32,
 |
 
-take |value B|:
+take {value B :
     io.line([: [value.x]])
-;
+}
 
 take(A(1))

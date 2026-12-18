@@ -35,22 +35,22 @@ neg_big #F64 = -1e21
 -- An explicit F64 -> String cast inside a function body exercises the
 -- runtime formatter on both backends.
 
-format_value |value F64| -> String:
+format_value {value F64  -> String:
     text String = cast value
     return text
-;
+}
 
-format_f16 |value F16| -> String:
+format_f16 {value F16  -> String:
     return cast value
-;
+}
 
-format_f32 |value F32| -> String:
+format_f32 {value F32  -> String:
     return cast value
-;
+}
 
-format_f64 |value F64| -> String:
+format_f64 {value F64  -> String:
     return cast value
-;
+}
 
 ~[:runtime float: [format_value(0.0)]|[format_value(-0.0)]|[format_value(1.0)]|[format_value(1.5)]|[format_value(0.000001)]|[format_value(0.0000001)]|[format_value(1e21)]|[format_value(-1e21)]]
 

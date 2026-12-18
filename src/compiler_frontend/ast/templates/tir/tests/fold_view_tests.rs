@@ -115,6 +115,7 @@ fn fold_context<'a>(
         prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings: vec![],
         required_call_rewriter: None,
+        eager_ordered_types: None,
     }
 }
 
@@ -284,6 +285,7 @@ fn fold_view_is_deterministic_with_and_without_active_bindings() {
             value: active_value.into(),
         }],
         required_call_rewriter: None,
+        eager_ordered_types: None,
     };
     fold_prepared_view(&view, &mut active_context)
         .expect("active-binding fold should still succeed");
@@ -908,6 +910,9 @@ fn fold_const_collection_loop(
             panic!("scalar collection output should fold to text")
         }
         TemplateEmission::NoOutput => None,
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text collection-loop helper")
+        }
     })
 }
 
@@ -1072,7 +1077,10 @@ fn fold_prepared_template_rejects_parsed_phase() {
         identity: view.identity(),
         facts: TemplatePreparationFacts {
             is_const_evaluable_shape: true,
+            has_retained_numeric_intakes: false,
+            needs_const_validation: false,
             has_unfilled_slot_occurrences: false,
+            has_open_slots: false,
             has_escaped_insert_helpers: false,
             final_value_kind:
                 crate::compiler_frontend::ast::templates::template::TemplateConstValueKind::RenderableString,

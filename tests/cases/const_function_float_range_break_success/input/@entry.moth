@@ -1,4 +1,4 @@
-stalled #|| -> I32:
+stalled #{  -> I32:
     count ~= 0
     start F32 = 16777216.0
     end F32 = 16777218.0
@@ -7,7 +7,7 @@ stalled #|| -> I32:
         break
     ;
     return count
-;
+}
 
 result #I32 = stalled()
 

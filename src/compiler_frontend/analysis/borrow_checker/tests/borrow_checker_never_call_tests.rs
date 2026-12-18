@@ -91,13 +91,13 @@ fn single_never_call_block(source: &CheckedSource) -> (BlockId, &HirTerminator) 
 #[test]
 fn never_call_records_shared_and_mutable_argument_effects_before_divergence() {
     let source = check_source(
-        r#"fatal |first String, second ~String, third String| -> !:
+        r#"fatal {first String, second ~String, third String  -> !:
     assert(false, first)
-;
+}
 
-run |shared String, mutable ~String| -> !:
+run {shared String, mutable ~String  -> !:
     fatal(shared, ~mutable, shared)
-;"#,
+}"#,
     );
     let run = function_id(&source, "run");
     let fatal = function_id(&source, "fatal");
@@ -168,15 +168,15 @@ run |shared String, mutable ~String| -> !:
 #[test]
 fn never_call_mutable_argument_rejects_a_live_shared_borrow() {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        r#"fatal |value ~String, shared String| -> !:
+        r#"fatal {value ~String, shared String  -> !:
     assert(false, shared)
-;
+}
 
-run || -> !:
+run {  -> !:
     value ~= "a"
     shared = value
     fatal(~value, shared)
-;"#,
+}"#,
     );
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -196,16 +196,16 @@ run || -> !:
 #[test]
 fn never_call_has_no_post_call_state_or_successor() {
     let source = check_source(
-        r#"fatal |value ~String| -> !:
+        r#"fatal {value ~String  -> !:
     assert(false, "fatal")
-;
+}
 
-run || -> !:
+run {  -> !:
     value ~= "a"
     shared = value
     fatal(~value)
     result = shared
-;"#,
+}"#,
     );
     let run = function_id(&source, "run");
     let (block_id, terminator) = single_never_call_block(&source);
@@ -281,18 +281,18 @@ run || -> !:
 #[test]
 fn never_call_diverges_before_a_branch_joins_a_live_shared_alias() {
     let accepted = check_source(
-        r#"fatal |value ~String| -> !:
+        r#"fatal {value ~String  -> !:
     assert(false, "fatal")
-;
+}
 
-run |condition Bool| -> String:
+run {condition Bool  -> String:
     value ~= "a"
     shared = value
     if condition:
         fatal(~value)
     ;
     return shared
-;"#,
+}"#,
     );
     let run = function_id(&accepted, "run");
     let entry = function(&accepted, run).entry;
@@ -307,18 +307,18 @@ run |condition Bool| -> String:
     );
 
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        r#"mutate |value ~String|:
+        r#"mutate {value ~String :
     ~value = "x"
-;
+}
 
-run |condition Bool| -> String:
+run {condition Bool  -> String:
     value ~= "a"
     shared = value
     if condition:
         mutate(~value)
     ;
     return shared
-;"#,
+}"#,
     );
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -338,17 +338,17 @@ run |condition Bool| -> String:
 #[test]
 fn never_contract_distinguishes_terminating_function_from_zero_success_return() {
     let source = check_source(
-        r#"empty ||:
-;
+        r#"empty { :
+}
 
-fatal |message String| -> !:
+fatal {message String  -> !:
     assert(false, message)
-;
+}
 
-run || -> !:
+run {  -> !:
     empty()
     fatal("boom")
-;"#,
+}"#,
     );
     let empty = function_id(&source, "empty");
     let fatal = function_id(&source, "fatal");
@@ -419,14 +419,14 @@ run || -> !:
 #[test]
 fn never_call_publishes_parameter_mutation_through_the_terminating_argument() {
     let source = check_source(
-        r#"mutate |value ~String| -> !:
+        r#"mutate {value ~String  -> !:
     ~value = "x"
     assert(false, "done")
-;
+}
 
-wrapper |value ~String| -> !:
+wrapper {value ~String  -> !:
     mutate(~value)
-;"#,
+}"#,
     );
     let wrapper = function_id(&source, "wrapper");
     let mutate = function_id(&source, "mutate");

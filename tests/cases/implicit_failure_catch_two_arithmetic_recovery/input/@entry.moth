@@ -1,10 +1,10 @@
-recover |seen ~String, left I32, right I32, offset I32| -> I32:
+recover {seen ~String, left I32, right I32, offset I32  -> I32:
     value = left * right + offset catch |err|:
         ~seen = [: [err.code] [err.message]]
         then 0
     ;
     return value
-;
+}
 
 first_info ~= ""
 first = recover(~first_info, 50000, 50000, 1)

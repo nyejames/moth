@@ -51,7 +51,11 @@ impl PortableResourcePath {
             ));
         }
 
-        if !has_explicit_extension(&spelling) {
+        let file_name = match spelling.rsplit_once('/') {
+            Some((_, name)) => name,
+            None => &spelling,
+        };
+        if explicit_extension(file_name).is_none() {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::DependencyResolution,
                 format!(
@@ -80,18 +84,12 @@ impl PortableResourcePath {
     }
 }
 
-/// True when the final component of a portable spelling carries one explicit extension.
-///
-/// A leading dot is a dotfile rather than an extension, and a trailing dot names no extension.
-fn has_explicit_extension(spelling: &str) -> bool {
-    let final_component = match spelling.rsplit_once('/') {
-        Some((_, last)) => last,
-        None => spelling,
-    };
-
-    match final_component.rfind('.') {
-        Some(0) | None => false,
-        Some(dot) => dot + 1 < final_component.len(),
+/// Return one component's extension when its final dot separates a nonempty stem and extension.
+pub(crate) fn explicit_extension(name: &str) -> Option<&str> {
+    match name.rfind('.') {
+        Some(0) | None => None,
+        Some(dot) if dot + 1 < name.len() => Some(&name[dot + 1..]),
+        Some(_) => None,
     }
 }
 

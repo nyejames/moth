@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "true/Hi!/1/Hi?/Hi/?/Hi/1/false/Hi!"

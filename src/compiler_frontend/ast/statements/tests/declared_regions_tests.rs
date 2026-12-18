@@ -28,6 +28,27 @@ fn reserves_declared_region_header_before_declaration_dispatch() {
 }
 
 #[test]
+fn callable_default_leaves_a_nested_declared_region_to_statement_parsing() {
+    assert_declared_region_is_deferred(
+        "draw {value I32 = cast \"4\"\n\
+         catch:\n\
+             scratch:\n\
+                 value = 1\n\
+             ;\n\
+             then 4\n\
+         ;\n\
+         -> I32: return value}\n",
+    );
+}
+
+#[test]
+fn callable_body_does_not_claim_a_regions_missing_closer_before_its_diagnostic() {
+    assert_declared_region_is_deferred(
+        "run {:\n    if true:\n        scratch:\n            value = 1\n    ;\n}\n",
+    );
+}
+
+#[test]
 fn reserves_existing_local_name_as_declared_region_header() {
     assert_declared_region_is_deferred("request = 1\nrequest:\n    value = 2\n;\n");
 }
@@ -74,7 +95,7 @@ fn block_group_and_region_are_ordinary_variable_names() {
 #[test]
 fn block_is_an_ordinary_function_name() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("block || -> I32:\n    return 1\n;\n\nresult = block()\n");
+        parse_single_file_ast("block {  -> I32:\n    return 1\n}\n\nresult = block()\n");
 
     assert_eq!(
         function_body_by_name(&ast, &path_fork, &string_table, "block").len(),

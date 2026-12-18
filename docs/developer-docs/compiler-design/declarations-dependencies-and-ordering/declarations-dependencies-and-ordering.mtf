@@ -8,7 +8,7 @@ Header work finds that shape **once**. Later stages bind and consume retained sy
 
 From located tokens, syntax preparation extracts **shells**:
 
-- declaration shells for constants, functions, structs, choices, aliases, traits and conformances
+- declaration shells for constants, functions, Custom Types, aliases, traits and conformances
 - dependency shells, direct selections and aliases
 - const-template, entry-root body and trait-incompatibility shells
 - entry-root activity and fragment-placement metadata
@@ -69,6 +69,15 @@ A dependency-bound declaration is never a node in the consumer's local declarati
     ]
 ]
 
+## Source directives
+
+A contiguous run of source directives belongs to one following declaration or
+statement. Retain each directive and its span at the target. For example,
+`$export` controls visibility while `$doc` carries documentation. At the
+entry root, `$runtime` selects a direct body fragment for runtime evaluation.
+A bare fragment must fold. Resolving attachment here keeps later consumers
+from having to infer intent from line breaks.
+
 ## Binding retained dependencies
 
 `PreparedHeaderSyntax` exists **before** providers compile. Dependency shells wait with their source locations intact.
@@ -95,7 +104,7 @@ Inside one module, Stage 3 builds a **declaration dependency DAG** from retained
 Edges include facts AST needs before linear consumption:
 
 - local type alias targets
-- local struct and choice field type references
+- local Custom Type common and payload field references
 - local function parameter and return type references
 - local explicit constant type references
 - fixed collection capacities that use local constants
@@ -137,13 +146,6 @@ Final prose and rendering of diagnostics wait for the diagnostics article. Here 
 **Benefit:** source locations, identities and graph scheduling stay aligned. Parallel workers can prepare shells early and bind later.
 
 **Cost:** prepared syntax carries more metadata across the build boundary.
-
-## Roadmap and current status
-
-- **Accepted design:** `PreparedHeaderSyntax`, `BoundModuleHeaders` and distinct relationship classes.
-- **Current implementation:** header and dependency progress rows.
-- **Delivered:** `$config`, `$export`, `$doc` and `$todo` source modifiers attach through one contiguous directive run to their eligible targets, with retained input, visibility and declaration documentation facts. Bare direct entry templates are const-required and explicit `~` templates are runtime fragments. Use the progress matrix for current support.
-- **Deferred or outside scope:** this page does not teach body type checking.
 
 ## Compiler references
 

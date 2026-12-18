@@ -19,15 +19,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_empty_collection_type_ambiguity, render_incompatible_choice_comparison,
-    render_invalid_const_access, render_invalid_mutable_access, render_invalid_route_output,
-    render_multiple_mutable_borrows, render_shared_mutable_conflict, render_type_mismatch,
-    render_unsupported_backend_feature, render_unsupported_external_function,
-    render_unsupported_operator_types, render_use_of_uninitialized_local,
+    render_invalid_const_access, render_invalid_mutable_access, render_multiple_mutable_borrows,
+    render_shared_mutable_conflict, render_type_mismatch, render_unsupported_backend_feature,
+    render_unsupported_external_function, render_unsupported_operator_types,
+    render_use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
     IncompatibleChoiceComparisonReason, InvalidConstAccessReason, InvalidMutableAccessReason,
-    InvalidRouteOutputReason, TypeMismatchContext, UnsupportedBackendFeatureReason,
+    TypeMismatchContext, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -58,6 +58,7 @@ unit_code! {
         CatchRecoveryCollectionElement = 21,
         CatchRecoveryMapKey = 22,
         CatchRecoveryMapValue = 23,
+        RoutedSlotLiteralEntry = 24,
     }
 }
 
@@ -96,6 +97,7 @@ unit_code! {
         ImmutablePlace = 1,
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
+        RetainedMapKey = 4,
     }
 }
 
@@ -122,14 +124,7 @@ unit_code! {
 }
 
 unit_code! {
-    impl InvalidRouteOutputReason {
-        NotChoiceOrGeneric = 1,
-    }
-}
-
-unit_code! {
     impl UnsupportedBackendFeatureReason {
-        ConstructorRoutes = 1,
         HashmapConstruction = 2,
         HashmapOperation = 3,
         RuntimeCasts = 4,
@@ -206,6 +201,17 @@ diagnostic_family! {
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+/// A receiving caller can retain the exact operand span while replacing a
+/// literal-entry mismatch with its own receiving-boundary diagnostic.
+pub(crate) fn draft_routed_slot_literal_mismatch(draft: &DiagnosticDraft) -> Option<TypeId> {
+    use super::super::facts::FactCodec;
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b10 == 0 {
+        return None;
+    }
+    let context = UnitFact::<TypeMismatchContext>::decode(&draft.core.facts[2..3])?;
+    (context == TypeMismatchContext::RoutedSlotLiteralEntry).then_some(TypeId(draft.core.facts[1]))
 }
 
 diagnostic_family! {
@@ -329,6 +335,12 @@ pub(crate) fn invalid_mutable_access(
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     let draft = invalid_mutable_access_draft(place, reason, conflicting_place, None, span);
+    if reason == InvalidMutableAccessReason::RetainedMapKey {
+        return match conflicting_span {
+            Some(span) => draft.with_label(Some(span), Some(LabelDraftMessage::MapKeyUse)),
+            None => draft,
+        };
+    }
     with_conflicting_access_label(draft, conflicting_span)
 }
 
@@ -427,26 +439,6 @@ diagnostic_family! {
         reason_key: reason,
         view: IncompatibleChoiceComparisonView,
         render: render_incompatible_choice_comparison,
-    }
-}
-
-diagnostic_family! {
-    INVALID_ROUTE_OUTPUT {
-        internal: 2006,
-        stable: "MOTH-TYPE-0006",
-        category: DiagnosticCategory::Type,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid route output type",
-        facts: [
-            reason: UnitFact<InvalidRouteOutputReason>,
-            output: TypeFact,
-        ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_route_output,
-        reason_key: reason,
-        view: InvalidRouteOutputView,
-        render: render_invalid_route_output,
     }
 }
 
@@ -621,7 +613,7 @@ diagnostic_family! {
             related_place: OptPlaceFact,
             read_only_access: OptUnitFact<ReadOnlyAccess>,
         ],
-        labels: [LabelMessageCode::CONFLICTING_ACCESS],
+        labels: [LabelMessageCode::CONFLICTING_ACCESS, LabelMessageCode::MAP_KEY_USE],
         extra: None,
         ctor: manual,
         reason_key: reason,
@@ -637,7 +629,6 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     EMPTY_COLLECTION_TYPE_AMBIGUITY,
     UNSUPPORTED_OPERATOR_TYPES,
     INCOMPATIBLE_CHOICE_COMPARISON,
-    INVALID_ROUTE_OUTPUT,
     UNSUPPORTED_EXTERNAL_FUNCTION,
     UNSUPPORTED_BACKEND_FEATURE,
     BORROW_CONFLICT,

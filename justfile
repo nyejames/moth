@@ -78,28 +78,19 @@ ship:
     just validate-full
     just bench
 
-release version:
-    just release-clean-check
-    just release-verified "{{version}}" "$(git rev-parse --verify HEAD)"
+# VERSION owns the release identity. Capture HEAD before validation and tag only that revision.
+release:
+    just release-verified
 
-# Capture the validated revision before running checks so a concurrent checkout cannot retarget a tag.
 [private]
-release-verified version revision:
+release-verified revision=`git rev-parse --verify HEAD`:
+    cargo run --quiet --locked -p xtask -- release-check --revision "{{revision}}"
     just validate-full
-    just release-clean-check {{revision}}
-    git tag -a "v{{version}}" -m "Moth v{{version}}" "{{revision}}"
-    git push origin "v{{version}}"
+    cargo run --quiet --locked -p xtask -- release-tag "{{revision}}"
 
-# The tag must describe exactly the committed tree that passed validation.
-[unix]
-release-clean-check revision="":
-    @changes="$(git status --porcelain=v1 --untracked-files=all)" || exit 1; test -z "$changes" || { echo "Release requires a clean worktree" >&2; exit 1; }
-    @test -z "{{revision}}" || { current="$(git rev-parse --verify HEAD)" && test "$current" = "{{revision}}"; } || { echo "Release HEAD changed during validation" >&2; exit 1; }
-
-[windows]
-release-clean-check revision="":
-    $changes = @(git status --porcelain=v1 --untracked-files=all); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ($changes.Count -gt 0) { throw "Release requires a clean worktree" }
-    if ("{{revision}}" -ne "") { $current = git rev-parse --verify HEAD; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ($current -ne "{{revision}}") { throw "Release HEAD changed during validation" } }
+# Non-publishing check of VERSION and the existing release tags on origin.
+release-check:
+    cargo run --quiet --locked -p xtask -- release-check
 
 bench:
     cargo run --package xtask --bin xtask -- bench

@@ -11,7 +11,7 @@ occurrence = 1
 reason = "invalid_template_directive.wrong_target"
 path = "input/@entry.moth"
 line = 2
-column = 16
+column = 17
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"

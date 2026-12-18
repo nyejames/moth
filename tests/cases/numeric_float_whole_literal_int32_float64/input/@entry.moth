@@ -1,53 +1,53 @@
 @core/math atan2
 
-format_float |value F64| -> String:
+format_float {value F64  -> String:
     return cast value
-;
+}
 
-echo_float |value F64| -> F64:
+echo_float {value F64  -> F64:
     return value
-;
+}
 
-echo_optional_float |value F64?| -> F64?:
+echo_optional_float {value F64?  -> F64?:
     return value
-;
+}
 
-matches_negative_decimal |value F64| -> Bool:
+matches_negative_decimal {value F64  -> Bool:
     if value is:
         -1.5 => return true
         else => return false
     ;
-;
+}
 
-matches_negative_exponent |value F64| -> Bool:
+matches_negative_exponent {value F64  -> Bool:
     if value is:
         -15e-1 => return true
         else => return false
     ;
-;
+}
 
-matches_negative_threshold |value F64| -> Bool:
+matches_negative_threshold {value F64  -> Bool:
     if value is:
         >= -1.5 => return true
         else => return false
     ;
-;
+}
 
-matches_optional_negative_decimal |value F64?| -> Bool:
+matches_optional_negative_decimal {value F64?  -> Bool:
     if value is:
         -1.5 => return true
         else => return false
     ;
-;
+}
 
-return_large_float || -> F64:
+return_large_float {  -> F64:
     return 18_446_744_073_709_551_615
-;
-float_add_assign || -> F64:
+}
+float_add_assign {  -> F64:
     value ~F64 = 1.0
     ~value += 3_000_000_000
     return value
-;
+}
 
 Box = |
     value F64,

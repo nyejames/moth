@@ -3,6 +3,7 @@ use super::*;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOp,
 };
+use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateTirPhase, TemplateTirReference, TemplateViewContext,
 };
@@ -15,6 +16,9 @@ use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, CapacityResource, DiagnosticBag,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, SlotReceiver, TemplateOutput, TemplatePatternKind, TemplatePiece,
+};
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
@@ -24,6 +28,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::{
+    SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+};
 use crate::compiler_tests::test_support::run_stack_budgeted_child;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::path::Path;
@@ -104,6 +111,83 @@ fn plain_text_stays_on_the_fast_path() {
 }
 
 #[test]
+fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
+    let member = |name| {
+        SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+            SyntheticInterfaceClass::ProjectContext,
+            "project",
+            name,
+        ))
+    };
+    let selected = member("selected");
+    let wrapper = member("wrapper");
+    let guard = member("open guard");
+    let mut strings = StringTable::new();
+    let text = strings.intern("selected text");
+    let mut store = ConstValueStore::default();
+    let mut insert = |payload, provenance, value_kind| {
+        store
+            .insert_value(
+                ConstValueMetadata {
+                    type_id: builtin_type_ids::STRING,
+                    value_mode: ValueMode::ImmutableOwned,
+                    span: None,
+                    const_record_state: ConstRecordState::RuntimeValue,
+                    contains_regular_division: false,
+                    synthetic_interface_provenance: provenance,
+                    value_kind,
+                },
+                payload,
+            )
+            .expect("test row belongs to the value graph")
+    };
+    let inner = insert(
+        ConstValuePayload::Template {
+            template: StoredConstTemplate::Portable {
+                pattern: Box::new(ConstTemplatePattern {
+                    kind: TemplatePatternKind::Wrapper,
+                    output: TemplateOutput::Text,
+                    receivers: vec![SlotReceiver {
+                        key: SlotKey::Default,
+                        output: TemplateOutput::Text,
+                        consumes_value: false,
+                        replay_condition: None,
+                    }],
+                    pieces: vec![TemplatePiece::SuppliedGuard {
+                        key: SlotKey::Default,
+                        body: vec![TemplatePiece::Provenance(guard.clone())],
+                    }],
+                    conditional_child_wrappers: Vec::new(),
+                    folded_provenance: selected.clone(),
+                }),
+                authored_insert: None,
+                sites: None,
+            },
+            folded: Some(ConstStringValue::Text(text)),
+        },
+        guard.union(&selected),
+        ConstValueKind::TemplateWrapper,
+    );
+    let empty_wrap = insert(
+        ConstValuePayload::Coerced(inner),
+        SyntheticInterfaceProvenance::empty(),
+        ConstValueKind::Composite,
+    );
+    let wrapped = insert(
+        ConstValuePayload::Coerced(empty_wrap),
+        wrapper.clone(),
+        ConstValueKind::Composite,
+    );
+    assert_eq!(
+        store.folded_string_provenance(wrapped).unwrap().members(),
+        selected.union(&wrapper).members()
+    );
+    let unchanged = store.folded_string_provenance(empty_wrap).unwrap();
+    assert_eq!(unchanged.members(), selected.members());
+    assert!(matches!(unchanged, Cow::Borrowed(_)));
+}
+
+#[test]
 fn pieces_round_trip_through_the_visitor_in_order() {
     let mut resources = ModuleResourceTable::new();
     let resource = resource_id(&mut resources, "assets/logo.svg");
@@ -171,6 +255,7 @@ fn ingest_template(folded: ConstStringValue) -> (ConstValueStore, ConstValueId) 
         .ingest_view(
             builder.view(root).expect("bound root"),
             &TypeEnvironment::default(),
+            &mut StringTable::default(),
             &mut |_| {
                 Ok(ConstTemplateValue::Folded {
                     value: folded.clone(),
@@ -561,6 +646,7 @@ fn ingest_view_reads_a_deep_expression_chain_without_recursion() {
                 .ingest_view(
                     builder.view(expression).expect("bound root"),
                     &TypeEnvironment::default(),
+                    &mut StringTable::default(),
                     &mut |_| {
                         Err(InfrastructureFailure::internal(
                             CompilerStage::ConstantEvaluation,
@@ -682,18 +768,13 @@ fn fold_value_revisits_each_repeated_child_edge_independently() {
 fn insert_graph_collection(
     store: &mut ConstValueStore,
     children: Vec<ConstValueId>,
-    shared: bool,
 ) -> ConstValueId {
-    let id = store
+    store
         .insert_value(
             resolved_bool_metadata(),
             ConstValuePayload::Collection(children),
         )
-        .unwrap();
-    if shared {
-        store.mark_imported_allocation(id).unwrap();
-    }
-    id
+        .unwrap()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -738,8 +819,8 @@ fn fold_graph_roots_repeated_parent_does_not_repeat_its_child_edge() {
     use GraphEvent::*;
 
     let mut store = ConstValueStore::default();
-    let child = insert_graph_collection(&mut store, vec![], true);
-    let parent = insert_graph_collection(&mut store, vec![child], true);
+    let child = insert_graph_collection(&mut store, vec![]);
+    let parent = insert_graph_collection(&mut store, vec![child]);
     let mut events = Vec::new();
     store
         .fold_value_graph_roots(&[parent, parent], record_graph_events(&mut events))
@@ -756,13 +837,10 @@ fn fold_graph_numbers_by_first_occurrence_and_completes_in_dependency_order() {
     use GraphEvent::*;
 
     let mut store = ConstValueStore::default();
-    let earlier_id = insert_graph_collection(&mut store, vec![], true);
-    let later_id = insert_graph_collection(&mut store, vec![], true);
-    let parent = insert_graph_collection(
-        &mut store,
-        vec![later_id, later_id, earlier_id, earlier_id],
-        true,
-    );
+    let earlier_id = insert_graph_collection(&mut store, vec![]);
+    let later_id = insert_graph_collection(&mut store, vec![]);
+    let parent =
+        insert_graph_collection(&mut store, vec![later_id, later_id, earlier_id, earlier_id]);
     let mut events = Vec::new();
     store
         .fold_value_graph_roots(
@@ -783,7 +861,7 @@ fn fold_graph_numbers_by_first_occurrence_and_completes_in_dependency_order() {
     assert_eq!(events, expected);
 
     events.clear();
-    let root = insert_graph_collection(&mut store, vec![parent, earlier_id, parent], false);
+    let root = insert_graph_collection(&mut store, vec![parent, earlier_id, parent]);
     store
         .fold_value_graph(root, &mut record_graph_events(&mut events))
         .unwrap();
@@ -792,17 +870,18 @@ fn fold_graph_numbers_by_first_occurrence_and_completes_in_dependency_order() {
 }
 
 #[test]
-fn fold_graph_roots_preserves_mixed_slots_and_explicit_identity_only() {
+fn fold_graph_roots_preserves_mixed_slots_and_distinct_allocations() {
     use GraphEvent::*;
 
     let mut store = ConstValueStore::default();
     let leaf = store
         .insert_value(resolved_bool_metadata(), ConstValuePayload::Bool(true))
         .unwrap();
-    let shared = insert_graph_collection(&mut store, vec![leaf], true);
-    let equal_but_distinct = insert_graph_collection(&mut store, vec![leaf], true);
-    let ordinary = insert_graph_collection(&mut store, vec![leaf], false);
-    let parent = insert_graph_collection(&mut store, vec![shared, ordinary, ordinary], false);
+    let shared = insert_graph_collection(&mut store, vec![leaf]);
+    let equal_but_distinct = insert_graph_collection(&mut store, vec![leaf]);
+    let first = insert_graph_collection(&mut store, vec![leaf]);
+    let second = insert_graph_collection(&mut store, vec![leaf]);
+    let parent = insert_graph_collection(&mut store, vec![shared, first, second]);
     let roots = [leaf, parent, shared, equal_but_distinct, leaf];
     let mut events = Vec::new();
     store
@@ -854,9 +933,9 @@ fn fold_graph_roots_keeps_scalar_occurrences_in_order() {
 #[test]
 fn fold_graph_roots_refuses_malformed_or_incomplete_definitions() {
     let mut store = ConstValueStore::default();
-    let forward = insert_graph_collection(&mut store, vec![], false);
-    let definition = insert_graph_collection(&mut store, vec![], true);
-    let reference = insert_graph_collection(&mut store, vec![], false);
+    let forward = insert_graph_collection(&mut store, vec![]);
+    let definition = insert_graph_collection(&mut store, vec![]);
+    let reference = insert_graph_collection(&mut store, vec![]);
     store.values[forward.index()].payload = None;
     store.values[forward.index()].shared_allocation = Some(definition);
     store.values[reference.index()].payload = None;

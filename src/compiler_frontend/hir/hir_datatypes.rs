@@ -58,11 +58,10 @@ impl HirTypeClass {
                 BuiltinTypeKey::Char => Self::Char,
                 BuiltinTypeKey::None => Self::Unit,
                 BuiltinTypeKey::FixedScalar(scalar) => Self::FixedScalar(scalar),
-                BuiltinTypeKey::String | BuiltinTypeKey::Range => Self::HeapAllocated,
+                BuiltinTypeKey::Range => Self::HeapAllocated,
             }),
 
-            TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            TypeDefinition::Custom(..)
             | TypeDefinition::Constructed(..)
             | TypeDefinition::External(..)
             | TypeDefinition::GenericInstance(..)

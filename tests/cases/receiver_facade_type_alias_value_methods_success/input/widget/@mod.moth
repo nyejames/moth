@@ -7,6 +7,6 @@ $export
 PublicCounter as Counter
 
 $export
-make_counter || -> PublicCounter:
+make_counter {  -> PublicCounter:
     return make_counter_impl()
-;
+}

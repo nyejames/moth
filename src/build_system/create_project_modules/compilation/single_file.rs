@@ -14,6 +14,7 @@ use crate::compiler_frontend::module_compilation::ModuleCompilationContext;
 use crate::compiler_frontend::module_compilation::compile_module_for_boracle;
 
 use crate::builder_surface::BuilderSurface;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureFailure,
@@ -331,6 +332,7 @@ fn compile_single_file_frontend_with_target(
     // from indexed facts and no separate package-root or package-tree scan remains.
     let source_package_indexes = build_source_package_boundary_indexes(
         &builder_surface.source_packages,
+        None,
         &builder_surface.source_file_kinds,
         &builder_surface.external_import_providers,
         string_table,
@@ -641,8 +643,11 @@ fn compile_single_file_frontend_with_target(
         let effective_project_fields =
             config_boundary::effective_project_fields(config, string_table)?;
         let direct_project_facts = config_boundary::input_contract_facts(&effective_project_fields);
-        let project_globals =
-            config_boundary::build_project_globals_interface(config, &effective_project_fields)?;
+        let project_globals = config_boundary::build_project_globals_interface(
+            config,
+            None,
+            &effective_project_fields,
+        )?;
         let fallback_span = None;
         let build_config_values = config_boundary::resolve_boundary_build_config(
             &source_facts,
@@ -660,6 +665,7 @@ fn compile_single_file_frontend_with_target(
             style_directives,
             &external_packages,
             builder_surface,
+            ExternalImportSourceOwner::MainProject,
             &completed_source_packages,
             build_config_values,
             source_facts,
@@ -707,6 +713,7 @@ fn compile_single_file_frontend_with_target(
                 build_config_values: boundary_context.build_config_values(),
                 external_dependency_resolution_table: &builder_surface
                     .external_dependency_resolution_table,
+                external_import_source_owner: ExternalImportSourceOwner::MainProject,
                 source_provider_dependencies: &source_provider_dependencies,
                 provider_materialisations: &provider_materialisations,
                 builder_runtime_packages: &builder_surface.builder_runtime_packages,

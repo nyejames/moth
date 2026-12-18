@@ -118,7 +118,6 @@ define_source_words! {
     ThisType => ("This", Keyword, None);
     Assert => ("assert", Keyword, None);
     Async => ("async", Keyword, None);
-    Yield => ("yield", Keyword, None);
     Loop => ("loop", Keyword, None);
     To => ("to", Keyword, None);
     By => ("by", Keyword, None);
@@ -130,7 +129,6 @@ define_source_words! {
     FalseLiteral => ("false", Literal, Some(false));
     NoneLiteral => ("none", Literal, None);
     BoolType => ("Bool", BuiltinType, None);
-    StringType => ("String", BuiltinType, None);
     CharType => ("Char", BuiltinType, None);
     NoneType => ("None", BuiltinType, None);
     TrueType => ("True", BuiltinType, None);
