@@ -1399,21 +1399,26 @@ pub(crate) fn complete_deferred_template<'env>(
                 ));
             };
             let reference = template.tir_reference;
-            let (output, schema) = {
+            let (output, declaration, schema) = {
                 let mut store = services.context.template_ir_store.borrow_mut();
                 let schema =
                     super::tir::open_receiver_schema(&store, reference)?.ok_or_else(|| {
                         invalid_template_replay("the retained receiver lost its slots")
                     })?;
-                let output = store
-                    .get_template(reference.root)
-                    .ok_or_else(|| invalid_template_replay("the retained receiver lost its root"))?
-                    .output;
+                let root = store.get_template(reference.root).ok_or_else(|| {
+                    invalid_template_replay("the retained receiver lost its root")
+                })?;
+                let output = root.output;
+                let declaration = root.declaration_site.unwrap_or(super::tir::TemplateSite {
+                    span: template.span,
+                    owner: None,
+                });
                 store.install_completed_numeric_intake(intake.site, value.id(), None)?;
                 store.install_child(node, &reference, false)?;
-                (output, schema)
+                (output, declaration, schema)
             };
-            install_receiver(construction, output, template.span, site, schema, |_| {
+            let declaration = services.context.template_site_owners.resolve(declaration);
+            install_receiver(construction, output, declaration, site, schema, |_| {
                 Ok(node)
             })?;
             break;
@@ -1786,17 +1791,20 @@ fn finish_prepared_template(
                 tir_reference.context,
             )?;
             if let Some(conflict) = schema.conflict() {
-                return Err(templates::invalid_template_slot(
+                let later = context.template_site_owners.resolve(conflict.later.site());
+                let earlier = context
+                    .template_site_owners
+                    .resolve(conflict.earlier.site());
+                let draft = templates::invalid_template_slot(
                     InvalidTemplateSlotReason::ConflictingReceivingTypes,
                     None,
                     None,
                     conflict.later.span,
-                )
-                .with_local_label_cover(
-                    conflict.earlier.span.into(),
-                    LabelDraftMessage::PreviousDeclaration,
-                )
-                .into());
+                );
+                let draft = later.apply_primary(draft);
+                return Err(earlier
+                    .apply(draft, LabelDraftMessage::PreviousDeclaration)
+                    .into());
             }
             store.remember_completed_slot_schema(tir_reference, std::rc::Rc::new(schema));
         }

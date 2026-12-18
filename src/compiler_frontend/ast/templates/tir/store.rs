@@ -159,6 +159,9 @@ pub(crate) struct TemplateIrStore {
     /// WHY: every reference to one constant must share one TIR root, so the rebuild runs once per
     ///      `ConstValueId` per module build instead of once per reference.
     rebuilt_const_template_roots: FxHashMap<ConstValueId, TemplateIrId>,
+    /// Donors of the imported template sites rebuilt roots carry. Scope contexts on this store
+    /// share the handle so a diagnostic can label a site while the store is borrowed.
+    site_owners: Rc<super::slot_layout::TemplateSiteOwners>,
     /// Only structural values need an entry, keyed by their exact prepared view.
     stored_template_kinds: FxHashMap<TemplateTirReference, StoredTemplateKind>,
     /// Facts tied to the authored use. A binding read or function result has
@@ -235,6 +238,7 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            site_owners: Rc::default(),
             stored_template_kinds: FxHashMap::default(),
             inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
@@ -273,6 +277,7 @@ impl TemplateIrStore {
             retained_selector_patterns: Vec::new(),
             retained_collection_headers: Vec::new(),
             rebuilt_const_template_roots: FxHashMap::default(),
+            site_owners: Rc::default(),
             stored_template_kinds: FxHashMap::default(),
             inline_template_occurrences: FxHashMap::default(),
             insert_contribution_names: FxHashMap::default(),
@@ -335,6 +340,10 @@ impl TemplateIrStore {
     }
 
     /// Returns the TIR root already rebuilt for one imported const-template constant.
+    pub(crate) fn site_owners(&self) -> &Rc<super::slot_layout::TemplateSiteOwners> {
+        &self.site_owners
+    }
+
     pub(crate) fn rebuilt_const_template_root(&self, value: ConstValueId) -> Option<TemplateIrId> {
         self.rebuilt_const_template_roots.get(&value).copied()
     }
@@ -583,6 +592,7 @@ impl TemplateIrStore {
             insert_route_source: source_template.insert_route_source,
             summary,
             span: source_template.span,
+            declaration_site: source_template.declaration_site,
             conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
             output: source_template.output,

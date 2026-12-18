@@ -326,9 +326,17 @@ fn append_public_const_template_pieces(
             PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
             PublicConstTemplatePiece::Provenance(_) => {}
             PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
-            // Both boundaries retain resources the consuming application can render.
+            PublicConstTemplatePiece::Splice(value) => append_public_folded_value(union, value),
+            // Every boundary retains resources the consuming application can render.
             PublicConstTemplatePiece::InsertChild { body, .. }
-            | PublicConstTemplatePiece::SuppliedGuard { body, .. } => {
+            | PublicConstTemplatePiece::SuppliedGuard { body, .. }
+            | PublicConstTemplatePiece::Member { body, .. } => {
+                append_public_const_template_pieces(union, body);
+            }
+            PublicConstTemplatePiece::Group { wrappers, body, .. } => {
+                for wrapper in wrappers {
+                    append_public_const_template(union, wrapper);
+                }
                 append_public_const_template_pieces(union, body);
             }
         }
@@ -340,7 +348,7 @@ fn append_public_const_template_slot(
     slot: &PublicConstTemplateSlot,
 ) {
     if let Some(default) = &slot.default {
-        append_owned_folded_string(union, default);
+        append_public_folded_value(union, &default.value);
     }
     for wrapper in &slot.applied_child_wrappers {
         append_public_const_template(union, wrapper);

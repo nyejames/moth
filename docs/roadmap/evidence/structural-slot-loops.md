@@ -16,7 +16,17 @@ The [current package](../../../packages/core/html/@package.moth) decorates child
 
 The [CSS utilities](../../../packages/core/css/@package.moth) already contribute named style inserts. Pass two utilities and an inline style interleaved with cell values. Check that each cell sees the same declarations in caller order, no style becomes a cell and each source executes once. Check direct imports, the shared prelude and projected inserts. Reuse existing attribute and resource policies. This change neither activates new package APIs nor strengthens HTML escaping.
 
-A cell helper receives a list of completed strings. A row is the completed text from one application of that helper. The table can retain its first positional header and iterate the remaining strings. Keep existing absent-header behaviour until a package decision changes it. Verify header and row styles separately. A template with a named style inside the loop must still route that input to the surrounding application.
+Use the same call before and after the migration to test the public API.
+
+```moth
+[table:
+    [th:[:Name][:Age]]
+    [td:[:Priya][:24]]
+    [td:[:Rob][:28]]
+]
+```
+
+Each of `th` and `td` iterates a default `[String]` input and returns one completed row of cells. Keep `scope="col"` on header cells. In `table`, keep the first positional text slot inside its own header row, even when absent. Iterate the remaining strings in the default slot. Check the table's `style`, `header_style` and `row_style` independently of the cell helpers' `style`. Verify that a style read inside a loop still belongs to its surrounding application.
 
 | Input | Expected unit of repetition |
 | --- | --- |
@@ -33,13 +43,15 @@ Keep spread one level deep inside a construction head. Do not spread slot argume
 
 ## Evidence and implementation boundary
 
-The source trace used revision `280831a285`. The Phase 8 handover reports a newer local and portable pattern representation, removal of the former sidecar and mixed config lane, donor sites and further review fixes. Those changes were uncommitted and unavailable for inspection. Recheck every owner on the accepted Phase 8 tree. Never restore the retired paths.
+Phase 8 landed at `e3d0d73151` with closeout at `4515c2aa27`. The compiler publishes typed wrappers and inserts. It still needs a way to retain a loop whose collection arrives from a future caller.
 
-1. [Loop parsing](../../../src/compiler_frontend/ast/templates/template_head_parser/control_flow_suffix.rs) delegates to the shared loop header parser. It expects an expression or a retained source. Reuse the collection binding, step, capture and body checks. A slot source introduces a typed dependency on the application. Keep that dependency out of ordinary statement loops.
-2. [Slot layout](../../../src/compiler_frontend/ast/templates/tir/slot_layout.rs) already records one receiving contract and checks element versus splice roles. Route the supplied collection through that owner. A slot source consumes its value even when its body only emits a literal. An absent or inactive occurrence still participates in type checking.
-3. [Constant folding](../../../src/compiler_frontend/ast/templates/tir/fold/control_flow.rs) resolves a concrete collection source. [Runtime materialisation](../../../src/compiler_frontend/ast/templates/tir/handoff_materialization.rs) consumes an effective header and body. Both can use normal loops once a source is bound. Neither alone explains how to export an unresolved loop.
-4. The baseline [portable pieces](../../../src/compiler_frontend/folded_value.rs) retain strings, provenance, slots, insert children and guards. A loop with an unknown trip count cannot be flattened into those pieces. Look first at the new typed patterns and [consumer rebuild](../../../src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs). Carry the source key, resolved contract, existing body pieces and lexical item or index references. Rebind them to fresh local captures during reconstruction. Keep source sites separately owned per origin. Never export local IDs or clone the body per element.
-5. The [const-function publication machinery](../../../src/compiler_frontend/ast/generic_functions/materialisation/stable_types.rs) retains syntax, signatures, visibility, constants, aliases, callees and nominal facts. This is a useful cost comparison. Requiring that entire environment for a cell wrapper would undermine the intended simplification.
+1. [Loop parsing](../../../src/compiler_frontend/ast/templates/template_head_parser/control_flow_suffix.rs) delegates to the shared loop header parser. Reuse its binding, step and body checks. Only a template loop can take a slot source. [Slot layout](../../../src/compiler_frontend/ast/templates/tir/slot_layout.rs) owns the receiving contract and distinguishes elements from splices.
+2. [Pattern assembly](../../../src/compiler_frontend/ast/const_values/binding.rs) takes receivers from the schema separately from the selected pieces. In the [shared pattern](../../../src/compiler_frontend/folded_template.rs), `consumes_value` and `replay_condition` distinguish a consuming occurrence from a presence test and preserve guard ancestry. Count the source even when the body only emits a literal. A group can still carry fixed capacity after decoration goes away.
+3. The [constant store](../../../src/compiler_frontend/ast/const_values/store.rs) keeps local and portable forms. [Export](../../../src/compiler_frontend/folded_value.rs) projects the pattern to public leaves. [Import](../../../src/compiler_frontend/ast/module_ast/environment/builder/import_projection/values.rs) reconstructs portable values with local leaves. Extend the shared pattern with the source key, resolved contract, one body and lexical item or index reads. Include reachable types and semantic changes in interface checks. Preserve per-origin sites outside the fingerprint. Account for pattern and site storage in the [evaluation budget](../../../src/compiler_frontend/ast/const_values/const_execution/budget.rs).
+4. [Consumer rebuild](../../../src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs) can reuse a local expression or rebuild a portable pattern. Both paths restore consuming occurrences that disappeared during selection. Check the source and descend into its body under the correct guards in both occurrence searches. A source that survives must never acquire a second inert occurrence. Rebind lexical references in the reconstructed scope. Never transport donor IDs or duplicate the body per element.
+5. [Constant folding](../../../src/compiler_frontend/ast/templates/tir/fold/control_flow.rs) and [runtime materialisation](../../../src/compiler_frontend/ast/templates/tir/handoff_materialization.rs) can use ordinary loops once a source is bound. Compare the retained cost against the [Phase 8 measurements](../audits/closed_audits/AUD-0183-typed-template-publication-performance.md). Publishing an executable environment for each wrapper would defeat the intended simplification.
+
+Start with [local and imported twins](../../../tests/cases/typed_slot_publication/input/@entry.moth), [effect order and copies](../../../tests/cases/typed_slot_publication_lowering/input/@entry.moth) and [captured values](../../../tests/cases/typed_slot_capture/input/@entry.moth). Keep a named collection beside a stepped literal and a single splice beside repeated splices. The [bug queue](../../bug-reports.md) tracks independent constant classification, borrow and generic capture issues. Compare cold and incremental results after editing a private captured wrapper. Check ordinary import labels separately from captures that lack declaration sites.
 
 ### Isolated experiment
 

@@ -8,8 +8,8 @@
 //! compiler-owned, so this module composes no frontend stage itself.
 mod validation;
 
+use validation::ConfigApplyError;
 pub(crate) use validation::validate_directory_output_settings;
-use validation::{ConfigApplyError, RejectedOutputRoots};
 
 use crate::build_system::create_project_modules::extract_source_code;
 use crate::build_system::create_project_modules::source_loading::{
@@ -190,7 +190,7 @@ pub(crate) fn load_project_config(
                     &mut diagnostic_strings,
                 )
             };
-            if let Err(ConfigApplyError::Diagnostics { errors, .. }) = defaults_result {
+            if let Err(ConfigApplyError::Diagnostics(errors)) = defaults_result {
                 return Err(ProjectConfigFailure::Prepared(capture_root_diagnostics(
                     errors,
                     string_table,
@@ -508,7 +508,6 @@ fn compile_config_file(
             binding_packages: &services.frontend_surface.binding_packages,
             build_config_inputs,
             builder_config_globals: services.frontend_surface.config_globals(),
-            project_sections: services.frontend_surface.config_schemas.project_sections(),
         },
         string_table,
     );
@@ -636,14 +635,11 @@ fn validate_and_apply_compiled_config(
             &mut diagnostic_strings,
         )
     };
-    let (authored_libraries, rejected_output_roots) = match validation_result {
-        Ok(libraries) => (libraries, RejectedOutputRoots::default()),
-        Err(ConfigApplyError::Diagnostics {
-            errors: validation_errors,
-            rejected_output_roots,
-        }) => {
+    let authored_libraries = match validation_result {
+        Ok(libraries) => libraries,
+        Err(ConfigApplyError::Diagnostics(validation_errors)) => {
             errors = validation_errors;
-            (None, rejected_output_roots)
+            None
         }
         Err(ConfigApplyError::FixedOnlyInput(diagnostic)) => {
             return Err(capture_root_diagnostics(vec![diagnostic], string_table));
@@ -673,7 +669,6 @@ fn validate_and_apply_compiled_config(
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
         validation::validate_available_directory_output_settings(
             config,
-            rejected_output_roots,
             &mut diagnostic_strings,
             &mut errors,
         )

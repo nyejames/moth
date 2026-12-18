@@ -1898,7 +1898,6 @@ pub enum InvalidTemplateSlotReason {
     TextCollectionArgumentMismatch,
     ReceiverOutputMismatch,
     ConflictingReceivingTypes,
-    NonPortableTypedWrapper,
     ImportedInsertNonTextOperand,
 }
 

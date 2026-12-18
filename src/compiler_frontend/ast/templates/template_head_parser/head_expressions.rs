@@ -31,9 +31,10 @@ use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, TemplateType};
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver,
-    SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TirSlotSchema,
-    collect_tir_slot_schema_with_context, open_receiver_schema, spread_operand_error,
+    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver, SiteLabel,
+    SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TemplateSite,
+    TirSlotSchema, collect_tir_slot_schema_with_context, open_receiver_schema,
+    spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -49,9 +50,6 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -175,7 +173,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     retained_schema: Option<Rc<TirSlotSchema>>,
 ) -> HeadExpressionResult<bool> {
     let span = site.anchor;
-    let (template_kind, output, declaration_span, has_insert_contributions) = {
+    let (template_kind, output, declaration, has_insert_contributions) = {
         let store = context.template_ir_store.borrow();
         store
             .get_template(value.tir_reference.root)
@@ -183,7 +181,10 @@ pub(super) fn try_handle_template_value_in_template_head(
                 (
                     template_ir.kind.clone(),
                     template_ir.output,
-                    template_ir.span,
+                    template_ir.declaration_site.unwrap_or(TemplateSite {
+                        span: template_ir.span,
+                        owner: None,
+                    }),
                     template_ir.summary.insert_contribution_count != 0,
                 )
             })
@@ -250,7 +251,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     install_receiver(
         construction_context,
         output,
-        declaration_span,
+        context.template_site_owners.resolve(declaration),
         site,
         schema,
         |construction| {
@@ -285,7 +286,7 @@ fn check_receiver_site(
 pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
     construction_context: &mut TemplateConstructionContext,
     output: ConstructionOutput,
-    declaration_span: Option<SourceSpan>,
+    declaration: SiteLabel,
     site: SourceSpanCover,
     schema: impl Into<Rc<TirSlotSchema>>,
     record: impl FnOnce(&mut TemplateConstructionContext) -> HeadExpressionResult<TemplateIrNodeId>,
@@ -316,7 +317,7 @@ pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
             _ => caller.is_text() != output.is_text(),
         }
     {
-        return Err(templates::invalid_template_slot_with_types(
+        let draft = templates::invalid_template_slot_with_types(
             InvalidTemplateSlotReason::ReceiverOutputMismatch,
             None,
             None,
@@ -324,12 +325,10 @@ pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
             Some(output.result_type()),
             span,
         )
-        .with_local_primary_span_end(site.end)
-        .with_local_label_cover(
-            declaration_span.into(),
-            LabelDraftMessage::PreviousDeclaration,
-        )
-        .into());
+        .with_local_primary_span_end(site.end);
+        return Err(declaration
+            .apply(draft, LabelDraftMessage::PreviousDeclaration)
+            .into());
     }
     let node = record(construction_context)?;
     construction_context.head_receiver = Some(HeadReceiver::new(node, schema, site));
@@ -388,7 +387,7 @@ fn retain_template_head_numeric_deferral(
         }
         let output = child.output()?;
         if let Some(schema) = child.intake_schema()? {
-            return install_receiver(head, output, at, site, schema, |head| {
+            return install_receiver(head, output, SiteLabel::local(at), site, schema, |head| {
                 Ok(head.retain_child(child, at, false, TemplateSegmentOrigin::Head))
             });
         }
@@ -799,7 +798,8 @@ fn spread_source_needs_application(
     };
     Ok(matches!(
         constant.and_then(|value| target.const_values.payload(value)),
-        Some(ConstValuePayload::Template { template, .. }) if template.portable().is_none_or(public_template_needs_application)
+        Some(ConstValuePayload::Template { template, .. })
+            if template.pattern().needs_application()
     ))
 }
 
@@ -820,20 +820,6 @@ pub(super) fn authored_template_needs_application(
         || store
             .get_template(reference.root)
             .is_some_and(|root| matches!(root.kind, TemplateType::SlotInsert(_))))
-}
-
-pub(super) fn public_template_needs_application(template: &PublicConstTemplate) -> bool {
-    matches!(template.kind, PublicConstTemplateKind::SlotInsert(_))
-        || template.pieces.iter().any(|piece| {
-            matches!(
-                piece,
-                PublicConstTemplatePiece::Slot(_) | PublicConstTemplatePiece::SuppliedGuard { .. }
-            )
-        })
-        || template
-            .conditional_child_wrappers
-            .iter()
-            .any(public_template_needs_application)
 }
 
 fn spread_witness_mismatch(
@@ -892,6 +878,7 @@ pub(super) fn push_template_head_path_expression(
         path_syntax,
         token_stream,
         context,
+        type_interner.environment_mut_for_derived_types(),
         expression_builder,
         const_values,
         &value_mode,

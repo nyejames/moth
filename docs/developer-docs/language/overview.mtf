@@ -20,9 +20,9 @@ observable semantics for their topics.
 
 For the accepted structural template cutover, read sections 10-12 and 22 of
 `docs/unified-bracket-construction-design.md`. These sections own the
-`from` and `in` grammar, slot loops and their cross-module contracts. Keep the focused template references and
-running examples on the existing syntax until the implementation migrates
-them together.
+`from` and `in` grammar, slot loops and their cross-module contracts. Keep
+the focused template references and running examples on the existing syntax
+until the implementation migrates them together.
 
 The accepted post-cutover changes in
 `docs/constraint-and-structured-comments-design.md` supersede the affected

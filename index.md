@@ -135,6 +135,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [canonical_type_identity.rs](src/compiler_frontend/canonical_type_identity.rs): owned cross-module identities and fallible `TypeId` projection for builtin, source nominal, binding-backed opaque, constructed and exported generic-parameter type shapes.
 - [public_interface/](src/compiler_frontend/public_interface/): declaration-centric direct-interface model, export/type/receiver/trait/evidence projection and post-borrow local finalization. kw: `DirectExportSeed`, `CallableSeed`, `PublicInterfaceDraft`, `LocalPublicInterface`.
 - [folded_value.rs](src/compiler_frontend/folded_value.rs): one owned backend-neutral folded-value vocabulary and converter shared by exported constants and retained defaults.
+- [folded_template.rs](src/compiler_frontend/folded_template.rs): one constant template pattern generic over its leaf domain. Donors store local leaves and the public interface carries owned leaves. kw: `ConstTemplatePattern`, `LocalLeaves`, `PublicLeaves`, `TemplateOutput`, `SlotReceiver`.
 - [builder_root_slots.rs](src/compiler_frontend/builder_root_slots.rs): builder-registered root slot schema and folded contribution handoff.
 - [module_metadata.rs](src/compiler_frontend/module_metadata.rs): named HIR-lowering result, resolved documentation metadata, structural resource handoff and non-HIR metadata validation.
 - [external_packages](src/compiler_frontend/external_packages/): virtual package registry, external IDs. kw: @core, @builder, opaque.

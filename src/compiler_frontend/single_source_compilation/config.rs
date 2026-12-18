@@ -14,7 +14,6 @@
 //! `@config.moth` accepts — and the authored key-name spans config diagnostics underline. Config
 //! key schema and the application of folded values to project settings stay build-owned.
 
-use crate::builder_surface::config_schema::NamedConfigSectionSchema;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -87,8 +86,6 @@ pub(crate) struct ConfigCompilationRequest<'a> {
     pub(crate) build_config_inputs: &'a BuildConfigInputSet,
     /// Typed platform-neutral primitive globals supplied by the selected builder.
     pub(crate) builder_config_globals: &'a BuilderConfigGlobalSet,
-    /// Recognised settings are not private helpers, even when they cannot project.
-    pub(crate) project_sections: &'a [NamedConfigSectionSchema],
 }
 
 /// Folded config values and independent build inputs a caller validates and applies.
@@ -96,8 +93,6 @@ pub(crate) struct CompiledConfigSource {
     /// One owned folded declaration per authored top-level compile-time constant, in the
     /// declaration-table order the module store produces.
     pub(crate) declarations: Vec<FoldedConfigDeclaration>,
-    /// A recognized setting contains at least one value that could not be projected.
-    pub(crate) has_nonportable_settings: bool,
     /// Authored exact package requests, in source order. These never enter config binding.
     pub(crate) external_package_declarations: Vec<ExternalPackageDeclaration>,
     /// Declaration-owned bootstrap resolution facts for the build config handoff.
@@ -122,7 +117,7 @@ pub(crate) struct ConfigCompilationOutcome {
 }
 
 /// One authored declaration in module order. Only records can supply settings;
-/// each field carries its own value, source location and config-input provenance.
+/// each field carries its own value and source location.
 pub(crate) struct FoldedConfigDeclaration {
     pub(crate) name: StringId,
     pub(crate) fields: Option<Vec<FoldedConfigField>>,
@@ -133,15 +128,13 @@ pub(crate) struct FoldedConfigDeclaration {
 pub(crate) struct FoldedConfigField {
     pub(crate) name: String,
     pub(crate) span: Option<SourceSpan>,
-    /// Missing only for a value containing a nonportable structural helper.
-    pub(crate) value: Option<(PublicFoldedValue, CanonicalTypeIdentity)>,
-    pub(crate) uses_config_input: bool,
+    pub(crate) value: PublicFoldedValue,
+    pub(crate) type_identity: CanonicalTypeIdentity,
 }
 
 #[derive(Default)]
 struct ConfigDeclarationProjection {
     declarations: Vec<FoldedConfigDeclaration>,
-    has_nonportable_settings: bool,
     project_field_dependencies: Vec<FoldedConfigProjectFieldDependency>,
 }
 
@@ -348,7 +341,6 @@ fn compile_prepared_config_source(
 
     let ConfigDeclarationProjection {
         declarations,
-        has_nonportable_settings,
         project_field_dependencies,
     } = project_authored_config_declarations(
         &ast,
@@ -362,7 +354,6 @@ fn compile_prepared_config_source(
 
     Ok(CompiledConfigSource {
         declarations,
-        has_nonportable_settings,
         external_package_declarations: std::mem::take(
             &mut prepared_file.external_package_declarations,
         ),
@@ -483,7 +474,6 @@ fn reject_mutable_config_bindings(
 
 /// Project settings in declaration order while field values, their source
 /// spans and config-input provenance still have their module-local owners.
-/// Private nonportable helpers do not cross this boundary.
 fn project_authored_config_declarations(
     ast: &Ast,
     authored_scope: PathId,
@@ -523,17 +513,7 @@ fn project_authored_config_declarations(
         let Some(name) = path_fork.component(*path) else {
             continue;
         };
-        let spelling = string_table.resolve(name);
-        let is_project = spelling == "project";
-        let is_setting = is_project
-            || request
-                .project_sections
-                .iter()
-                .any(|section| section.name == spelling);
-        if !is_setting && ast.const_values.contains_nonportable_template(value_id) {
-            continue;
-        }
-
+        let is_project = string_table.resolve(name) == "project";
         let fields = project_setting_fields(
             &ast.const_values,
             value_id,
@@ -543,12 +523,6 @@ fn project_authored_config_declarations(
                 &mut projection.project_field_dependencies,
             )),
         )?;
-        if is_setting && !projection.has_nonportable_settings {
-            projection.has_nonportable_settings = fields.as_ref().map_or_else(
-                || ast.const_values.contains_nonportable_template(value_id),
-                |fields| fields.iter().any(|field| field.value.is_none()),
-            );
-        }
         let name_span = authored_key_name_provenance
             .get(path)
             .copied()
@@ -594,24 +568,16 @@ fn project_setting_fields(
             let metadata = const_values
                 .metadata(field.value)
                 .expect("a record field has value metadata");
-            let value = if const_values.contains_nonportable_template(field.value) {
-                None
-            } else {
-                Some((
-                    convert_const_value_to_folded_tree(const_values, field.value, context)?,
-                    project_type_id_to_canonical_identity(
-                        metadata.type_id,
-                        context.type_environment,
-                        context.projection_context,
-                    )?,
-                ))
-            };
-            let mut uses_config_input = false;
+            let value = convert_const_value_to_folded_tree(const_values, field.value, context)?;
+            let type_identity = project_type_id_to_canonical_identity(
+                metadata.type_id,
+                context.type_environment,
+                context.projection_context,
+            )?;
             if let Some((resolution, dependencies)) = &mut project_dependencies {
                 let input_names =
                     resolution.input_names_for_provenance(&metadata.synthetic_interface_provenance);
-                uses_config_input = !input_names.is_empty();
-                if uses_config_input {
+                if !input_names.is_empty() {
                     dependencies.push(FoldedConfigProjectFieldDependency {
                         field_name: name,
                         input_names,
@@ -623,7 +589,7 @@ fn project_setting_fields(
                 name: context.string_table.resolve(name).to_owned(),
                 span: metadata.span,
                 value,
-                uses_config_input,
+                type_identity,
             })
         })
         .collect::<Result<Vec<_>, _>>()

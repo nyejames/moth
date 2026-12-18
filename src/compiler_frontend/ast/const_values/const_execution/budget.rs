@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstValueField, ConstValueMetadata, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::folded_template::LocalTemplateSites;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
@@ -953,6 +954,12 @@ pub(super) fn value_payload_allocation(
     }
 }
 
+/// Heap a cloned template's boxed sites own: the site record and its boxed receiver records,
+/// including each receiver's owner.
+fn template_sites_allocation(sites: &LocalTemplateSites) -> usize {
+    std::mem::size_of_val(sites).saturating_add(std::mem::size_of_val(sites.receivers.as_ref()))
+}
+
 /// Cloning an occurrence reuses interned text and inline child links but retains structural slots.
 pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usize, usize) {
     fn folded_pieces(string: &ConstStringValue) -> (usize, usize) {
@@ -965,12 +972,18 @@ pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usi
         ConstValuePayload::Template { template, folded } => {
             use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
             let (bytes, slots) = folded.as_ref().map_or((0, 0), folded_pieces);
+            // The AST store owns a local schema allocation before const execution.
             let template_bytes = match template {
-                StoredConstTemplate::Portable { projection, .. } => {
-                    projection.cloned_allocation_bytes()
+                StoredConstTemplate::Portable { pattern, sites, .. } => {
+                    std::mem::size_of_val(&**pattern)
+                        .saturating_add(pattern.cloned_allocation_bytes())
+                        .saturating_add(sites.as_deref().map_or(0, template_sites_allocation))
                 }
-                // The AST store owns the schema allocation before const execution.
-                StoredConstTemplate::Local { .. } => 0,
+                StoredConstTemplate::Local { pattern, sites, .. } => {
+                    std::mem::size_of_val(&**pattern)
+                        .saturating_add(pattern.cloned_allocation_bytes())
+                        .saturating_add(template_sites_allocation(sites))
+                }
             };
             (bytes.saturating_add(template_bytes), slots)
         }

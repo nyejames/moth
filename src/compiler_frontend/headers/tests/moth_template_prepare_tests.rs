@@ -490,6 +490,7 @@ fn core_prelude_interface_with_root_and_nested_constant(
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                 nested_text.to_owned(),
             )),
+            template_sites: Vec::new(),
         }),
     });
     interface
@@ -532,6 +533,7 @@ fn constant_core_prelude_interface(
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     folded_text.to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),
@@ -2123,6 +2125,7 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "from css constants".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),

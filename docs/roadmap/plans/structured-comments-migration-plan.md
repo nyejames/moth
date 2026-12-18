@@ -6,7 +6,7 @@ Replace `$doc` with structured documentation. Remove `$todo` and `$note`. Let au
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Activation pending | Delivered coordinated bracket/template and source attachment grammar | Inventory current documentation and note owners, then migrate together |
+| Queued | Activation pending | Awaiting the syntax, frontend preparation, const integration and constraint migrations | Inventory current documentation and note owners, then migrate together |
 
 This work is independent of new constraint proof semantics. The roadmap sequences it after the constraint migration to avoid simultaneous edits to the shared source-attachment owners. Consume the delivered parser and attachment shapes. Leave formatter output, file roles and proof semantics unchanged.
 
@@ -36,7 +36,7 @@ This work is independent of new constraint proof semantics. The roadmap sequence
 | Const/graph | Existing allowed dependency and ordering cases, nonconstant/runtime-only and unresolved helper rejections, no accidental builder slot or runtime fragment. Edit only docs and check the appropriate metadata/fingerprint change without a callable contract change. |
 | Head comments | Check `[:A[-- ignore [missing]]B]` produces `AB`. Exercise trailing comments, next-line continuation, adjacent `--[` inside heads, nested brackets, quotes and punctuation in comments, an opening bracket before newline, missing outer closer, CRLF, Unicode and deep nesting. |
 | Composition | Compare comment-only children with no child, `[]` and a supplied empty string. Check positional routing, presence, defaults, imports, fixed capacity, no references or runtime effects and no standalone value or fragment. Preserve literal dashes in body text and existing nested bracket parsing in .mtf files. |
-| Migration | Reject source `$doc`, source and template `$todo` and template `$note`. Source disabling comments insert a space. Real rendered docs and metadata preserve intended text; comments don't make an entry or change facade/const/runtime placement. |
+| Migration | Reject source `$doc`, source and template `$todo` and template `$note`. Source disabling comments insert a space. Real rendered docs and metadata preserve intended text. Comments do not make an entry or change facade/const/runtime placement. |
 
 - [ ] Migrate authored examples, fixtures, generator inputs, packages, scaffolds and executable docs by meaning. Replace multiline notes line by line. Inspect unbalanced brackets and compare rendered output so skipped content cannot become active. Update the Moth highlighter (`ast/templates/styles/moth_scanner.rs` and existing code formatter owners) and editor comment command/grammar if present. Keep normal line commenting safe for bracket-led code and other language profiles unchanged.
 - [ ] Transfer permanent rules into comments/naming, directives, template directives, template basics, entry runtime and relevant documentation/tooling references, cheatsheet, compiler metadata and source preparation sections, language routing and progress. Remove superseded references to the old documentation/TODO forms except labelled historical evidence and deliberate negative fixtures.

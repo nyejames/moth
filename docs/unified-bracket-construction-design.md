@@ -5,7 +5,7 @@ owns the coordinated source and MON migration. This document follows
 construction from the source rules through typing, constant evaluation,
 storage and lowering.
 
-Sections 10-12 define the accepted structural template cutover after typed publication. Until that cutover, keep the running compiler and its Phase 8 validation on the existing [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
+Sections 10-12 define the accepted structural template cutover after typed publication. Until Phase 8B, the compiler uses the existing [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
 
 ## Purpose
 
@@ -602,7 +602,7 @@ Isolate each evaluation and commit only complete reachable results. Retain defer
 
 ### 22. Public interfaces, generics and dependency ordering
 
-For typed wrappers, preserve the distinction between ordinary folded values and public open const templates in `src/compiler_frontend/folded_value.rs`.
+Phase 8 shares `ConstTemplatePattern` in [folded_template.rs](../src/compiler_frontend/folded_template.rs) across local and public leaf types. [folded_value.rs](../src/compiler_frontend/folded_value.rs) projects the public form separately from ordinary folded values.
 
 A completed collection exports an ordinary folded value with canonical types and stable provenance. A public open template publishes the stable output type, slot schema, defaults and the minimal structural data necessary to reproduce the existing composition contract. It never exports a donor-local TIR ID, AST expression ID, local type ID, runtime slot plan or a live semantic store. Reconstruction, if required, creates consumer-local data through the existing compiler-owned import boundary.
 

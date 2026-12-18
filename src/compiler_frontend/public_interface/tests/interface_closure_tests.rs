@@ -488,6 +488,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                             },
                         },
                     ]),
+                    template_sites: Vec::new(),
                 }),
             },
             PublicDeclarationRecord {

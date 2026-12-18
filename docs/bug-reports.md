@@ -6,10 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Literal punctuation in the module-constant progress note
-
-`docs/docs/progress/@entry.moth:257` uses backticks for both occurrences of `if`. The rendered progress page shows the literal delimiters. Check the other constant-control notes against the page’s inline code convention when updating that section.
-
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
@@ -32,10 +28,10 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 - `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
 - Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
 
-### Imported inserts only fill character-text slots
+### Imported text inserts only fill character-text slots
 
 - In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
-- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Typed payload publication in syntax Phase 8 owns this work. Keep those facts in the published schema without evaluating inactive operands.
+- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Phase 8 supports imported collection inserts with matching ordered slots. Text inserts still need receiver-dependent operand facts. Track that extension under [builder slots and template constraints](roadmap/roadmap.md#builder-slot-and-template-constraints).
 
 ### Receiver-dependent template operands need an operand draft
 
@@ -62,8 +58,16 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 ### Generic capture treats a body-local record label as a module reference
 
-- Confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captures the unrelated module wrapper and reports `MOTH-RULE-0052`.
-- The lexical capture closure over-selects bare record labels. Making typed wrappers publishable in syntax Phase 8 can mask this rejection without correcting which bindings the closure selects.
+- Originally confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
+- Syntax Phase 8 made typed wrappers publishable, so that repro now succeeds. The over-capture remains. `stable_body_symbol_names` (`src/compiler_frontend/ast/generic_functions/materialisation/semantic_closure.rs:310-325`) collects every symbol not preceded by `.`, so the label still selects and freezes the module constant into the sidecar. Select only names that resolve as references.
+
+### Captured open wrappers keep no declaration sites
+
+Syntax Phase 8 publishes each exported template's declaration and slot sites, so an imported wrapper's mismatch labels its donor slot. A wrapper frozen into a generic sidecar or a captured content file is materialised with `materialize_owned_const_template(.., None, ..)` (`src/compiler_frontend/ast/file_value_resolution.rs`), and a generic sidecar constant goes through `convert_const_value_to_folded_value`, which drops sites. A mismatch raised against such a rebuilt wrapper would carry a label with no site. Generic definition checks catch the obvious cases first, so whether a specialised application can reach this is unverified. The fix is to carry the sites beside the sidecar constant.
+
+### Private captured wrapper edits may not change a generic interface
+
+Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by an exported generic function is frozen into its sidecar. The public interface fingerprint did not change when the probe edited that private wrapper, so the evidence came from code reading instead. Check whether the sidecar's implementation fingerprint invalidates consumers that instantiate the generic.
 
 ### Inline literal loop sources can fail constant classification
 
@@ -117,11 +121,6 @@ The base renders the receiverless probes as text. Those rows compare the same so
 
 - Found during the syntax Phase 4 gates. `cargo clippy --all-targets` reports two pre-existing `needless_borrow` lints in `src/compiler_frontend/headers/tests/parse_file_headers_declaration_tests.rs` near lines 985 and 1005. `just clippy` does not lint those test targets, so it stays green.
 - Remove the borrows and consider whether `just clippy` should cover test targets.
-
-### Map progress row misidentifies the float-key rejection
-
-- Found: Syntax Phase 2 Documentation audit. `docs/docs/progress/@entry.moth` describes the float-key fixtures as target rejections. `moth check tests/cases/hashmap_unsupported_f64_key_rejected/input/@entry.moth --terse` instead reports the frontend `MOTH-SYNTAX-0016-MAP` at `1:5`, before target validation.
-- Keep frontend-invalid key types distinct from backend refusal of an otherwise legal map when revising the progress wording.
 
 ### The compiler design still shows the retired runtime-fragment spelling once
 
@@ -347,9 +346,9 @@ result #= probe(pair)
 
 - Resolution: deferred to the [syntax migration bug closure gate](./roadmap/plans/moth-new-syntax-implementation-plan.md#known-bug-report-closure). Preserve the donor directive's diagnostic provenance. Keep open until verified on the migrated compiler.
 - Found: runtime template helper escape fix verification, 2026-11. Confirmed by a two-module probe and pre-dates this branch.
-- Where: `fold_signature_default` in `src/compiler_frontend/ast/statements/functions.rs` validates the rebuilt default template, and `PublicConstTemplate` in `src/compiler_frontend/folded_value.rs` carries no donor `$in` site. The primary diagnostic correctly points at the importing reference because the stored const insert is legal in its donor, but there is no related label at the authored directive.
+- Where: `fold_signature_default` in `src/compiler_frontend/ast/statements/functions.rs` validates the rebuilt default template, and the original public projection carried no donor `$in` site. The primary diagnostic correctly points at the importing reference because the stored const insert is legal in its donor, but there is no related label at the authored directive.
 - Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
-- Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
+- Phase 8 now publishes declaration and receiver sites beside the pattern. Recheck this signature-default path with the supported grammar. Verify that a declaration site identifies the intended insert, attach the related label where available and keep the primary at the invalid use. Use the caller span when no authored site survives.
 
 ### JavaScript function symbol construction repeatedly searches identity maps
 

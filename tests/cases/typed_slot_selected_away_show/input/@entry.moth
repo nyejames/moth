@@ -1,0 +1,16 @@
+@lib ancestry
+
+ancestry_local #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]
+
+probe_imported {-> String:
+    value ~= 1
+    imported = [[[$before ancestry:[value][$slot]]:[1][$in flag:[$slot ghost]][$in show:]]:[[[4]]]]
+    return [:[imported.length()]]
+}
+probe_local {-> String:
+    value ~= 1
+    local = [[[$before ancestry_local:[value][$slot]]:[1][$in flag:[$slot ghost]][$in show:]]:[[[4]]]]
+    return [:[local.length()]]
+}
+~[:[probe_imported()]]
+~[:[probe_local()]]

@@ -76,6 +76,8 @@ pub(crate) struct TemplateIr {
     pub(crate) summary: TemplateIrSummary,
 
     pub(crate) span: Option<SourceSpan>,
+    /// Where a rebuilt stored template was declared. `None` means `span`.
+    pub(crate) declaration_site: Option<super::slot_layout::TemplateSite>,
     /// Parent `$before`/`$after` wrappers that must be applied around this
     /// template's output during folding.
     ///
@@ -111,8 +113,9 @@ pub(crate) struct TemplateIr {
     pub(crate) capacity_bound: Option<usize>,
 }
 
-/// A projected insert carries folded text for character receivers. Only same-module
-/// projections can recover original operands for a selected ordered slot.
+/// A projected text insert carries folded text for character receivers. Only same-module
+/// projections can recover its original operands for a selected ordered slot. A typed insert
+/// keeps its completed contributions, so its rebuilt template routes directly.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) enum InsertRouteSource {
     #[default]
@@ -155,6 +158,7 @@ impl TemplateIr {
             summary,
             insert_route_source: InsertRouteSource::Authored,
             span,
+            declaration_site: None,
             conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
             output: ConstructionOutput::Text,

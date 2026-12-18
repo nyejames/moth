@@ -43,9 +43,10 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
-    convert_const_value_to_folded_value_with_provenance,
+    convert_const_value_to_folded_value_with_sites,
 };
 use crate::compiler_frontend::hir::functions::FunctionOriginSeed;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -671,17 +672,19 @@ fn project_declaration_records<'a>(
                     type_context.type_environment,
                     type_context.type_projection_context,
                 )?;
-                let (folded_value, synthetic_interface_provenance) = fold_constant_value(
-                    root.path,
-                    state.consumed_const_values,
-                    state.folded_value_context,
-                )?;
+                let (folded_value, synthetic_interface_provenance, template_sites) =
+                    fold_constant_value(
+                        root.path,
+                        state.consumed_const_values,
+                        state.folded_value_context,
+                    )?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),
                     synthetic_interface_provenance,
                     semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                         type_identity,
                         folded_value,
+                        template_sites,
                     }),
                 });
             }
@@ -814,7 +817,14 @@ fn fold_constant_value(
     defining_path: PathId,
     consumed_const_values: &mut FxHashSet<PathId>,
     context: &FoldedValueJoinContext,
-) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+) -> Result<
+    (
+        PublicFoldedValue,
+        SyntheticInterfaceProvenance,
+        Vec<PublicTemplateSites>,
+    ),
+    InfrastructureFailure,
+> {
     let Some(value_id) = context.const_values.value_for_path(&defining_path) else {
         let mut scratch = Vec::new();
         let defining_path = context.path_fork.render_portable(
@@ -860,7 +870,7 @@ fn fold_constant_value(
         ));
     }
 
-    convert_const_value_to_folded_value_with_provenance(
+    convert_const_value_to_folded_value_with_sites(
         context.const_values,
         value_id,
         context.folded_value_projection_context,

@@ -105,7 +105,7 @@ fn second_head_receiver_covers_both_authored_operands() {
 }
 
 #[test]
-fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
+fn typed_named_and_guarded_helpers_export_like_any_template() {
     let directory = tempfile::tempdir().expect("create diagnostic project");
     let root = directory.path();
     fs::write(
@@ -115,17 +115,13 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
     .expect("write project config");
     fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
     fs::create_dir(root.join("typed")).expect("create provider directory");
-    let nonportable = "invalid_template_slot.non_portable_typed_wrapper";
     for (helper, reason) in [
-        ("$export\nhelper #[I32] = [:[$slot named]]\n", nonportable),
-        (
-            "$export\nhelper #[I32] = [:[$supplied named:[1]]]\n",
-            nonportable,
-        ),
-        ("$export\nhelper #= (part = [$in named:[1]])\n", nonportable),
+        ("$export\nhelper #[I32] = [:[$slot named]]\n", None),
+        ("$export\nhelper #[I32] = [:[$supplied named:[1]]]\n", None),
+        ("$export\nhelper #= (part = [$in named:[1]])\n", None),
         (
             "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
-            "invalid_template_slot.insert_targets_unknown_named_slot",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         ),
     ] {
         fs::write(root.join("typed/@mod.moth"), helper).expect("write exported helper");
@@ -138,13 +134,20 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
             &mut stops,
         )
         .unwrap_or_else(|never| match never {});
+        let Some(reason) = reason else {
+            assert!(
+                matches!(result, Ok(CompilationOutcome::Success { .. })),
+                "{helper} should publish"
+            );
+            continue;
+        };
         let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
             panic!("expected a publication diagnostic for {helper}");
         };
         let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
         let (_, error) = errors
             .next()
-            .expect("publish rejects typed structural helpers");
+            .expect("an insert with no matching slot is diagnosed");
         assert_eq!(error.descriptor().code, "MOTH-RULE-0052", "{helper}");
         assert_eq!(error.reason_key(), Some(reason), "{helper}");
         assert!(errors.next().is_none(), "{helper}");

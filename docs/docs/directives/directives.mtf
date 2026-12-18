@@ -5,8 +5,8 @@ entry fragments. The compiler owns all directives.
 
 The accepted post-syntax follow-ups separate proof requirements from directives
 and replace `$doc` with structured documentation. They retire `$todo` and
-`$note` and allow line comments in template heads. The attachment rules below govern the existing surface until
-those migrations land. See @../progress/ (Progress Matrix).
+`$note` and allow line comments in template heads. The attachment rules
+below govern the existing surface until those migrations land. See @../progress/ (Progress Matrix).
 
 ### Template-head directives
 

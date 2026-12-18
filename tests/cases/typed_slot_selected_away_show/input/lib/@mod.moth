@@ -1,0 +1,2 @@
+$export
+ancestry #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]

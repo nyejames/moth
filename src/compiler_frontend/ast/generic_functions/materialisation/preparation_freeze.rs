@@ -41,8 +41,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     ModulePrivateTraitIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
-use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -52,8 +51,8 @@ use crate::compiler_frontend::datatypes::ids::{
 use crate::compiler_frontend::datatypes::{CallableEvaluation, FunctionReturnContract};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
-    FoldedValueGenericParameterResolver, FoldedValueProjectionContext, OwnedFoldedString,
-    PublicConstTemplate, PublicFoldedValue, convert_const_value_to_folded_value,
+    FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
+    convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
     HeaderBindingEnvironment, ResolvedQualifiedReference, ResolvedQualifiedTarget,
@@ -107,8 +106,6 @@ pub(crate) struct ModuleMaterialisationCapture {
     /// Value-carried receiver methods that generated bodies reach through their receiver values.
     pub(crate) receiver_methods: Rc<ReceiverMethodCatalog>,
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, AstImportedFunctionContract>,
-    pub(super) default_const_templates_by_path:
-        FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>,
     // Stable projection borrows the completed lookup owners only until detach consumes capture.
     // Generated builds reconstruct fresh AST tables from the detached canonical facts.
     pub(crate) resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
@@ -176,8 +173,6 @@ pub(crate) struct ModuleMaterialisationEnvironmentInput<'a> {
     pub(crate) lookups: &'a AstModuleLookups,
     pub(crate) type_environment: &'a TypeEnvironment,
     pub(crate) public_trait_roots: &'a [ResolvedPublicTraitRoot],
-    pub(crate) default_const_templates_by_path:
-        FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
     pub(crate) public_source_trait_origins:
         Arc<FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTraitId>>,
@@ -598,7 +593,6 @@ impl ModuleMaterialisationCapture {
             .iter()
             .flat_map(|selection| selection.local_declarations.iter().copied())
             .collect();
-        self.validate_capture_portability(const_values, &retained_local_paths)?;
 
         let mut declaration_closure = self
             .inherited_stable_context
@@ -886,7 +880,6 @@ impl ModuleMaterialisationCapture {
             self.selected_visible_paths(&source_file, &referenced_names, &member_calls, path_fork)?;
         let qualified_references =
             self.stable_qualified_references_for_body(body, &mut selected_paths)?;
-        self.validate_capture_portability(const_values, &selected_paths)?;
         let signature = self.stable_function_signature(
             const_values,
             &resolved.signature,
@@ -972,39 +965,6 @@ impl ModuleMaterialisationCapture {
         }))
     }
 
-    fn validate_capture_portability(
-        &self,
-        const_values: &ConstValueStore,
-        selected_paths: &FxHashSet<PathId>,
-    ) -> Result<(), PreparedFailure> {
-        let invalid = selected_paths
-            .iter()
-            .filter_map(|path| const_values.value_for_path(path).map(|value| (path, value)))
-            .filter(|(_, value)| const_values.contains_nonportable_template(*value))
-            .min_by_key(|(path, _)| *path);
-        match invalid {
-            Some((_, value)) => Err(self.nonportable_capture(const_values, value)),
-            None => Ok(()),
-        }
-    }
-
-    fn nonportable_capture(
-        &self,
-        const_values: &ConstValueStore,
-        value: ConstValueId,
-    ) -> PreparedFailure {
-        let span = const_values
-            .metadata(value)
-            .and_then(|metadata| metadata.span);
-        let diagnostic = templates::nonportable_typed_wrapper(span);
-        PreparedFailure::capture_diagnosed(
-            DiagnosticBag::from(diagnostic),
-            self.string_table.clone(),
-            Some(&self.type_environment),
-            None,
-        )
-    }
-
     fn stable_content_value_for_capture(
         &self,
         const_values: &ConstValueStore,
@@ -1014,11 +974,6 @@ impl ModuleMaterialisationCapture {
     ) -> Result<PublicFoldedValue, PreparedFailure> {
         let content_path =
             self.content_constant_path_for_capture(const_values, logical_path, path_fork)?;
-        if let Some(value) = const_values.value_for_path(&content_path)
-            && const_values.contains_nonportable_template(value)
-        {
-            return Err(self.nonportable_capture(const_values, value));
-        }
         Ok(self.stable_folded_value_at_path(const_values, &content_path, resources, path_fork)?)
     }
 
@@ -1412,7 +1367,7 @@ impl ModuleMaterialisationCapture {
             .collect()
     }
 
-    fn stable_folded_value(
+    pub(super) fn stable_folded_value(
         &self,
         const_values: &ConstValueStore,
         value_id: ConstValueId,
@@ -1464,36 +1419,6 @@ impl ModuleMaterialisationCapture {
                 )
             })
     }
-    pub(super) fn stable_folded_value_at_default_path(
-        &self,
-        const_values: &ConstValueStore,
-        path: &PathId,
-        value_id: ConstValueId,
-        resources: &ModuleResourceTable,
-        path_fork: &PathInternerFork,
-    ) -> Result<PublicFoldedValue, InfrastructureFailure> {
-        if self.default_const_templates_by_path.contains_key(path) {
-            return self
-                .default_const_templates_by_path
-                .get(path)
-                .cloned()
-                .map(|(template, folded)| PublicFoldedValue::ConstTemplate { template, folded })
-                .ok_or_else(|| {
-                    let mut scratch = Vec::new();
-                    let rendered =
-                        path_fork.render_portable(*path, &self.string_table, &mut scratch);
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        format!(
-                            "Retained const template at {} has no stable folded template value",
-                            rendered
-                        ),
-                    )
-                });
-        }
-        self.stable_folded_value(const_values, value_id, resources, path_fork)
-    }
-
     pub(super) fn stable_folded_value_at_path(
         &self,
         const_values: &ConstValueStore,
@@ -1696,13 +1621,7 @@ impl ModuleMaterialisationCapture {
                     folded_default: parameter
                         .default
                         .map(|value_id| {
-                            self.stable_folded_value_at_default_path(
-                                const_values,
-                                &parameter.id,
-                                value_id,
-                                resources,
-                                path_fork,
-                            )
+                            self.stable_folded_value(const_values, value_id, resources, path_fork)
                         })
                         .transpose()?,
                     parameter_type: self
@@ -2414,7 +2333,6 @@ impl ModuleMaterialisationCapture {
             lookups,
             type_environment,
             public_trait_roots,
-            default_const_templates_by_path,
             module_origin,
             public_source_trait_origins,
             stage0_resolution_facts,
@@ -2447,7 +2365,6 @@ impl ModuleMaterialisationCapture {
             binding_environment: Rc::clone(&lookups.binding_environment),
             receiver_methods: Rc::clone(&lookups.receiver_methods),
             imported_functions_by_local_path: lookups.imported_functions_by_local_path.clone(),
-            default_const_templates_by_path,
             // Completed immutable tables keep the environment's existing `Rc` owner.
             resolved_struct_fields_by_path: Rc::clone(&lookups.resolved_struct_fields_by_path),
             resolved_function_signatures_by_path: Rc::clone(

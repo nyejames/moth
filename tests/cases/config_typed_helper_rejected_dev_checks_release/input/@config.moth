@@ -1,5 +1,0 @@
-frame #[8 Char] = [:[$slot]]
-html #= (
-    dev_output = frame,
-    release_output = "../outside",
-)

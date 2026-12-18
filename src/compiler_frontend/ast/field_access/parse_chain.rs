@@ -379,10 +379,6 @@ pub(crate) fn materialize_constant_template_expression(
             &mut store,
             expression_builder,
             const_values,
-            context
-                .file_value_resolution
-                .as_ref()
-                .map(|services| &*services.module_resources),
             string_table,
             base_span,
         )?
@@ -518,10 +514,6 @@ pub(crate) fn reference_expression_from_declaration(
                     &mut template_store,
                     expression_builder,
                     const_values,
-                    context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| &*services.module_resources),
                     string_table,
                     base_span,
                 )?
@@ -534,9 +526,11 @@ pub(crate) fn reference_expression_from_declaration(
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
             let reference = match rebuilt {
-                Some(template) => {
-                    expression_builder.template(template, ValueMode::ImmutableOwned)?
-                }
+                Some(template) => expression_builder.typed_template(
+                    template,
+                    reference_arg.type_id,
+                    ValueMode::ImmutableOwned,
+                )?,
                 None => expression_builder.constant(
                     default,
                     reference_arg.type_id,

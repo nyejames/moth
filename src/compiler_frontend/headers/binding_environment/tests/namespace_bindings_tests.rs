@@ -2072,6 +2072,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2107,6 +2108,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2231,6 +2233,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         });
     }
@@ -3654,6 +3657,7 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
             type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
+            template_sites: Vec::new(),
         }),
     };
     let mut second = first.clone();

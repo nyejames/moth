@@ -54,7 +54,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
-use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::ast::templates::tir::{TemplateIrStore, TemplateSiteOwners};
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
@@ -546,6 +546,8 @@ pub struct ScopeShared {
     ///      in the same parse. Recording beside the expression graph keeps the evidence alive and
     ///      gives deferred completion the same sink as ordinary parsing.
     pub(crate) fast_operation_witnesses: Rc<RefCell<Vec<AstFastOperationWitness>>>,
+    /// The module TIR store's donor table for imported template sites.
+    pub(crate) template_site_owners: Rc<TemplateSiteOwners>,
     pub(crate) source_build_config_values: Option<Arc<ResolvedBuildConfigMap>>,
     /// Names of source `$config` contracts declared by this module.
     pub(crate) source_build_config_contract_names: Option<Arc<FxHashSet<BuildInputName>>>,
@@ -1245,6 +1247,7 @@ impl ScopeContext {
             constraint_function: None,
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
             fast_operation_witnesses: Rc::new(RefCell::new(Vec::new())),
+            template_site_owners: Rc::clone(template_ir_store.borrow().site_owners()),
             generic_function_instantiation_requests: Rc::new(RefCell::new(Vec::new())),
             known_infallible_functions: None,
             source_file_scope: None,

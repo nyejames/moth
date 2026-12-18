@@ -13,7 +13,7 @@
 
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata,
-    ConstValuePayload, ConstValueStore, ConstValueVisit,
+    ConstValuePayload, ConstValueStore, ConstValueVisit, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::canonical_type_identity::{
@@ -26,11 +26,14 @@ use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, PublicLeaves, PublicTemplateSites, SlotDefault,
+    SlotReceiver, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    TemplateSlot,
+};
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::paths::resource_identity::{
-    StableResourceOriginId, StableResourceOwnerId,
-};
+use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -196,8 +199,9 @@ pub(crate) enum PublicFoldedValue {
     /// A provider-folded template transducer that still contains unresolved composition slots.
     /// No donor-local TIR identity crosses this owned value. `folded` is the exporter's folded
     /// string when the template was foldable; `None` only when the exporter could not fold it.
+    /// The pattern is boxed to keep the recursive value enum small.
     ConstTemplate {
-        template: PublicConstTemplate,
+        template: Box<PublicConstTemplate>,
         folded: Option<OwnedFoldedString>,
     },
     /// An ordered homogeneous collection of folded values.
@@ -306,185 +310,29 @@ impl PublicFoldedValue {
                 inner_type.visit(visitor);
                 value.visit_type_identities(visitor);
             }
+            Self::ConstTemplate { template, .. } => template.visit_type_identities(visitor),
             Self::Number(_)
             | Self::FixedScalar(_)
             | Self::Bool(_)
             | Self::Char(_)
             | Self::String(_)
-            | Self::ConstTemplate { .. }
             | Self::OptionNone
             | Self::AllocationReference { .. } => {}
         }
     }
 }
 
-/// Owned value for a const template whose unresolved slots remain composable.
-///
-/// WHAT: retains authored text and structural string runs alongside unresolved slot payloads.
-/// WHY: a template's text runs use the same portable owned string vocabulary as ordinary folded
-/// strings, so resource and site-root pieces cannot be flattened while slots cross a module
-/// boundary.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PublicConstTemplate {
-    pub(crate) kind: PublicConstTemplateKind,
-    pub(crate) pieces: Vec<PublicConstTemplatePiece>,
-    pub(crate) conditional_child_wrappers: Vec<PublicConstTemplate>,
-    /// Dependencies of the companion folded String, excluding guards retained only for reuse.
-    pub(crate) folded_provenance: SyntheticInterfaceProvenance,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PublicConstTemplateKind {
-    Wrapper,
-    SlotInsert(PublicTemplateSlotKey),
-}
-
-/// One authored text, structural run or unresolved composition boundary in an owned
-/// const-template projection.
-///
-/// WHAT: carries text runs, direct insert children, slots and unresolved
-/// `$supplied` guards in authored order.
-/// WHY: grouping non-slot pieces lets plain text keep its fast path while structural runs reuse
-/// the one portable string vocabulary shared with public constants and runtime handoff. A guard
-/// keeps its authored body so a consumer that applies the wrapper again can resolve presence
-/// against its own routed contributions.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PublicConstTemplatePiece {
-    Text(OwnedFoldedString),
-    /// A dependency of this output position. It contributes no text or output presence.
-    Provenance(SyntheticInterfaceProvenance),
-    Slot(PublicConstTemplateSlot),
-    /// A direct character insert child, after its own decoration but before
-    /// the receiving occurrence applies its edges.
-    InsertChild {
-        skip_parent_child_wrappers: bool,
-        body: Vec<PublicConstTemplatePiece>,
-    },
-    SuppliedGuard {
-        key: PublicTemplateSlotKey,
-        body: Vec<PublicConstTemplatePiece>,
-    },
-}
+/// An open const template in the owned public domain.
+pub(crate) type PublicConstTemplate = ConstTemplatePattern<PublicLeaves>;
+pub(crate) type PublicConstTemplateKind = TemplatePatternKind<PublicTemplateSlotKey>;
+pub(crate) type PublicConstTemplatePiece = TemplatePiece<PublicLeaves>;
+pub(crate) type PublicConstTemplateSlot = TemplateSlot<PublicLeaves>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PublicTemplateSlotKey {
     Default,
     Named(String),
     Positional(usize),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PublicConstTemplateSlot {
-    pub(crate) key: PublicTemplateSlotKey,
-    /// Occurrence-owned compile-time fallback in the portable owned string vocabulary.
-    ///
-    /// WHAT: retains the exact text or structural resource pieces without a donor-local
-    /// `ConstValueId`. `Some` of an empty string is an authored empty fallback; `None` is an
-    /// occurrence with no fallback.
-    /// WHY: imported and rebuilt templates must fall back to the author's value when the
-    /// receiving composition routes no contribution to this occurrence.
-    pub(crate) default: Option<OwnedFoldedString>,
-    /// Synthetic-interface provenance of the constant [`PublicConstTemplateSlot::default`] was
-    /// resolved from.
-    ///
-    /// WHAT: the canonical union of every `ConstValueMetadata` provenance in the resolved
-    /// constant chain (the fallback itself and any transparent coercion wrappers), captured
-    /// while the donor constant store is available. Empty means the fallback is portable. The
-    /// invariant is empty when `default` is `None`; a present default may still have empty
-    /// provenance.
-    /// WHY: the public projection cannot export a donor-local `ConstValueId`, and rebuilding
-    /// the fallback in a consumer creates a fresh local constant. Carrying the stable member
-    /// identities lets that rebuilt constant retain the donor's dependency set instead of
-    /// starting empty.
-    pub(crate) default_provenance: SyntheticInterfaceProvenance,
-    pub(crate) applied_child_wrappers: Vec<PublicConstTemplate>,
-    pub(crate) child_wrappers: Vec<PublicConstTemplate>,
-    pub(crate) skip_parent_child_wrappers: bool,
-}
-
-impl PublicConstTemplate {
-    /// Heap copied when an occurrence retains an independent projection of this template.
-    pub(crate) fn cloned_allocation_bytes(&self) -> usize {
-        let kind_bytes = match &self.kind {
-            PublicConstTemplateKind::Wrapper => 0,
-            PublicConstTemplateKind::SlotInsert(key) => slot_key_bytes(key),
-        };
-        kind_bytes
-            .saturating_add(cloned_slice_bytes(&self.pieces, template_piece_bytes))
-            .saturating_add(self.folded_provenance.cloned_allocation_bytes())
-            .saturating_add(cloned_slice_bytes(
-                &self.conditional_child_wrappers,
-                Self::cloned_allocation_bytes,
-            ))
-    }
-}
-
-fn cloned_slice_bytes<T>(items: &[T], allocation: impl Fn(&T) -> usize) -> usize {
-    items
-        .iter()
-        .fold(std::mem::size_of_val(items), |bytes, item| {
-            bytes.saturating_add(allocation(item))
-        })
-}
-
-fn slot_key_bytes(key: &PublicTemplateSlotKey) -> usize {
-    match key {
-        PublicTemplateSlotKey::Named(name) => name.len(),
-        PublicTemplateSlotKey::Default | PublicTemplateSlotKey::Positional(_) => 0,
-    }
-}
-
-fn template_piece_bytes(piece: &PublicConstTemplatePiece) -> usize {
-    match piece {
-        PublicConstTemplatePiece::Text(string) => folded_string_bytes(string),
-        PublicConstTemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
-        PublicConstTemplatePiece::InsertChild { body, .. } => {
-            cloned_slice_bytes(body, template_piece_bytes)
-        }
-        PublicConstTemplatePiece::SuppliedGuard { key, body } => {
-            slot_key_bytes(key).saturating_add(cloned_slice_bytes(body, template_piece_bytes))
-        }
-        PublicConstTemplatePiece::Slot(slot) => slot_key_bytes(&slot.key)
-            .saturating_add(slot.default.as_ref().map_or(0, folded_string_bytes))
-            .saturating_add(slot.default_provenance.cloned_allocation_bytes())
-            .saturating_add(cloned_slice_bytes(
-                &slot.applied_child_wrappers,
-                PublicConstTemplate::cloned_allocation_bytes,
-            ))
-            .saturating_add(cloned_slice_bytes(
-                &slot.child_wrappers,
-                PublicConstTemplate::cloned_allocation_bytes,
-            )),
-    }
-}
-
-fn folded_string_bytes(string: &OwnedFoldedString) -> usize {
-    match string {
-        OwnedFoldedString::Text(text) => text.len(),
-        OwnedFoldedString::Pieces(pieces) => cloned_slice_bytes(pieces, |piece| match piece {
-            OwnedFoldedStringPiece::Text(text) => text.len(),
-            OwnedFoldedStringPiece::SiteRoot => 0,
-            OwnedFoldedStringPiece::Resource(origin) => {
-                let (package, owner_path) = match origin.owner() {
-                    StableResourceOwnerId::Module(module) => {
-                        (module.package(), module.logical_module_path())
-                    }
-                    StableResourceOwnerId::Provider(provider) => {
-                        (provider.package(), provider.provider_kind())
-                    }
-                };
-                let build_bytes = package
-                    .exact_build()
-                    .map_or(0, |build| build.as_str().len());
-                package
-                    .name()
-                    .len()
-                    .saturating_add(build_bytes)
-                    .saturating_add(owner_path.len())
-                    .saturating_add(origin.logical_path().as_str().len())
-            }
-        }),
-    }
 }
 
 // ===========================================================================
@@ -634,9 +482,8 @@ pub(crate) fn resolve_const_string_value(
 /// shared owned string vocabulary, preserving structural resource identity while discarding
 /// provenance that the rendered runtime node does not consume.
 /// WHY: the runtime handoff reads a local `ConstValueId` fallback after folding; public
-/// const-template projection instead retains provenance through
-/// [`PublicConstTemplateSlot::default_provenance`] because a rebuilt default becomes a fresh
-/// local constant whose metadata must keep it.
+/// const-template publication instead retains provenance in each slot default because a rebuilt
+/// default becomes a fresh local constant whose metadata must keep it.
 pub(crate) fn owned_folded_string_from_const_value(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
@@ -645,25 +492,6 @@ pub(crate) fn owned_folded_string_from_const_value(
 ) -> Result<OwnedFoldedString, InfrastructureFailure> {
     let (value, _) = resolve_const_string_value(const_values, value_id)?;
     owned_folded_string_from_store_string(value, resources, string_table)
-}
-
-/// Project one occurrence-owned compile-time `String` fallback into the public slot vocabulary.
-///
-/// WHAT: resolves transparent coercion wrappers and returns the owned value together with the
-/// provenance of every resolved node.
-/// WHY: [`PublicConstTemplateSlot`] pairs the value with its provenance, so its single projection
-/// site must capture both from the same resolved constant rather than re-resolving the fallback.
-pub(crate) fn project_const_template_default(
-    const_values: &ConstValueStore,
-    value_id: ConstValueId,
-    resources: Option<&ModuleResourceTable>,
-    string_table: &StringTable,
-) -> Result<(OwnedFoldedString, SyntheticInterfaceProvenance), InfrastructureFailure> {
-    let (value, provenance) = resolve_const_string_value(const_values, value_id)?;
-    Ok((
-        owned_folded_string_from_store_string(value, resources, string_table)?,
-        provenance,
-    ))
 }
 
 /// Convert one module-store value to the owned public folded-value vocabulary.
@@ -691,7 +519,27 @@ pub(crate) fn convert_const_value_to_folded_value_with_provenance(
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
 ) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
-    project_folded_value(const_values, value_id, context, true)
+    project_folded_value(const_values, value_id, context, true, None)
+}
+
+/// Convert one exported declaration value and collect the declaration sites of each template it
+/// holds, in the order an import meets them.
+pub(crate) fn convert_const_value_to_folded_value_with_sites(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+    context: &FoldedValueProjectionContext<'_>,
+) -> Result<
+    (
+        PublicFoldedValue,
+        SyntheticInterfaceProvenance,
+        Vec<PublicTemplateSites>,
+    ),
+    InfrastructureFailure,
+> {
+    let mut sites = Vec::new();
+    let (value, provenance) =
+        project_folded_value(const_values, value_id, context, true, Some(&mut sites))?;
+    Ok((value, provenance, sites))
 }
 
 /// Read-only configuration metadata consumes a value tree; it has no allocation semantics.
@@ -700,14 +548,17 @@ pub(crate) fn convert_const_value_to_folded_tree(
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
 ) -> Result<PublicFoldedValue, InfrastructureFailure> {
-    project_folded_value(const_values, value_id, context, false).map(|(value, _)| value)
+    project_folded_value(const_values, value_id, context, false, None).map(|(value, _)| value)
 }
 
+/// Templates are leaves of the value graph, so this fold and an import's descent meet them in
+/// the same order. `sites` gains one entry per template it reaches.
 fn project_folded_value(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
     preserve_sharing: bool,
+    mut sites: Option<&mut Vec<PublicTemplateSites>>,
 ) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
     let type_environment = context.type_environment;
     let string_table = context.string_table;
@@ -848,13 +699,19 @@ fn project_folded_value(
                 Ok(PublicFoldedValue::OptionSome(Box::new(value)))
             }
             ConstValueVisit::OptionNone => Ok(PublicFoldedValue::OptionNone),
-            ConstValueVisit::Template { template, folded } => Ok(PublicFoldedValue::ConstTemplate {
-                template: template.portable().ok_or_else(|| InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "Public value projection bypassed the typed-wrapper publication check.",
-                ))?.clone(),
-                folded: folded.map(owned_string).transpose()?,
-            }),
+            ConstValueVisit::Template { template, folded } => {
+                if let Some(sites) = sites.as_deref_mut() {
+                    sites.push(public_template_sites(template));
+                }
+                Ok(PublicFoldedValue::ConstTemplate {
+                    template: Box::new(export_template_pattern(
+                        template.pattern(),
+                        const_values,
+                        context,
+                    )?),
+                    folded: folded.map(owned_string).transpose()?,
+                })
+            }
         }?;
         Ok(match definition {
             Some(index) => PublicFoldedValue::AllocationDefinition {
@@ -884,6 +741,219 @@ fn project_folded_value(
     };
 
     Ok((value, provenance))
+}
+
+/// Publish a template's sites under the package that owns each one. A template without sites
+/// keeps its place with empty ones.
+fn public_template_sites(template: &StoredConstTemplate) -> PublicTemplateSites {
+    match template.sites() {
+        Some(sites) => TemplateSites {
+            declaration: sites.declaration,
+            receivers: sites
+                .receivers
+                .iter()
+                .map(|site| TemplateReceiverSite {
+                    span: site.span,
+                    owner: site
+                        .owner
+                        .as_ref()
+                        .and_then(|owner| owner.domain().cloned()),
+                })
+                .collect(),
+            owner: sites
+                .owner
+                .as_ref()
+                .and_then(|owner| owner.domain().cloned()),
+        },
+        None => TemplateSites {
+            declaration: None,
+            receivers: template
+                .pattern()
+                .receivers
+                .iter()
+                .map(|_| TemplateReceiverSite {
+                    span: None,
+                    owner: None,
+                })
+                .collect(),
+            owner: None,
+        },
+    }
+}
+
+/// Map one stored template pattern to the owned public domain.
+///
+/// WHAT: projects outputs and default types to canonical identities, fallbacks and splices to
+///       folded values, text to owned strings and keys to owned names.
+/// WHY: canonical projection needs the public surface's origin resolvers, which exist only at
+///      export, so the donor stores the local form and maps it here once per published root.
+///      Contribution provenance is already part of `folded_provenance` and each fallback keeps
+///      its own, so nested conversions do not widen the declaration's aggregate.
+fn export_template_pattern(
+    pattern: &ConstTemplatePattern<LocalLeaves>,
+    const_values: &ConstValueStore,
+    context: &FoldedValueProjectionContext<'_>,
+) -> Result<PublicConstTemplate, InfrastructureFailure> {
+    let export = TemplateExport {
+        const_values,
+        context,
+    };
+    export.pattern(pattern)
+}
+
+struct TemplateExport<'a, 'c> {
+    const_values: &'a ConstValueStore,
+    context: &'a FoldedValueProjectionContext<'c>,
+}
+
+impl TemplateExport<'_, '_> {
+    fn pattern(
+        &self,
+        pattern: &ConstTemplatePattern<LocalLeaves>,
+    ) -> Result<PublicConstTemplate, InfrastructureFailure> {
+        Ok(ConstTemplatePattern {
+            kind: match &pattern.kind {
+                TemplatePatternKind::Wrapper => TemplatePatternKind::Wrapper,
+                TemplatePatternKind::SlotInsert(key) => {
+                    TemplatePatternKind::SlotInsert(self.key(key))
+                }
+            },
+            output: pattern
+                .output
+                .try_map(|type_id| self.type_identity(*type_id))?,
+            receivers: pattern
+                .receivers
+                .iter()
+                .map(|receiver| {
+                    Ok(SlotReceiver {
+                        key: self.key(&receiver.key),
+                        output: receiver
+                            .output
+                            .try_map(|type_id| self.type_identity(*type_id))?,
+                        consumes_value: receiver.consumes_value,
+                        replay_condition: receiver.replay_condition.as_ref().map(|chains| {
+                            chains
+                                .iter()
+                                .map(|chain| chain.iter().map(|key| self.key(key)).collect())
+                                .collect()
+                        }),
+                    })
+                })
+                .collect::<Result<_, InfrastructureFailure>>()?,
+            pieces: self.pieces(&pattern.pieces)?,
+            conditional_child_wrappers: self.patterns(&pattern.conditional_child_wrappers)?,
+            folded_provenance: pattern.folded_provenance.clone(),
+        })
+    }
+
+    fn patterns(
+        &self,
+        patterns: &[ConstTemplatePattern<LocalLeaves>],
+    ) -> Result<Vec<PublicConstTemplate>, InfrastructureFailure> {
+        patterns
+            .iter()
+            .map(|pattern| self.pattern(pattern))
+            .collect()
+    }
+
+    fn pieces(
+        &self,
+        pieces: &[TemplatePiece<LocalLeaves>],
+    ) -> Result<Vec<PublicConstTemplatePiece>, InfrastructureFailure> {
+        pieces.iter().map(|piece| self.piece(piece)).collect()
+    }
+
+    fn piece(
+        &self,
+        piece: &TemplatePiece<LocalLeaves>,
+    ) -> Result<PublicConstTemplatePiece, InfrastructureFailure> {
+        Ok(match piece {
+            TemplatePiece::Text(value) => {
+                TemplatePiece::Text(owned_folded_string_from_store_string(
+                    value,
+                    self.context.resources,
+                    self.context.string_table,
+                )?)
+            }
+            TemplatePiece::Provenance(provenance) => TemplatePiece::Provenance(provenance.clone()),
+            TemplatePiece::Slot(slot) => TemplatePiece::Slot(TemplateSlot {
+                key: self.key(&slot.key),
+                default: slot
+                    .default
+                    .as_ref()
+                    .map(|default| {
+                        Ok::<_, InfrastructureFailure>(SlotDefault {
+                            type_id: self.type_identity(default.type_id)?,
+                            value: self.value(default.value)?,
+                            provenance: default.provenance.clone(),
+                        })
+                    })
+                    .transpose()?,
+                applied_child_wrappers: self.patterns(&slot.applied_child_wrappers)?,
+                child_wrappers: self.patterns(&slot.child_wrappers)?,
+                skip_parent_child_wrappers: slot.skip_parent_child_wrappers,
+            }),
+            TemplatePiece::InsertChild {
+                skip_parent_child_wrappers,
+                body,
+            } => TemplatePiece::InsertChild {
+                skip_parent_child_wrappers: *skip_parent_child_wrappers,
+                body: self.pieces(body)?,
+            },
+            TemplatePiece::SuppliedGuard { key, body } => TemplatePiece::SuppliedGuard {
+                key: self.key(key),
+                body: self.pieces(body)?,
+            },
+            TemplatePiece::Splice(value) => TemplatePiece::Splice(self.value(*value)?),
+            TemplatePiece::Member {
+                output,
+                inline,
+                body,
+            } => TemplatePiece::Member {
+                output: output.try_map(|type_id| self.type_identity(*type_id))?,
+                inline: *inline,
+                body: self.pieces(body)?,
+            },
+            TemplatePiece::Group {
+                output,
+                wrappers,
+                body,
+            } => TemplatePiece::Group {
+                output: output.try_map(|type_id| self.type_identity(*type_id))?,
+                wrappers: self.patterns(wrappers)?,
+                body: self.pieces(body)?,
+            },
+        })
+    }
+
+    fn value(&self, value: ConstValueId) -> Result<PublicFoldedValue, InfrastructureFailure> {
+        convert_const_value_to_folded_value(self.const_values, value, self.context)
+    }
+
+    fn type_identity(
+        &self,
+        type_id: TypeId,
+    ) -> Result<CanonicalTypeIdentity, InfrastructureFailure> {
+        project_type_id_to_canonical_identity(
+            type_id,
+            self.context.type_environment,
+            self.context.projection_context,
+        )
+    }
+
+    fn key(
+        &self,
+        key: &crate::compiler_frontend::ast::templates::template::SlotKey,
+    ) -> PublicTemplateSlotKey {
+        use crate::compiler_frontend::ast::templates::template::SlotKey;
+        match key {
+            SlotKey::Default => PublicTemplateSlotKey::Default,
+            SlotKey::Named(name) => {
+                PublicTemplateSlotKey::Named(self.context.string_table.resolve(*name).to_owned())
+            }
+            SlotKey::Positional(position) => PublicTemplateSlotKey::Positional(*position),
+        }
+    }
 }
 
 /// Resolve a choice variant's stable name from the donor-local tag index.

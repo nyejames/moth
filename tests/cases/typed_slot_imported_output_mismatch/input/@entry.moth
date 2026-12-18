@@ -1,0 +1,4 @@
+@typed numbers
+
+-- An HTML fragment needs text, not a typed wrapper's ordered output.
+~[numbers:]
