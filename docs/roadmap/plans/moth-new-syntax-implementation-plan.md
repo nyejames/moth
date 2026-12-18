@@ -122,7 +122,7 @@ Use the settled local results from Phases 5-6. B22 owns this interface. Maps and
 
 ### Structural composition review before Phase 9
 
-Keep the Phase 8 checks above, including decorator parity. Once typed publication is accepted, review the [slot loop investigation](../evidence/structural-slot-loops.md) against the integrated local and portable patterns. Prove an imported styled cell loop with constant and runtime inputs. Check caller order, zero trips, donor sites, private captures, fingerprints and storage costs before deciding scope. Record the decision before changing the loop grammar. Until approved, retain B19-26 and the existing decorator semantics. The separate comments migration stays after constraints.
+Keep the Phase 8 checks above, including decorator parity. Once typed publication is accepted, review the [slot loop investigation](../evidence/structural-slot-loops.md) against the integrated local and portable patterns. Prove an imported styled cell loop with constant and runtime inputs, ordered CSS inserts and direct item and index reads. Check empty sources, hidden consumers, caller order, donor sites, fingerprints and storage costs. Pair each deferred operation with a diagnostic and a working ordinary loop. Record the V1 boundary and syntax decision before changing the grammar. Until approved, retain B19-26 and the existing decorator semantics. The separate comments migration stays after constraints.
 
 ## Phase 9. Finish control-flow grammar
 

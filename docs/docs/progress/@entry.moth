@@ -264,6 +264,14 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         ]
 
         [data:
+            [: Iterating a supplied template slot]
+            [: Deferred]
+            [: Design review only]
+            [: Frontend / template composition]
+            [$md: The proposal starts with direct item and index output, surrounding slots and presence guards. Field access, conditions and calls that depend on the item are intended for later work. Ordinary loops over an available collection can prepare values first. No new slot syntax is available yet.]
+        ]
+
+        [data:
             [: Moth template [$html:<code>.mtf</code>] content assets]
             [: Partial]
             [: Targeted compiler-integrated dependency binding, synthetic content constant, markdown folding, explicit section IDs and marker diagnostics, direct API source snapshots and cross-document warning contexts, diagnostics and integration coverage. Directory, single-file and check-only units cover direct Moth template file values, qualified helper selection including the [$html:<code>namespaced_public_exports</code>] route-qualified const-function call, the combined [$html:<code>@core/html</code>] and [$html:<code>@core/css</code>] prelude with nested route exports excluded by [$html:<code>template_prelude_tests</code>], builder parity and final source-identity rebinding. Collision fixtures name both prelude packages before consumer bodies evaluate.]

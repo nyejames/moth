@@ -38,7 +38,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Moth syntax migration](./plans/moth-new-syntax-implementation-plan.md) - **Active on `feature/wiring-official-handoff`. The plan status row tracks the current slice.** Phases 0-3 are recorded in the [activation baseline](./evidence/syntax-activation-baseline.md) and [handoff evidence](./evidence/syntax-phase-3-publication-and-operands.md). Phases 4-8 cover bracket receivers, local template evaluation, cleanup, ordinary folded maps and typed publication. Phases 9-12 coordinate control flow, unified Custom Types, MON, naming, regions and entry roles. Phases 13-14 reconcile the corpus and qualify one integrated cutover. Keep const-function map operations, closure execution, Channels execution and physical region delivery outside this change.
 
-- [Structural slot loops](./evidence/structural-slot-loops.md) - **Design review only, between syntax Phases 8 and 9.** Finish typed publication and its reviews under the existing contract. Test whether an imported template can iterate a supplied collection with ordinary loop semantics before deciding on pipe slots, reserved `in` and removal of child decoration. No syntax change is authorised by this investigation.
+- [Structural slot loops](./evidence/structural-slot-loops.md) - **Design review between syntax Phases 8 and 9.** Prove an imported HTML helper with direct item and index reads, CSS inserts and caller-order capture. Decide the slot syntax and decorator removal after the proof. Broader loop bodies remain a [later goal](#expanding-slot-loop-bodies).
 
 - [Custom Types](./plans/custom-types-implementation-plan.md) - **Queued within the syntax cutover.** Activate the semantic work in syntax Phase 10, join MON in Phase 11 and qualify with Phases 13-14. In the coordinated syntax work, consume shared retained declarations and consolidate nominal identity, common fields, variants, anonymous values, defaults, const/runtime materialisation, mutation, named pattern places and repeated predicate loops. Ordered subjectless predicates reuse the same pattern and guard owners. Require an established receiver for every runtime anonymous literal node, preserving declaration-owned children and const-owned identities with eligible runtime materialisation. Implementation consumes the delivered bounded const graph, production provenance/borrow and compact typed-construction capabilities on the primary development branch. Callable grammar and corpus migration stay with the syntax coordinator. Closures, Channels execution and full Wasm aggregates retain their own gates.
 
@@ -129,6 +129,10 @@ They may accept more correctly declared `-> !` bodies later. They are not a
 path to first-class Never values, bottom coercion, value-position Never calls
 or implicit ordinary-call divergence. The progress matrix keeps the same gaps
 on the Never return contracts row.
+
+## Expanding slot loop bodies
+
+If structural slot loops land, keep the initial limits visible in progress and diagnostics. Aim to bring slot loops closer to ordinary collection loops. Prove portable field reads and conditions first. Extend to computed expressions, private calls, nested iteration and dynamic steps as shared expression support permits. Require consistent local and imported behaviour, correct effect order, donor diagnostics and measured storage and evaluation costs before relaxing each limit. Revisit the architecture if that requires copying executable bodies per use. Ordinary loops over available collections keep their current capabilities.
 
 ## Builder slot and template constraints
 
