@@ -8,8 +8,8 @@ In ordinary Moth code, `--` starts a single-line comment.
 Everything after `--` on that source-code line is comment text.
 
 The accepted structured-comment follow-up introduces multiline documentation
-and discarded template TODO comments after the syntax cutover. The comment
-rules below describe the existing surface until that follow-up lands.
+and line comments in template heads after the syntax cutover. It retires
+`$note` and `$todo`. The comment rules below describe the existing surface until that follow-up lands.
 See @../progress/ (Progress Matrix).
 
 ### Template and moth template text

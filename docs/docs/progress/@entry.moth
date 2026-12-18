@@ -705,11 +705,11 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Structured documentation and TODO comments]
+            [: Structured documentation and template head comments]
             [: Deferred]
             [: None for the new syntax]
             [: Frontend / documentation / tooling]
-            [$md: Accepted post-syntax follow-up. Structured [$html:<code>--&#91;...&#93;</code>] documentation and discarded template `$todo` replace the current source annotation forms. Existing support above still describes Alpha.]
+            [$md: Accepted post-syntax follow-up. Structured [$html:<code>--&#91;...&#93;</code>] documentation replaces `$doc`. Line comments extend to template heads. The migration removes `$todo` and `$note`. Existing support above still describes Alpha.]
         ]
 
         [data:
