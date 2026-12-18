@@ -65,6 +65,33 @@ The first revision passed 18 assertions in each of three transport modes. For th
 
 A follow-up model checked ten cases directly and after serialisation. It used the complete set of value-consuming keys before suppressing any rendering sites. The first model selected keys while walking visible guards, which misses hidden consumers. The follow-up used an ordered list of contributions so two fills of one key could surround a fill of another. It passed all 20 checks, including reverse traversal with original indices, two reads per iteration, competing failures, an absent guard, a presence-only argument that would fail if executed and both orders of empty source and style. These are design controls. Repeat them on the compiler before accepting the feature.
 
+## Phase 8A.1 baseline
+
+Recorded on 18 December 2026 at `053d65a9e` with a clean tree and a release CLI built from it. These figures are the comparison point for 8A.2 onwards.
+
+- `moth check docs --terse` reported no errors or warnings. `moth build docs --release` wrote 95 files. `typed_slot_publication`, `typed_slot_publication_lowering` and `typed_slot_capture` each passed with `entry = "."`, so each consumer imports the published pattern. `moth tests --tag templates --terse` passed 560/560.
+- An imported `td` from Core HTML renders one `<td style="...">` per body child, with a leading space from its `$before` operand. `[td:[center][:Priya][smaller][:24]]` gives both cells `text-align: center;font-size: smaller;` in caller order. `[td:]` renders nothing, `[td:[""]]` one empty cell and `[td:[:[:a][:b]]]` one cell `ab`. `[table:[th:[:Name]][td:[:Priya]][td:[:Rob]]]` keeps the header in its own row and wraps each later child in a styled row.
+- Two inputs have no current spelling. `[td:[names]]` with `names #[String]` reports `MOTH-SYNTAX-0022` because a `[String]` cannot contribute text. `[td:[:[..names]]]` reports the same code at the dots. Slot loops own both cases.
+- Known queue entries reproduce unchanged. The inline stepped literal source reports `MOTH-SYNTAX-0022`. The repeated-splice wrapper reports `MOTH-BORROW-0007`. The imported signature-default insert reports `MOTH-SYNTAX-0022` at the consumer with no donor label. The body-local record label now succeeds, but its over-capture is a code-reading finding. Captured-wrapper sites and private wrapper invalidation were not probed.
+- No executable Moth or MON source uses `from` or `in` as a name. The only word hit outside prose is highlighted text inside `[$code]` in `benchmarks/code-highlighter-stress.moth`. Reserving either word changes Moth code highlighting. The retired directives occur in packages, docs, cases, compiler sources and benchmarks as follows.
+
+| Directive | `packages` | `docs` | `tests/cases` | `src` | `benchmarks` |
+| --- | --- | --- | --- | --- | --- |
+| `$slot` | 47 | 173 | 923 | 559 | 83 |
+| `$supplied` | 0 | 30 | 177 | 220 | 0 |
+| `$in` | 6 | 1,427 | 660 | 354 | 59 |
+| `$before` | 3 | 43 | 285 | 154 | 22 |
+| `$after` | 3 | 35 | 152 | 133 | 22 |
+| `$fresh` | 0 | 28 | 35 | 56 | 11 |
+
+Median `moth check` wall time over nine runs on the same host follows. Each wrapper probe imports N typed wrappers `w #[I32] = [:[i][$slot 1]]` and applies each once. Each cell probe applies Core `td` N times with two CSS utilities between two cells.
+
+| N | Imported wrappers (ms) | Styled cells (ms) |
+| --- | --- | --- |
+| 64 | 13.5 | 12.8 |
+| 256 | 19.9 | 19.6 |
+| 1,024 | 60.6 | 46.1 |
+
 ## Integration probes
 
 | V1 target | Required check |
