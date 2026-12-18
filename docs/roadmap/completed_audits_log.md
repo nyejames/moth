@@ -22,6 +22,20 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 - Syntax Phase 7 exit: [AUD-0181 Documentation](./audits/closed_audits/AUD-0181-folded-maps-documentation.md). `965e9f69da`. The Const functions reference states the map pass-through and construction boundary.
 
+- Syntax Phase 8 exit: [AUD-0182 Diagnostics](./audits/closed_audits/AUD-0182-typed-template-publication-diagnostics.md). `e3d0d73151`. Donor and conflict sites label imported wrappers at their donor slots through aliases, guard children, composed owners and nested decorators.
+
+- Syntax Phase 8 exit: [AUD-0183 Performance](./audits/closed_audits/AUD-0183-typed-template-publication-performance.md). `e3d0d73151`. Published template sites are charged in the const execution budget and ordered runs publish once.
+
+- Syntax Phase 8 exit: [AUD-0184 Redundancy](./audits/closed_audits/AUD-0184-typed-template-publication-redundancy.md). `e3d0d73151`. Mixed-config leftovers are gone and the default-template sidecar and nonportable refusal path are deleted.
+
+- Syntax Phase 8 exit: [AUD-0185 Tests](./audits/closed_audits/AUD-0185-typed-template-publication-tests.md). `e3d0d73151`. Parity, rejection lines, directory mode, lowering copy reads and ancestry evaluation counts have independent oracles.
+
+- Syntax Phase 8 exit: [AUD-0186 Style](./audits/closed_audits/AUD-0186-typed-template-publication-style.md). `e3d0d73151`. The const-template payload is boxed and harvest sites live in the layout walk.
+
+- Syntax Phase 8 exit: [AUD-0187 Comments](./audits/closed_audits/AUD-0187-typed-template-publication-comments.md). `e3d0d73151`. No findings. Pattern, site, replay and deletion comments match current ownership.
+
+- Syntax Phase 8 exit: [AUD-0188 Documentation](./audits/closed_audits/AUD-0188-typed-template-publication-documentation.md). `e3d0d73151`. No findings. Progress, roadmap, overview and index match typed publication and the imported text-insert limit.
+
 - Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
 
 - Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
