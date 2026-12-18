@@ -67,6 +67,8 @@ Confirm these paths at activation rather than relying on stale line numbers:
 
 ### Phase 3: preserve proofs across compilation and linking
 
+Check the boundary with a synchronous embedded handler calling a host import through a source wrapper. Record whether the shared suspension proof can establish non-suspension from a compiler-validated calling convention. Unknown foreign effects still prevent proof. Keep any missing proof as an explicit integration gap. Never infer numeric safety or general trust from synchronous execution.
+
 1. Feed the registered facts through the existing external leaf classification and transitive call-summary convergence, including recursion, generic instances, package imports and source wrappers. Do not reanalyse foreign source or add a second summary format.
 2. Preserve the evidence and uncertainty in exported semantic interfaces, facade re-exports and generated-function summaries. Reuse the existing interface equality and dependency invalidation rather than creating a trust-specific fingerprint domain.
 3. Validate target selection and final provider binding against the evidence-owning implementation. Browser JS, browser Wasm and Lappet-hosted Wasm must not silently select an alternate implementation under a previously proved contract. Invalid or unavailable mappings produce the existing target/provider failure, not a substituted safe assumption.

@@ -45,6 +45,8 @@ lowering. The completed compact typed-expression and native result-channel found
 
 ## Activation snapshot to refresh
 
+During the required review, identify the shared structured lowerer, result channels, validated memory inputs and helper ownership reusable for [native host calls](../../developer-docs/memory-management/native-host-abi/native-host-abi.mtf). Record remaining gaps for the compiler's separate native package milestone. Browser output alone cannot qualify native imports, selected wrappers or a host manifest.
+
 The following are legacy implementation locators, not accepted final architecture or claims about the activation tree. Earlier numeric work replaces scalar bridges before this plan starts. Inventory what actually remains rather than deleting a legitimate I64/U64 or Int64 path because it shares an old name.
 
 Legacy build handoff:

@@ -1221,6 +1221,7 @@ The runtime contract must remain exact:
 
 ### Task 7.1: Exercise real helper shapes
 
+- [ ] Extend the imported helper workload below with a concrete catalogue definition. Compare a directly constructed definition with an imported helper returning it through a re-export. Check repeated configurations, defaults and resource provenance. Record any remaining need for generic const evaluation separately with a workload and cost case. This grants no generic const methods or execution of runtime handlers.
 - [ ] Construct representative nested const helpers that assemble safe HTML/CSS fragments, use match for selection, use immutable methods and consume/produce multiple results.
 - [ ] Exercise imported package-style helpers, repeat calls, collections, structural resource-bearing strings and nested templates.
 - [ ] Assert rendered output and asset behaviour, not only successful compilation.
