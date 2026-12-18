@@ -35,7 +35,7 @@ report_defaults #= (
     prefix = "Team",
     show_problems = true,
 )
-list_item #= [$html:<li>[$slot]</li>]
+list_item #= [$html:<li>[from]</li>]
 
 Task = (
     id I32,

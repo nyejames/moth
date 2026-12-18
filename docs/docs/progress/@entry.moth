@@ -29,6 +29,7 @@ listed = sync_navigation(sidebar_id)!
     Types, trait declarations, captures, `through` ranges, unified text,
     bracket construction and the `$runtime` fragment directive. It also
     reserves `when` for readiness arms and keeps `select` available as a name.
+    The accepted template migration will reserve `from` and `in` in Moth and MON.
     Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
     such as `Item = ANY` and the release of `type` as a name come later.
     Channel execution, closure execution and declared regions have their own rows.
@@ -264,11 +265,11 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         ]
 
         [data:
-            [: Iterating a supplied template slot]
+            [: Structural slots and collection loops]
             [: Deferred]
-            [: Design review only]
+            [: Accepted design. Compiler checks pending.]
             [: Frontend / template composition]
-            [$md: The proposal starts with direct item and index output, surrounding slots and presence guards. Field access, conditions and calls that depend on the item are intended for later work. Ordinary loops over an available collection can prepare values first. No new slot syntax is available yet.]
+            [$md: The cutover will use `from` for slot reads, `if from` for presence and `in` for inserts. Reads infer their type. A loop over a slot requires an explicit collection type. V1 covers direct item and index output, surrounding slots and guards. Element iteration replaces child decoration. Item-dependent field reads, conditions and calls are deferred. Use an ordinary collection loop to prepare values first. The Alpha forms above still apply.]
         ]
 
         [data:

@@ -9,8 +9,16 @@ defines how heads, bodies, slots and wrappers build values. The
 [task dashboard](moth-final-syntax-worked-example.md) brings these forms
 together with Custom Types, failure handling, traits, callbacks and regions.
 
-This document describes the coordinated syntax cutover. The accepted
-[constraint contracts and structured comments design](constraint-and-structured-comments-design.md)
+This document describes the coordinated syntax cutover. Sections 10-12 of
+[Unified bracket construction](unified-bracket-construction-design.md#10-typed-slots)
+own the accepted template changes after typed publication. Write `[from]`,
+`[from title]` or `[from 1]` to read a slot and `[in title:Guide]` to fill
+one. Use `[if from title:...]` for presence. In
+`[loop from rows [String] |row|:...]` the collection type is required.
+Only the trailing capture introduces a binding. Ordinary reads infer their
+type from the receiving construction.
+
+The [constraint and comment design](constraint-and-structured-comments-design.md)
 follows that cutover and the required frontend/const work. It does not
 expand the active migration. The current grammar remains the reference
 until each follow-up lands.
@@ -371,7 +379,7 @@ Region exits preserve bulk cleanup, cycle and escape rules. An iteration ends be
 
 Structural and semantic classification precedes hard naming validation. Case may rank suggestions for malformed input, but does not select the interpretation of valid code. Every ordinary constant follows snake_case, including top-level constants. Core Math exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` with unchanged F64 values and explicit imports. No uppercase aliases are retained. Host identifiers retain their own language's naming.
 
-Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `when` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked`, `yield`, `on`, `select` and `type` are ordinary names. Moth resolves the exact trait `ANY` by name. `any` and `Any` remain available, and MON accepts all three. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
+Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `from`, `in`, `into`, `through` and `when` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked`, `yield`, `on`, `select` and `type` are ordinary names. Moth resolves the exact trait `ANY` by name. `any` and `Any` remain available, and MON accepts all three. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
 
 MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. Encode `String` (including the spelling `[Char]`) as quoted text, including empty text, map keys and defaults. Use `[]` for an empty collection of texts and `[""]` for one empty text. [MON](docs/mon/mon-format.mtf)
 
@@ -379,7 +387,7 @@ MON remains literal data decoded against a prepared schema. Its Custom Type sche
 
 One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `when` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `from`, `in`, `into`, `through` and `when` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
 
 The grammar migration introduces `when` and keeps `select` available. The reusable generics migration separately retires the declaration-local `type` introducer and its shared reservation. The final grammar gives neither `type` nor `Type` a special role.
 
@@ -397,12 +405,14 @@ The grammar migration introduces `when` and keeps `select` available. The reusab
 | `Item = ANY`, `Box of Item = (value Item)` and `box Box of String = Box("Moth")` | Reject `Item #= ANY`, an omitted limit and inferring the applied type from constructor arguments alone |
 | `[first, second]`, `[..first, ..second]` and `[:[first][second]]` with text inputs | Two texts versus one joined text. Reject ordinary `[:]` and a trailing empty body on ordinary values |
 | `[img, logo:Alt]` and `[img, [..base, ..file]:Alt]` | Reject `[img, ..logo:Alt]` at the direct slot spread |
+| `[from title]` and `[if from title:...]` | Reject piped keys, ordinary slot type annotations and presence guards used as values |
+| `[loop from [String] \|cell\|:[cell]]` | Reject a missing collection type, an item-dependent call or a general expression starting with `from` |
 | `loop {}` and `loop true {}` | Captures without a source, malformed range or `[loop: ...]` |
 | Plain `{}` and `$region scratch` on an eligible following statement | Old `{scratch: ...}` regions, statement `{: ...}`, `into _`, unsuitable direct targets or ancestor placement across an intervening conditional/repeated/callable boundary |
 | One `$region` on a statement loop or match | Cross-iteration retention, header access to its new label, capture collisions or one warning per unused alternative |
 | Contextual runtime anonymous construction and const anonymous values | Any runtime anonymous literal without an established receiver, including a nested leaf |
 | Inclusive `through` and exclusive `to` | Superseded `to &` or an invented new use of `&` |
-| `$runtime` before a direct entry body fragment | Inline `~[...]`, runtime named `$in` or silent runtime promotion of a bare fragment |
+| `$runtime` before a direct entry body fragment | Inline `~[...]`, runtime named `in` or silent runtime promotion of a bare fragment |
 | Nested callback inside a call inside a bracket head | Its colon/newlines must not switch the surrounding bracket into text mode |
 | Source naming diagnostics | MON names remain governed by lexical/schema rules and embedded host names remain unchanged |
 

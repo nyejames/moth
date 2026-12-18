@@ -5,6 +5,8 @@ owns the coordinated source and MON migration. This document follows
 construction from the source rules through typing, constant evaluation,
 storage and lowering.
 
+Sections 10-12 define the accepted structural template cutover after typed publication. Until that cutover, keep the running compiler and its Phase 8 validation on the existing [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
+
 ## Purpose
 
 Unify text templates, collection literals and map literals around square brackets. Ordered construction gains typed splicing, structural control flow and slots without creating a new runtime value category. Maps keep their separate keyed semantics.
@@ -50,7 +52,7 @@ message String = [..first: [second]!]   -- "Moth docs!"
 labels [String] = [first:[second]]      -- two texts
 ```
 
-An ordinary `[page]` constructs a singleton `[String]`. Use `[..page]` to emit the completed text as a direct HTML entry fragment. In a body, `[page]` contributes the expression `page` to that body. A bare body child requires a single expression. Both `[a, b]` and `[..a]` are invalid in that position. Use `[a]` to let the body compose a collection or `[[..a]]` to construct fresh membership before insertion. Use `[a][b]` for two children, `[:[a][b]]` for one composed child or `[[a, b]]` to supply a single collection expression where its type fits. Preserve the child boundary when folding, routing and applying `$before` and `$after`.
+An ordinary `[page]` constructs a singleton `[String]`. Use `[..page]` to emit the completed text as a direct HTML entry fragment. In a body, `[page]` contributes the expression `page` to that body. A bare body child requires a single expression. Both `[a, b]` and `[..a]` are invalid in that position. Use `[a]` to let the body compose a collection or `[[..a]]` to construct fresh membership before insertion. Use `[a][b]` for two children, `[:[a][b]]` for one composed child or `[[a, b]]` to supply a single collection expression where its type fits. Preserve argument boundaries for routing. Once composed, a collection loop visits elements.
 
 Without an established receiver, an ordinary head item supplies its type, a spread supplies its element type and a body child supplies its scalar type or immediate element type. Non-whitespace raw text establishes character content. Never search deeper levels to make conflicting evidence fit. For example, with `row [I32]` and `matrix [[I32]]`, `[:[row][matrix]]` needs an explicit receiving type. Under `[[I32]]`, the row contributes one element and the matrix contributes its rows.
 
@@ -93,7 +95,7 @@ bad_text String = [:]    -- use ""
 redundant = [..page:]    -- use [..page]
 ```
 
-When the colon performs a structural operation, preserve it. In `[card:]` it applies the wrapper without supplying the default slot. In `[$in title:]` it explicitly supplies an empty named insert. Layout discarded by the receiving rules is not content. Preserve actual whitespace characters contributed under the text or formatter contract. A selected empty value, including `[""]` in a body, remains a contribution. A valid child can also emit no elements after selection or iteration.
+When the colon performs a structural operation, preserve it. In `[card:]` it applies the wrapper without supplying the default slot. In `[in title:]` it explicitly supplies an empty named insert. Layout discarded by the receiving rules is not content. Preserve actual whitespace characters contributed under the text or formatter contract. A selected empty value, including `[""]` in a body, remains a contribution. A valid child can also emit no elements after selection or iteration.
 
 An ordinary nested `[:]` supplies no value to the receiving body. Diagnose the unsupported empty body even when there is only one possible element type.
 
@@ -106,7 +108,7 @@ missing [I32] = [:[1][:]]      -- no empty I32 exists
 words [String] = [:[""]]       -- one explicitly empty text
 ```
 
-Point to the inner colon. Suggest `[]` for one empty row only when an empty collection can fill the receiving element type. For an integer element, suggest supplying an integer or omitting the child. Preserve `[card:]` and `[$in title:]`. An explicit value that happens to be empty, a false condition and a loop with zero iterations follow their own presence and wrapping rules. For an ordinary nonempty head in a body, preserve collection construction in a repair. For example, replace a nested `[1:]` with `[[1]]` to contribute a singleton row. Deleting just that colon would interpolate an integer.
+Point to the inner colon. Suggest `[]` for one empty row only when an empty collection can fill the receiving element type. For an integer element, suggest supplying an integer or omitting the child. Preserve `[card:]` and `[in title:]`. An explicit value that happens to be empty, a false condition and a loop with zero iterations follow their own presence and wrapping rules. For an ordinary nonempty head in a body, preserve collection construction in a repair. For example, replace a nested `[1:]` with `[[1]]` to contribute a singleton row. Deleting just that colon would interpolate an integer.
 
 A sibling can establish a missing type in either order. Both `[[], [1, 2]]` and `[[1, 2], []]` construct a `[[I32]]`. The expression `[[]]` alone lacks element evidence. A completed empty value at an optional receiver is present. Only `none` denotes absence. Even with a map receiver, `[]` is a collection. The empty map `[=]` needs both key and value types. Section 8 covers fixed bindings.
 
@@ -125,7 +127,7 @@ greetings [String] = [loop names |name|:
 
 An ordinary nested template produces its own collection. Determine the child's output from its own contributions or established contract, then compose that value once at the parent. A child `[:[1][2]]` produces an integer collection. A body receiving `[I32]` takes its two integers. A body receiving `[[I32]]` takes one row. Never reinterpret the child's contents to find a match.
 
-A structural `if` or `loop` passes the receiving context to its selected body. It adds no dimension. In `rows [[I32]] = [loop 0 to 3 |i|:[:[i][i + 1]]]` each iteration contributes one row. Keep the aggregate as one direct child for routing and wrapping. Do not flatten the child structure during folding. A wrapper or formatter sharing a control head keeps its own contract.
+A structural `if` or `loop` passes the receiving context to its selected body. It adds no dimension. In `rows [[I32]] = [loop 0 to 3 |i|:[:[i][i + 1]]]` each iteration contributes one row. Route the aggregate as one contribution before composing its elements. Preserve that distinction during folding. A wrapper or formatter sharing a control head keeps its own contract.
 
 Establish a text receiver before formatting a value. A declared `String` (or `[Char]`) destination, text slot, text formatter or non-whitespace raw body text can establish that context. Check the entire immediate body for raw text before checking its interpolations. In a text body or a text slot, insert a `Char` directly, compose a `String` directly and format `Bool`, fixed-width integers, binary floats and decimal values with the existing builtin rules. Composing a fixed character buffer reads its elements, subject to the ordinary capacity rules. `Byte`, `Error` and optional values do not acquire automatic formatting. Formatting an integer contributes its written digits. It never treats the integer as a character code.
 
@@ -240,7 +242,7 @@ At an immediate `[N Char]` receiver, construct a fresh quoted literal or templat
 
 In type position `[8]` is invalid. In value position it constructs one integer element. Section 27 covers migration of capacity-only bindings.
 
-Count each actual slot or child-wrapper emission. Check sums and products for overflow. A known zero-iteration path contributes nothing to the bound, but its authored body still requires static validation.
+Count each actual slot emission and each selected loop iteration. Check sums and products for overflow. A known zero-iteration path contributes nothing to the bound, but its authored body still requires static validation.
 
 These proofs are independent of profile, backend, optional proof tables and allocation heuristics. Additional proof classes need separate review and evidence. Where no proof exists, use checked insertion and explicit error handling. Keep the existing count domain and checked physical allocation rules.
 
@@ -268,12 +270,25 @@ Use the ordinary [map storage rules](docs/collections/hash-maps.mtf) for text. R
 
 A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or Custom Type field to express an exactly-one requirement.
 
+Use `[from]` for default content, `[from title]` for a named slot and `[from 1]` for the first position. Keys are bare names or positive integer positions. Read a slot without introducing a binding. A read owns its whole head and has no body. Its optional fallback follows the key, as in `[from = "Body"]` or `[from title = "Draft"]`. Ordinary reads have no type annotation. Pipes introduce bindings only where the grammar calls for them.
+
+```moth
+card #String = [$html:
+    <article>
+        [if from title:<h2>[from title]</h2>]
+        [from]
+    </article>
+]
+
+[card:[in title:Introduction]Welcome]
+```
+
 Each positional, named or default key has one receiving type at definition. All occurrences agree. If a slot must both join text and collect texts, report both conflicting uses in the definition. A package can accept `[String]` and explicitly join that collection. Callers cannot change the published contract.
 
 A named open wrapper requires a colon to apply it. `alias #= card` keeps the wrapper open. `[card]` cannot store or render the open helper. `[card:]` applies it with no body contribution, allowing defaults. `[card:[""]]` supplies empty text to a default text slot and suppresses its fallback. Only slots introduced in the new composition remain open.
 
 ```moth
-img #String = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
+img #String = [$html:<img src="[from 1]" style="[from style]" alt="[from]">]
 prefix #= "Logo: "
 base #= "assets/"
 file #= "logo.svg"
@@ -288,17 +303,17 @@ In the first application the path supplies one value to position 1. The wrapper 
 
 Reject `[img, ..logo:Alt]` at the dots. Suggest `[img, logo:Alt]` for an existing path. With two text operands, `[img, [base, file]:Alt]` supplies a `[String]` where the slot expects text. Diagnose that mismatch and suggest spreading inside the inner construction. Never reinterpret the two texts as separate arguments.
 
-Keep bare names, positive positional indices, head-only `$slot` declarations and named-only `$in` targets. Route loose head contributions after the receiver, then loose body contributions, to positional slots in ascending order. Route any remainder to the default slot or diagnose it if no such slot exists. Route each contribution before composing it. A loop occupies one position regardless of its runtime length. A nested collection argument supplies one value. Never allocate positions by counting emitted elements.
+An insert names exactly one destination. Write `[in title:Guide]` or `[in title, $md:Guide]`. A compatible formatter or receiver may share the head. Keep direct entry inserts distinct from ordinary applications as in section 14. Route loose head contributions after the receiver, then loose body contributions, to positional slots in ascending order. Route any remainder to the default slot or diagnose it if no such slot exists. Route each contribution before composing it. A loop occupies one position regardless of its runtime length. A nested collection argument supplies one value. Never allocate positions by counting emitted elements.
 
-Each occurrence may have its own completed compile-time default of the receiving type. An unfilled occurrence without a default emits that type's empty result. Supplying an empty value or a conditional that produces no output suppresses the default. Repeated occurrences replay the routed result without repeating its effects. Keep existing lazy evaluation and runtime slot source plans.
+Each occurrence may have its own completed compile-time default of the receiving type. An unfilled occurrence without a default emits that type's empty result. Supplying an empty value or a conditional that produces no output suppresses the default. Repeated occurrences replay the routed result without repeating its effects. Evaluate selected application arguments in authored order. Reuse the existing runtime slot source plan.
 
 An insert is routed only to its immediate receiver. There is no ancestor search, ambient output effect or implicit resource forwarding across bindings, function calls or module boundaries. Unknown keys remain diagnostics. A typed mismatch is diagnosed at the contribution with the receiver's declaration as useful related context.
 
-`$supplied` tests routed presence and contributes no type evidence of its own. If a slot is used elsewhere, that use establishes its type. If the guard is its only use, the slot receives the enclosing construction type. Preserve the existing rule that guard-only payloads are validated but need not be evaluated.
+`[if from:...]`, `[if from title:...]` and `[if from 1:...]` test routed presence. A guard is a body child, takes no fallback and can share its head only with a preceding formatter. It emits once per selected occurrence, even for repeated fills. A routed empty payload counts as supplied. A fallback never does. This form introduces no variable and is unavailable as a general Boolean expression. A guard contributes no type evidence of its own. If a slot is used elsewhere, that use establishes its type. If the guard is its only use, the slot receives the enclosing construction type. Validate a guard-only payload without executing it. A key with a value consumer keeps its ordinary evaluation even when a guard hides every such use.
 
 ```moth
-nav_link #= [$html:<a href="[$slot 1]"[$supplied current: aria-current="page"]>[$slot]</a>]
-[nav_link, "#templates":[$in current:]Templates]
+nav_link #= [$html:<a href="[from 1]"[if from current: aria-current="page"]>[from]</a>]
+[nav_link, "#templates":[in current:]Templates]
 ```
 
 Here `current` receives `String` from the enclosing wrapper, giving the empty insert its required type evidence. A guard-only slot does not create a new unit type or a special Boolean insert syntax.
@@ -308,7 +323,7 @@ Typed sequence wrappers can use the same structural slot forms as text wrappers.
 ```moth
 navigation_items #[HtmlNode] = [:
     [home_link]
-    [$slot]
+    [from]
     [contact_link]
 ]
 
@@ -318,9 +333,9 @@ navigation [HtmlNode] = [navigation_items:
 ]
 ```
 
-The wrapper collects nodes and produces `[HtmlNode]`. A slot has no independent type annotation. Resolve it from the receiving uses and the wrapper's explicit type where needed. Diagnose insufficient evidence or incompatible uses at the definition. Revisit independent slot annotations only with an example that justifies them over a typed function or Custom Type.
+The wrapper collects nodes and produces `[HtmlNode]`. Resolve ordinary reads from their immediate receiving uses. A slot loop supplies its own required collection type. Reconcile all consuming uses independently of source order. Diagnose insufficient evidence or incompatible uses at the definition.
 
-### 11. Wrappers and direct-child boundaries
+### 11. Wrappers and collection boundaries
 
 A bracket may apply one receiving wrapper. A receiver is an open template with a slot schema. A completed value, formatter or insert helper does not count as a receiver. Ordinary output before the receiver stays outside it. Positional arguments and named inserts follow it. Several named insert helpers and compatible directives may share the head. At a second receiver, diagnose that wrapper, label the first and suggest explicit nesting.
 
@@ -345,15 +360,18 @@ sidebar = aside([:
 
 Here `aside` takes `[HtmlNode]` and returns `HtmlNode`. Its ordinary call supplies the receiving type and explicitly constructs the parent node. `[aside: ...]` is reserved for applying a declared template wrapper. It is not an implicit call to a function with a collection argument. There is no new callable trait or implicit constructor invocation.
 
-A child wrapper applies once per direct child construction, not once per emitted element. If one child loop emits `intro` and `install` and another child emits `reference`, the enclosing child wrapper receives two groups: `[intro, install]` and `[reference]`. Moving a wrapper inside a loop makes it apply per iteration. Preserve the established output-conditioned wrapper rules, including the distinction between no output and a selected empty sequence. `$fresh` skips one parent child-wrapper operation, not all ancestors.
+Choose repetition by constructing the collection the wrapper expects. For a slot receiving `[String]`, each string contributes one item and a list of strings splices its members. A selected empty string is one item. An empty list contributes none. A conditional may supply a key without emitting any items. Preserve the distinction between presence, argument count and element count through folding, storage and imports.
 
-A named character insert routes each direct child separately. Its own `$before` and `$after` apply first, then the receiver's edges. `$fresh` on the insert skips only the receiver's edges for those children. Explicit grouping still makes one child. Preserve these boundaries and structural absence through formatting, storage, record projection and text imports. Fixed character bounds count the same output. A named insert into a non-character ordered slot cannot declare these directives.
+```moth
+cells #String = [$html:
+    [loop from [String] |cell|:<td style="[from style]">[cell]</td>]
+]
 
-For `$before` and `$after`, retain the existing one-operand and named-slot-only restrictions. Their typed counterparts prepend or append compatible output around direct child constructions without stringification. Do not assume a typed prefix/suffix turns a sequence into a nominal object. Such transformations belong to explicit calls. A sequence prefix or suffix may supply a compatible scalar or compatible sequence under ordinary store/splice rules. Use section 8's fixed-capacity proof rules for the resulting emissions. Resolve slot and wrapper compatibility before formatting or flattening. Conversion to text cannot conceal incompatible slots.
+[cells:[:Priya][:24]]
+[cells:[:Priya, 24]]
+```
 
-Resolve the receiving construction independently of its prefixes and suffixes. A concrete receiver inferred from the body gives a fresh decorator operand the same context as an annotation or a typed head. This includes a cast at a typed entry, not a cast in plain text interpolation. Neither the decorator nor a later use can choose the construction's shape. Keep the operand's authored declaration order and complete it once before evaluating the children, even when none emits output.
-
-When a decorator shares a head with a receiver, wrap the application once. Do not pass that decorator into forwarded slots or the iterations supplying a loop aggregate. The receiver's own decorators still apply to each eligible direct child. The same boundary holds when the application is a nested child. Filling a loose slot inside that child does not attach the parent's decorator to the fill, even when the child splices several elements. Count only the emitted edges in fixed bounds.
+The first application produces two cells and the second one. A single list argument containing two strings also produces two cells. Compose exceptional markup explicitly. Retire `$before`, `$after` and `$fresh` with the child decoration model. Do not reconstruct child boundaries from final text or count a whole list as one item merely because it came from one child.
 
 A named open wrapper or insert helper remains a statically known template declaration. Open wrappers may be exported and imported with their stable schema. Named constants, including function-local constants, and fields of compile-time anonymous custom values may retain these structural helpers for direct composition. A value containing such a helper cannot materialise as a whole runtime value. Ordinary collection elements and map keys and values must be completed values, even in constant construction. Reject unresolved helpers at the storage position, not at a later read. Direct composition into a wrapper producing a sequence remains valid because the wrapper routes contributions before constructing completed elements. Const functions return completed values, not open wrappers, unresolved insert helpers or dynamically selected slot contracts. Wrapper factories and arbitrary first-class open-template values are outside this design.
 
@@ -361,9 +379,9 @@ A named open wrapper or insert helper remains a statically known template declar
 
 Template branches and loops apply to all supported ordered constructions. They preserve output order, lazy runtime selection and existing condition/loop semantics. A loop can contribute zero, one or multiple elements per iteration through its body. No output is distinct from an explicitly selected empty value.
 
-When a receiver shares a loop head, run the loop normally, including body effects. The receiver takes the aggregate as one contribution. If only `$supplied` tests that key, discard the aggregate, not the loop. Apply the wrapper once if the loop produces output, including a selected empty value. Skip it for zero iterations or when every iteration produces structural no-output.
+When a receiver shares a loop head, run the loop normally, including body effects. The receiver takes the aggregate as one contribution. If only a presence guard tests that key, discard the aggregate after running the loop. Apply the wrapper once if the loop produces output, including a selected empty value. Skip it for zero iterations or when every iteration produces structural no-output.
 
-By contrast, a loop entirely inside a guard-only `$in` belongs to the discarded payload. Validate the loop without evaluating its header or body. The explicit insert still supplies the key, even for an empty payload or a loop with zero iterations.
+By contrast, a loop entirely inside a guard-only `in` belongs to the discarded payload. Validate the loop without evaluating its header or body. The explicit insert still supplies the key, even for an empty payload or a loop with zero iterations.
 
 ```moth
 links [HtmlNode] = [loop pages |page|:
@@ -373,7 +391,36 @@ links [HtmlNode] = [loop pages |page|:
 
 Use ordinary statement loops for local bindings, complex updates, early termination and checked collection insertion. Template loops retain their restricted body grammar.
 
-`$slot`, `$in`, `$supplied`, `$before`, `$after` and `$fresh` work with ordered collections and keep their placement rules. The child-only `$note` contributes no value or type evidence. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `String` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural directives.
+#### Iterating a supplied collection
+
+```moth
+[loop from [String] |item|:<li>[item]</li>]
+[loop from rows [String] |row, index|:[index]. [row]]
+[loop from 1 [String] |label|:[label]]
+```
+
+A slot loop reads the default slot, a bare named key or a positive position. Follow the optional key with a mandatory bracketed collection type `[T]`, then ordinary immutable item and optional index bindings. Require the type at every occurrence, even if an earlier use established it. The opening bracket starts the type. Use the ordinary type resolver for the element. Use growable ordered sources in V1 so an absent fill always has an empty representation. Reject map and fixed-buffer source annotations. A compatible fixed input can still contribute through ordinary composition. A source header accepts no fallback. The capture pipes belong only to the trailing bindings.
+
+The collection type establishes the input independently of the output. A `[String]` source yields whole strings. A `[Char]` source yields characters. The optional `I32` index is the original collection index. Preserve existing iteration limits, output composition and fixed-capacity proofs. A missing fill supplies the empty collection. A loop consumes its source even when its body is constant. Keep `from` within template grammar. Ordinary template and statement loops over an available value retain their existing rules.
+
+When an application is selected, capture its value contributions once in caller order, including repeated and interleaved keys. Replay them at the consuming sites. If a style precedes the collection, evaluate the style first even when the collection turns out to be empty. A zero-trip loop runs no body. This leaves the separate entry rule for arguments in the loop's own head unchanged. A payload used only for presence still skips evaluation.
+
+**V1 body.** Place the item or index directly into a compatible receiver. Repeated reads, literal text, completed constants, ordinary slots, presence guards, resource pieces and nested markup are supported. A nested wrapper may compose those pieces without performing a new computation on a capture. Apply the same limits in private, stored, imported and re-exported helpers. Validate even if every known input is empty or a guard is absent.
+
+Defer field reads, indexing, arithmetic, item-dependent conditions, calls using a capture and other operations requiring new executable work inside an open pattern. Dynamic steps are deferred. Admit a constant nonzero signed `by` or nested unresolved iteration only after its separate implementation and parity checks. Until then diagnose each unsupported form. Independent applications of row and cell helpers require no nested open iteration.
+
+For example, prepare prices with an ordinary loop before applying the wrapper. In a required constant context the inputs and formatter must be const-eligible.
+
+```moth
+prices [String] = [loop products |product|:[format_price(product.price)]]
+[cells:[prices]]
+```
+
+Report a missing type at the slot source with a concrete example. For an unsupported operation, mark that operation, label the slot loop and suggest the ordinary loop above. Avoid cascading reports for the same expression. Preserve independent diagnostics and donor locations for bad contributions.
+
+#### Formatters and migration
+
+Replace `$slot`, `$supplied` and `$in` with `from`, `if from` and `in` respectively. The cutover provides no aliases. Keep these structural forms out of the formatter registry. The child-only `$note` contributes no value or type evidence. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `String` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural directives.
 
 Use the existing `StyleDirectiveSpec` registry in `src/compiler_frontend/style_directives/{specs,builtins}.rs`. Distinguish character output from general ordered output with the smallest shared requirement. Resolve it in the local type environment. Keep module-local `TypeId` values out of shared tables. Validate operands and source placement separately. Builders and packages cannot add parsing, conversion or evaluation hooks.
 
@@ -382,10 +429,10 @@ Use the existing `StyleDirectiveSpec` registry in `src/compiler_frontend/style_d
 An inline style utility contributes CSS to a receiver's `style` slot. Several utilities can target that slot in order because none of them receives the body.
 
 ```moth
-heading #= [$html:<h2 style="[$slot style]">[$slot]</h2>]
-heavy #= [$in style:font-weight: 700;]
-slanted #= [$in style:font-style: italic;]
-red #= [$in style:color: red;]
+heading #= [$html:<h2 style="[from style]">[from]</h2>]
+heavy #= [in style:font-weight: 700;]
+slanted #= [in style:font-style: italic;]
+red #= [in style:color: red;]
 
 [heading, heavy, slanted, red:Heading]
 [heading, heavy:Build status: [span, slanted, red:experimental]]
@@ -396,8 +443,8 @@ The first heading has all three style declarations. The second uses an explicit 
 A recurring group can be a named insert that targets the same slot:
 
 ```moth
-style_text #String = [:[$slot style]]
-warning #= [$in style:[style_text, heavy, slanted, red:]]
+style_text #String = [:[from style]]
+warning #= [in style:[style_text, heavy, slanted, red:]]
 
 [heading, warning:Breaking change]
 [span, warning:Deprecated]
@@ -432,7 +479,7 @@ $runtime
 [:<footer>Documentation</footer>]
 ```
 
-At the entry root `[page]` would store one text, producing `[String]`. Use `[..page]`. The text receiver also rejects `[42]`. Use `[:[42]]` for formatted digits. Render other collections or nominal nodes explicitly. Direct builder `$in` destinations have registered output contracts and remain root-only and const-required. Reject `$runtime` on those inserts. Ordinary slots cannot address the builder.
+At the entry root `[page]` would store one text, producing `[String]`. Use `[..page]`. The text receiver also rejects `[42]`. Use `[:[42]]` for formatted digits. Render other collections or nominal nodes explicitly. Direct builder `in` destinations have registered output contracts and remain root-only and const-required. Reject `$runtime` on those inserts. Ordinary slots cannot address the builder.
 
 The `stylesheets` insert requires a single CSS origin. The HTML builder deduplicates each complete rendered `head` contribution. Concatenating head snippets loses their individual deduplication boundaries. Multi-resource and typed collection handoffs require separate design.
 
@@ -520,14 +567,14 @@ Relevant inspection routes (verify paths against the implementation branch):
 
 - `src/compiler_frontend/ast/templates/template_head_parser/` and template node creation: head parsing, declaration lookup, directive compatibility and expression intake.
 - `src/compiler_frontend/ast/templates/tir/` including `node.rs`, `store.rs`, `view.rs`, `preparation.rs` and the numeric intake owner: structural identity and exact-view classification.
-- `tir/slot_composition/`, `tir/slot_layout.rs` and `tir/fold/wrappers.rs`: receiving schema, contributions, child wrapping and overlays.
+- `tir/slot_composition/`, `tir/slot_layout.rs` and `tir/fold/wrappers.rs`: receiving schema, contributions, application replay and overlays.
 - `tir/fold/` and the ordinary template folding owner: selected branch/loop reduction, no-output state and constant projection.
 - Runtime handoff/materialisation owners: neutral owned payloads for lazy runtime output.
 - Public const template rebuilding and projection: imported wrapper contracts and stable type identities.
 
-Resolve element and spread roles once in AST. Keep them distinct from structural child grouping and parent-wrapper skipping. Before adding a shape or output classification, inspect `tir/contribution_shape.rs`, `slot_plan.rs`, `slot_layout.rs` and `template_render_units.rs`.
+Resolve element and spread roles once in AST. Keep them distinct from argument routing and aggregate application. Before adding a shape or output classification, inspect `tir/contribution_shape.rs`, `slot_plan.rs`, `slot_layout.rs` and `template_render_units.rs`.
 
-- `ContributionShape` distinguishes child contributions and parent-wrapper skipping. `TirSlotSchema` owns keys and value consumers. Extend these owners where appropriate. Avoid a second child/cardinality classifier, presence table or type walk.
+- Audit surviving uses of `ContributionShape` for grouping and structural absence. Retire parent suppression and decorator-only metadata. `TirSlotSchema` owns keys and value consumers. Extend these owners where appropriate. Avoid a second child/cardinality classifier, presence table or type walk.
 - Use one slot schema with stable output and receiving types for specialised text and general collection sinks. Prefer ordinary typed operations emitted from the resolved plan over parallel handoff trees.
 - Keep each fact with its smallest consumer. Use compact typed IDs, ranges and existing view transitions. Measure any wider hot record, extra side store or retained wrapper metadata. Avoid a generic tagged value on every TIR node.
 
@@ -541,7 +588,7 @@ Head intake selects the optional receiver once. `slot_composition/head_receiver.
 
 `template_head_parser/head_parser.rs` uses declaration or imported-value evidence to distinguish completed values, open receivers and stored inserts. Only head intake reports a second receiver. `parse_expression_templates.rs` distinguishes folded and open results.
 
-`slot_composition/schema.rs` owns placeholder expansion, named child-wrapper contexts and guards. Explicit nesting, repeated slots, `$fresh`, `$before`, `$after` and presence guards still use those operations. Keep routing independent of the text or sequence store.
+`slot_composition/schema.rs` owns placeholder expansion and guards. Preserve explicit nesting and repeated slots. A slot loop reads the captured collection through the same schema. Remove decoration-specific overlays and traversal. Keep routing independent of the text or sequence store.
 
 Measure slot-layout walks, copies and retained payloads. Use real Core HTML tables and style groups to check both cost and behaviour.
 
@@ -558,6 +605,8 @@ Isolate each evaluation and commit only complete reachable results. Retain defer
 For typed wrappers, preserve the distinction between ordinary folded values and public open const templates in `src/compiler_frontend/folded_value.rs`.
 
 A completed collection exports an ordinary folded value with canonical types and stable provenance. A public open template publishes the stable output type, slot schema, defaults and the minimal structural data necessary to reproduce the existing composition contract. It never exports a donor-local TIR ID, AST expression ID, local type ID, runtime slot plan or a live semantic store. Reconstruction, if required, creates consumer-local data through the existing compiler-owned import boundary.
+
+A slot-driven loop in an open pattern needs a stable source key, a resolved collection contract, a body and references to its item and index. Reuse the typed pattern and its existing ownership of output, defaults and provenance. Rebind captures to fresh local identities on reconstruction. Store a single body independent of the number of incoming elements. Include semantic body changes in invalidation. Keep diagnostic sites at their actual origins and exclude site-only movement from the interface fingerprint. Once bound, reuse ordinary collection folding and runtime lowering.
 
 Preserve one canonical slot contract through imports, aliases and re-exports. Avoid publishing both a slot schema and a second independently authoritative inferred schema. If the existing portable template data must retain occurrences and defaults as well as the stable receiving schema, document which facts own the contract and validate reconstruction against it. Include slot-type closure dependencies in private-type checks even when the final output type does not mention them. Repeated uses, guard-only slots and defaults must be validated at the declaration owner before publication. A public interface cannot expose a private nominal type or bypass package/project provenance rules merely because that type appears in a slot. A semantic change to an exported slot schema or output contract must invalidate relevant consumers using the existing public-interface fingerprint. An implementation-only change retains the ordinary fingerprint distinctions where applicable.
 
@@ -607,7 +656,7 @@ Use these checks within the syntax plan's phases. Section 33 lists the regressio
 
 **Gate B - contribution semantics.** Prove concatenation, explicit nesting, generic singleton/splice roles, shallow membership identity and authored evaluation order. Include a dynamic source that mutates later, an effectful operand counted once and a `copy` read before a later argument/contribution mutates its source. Validate fixed-capacity acceptance independently of profile.
 
-**Gate C - structural composition.** Prove text and other collection wrappers share the same local routing and child-group boundaries without retaining a universal template evaluator. Demonstrate a typed exported slot contract, conflicting repeated slot uses, empty vs absent output and guard-only payload handling. Remove the implicit multi-receiver path and migrate real wrapper chains.
+**Gate C - structural composition.** Prove text and other ordered wrappers share the same routing and element rules. Apply an imported slot loop to constant and runtime inputs. Check caller order, empty sources, hidden consumers, source indices, CSS replay and the V1 diagnostic boundary. Demonstrate a typed exported slot contract, conflicting repeated slot uses, empty vs absent output and guard-only payload handling. Remove the implicit multi-receiver path and migrate real wrapper chains.
 
 **Gate D - evaluation and lowering.** Prove required const, eager ordinary folding and runtime results using the settled Stage 4 evaluator and validated runtime capture/retention contracts. Check that failed publication leaves no partial value while earlier explicit effects remain. Cover resource-bearing values, imported wrappers, generated generic bodies and ordinary borrow/lifetime checks. Check actual backend capabilities without promising unimplemented aggregate lowering.
 
@@ -679,7 +728,7 @@ A final condition or loop in an old head can govern the entire receiving chain. 
 [if visible:[panel:[bold:Notice]]]
 ```
 
-`[panel:[bold, if visible:Notice]]` is not a general equivalent: it can leave the panel present when the inner condition produces no output. Apply the same care to aggregate loops, direct-child wrappers and `$fresh`. Preserve authored ordering and whitespace semantics where visible in output. Verify real rendered output, not just successful parsing.
+`[panel:[bold, if visible:Notice]]` is not a general equivalent: it can leave the panel present when the inner condition produces no output. Check aggregate loops separately from per-element repetition. Preserve authored ordering and whitespace semantics where visible in output. Verify real rendered output, not just successful parsing.
 
 In `tests/cases/template_head_insert_before_head_receiver/`, keep the `title` insert with `outer` and place `inner` in its body. The runtime fragment becomes `$runtime` on its own line followed by `[outer, ins:[inner:Body]]`. Expect `<h1>T</h1><p>Body</p>`. Check `template_slot_defaults_multiple_named_inserts` and `template_stored_named_insert_success` for ordered and stored inserts. Verify the real wrappers in `packages/core/html/@package.moth`, `packages/core/css/@package.moth`, `docs/docs/progress/@entry.moth` and `docs/docs_styles/@package.moth` on the activation tree.
 
@@ -740,11 +789,11 @@ The user-facing language references own exact source semantics. The developer co
 Update the following as part of the coordinated work:
 
 - `docs/docs/collections/`: square-bracket type/literal syntax, homogeneous inference, character collection identity, nesting and spread, explicit membership identity, fixed-capacity proof and map syntax. Retain access/error semantics.
-- `docs/docs/templates/`: heads/bodies, contextual construction, empty values, typed slots/defaults, guard-only slots, explicit wrapper nesting, control-flow and child-wrapper grouping. Raw text contributes characters only.
+- `docs/docs/templates/`: heads/bodies, contextual construction, empty values, typed slots/defaults, guard-only slots, explicit wrapper nesting, control flow, slot loops and element grouping. Raw text contributes characters only.
 - `docs/docs/constants/`, function and generic references: constant values, const function returns, declared generic contribution roles and receiving-type behaviour. Keep declaration and invocation syntax consistent with the callable reference.
 - Numeric, Custom Types, access/aliasing and memory references: new type spelling and exact receiving/retention semantics wherever affected. Keep numeric-only inference policy distinct from construction-kind inference.
 - `docs/docs/directives/` and `docs/docs/template-directives/`: output-type applicability and evidence from formatters. Preserve source attachment, child-only rules and compiler ownership.
-- `docs/docs/project-structure/` and resource references: top-level const-by-default `[ ... ]`, source `$runtime` on a following direct body fragment, direct builder `$in` receiving contracts and deferred character segments. Do not revive `#[...]` or `~[...]` as direct entry spellings.
+- `docs/docs/project-structure/` and resource references: top-level const-by-default `[ ... ]`, source `$runtime` on a following direct body fragment, direct builder `in` receiving contracts and deferred character segments. Do not revive `#[...]` or `~[...]` as direct entry spellings.
 - Core HTML/CSS package references and Moth Patterns: ordinary component types/functions, explicit node rendering to `String`, flat style utilities, reusable named style bundles and explicit element nesting. Update package paths to the current `@core/...` and `@builder/...` namespace policy. Leave proposed API names labelled as such.
 - `docs/docs/mon/mon-format.mtf` and its Basic companion: bracket literal data, map spelling and schema-driven distinction from executable Moth templates.
 - `docs/docs/cheatsheet/moth-language-cheatsheet.mtf` and its companion references: concise examples of the source rules. Search all documentation sources rather than only the main reference pages.
@@ -761,7 +810,7 @@ Use the current testing guide. Extend existing tests instead of duplicating equi
 |---|---|
 | A: grammar and evidence | Exact type and output for scalar heads, lists of texts, equivalent `String` and `[Char]` receivers, `[String]` receivers, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, rejection of ordinary empty bodies at known types, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, element-preserving heads, single-expression children, nested templates and independently typed operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced callable heads/bodies, head-only trait requirements, external control headers, plain scopes and region directives alongside parenthesised Custom Type declarations. A nested closure colon or newline inside a call in a bracket head must not switch the outer bracket to text mode, and its brace cannot end an external control header. |
 | B: contribution semantics | Explicit one-level `..` in ordinary heads, automatic body composition, fixed/growable sources, fresh nested membership vs stored rows, generic store/splice specialised to scalars, text and nested collections, shared read-only referents, internal sharing after explicit graph copy, correlated branch/call provenance and illegal topology rejection. Effectful operand once, dynamic lengths, early capture before later mutation (including `copy`), failures before/after other effects. Fixed proof from length/capacity, alternatives, repeated slots, loops and nesting. Insufficient bounds rejected across profiles. Preserve empty-fixed rules. |
-| C: structural composition | Local/imported typed wrappers, named/positional/default slots, consistent repeated slot types, missing/wrong inserts, defaults vs supplied empty, guard-only validation without evaluation, conditional no-output presence, repeated runtime-slot replay, prefix content and open aliases vs applications using a colon. Reject direct slot spread and check inner spread plus whole-argument routing. Direct-child loop grouping, `$before`/`$after` and `$fresh`. Multiple style utilities accepted, second receiver diagnosed, reusable warning style and real migrated Core HTML/docs fixtures. |
+| C: structural composition | Local/imported typed wrappers, named/positional/default slots, consistent repeated slot types, missing/wrong inserts, defaults vs supplied empty, guard-only validation without evaluation, conditional no-output presence, repeated runtime-slot replay, prefix content and open aliases vs applications using a colon. Reject direct slot spread and check inner spread plus whole-argument routing. One argument versus multiple elements, slot source capture order, direct index output, V1 refusals and removed decorator spellings. Multiple style utilities accepted, second receiver diagnosed, reusable warning style and real migrated Core HTML/docs fixtures. |
 | D: semantic publication and execution | Completed constant graphs, stable public slot/output type closure, re-export identity, private types and fingerprint changes; generic materialisation keeps declared roles. Const functions cannot return open wrappers/helpers. Required const and ordinary eager/runtime paths agree on output, order and applicable failures. Debug/release parity of validated semantics; no removed speculative-fold notes/budgets. Resource-bearing values and inactive dependency references survive correctly. HIR and borrow validation cover capture and retention; JS/Wasm/native execution or explicit reachable target refusal. No target-specific construction type. |
 | E: full cutover | HTML entry `String` boundary, source `$runtime` attachment and forced runtime lane, direct builder slots, existing per-origin CSS and head dedup contracts, user-defined node rendering. `.mtf`/`.md`, config and source packages. MON round trips, map order/duplicates, nested values, exact numeric schemas, `[=]`, empty data sequences, malformed delimiters, budgets and quoted braces. Source/parity fixtures, code examples, CLI scaffolds, package installation, docs build and rendered output. Verify removal of the old brace-delimited collection and map grammar, the old chain layer and the compatibility routes. |
 
