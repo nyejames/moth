@@ -796,6 +796,14 @@ fn parse_slot_loop_header(
             )
             .into());
         };
+        // `[Char]` is `String`, whose text contract an ordered source receiver cannot share.
+        if element_type == environment.builtins().char {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SlotLoopTextSource,
+                type_span,
+            )
+            .into());
+        }
         element_type
     };
 

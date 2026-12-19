@@ -509,6 +509,7 @@ unit_code! {
         SlotLoopStepNotSupported = 58,
         SlotLoopUnsupportedOperation = 59,
         SlotLoopSharedHead = 60,
+        SlotLoopTextSource = 61,
     }
 }
 
@@ -717,6 +718,9 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SlotLoopSharedHead => {
                 (Self::SlotLoopSharedHead, None, None)
             }
+            InvalidTemplateStructureReason::SlotLoopTextSource => {
+                (Self::SlotLoopTextSource, None, None)
+            }
             InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
                 Self::OrderedConstruction,
                 None,
@@ -885,6 +889,7 @@ impl InvalidTemplateStructureCode {
                 InvalidTemplateStructureReason::SlotLoopUnsupportedOperation
             }
             Self::SlotLoopSharedHead => InvalidTemplateStructureReason::SlotLoopSharedHead,
+            Self::SlotLoopTextSource => InvalidTemplateStructureReason::SlotLoopTextSource,
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },

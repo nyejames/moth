@@ -345,6 +345,42 @@ fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
     );
 }
 
+/// WHAT: a private helper inside an exported slot-loop body is part of the published pattern,
+///       while moving the wrapper without editing it leaves the interface and output unchanged.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Folded
+///       body text belongs to the contract and declaration sites stay outside it.
+#[test]
+fn slot_loop_private_body_edits_change_the_interface_and_moves_do_not() {
+    let compile = |leading: &str, mark: &str| {
+        let child = format!(
+            "{leading}mark #String = \"{mark}\"\n$export\ncells #String = [loop from [String] |cell, index|:[mark][index]=[cell];]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            ("src/@entry.moth", "@child cells\n[:[cells:[:a][:b]]]\n"),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile("", "-");
+    let moved = compile("\n\n", "-");
+    let edited = compile("", "+");
+
+    assert_entry_folded_output(&base, "-0=a;-1=b;");
+    assert_entry_folded_output(&moved, "-0=a;-1=b;");
+    assert_entry_folded_output(&edited, "+0=a;+1=b;");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_eq!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&moved, "child")),
+        "moving a slot-loop wrapper must not change the provider interface"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&edited, "child")),
+        "a private helper folded into a slot-loop body is part of the published template"
+    );
+}
+
 /// WHAT: editing the private helper constant selected by `[@settings site_name]` inside a `.mtf`
 ///       body changes the entry's folded content and nothing else in the public surface.
 /// WHY:  qualified references are ordinary declaration dependencies. A private helper value is an

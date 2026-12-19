@@ -124,3 +124,12 @@ line_19 #String = [:[grid_imported]|[grid_local_value]]
 ~[:[flatten_runtime(matrix_const)]]
 ~[:[rows_runtime(matrix_const)]]
 ~[:[effect_probe()]]
+
+-- A const function applies both twins to its live parameter under a condition.
+live_cells #{items [String], enabled Bool -> String:
+    return [:[cells, if enabled:[items]]|[cells_local, if enabled:[items]]]
+}
+live_full #= live_cells(["a", "b"], true)
+live_empty #= live_cells([], true)
+live_off #= live_cells(["a"], false)
+~[:[live_full]/[live_empty]/[live_off]]

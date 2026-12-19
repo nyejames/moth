@@ -1191,6 +1191,8 @@ pub enum InvalidTemplateStructureReason {
     SlotLoopUnsupportedOperation,
     /// A slot loop shares its template head with values, spreads or a receiver.
     SlotLoopSharedHead,
+    /// A slot loop names `[Char]`, which is `String`, as its source.
+    SlotLoopTextSource,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },

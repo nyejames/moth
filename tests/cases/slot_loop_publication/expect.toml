@@ -28,4 +28,5 @@ x0y0;x0q1;z1y0;z1q1;|x0y0;x0q1;z1y0;z1q1;
 7,2,|7,2,
 1,2,3,|1,2,3,
 2,1,|2,1,
-<td style="s">0=a</td><td style="s">1=b</td>|<td style="s">0=a</td><td style="s">1=b</td>|||3|3'''
+<td style="s">0=a</td><td style="s">1=b</td>|<td style="s">0=a</td><td style="s">1=b</td>|||3|3
+<td style="">0=a</td><td style="">1=b</td>|<td style="">0=a</td><td style="">1=b</td>/|/|'''

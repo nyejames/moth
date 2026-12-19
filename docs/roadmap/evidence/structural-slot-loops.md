@@ -111,9 +111,9 @@ The compiler accepts the final spelling `[loop from key [T] |item, index|:...]` 
 - Source indices count elements across a single cell, a group and a splice. A slot default elsewhere is used when unsupplied and suppressed when supplied.
 - An alias import, namespace access, a facade re-export, a package re-export, a stored completed application and a generic capture all match their local twins.
 - A `[I32]` fill to an imported `[String]` source reports the caller with a donor label. An imported text insert cannot fill a slot-loop source. The generic capture case reports its donor label at the generic definition. The queued missing-site path was not reached.
-- Editing a private helper used inside an exported slot-loop body changes the incremental and cold outputs identically. Moving only source positions above the wrapper leaves the output unchanged.
+- Editing a private helper used inside an exported slot-loop body changes the incremental and cold outputs identically, together with the provider interface fingerprint. Moving only source positions above the wrapper leaves the output and fingerprint unchanged.
 - Table, row and cell helpers apply independently and composed with CSS inserts, for constant and runtime inputs.
-- In a probe, a const loop limit of two rejected a third element with the ordinary limit diagnostic in both twins.
+- Under a const loop limit of two, two elements fit and a later third element reports the ordinary limit diagnostic at its own application in both twins.
 
 The slice and its phase audit found five defects, all fixed:
 
@@ -122,6 +122,8 @@ The slice and its phase audit found five defects, all fixed:
 - Record elements in a text slot-loop source crossed execution lanes because some text folds had no eager ordered types. Expression folding, finalisation and every publication path now supply them.
 - A slot loop at a fixed destination never proved its bound. The applied source now bounds the loop, so fitting sources pass and overflowing ones report the upper bound.
 - Named-source diagnostics pointed at the key. The source slot now carries the type site, which names the receiving contract.
+
+Final review found three more. A privacy diagnostic for a package wrapper lost its source location and now keeps the donor owner. The loop limit reported at the first application of an imported wrapper because every reference shares one rebuilt loop node, so it now reports at the applying site. The `[Char]` source defect is described under 8A.4.
 
 Median `moth check` wall time over nine runs with the release CLI follows. Each probe applies an imported slot-loop cell wrapper N times with two CSS utilities between two cells.
 
@@ -135,6 +137,7 @@ Median `moth check` wall time over nine runs with the release CLI follows. Each 
 
 - **Nested open loops are admitted.** They reuse the same source, schema and publication machinery, with each item or index read recording its loop level. Imported and local twins match for constant and runtime inputs, including outer and inner indices. Reusing an outer binding name is rejected by the ordinary shadowing rule. With 1,024 applications of an imported two-level grid, `moth check` took 53.6 ms against 43.7 ms for a flat loop with the same number of cells.
 - **Steps are deferred.** A signed step needs a step value in the published piece, stepped iteration in folding and runtime handoff and its own reversed-index and zero-step checks. A `by` step on a slot loop keeps its targeted diagnostic. The roadmap tracks the extension.
+- **`[Char]` sources are deferred.** Final review found that a `[Char]` source built an ordered receiver for `String`, so a text fill reached a compiler bug. The design reads characters from it, which needs the text receiver contract, scalar splitting, runtime String iteration and scalar capacity proofs. The user approved a targeted diagnostic until then. The roadmap tracks the extension.
 
 ## Integration probes
 

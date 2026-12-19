@@ -1149,12 +1149,14 @@ pub(super) fn fold_tir_loop(
                 SlotLoopSourceItems::Live(values) => values.len(),
             };
             output_state.record_selected_provenance(&provenance)?;
+            // The applying site supplied the elements, so it owns the limit. Every reference
+            // to an imported wrapper shares one rebuilt loop node and its first reference's span.
             let mut cursor = ConstCollectionCursor::new(
                 source_len,
                 1,
                 fold_context.template_const_loop_iteration_limit,
                 None,
-                loop_span,
+                fold_input.receiver_span.or(loop_span),
             )?;
             let estimated_iterations = estimated_collection_iteration_count(
                 source_len,

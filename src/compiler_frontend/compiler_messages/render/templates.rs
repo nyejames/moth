@@ -710,6 +710,9 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SlotLoopUnsupportedOperation => {
             "This operation on a slot-loop item or index is not supported in a reusable wrapper. Prepare the value with an ordinary loop before applying the wrapper.".to_string()
         }
+        InvalidTemplateStructureReason::SlotLoopTextSource => {
+            "A slot loop cannot iterate the characters of text yet. Take a `[String]` source, or loop over a `String` value with an ordinary loop.".to_string()
+        }
         InvalidTemplateStructureReason::OrderedConstruction { restriction } => {
             ordered_construction_restriction_message(restriction).to_owned()
         }

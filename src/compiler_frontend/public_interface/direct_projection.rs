@@ -830,7 +830,8 @@ fn receiver_methods_for_origin(
 /// WHAT: checks each receiver of the constant's published pattern, then every slot-loop source
 /// the pattern retains, against the nominals the projected surface exports, as AST
 /// nameability judges each exporting root. A receiver reports its slot. A source bound by an
-/// earlier application reports the declaration.
+/// earlier application reports the declaration. Either site keeps its donor owner, so an
+/// imported wrapper reports in its declaring source.
 /// WHY: a slot-loop source type belongs to the caller contract even when the constant's own
 /// type never mentions it, so it follows the parameter rule instead of reaching projection as
 /// an unresolvable nominal. Only slot-loop sources hold elements a text pattern cannot render,
@@ -854,16 +855,23 @@ fn validate_public_slot_types(
         .enumerate()
         .find_map(|(index, receiver)| {
             private_output_type(&receiver.output, context).map(|type_id| {
-                let span = sites
+                let site = sites
                     .and_then(|sites| sites.receivers.get(index))
-                    .and_then(|site| site.span);
-                (type_id, span)
+                    .and_then(|site| site.span.map(|span| (span, site.owner.as_ref())));
+                (type_id, site)
             })
         });
-    let Some((type_id, span)) =
+    let Some((type_id, site)) =
         receiver.or_else(|| private_pattern_source_type(pattern, context).map(|id| (id, None)))
     else {
         return Ok(());
+    };
+    let (span, owner) = match site {
+        Some((span, owner)) => (Some(span), owner),
+        None => (
+            sites.and_then(|sites| sites.declaration),
+            sites.and_then(|sites| sites.owner.as_ref()),
+        ),
     };
     let exported_name = context.path_fork.component(defining_path).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -871,8 +879,12 @@ fn validate_public_slot_types(
             "Public constant root had no source-path name.",
         )
     })?;
-    let span = span.or_else(|| sites.and_then(|sites| sites.declaration));
-    Err(generics_traits_api::private_type_in_exported_api(exported_name, type_id, span).into())
+    let mut diagnostic =
+        generics_traits_api::private_type_in_exported_api(exported_name, type_id, span);
+    if let Some(owner) = owner {
+        diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
+    }
+    Err(diagnostic.into())
 }
 
 fn private_output_type(

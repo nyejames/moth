@@ -1,0 +1,2 @@
+$export
+cells #String = [loop from [String] |cell|:[cell];]

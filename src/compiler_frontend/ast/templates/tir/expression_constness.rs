@@ -465,17 +465,12 @@ impl StructuralConstness<'_> {
             }
             TemplateIrNodeKind::Loop {
                 header,
-                slot_source,
                 body,
                 aggregate_wrapper,
                 ..
             } => {
+                // A slot-loop header is never structurally const, so its source needs no visit.
                 if !self.header(header, bindings)? {
-                    return Ok(false);
-                }
-                if let Some(slot_source) = slot_source
-                    && !self.tree(slot_source.source, bindings, standalone)?
-                {
                     return Ok(false);
                 }
                 let body_bindings = loop_body_const_evaluation_bindings(header, bindings);

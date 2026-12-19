@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `moth-new-syntax` | Phase 8A closeout | None awaiting a decision. | Run the 8A phase audit and `just validate` on the [8A.3 and 8A.4 evidence](../evidence/structural-slot-loops.md#phase-8a3-ordering-and-identity), then start 8B. |
+| Active on `moth-new-syntax` | Phase 8B.1 | None awaiting a decision. | Switch the grammar and callers together from the accepted [8A evidence](../evidence/structural-slot-loops.md#phase-8a3-ordering-and-identity). |
 
 ## Resume here
 
@@ -134,6 +134,8 @@ B10-12 and B19-22 govern the new work. Start from the [Phase 8 implementation tr
 - [x] **8A.4 Decide optional scope.** Trial constant nonzero signed steps and nested open loops independently. For steps check reversed indices and zero rejection. For nesting check shadowing rejection and outer binding identity after import. Admit an extension only with shared machinery, matching local and imported const/runtime behaviour and acceptable measured cost. Otherwise record the deferral and targeted diagnostic. Independent applications of row and cell helpers are required.
 
 **Exit.** Review the real compiler diff and controls. Run the imported table, row and cell cases with CSS inserts through the compiler before retiring decorators. Preserve the Phase 8 baseline until core parity is demonstrated. If a required case needs a second interpreter, per-element body reconstruction or a new executable publication model, record a minimal witness and bring that architectural issue back before removal. Optional failures do not block V1.
+
+**Accepted.** Slot loops publish through the shared typed pattern with matching imported and local behaviour for constant, const-function and runtime inputs. The phase audit, two final review lanes and an integration audit found eight defects. Seven are fixed with regressions and a `[Char]` source now reports a targeted diagnostic. Nested loops are admitted. Steps and `[Char]` sources stay on the roadmap. Cost stays below the 8A.1 baseline.
 
 ## Phase 8B. Migrate structural template composition
 

@@ -562,6 +562,7 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::SlotLoopStepNotSupported => "invalid_template_structure.slot_loop_step_not_supported",
         &InvalidTemplateStructureCode::SlotLoopUnsupportedOperation => "invalid_template_structure.slot_loop_unsupported_operation",
         &InvalidTemplateStructureCode::SlotLoopSharedHead => "invalid_template_structure.slot_loop_shared_head",
+        &InvalidTemplateStructureCode::SlotLoopTextSource => "invalid_template_structure.slot_loop_text_source",
         &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
     },
 
