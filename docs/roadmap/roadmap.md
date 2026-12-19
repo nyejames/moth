@@ -131,7 +131,7 @@ on the Never return contracts row.
 
 ## Expanding slot loop bodies
 
-Keep V1 limits visible in progress and diagnostics. Track constant signed steps and nested unresolved loops here if either misses its separate parity and cost checks. Aim to bring slot loops closer to ordinary collection loops. Prove portable field reads and conditions first. Extend to computed expressions, private calls, nested iteration and dynamic steps as shared expression support permits. Require consistent local and imported behaviour, correct effect order, donor diagnostics and measured storage and evaluation costs before relaxing each limit. Revisit the architecture if that requires copying executable bodies per use. Ordinary loops over available collections keep their current capabilities.
+Keep V1 limits visible in progress and diagnostics. Phase 8A admitted nested slot loops and deferred constant signed steps. A step needs a published step value, stepped folding and runtime iteration and its own reversed-index and zero-step checks. Until then a `by` step on a slot loop reports a targeted diagnostic. Aim to bring slot loops closer to ordinary collection loops. Prove portable field reads and conditions first. Extend to computed expressions, private calls, nested iteration and dynamic steps as shared expression support permits. Require consistent local and imported behaviour, correct effect order, donor diagnostics and measured storage and evaluation costs before relaxing each limit. Revisit the architecture if that requires copying executable bodies per use. Ordinary loops over available collections keep their current capabilities.
 
 ## Builder slot and template constraints
 

@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0053"]
+
+# A capacity constant inside a slot-loop source type stays a dependency of the
+# declaration, so a later same-file constant is a forward reference.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+path = "input/@entry.moth"
+line = 1
+column = 30

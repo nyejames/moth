@@ -73,6 +73,10 @@ Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by 
 
 `out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
 
+### Text constants cannot loop over a named constant collection
+
+With `pair #[I32] = [5, 6]`, the declaration `two #String = [loop pair |v|:<[v]>]` reports `MOTH-SYNTAX-0022` at 2:21: the collection-loop source must fold to a collection. The same loop succeeds with an `#[I32]` result and as a direct entry fragment. Inside an open slot-loop wrapper, an ordinary loop over a named constant collection fails the same way. Template preparation keeps the boundary of a general named collection source, so text folding never sees its members.
+
 ### Read-only iteration can reject rows from repeated splices
 
 - With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.

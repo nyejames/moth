@@ -1,0 +1,19 @@
+$export
+table #String = [$html:<table>[loop from [String] |line|:[line]]</table>]
+$export
+row #String = [$html:<tr>[loop from [String] |item|:[item]]</tr>]
+$export
+cell #String = [$html:<td style="[$slot style]">[$slot]</td>]
+$export
+Person = |name String|
+$export
+people #String = [loop
+    from [Person] |person, index|:[index];]
+$export
+keep #[Person] = [:[loop from [Person] |person|:[person]]]
+$export
+tagged #String = [loop from [Person] |person, index|:<i style="[$slot style]">[index]</i>]
+$export
+bound_tagged #String = [tagged:[Person(name = "Rob")][Person(name = "Emmy")][$in style:[$slot style]]]
+$export
+pick #[I32] = [loop from [I32] |value|:[value]]

@@ -156,13 +156,6 @@ pub(crate) struct SlotReceiver<L: TemplateLeaves> {
     pub(crate) replay_condition: Option<Vec<Vec<L::Key>>>,
 }
 
-/// One authored text run, contribution or unresolved composition boundary.
-///
-/// WHAT: carries text runs, completed splices, grouped members, slots, direct insert children
-/// and unresolved `$supplied` guards in authored order.
-/// WHY: a guard keeps its authored body so a consumer that applies the wrapper again resolves
-/// presence against its own routed contributions. A group keeps its decoration and its own fixed
-/// capacity, and a member stays one element even when it contains open slots.
 /// Which lexical bindings a published slot loop introduces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TemplateLoopBindings {
@@ -170,6 +163,13 @@ pub(crate) struct TemplateLoopBindings {
     pub(crate) index: bool,
 }
 
+/// One authored text run, contribution or unresolved composition boundary.
+///
+/// WHAT: carries text runs, completed splices, grouped members, slots, direct insert children
+/// and unresolved `$supplied` guards in authored order.
+/// WHY: a guard keeps its authored body so a consumer that applies the wrapper again resolves
+/// presence against its own routed contributions. A group keeps its decoration and its own fixed
+/// capacity, and a member stays one element even when it contains open slots.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     Text(L::Text),

@@ -1,0 +1,4 @@
+@lib guarded_cells
+bad #[I32] = [2]
+x #String = [guarded_cells:[$in show:[bad]]]
+~[:[x]]

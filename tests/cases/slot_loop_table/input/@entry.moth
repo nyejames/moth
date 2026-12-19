@@ -1,0 +1,60 @@
+@core/css center, smaller
+@lib table, row, cell, Person, people, keep, bound_tagged, pick
+
+-- Local twins for every imported helper.
+table_local #String = [$html:<table>[loop from [String] |line|:[line]]</table>]
+row_local #String = [$html:<tr>[loop from [String] |item|:[item]]</tr>]
+cell_local #String = [$html:<td style="[$slot style]">[$slot]</td>]
+LocalPerson = |name String|
+people_local #String = [loop
+    from [LocalPerson] |person, index|:[index];]
+keep_local #[LocalPerson] = [:[loop from [LocalPerson] |person|:[person]]]
+tagged_local #String = [loop from [LocalPerson] |person, index|:<i style="[$slot style]">[index]</i>]
+bound_tagged_local #String = [tagged_local:[LocalPerson(name = "Rob")][LocalPerson(name = "Emmy")][$in style:[$slot style]]]
+pick_local #[I32] = [loop from [I32] |value|:[value]]
+
+-- Independent applications, then composition with CSS inserts.
+cell_line #String = [:[cell:[center][:Priya]]|[cell_local:[center][:Priya]]]
+row_line #String = [:[row:[:a][:b]]|[row_local:[:a][:b]]]
+table_line #String = [:[table:[:raw]]|[table_local:[:raw]]]
+composed_line #String = [:[table:[row:[cell:[center][:Priya]][cell:[:24]]][row:[cell:[smaller][:Rob]]]]|[table_local:[row_local:[cell_local:[center][:Priya]][cell_local:[:24]]][row_local:[cell_local:[smaller][:Rob]]]]]
+
+-- Typed record sources, counted by index, forwarded into an ordered result and bound early.
+people_line #String = [:[people:[Person(name = "Emmy")][Person(name = "Huw")]]|[people_local:[LocalPerson(name = "Emmy")][LocalPerson(name = "Huw")]]]
+kept #[Person] = [keep:[Person(name = "Emmy")][Person(name = "Huw")]]
+kept_local #[LocalPerson] = [keep_local:[LocalPerson(name = "Emmy")][LocalPerson(name = "Huw")]]
+bound_line #String = [:[bound_tagged:[$in style:[:red]]]|[bound_tagged_local:[$in style:[:red]]]]
+
+-- The applied source bounds a fixed destination.
+fixed #[2 I32] = [pick:[1][2]]
+fixed_local #[2 I32] = [pick_local:[1][2]]
+
+render_runtime {name String, age String -> String:
+    imported = [table:[row:[cell:[center][:[name]]][cell:[:[age]]]]]
+    local = [table_local:[row_local:[cell_local:[center][:[name]]][cell_local:[:[age]]]]]
+    return [:[imported]|[local]]
+}
+
+people_runtime {name String -> String:
+    return [:[people:[Person(name = name)]]|[people_local:[LocalPerson(name = name)]]]
+}
+
+fixed_runtime {value I32 -> [2 I32]:
+    return [pick:[value][value]]
+}
+
+fixed_runtime_local {value I32 -> [2 I32]:
+    return [pick_local:[value][value]]
+}
+
+~[:[cell_line]]
+~[:[row_line]]
+~[:[table_line]]
+~[:[composed_line]]
+~[:[people_line]]
+~[:[loop kept |person|:[person.name];]|[loop kept_local |person|:[person.name];]]
+~[:[bound_line]]
+~[:[loop fixed |value|:[value];]|[loop fixed_local |value|:[value];]]
+~[:[render_runtime("Priya", "24")]]
+~[:[people_runtime("Rob")]]
+~[:[loop fixed_runtime(7) |value|:[value];]|[loop fixed_runtime_local(8) |value|:[value];]]

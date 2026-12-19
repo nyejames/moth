@@ -1,0 +1,5 @@
+NormalOnly = |
+    value String,
+|
+
+show #String = [loop from [NormalOnly] |item|:x]

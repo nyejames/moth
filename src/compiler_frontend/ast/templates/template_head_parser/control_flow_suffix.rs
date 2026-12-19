@@ -861,7 +861,8 @@ fn parse_slot_loop_header(
         let occurrence_id = store.next_slot_occurrence_id();
         let placeholder =
             TirSlotPlaceholder::with_wrapper_sets(key, occurrence_id, None, None, None, false);
-        let slot_span = key_span.or(type_span).or(Some(loop_span));
+        // The collection type is the receiving contract that diagnostics name.
+        let slot_span = type_span.or(key_span).or(Some(loop_span));
         let slot_node = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot { placeholder },
             slot_span,

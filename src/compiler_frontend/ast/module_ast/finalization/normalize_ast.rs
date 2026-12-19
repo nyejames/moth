@@ -48,6 +48,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
@@ -66,6 +67,7 @@ struct TemplateNormalizationContext<'strings> {
     string_table: &'strings mut StringTable,
     template_ir_store: Rc<RefCell<TemplateIrStore>>,
     external_package_registry: Option<&'strings ExternalPackageRegistry>,
+    types: &'strings TypeEnvironment,
     module_resources:
         Option<Rc<RefCell<crate::compiler_frontend::paths::module_resources::ModuleResourceTable>>>,
     expression_pending: Vec<NormalizationFrame>,
@@ -100,6 +102,7 @@ impl AstFinalizer<'_, '_> {
             const_values: &mut self.context.const_values,
             template_ir_store: Rc::clone(&self.context.template_ir_store),
             external_package_registry: Some(self.context.external_package_registry.as_ref()),
+            types: &self.environment.type_environment,
             module_resources: self
                 .context
                 .file_value_resolution
@@ -1479,6 +1482,7 @@ fn normalize_expression_template_node(
                 template_const_loop_iteration_limit: context.template_const_loop_iteration_limit,
                 template_ir_store: &context.template_ir_store,
                 external_package_registry: context.external_package_registry,
+                types: context.types,
             },
             TemplatePreparationMode::Value,
         )?;

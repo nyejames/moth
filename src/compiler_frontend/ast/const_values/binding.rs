@@ -578,13 +578,26 @@ fn publish_ordered_initializer(
 /// Project the exact prepared view with the caller's fold services. A scheduled header may
 /// supply its executing TIR site rewriter so wrapper slots and structural strings survive.
 ///
-/// A typed wrapper also folds its published pattern. Its literal contributions complete under
-/// `publication_types` when the caller's fold has no eager ordered lane of its own.
+/// A published pattern may hold ordered sites, such as a typed wrapper's literal contributions
+/// or a slot-loop source with aggregate elements. They complete under `publication_types` when
+/// the caller's fold has no eager ordered lane of its own.
 fn project_prepared_const_template<'c>(
     view: TirView<'_>,
     prepared: TemplatePreparation,
     fold_context: &mut TirFoldContext<'c>,
     publication_types: Option<&'c TypeEnvironment>,
+) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
+    let outer_types = fold_context.eager_ordered_types;
+    fold_context.eager_ordered_types = outer_types.or(publication_types);
+    let projected = project_prepared_const_template_with_types(view, prepared, fold_context);
+    fold_context.eager_ordered_types = outer_types;
+    projected
+}
+
+fn project_prepared_const_template_with_types(
+    view: TirView<'_>,
+    prepared: TemplatePreparation,
+    fold_context: &mut TirFoldContext<'_>,
 ) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
     let kind = prepared.facts.final_value_kind;
     let publish = matches!(prepared.outcome, TemplatePreparationOutcome::Foldable)
@@ -621,8 +634,6 @@ fn project_prepared_const_template<'c>(
         let (limits, work) = standalone_template_budget(fold_context.const_values, root.span);
         let outer_limits = fold_context.template_output_limits.replace(limits);
         let outer_work = fold_context.template_work.replace(work);
-        let outer_types = fold_context.eager_ordered_types;
-        fold_context.eager_ordered_types = outer_types.or(publication_types);
         let projected = project_const_template_view(
             view.clone(),
             prepared,
@@ -632,7 +643,6 @@ fn project_prepared_const_template<'c>(
         );
         fold_context.template_output_limits = outer_limits;
         fold_context.template_work = outer_work;
-        fold_context.eager_ordered_types = outer_types;
         let projected = projected?;
         return Ok(ProjectedConstTemplateValue {
             kind,

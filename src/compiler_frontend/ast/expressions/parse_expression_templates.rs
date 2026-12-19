@@ -349,9 +349,9 @@ pub(crate) fn try_fold_template_expression(
     let mut fold_result = {
         let mut fold_context =
             context.new_tir_fold_context(string_table, expression_builder, const_values);
-        if output.is_ordered() {
-            fold_context.eager_ordered_types = Some(types);
-        }
+        // A text root can still own an ordered site, such as a slot-loop source whose
+        // elements are typed aggregates.
+        fold_context.eager_ordered_types = Some(types);
         fold_prepared_template(preparation, view, &mut fold_context)?
     };
     if output.is_ordered()

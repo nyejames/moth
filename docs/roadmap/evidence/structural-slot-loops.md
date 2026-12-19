@@ -103,6 +103,39 @@ The compiler accepts the final spelling `[loop from key [T] |item, index|:...]` 
 - An item operation such as `[cell.length()]` still reports the general constant loop-body diagnostic at `loop`. 8B.2 owns the targeted V1 diagnostic at the operation.
 - A function containing six or more runtime ordered loops took seconds to check. The same growth reproduces on the baseline with ordinary loops and is the queued borrow-validation slowdown with nested ordered constructions. The publication case keeps its rendered lines in constants and its runtime probes in separate functions.
 
+## Phase 8A.3 ordering and identity
+
+`slot_loop_ordering` and `slot_loop_table` render imported and local twins for every check below.
+
+- A logged runtime probe interleaves two cells, `center`, an effectful style routed to a separate text slot and `smaller`. Both argument orders log in authored order. With an empty effectful source the style still runs once before or after it and the body never runs. A value behind an absent guard is captured once. A guard-only payload that would fail stays unevaluated, and its type is still checked. The first failure follows authored order in both orders.
+- Source indices count elements across a single cell, a group and a splice. A slot default elsewhere is used when unsupplied and suppressed when supplied.
+- An alias import, namespace access, a facade re-export, a package re-export, a stored completed application and a generic capture all match their local twins.
+- A `[I32]` fill to an imported `[String]` source reports the caller with a donor label. An imported text insert cannot fill a slot-loop source. The generic capture case reports its donor label at the generic definition. The queued missing-site path was not reached.
+- Editing a private helper used inside an exported slot-loop body changes the incremental and cold outputs identically. Moving only source positions above the wrapper leaves the output unchanged.
+- Table, row and cell helpers apply independently and composed with CSS inserts, for constant and runtime inputs.
+- In a probe, a const loop limit of two rejected a third element with the ordinary limit diagnostic in both twins.
+
+The slice and its phase audit found five defects, all fixed:
+
+- Constant dependency scanning read the source type `[Row]` and the slot key as value references, so a nominal element type reported `MOTH-RULE-0053`. The scanner now skips the source marker, key and type across newlines, as the parser does. A capacity constant inside the type stays a dependency.
+- An exported wrapper over a private nominal source type reached public projection as a compiler bug. Each published receiver and each retained slot-loop source now follows the parameter rule and reports `MOTH-RULE-0082`. An open source reports its type and a bound source reports the declaration. Each paired surface judges only the nominals it exports itself.
+- Record elements in a text slot-loop source crossed execution lanes because some text folds had no eager ordered types. Expression folding, finalisation and every publication path now supply them.
+- A slot loop at a fixed destination never proved its bound. The applied source now bounds the loop, so fitting sources pass and overflowing ones report the upper bound.
+- Named-source diagnostics pointed at the key. The source slot now carries the type site, which names the receiving contract.
+
+Median `moth check` wall time over nine runs with the release CLI follows. Each probe applies an imported slot-loop cell wrapper N times with two CSS utilities between two cells.
+
+| N | Slot-loop cells (ms) | 8A.1 Core `td` cells (ms) |
+| --- | --- | --- |
+| 64 | 12.2 | 12.8 |
+| 256 | 17.6 | 19.6 |
+| 1,024 | 39.6 | 46.1 |
+
+## Phase 8A.4 optional scope
+
+- **Nested open loops are admitted.** They reuse the same source, schema and publication machinery, with each item or index read recording its loop level. Imported and local twins match for constant and runtime inputs, including outer and inner indices. Reusing an outer binding name is rejected by the ordinary shadowing rule. With 1,024 applications of an imported two-level grid, `moth check` took 53.6 ms against 43.7 ms for a flat loop with the same number of cells.
+- **Steps are deferred.** A signed step needs a step value in the published piece, stepped iteration in folding and runtime handoff and its own reversed-index and zero-step checks. A `by` step on a slot loop keeps its targeted diagnostic. The roadmap tracks the extension.
+
 ## Integration probes
 
 | V1 target | Required check |

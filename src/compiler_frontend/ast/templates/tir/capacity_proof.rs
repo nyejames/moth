@@ -587,7 +587,7 @@ impl<'a> Proof<'a> {
                 header_sites,
                 body,
                 aggregate_wrapper,
-                slot_source: _,
+                slot_source,
             } => {
                 let effective =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
@@ -597,7 +597,14 @@ impl<'a> Proof<'a> {
                         self.skipped_operand(view, self.expressions.view(id)?)
                     })?;
                 }
-                let count = self.loop_count(view, header)?;
+                let count = match slot_source {
+                    // The owned source construction bounds the elements the loop visits.
+                    Some(source) => match self.node(view, source.source, input)?.maximum {
+                        CapacityBound::Known(length) => Some(length as u128),
+                        _ => None,
+                    },
+                    None => self.loop_count(view, header)?,
+                };
                 if count == Some(0) {
                     if let Some(wrapper) = aggregate_wrapper {
                         self.unrendered_loop_head(view, *wrapper, input)?;
@@ -782,7 +789,12 @@ impl<'a> Proof<'a> {
                     _ => None,
                 })
             }
-            TemplateLoopHeader::SlotCollection { .. } => Ok(None),
+            TemplateLoopHeader::SlotCollection { .. } => {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "A slot-loop header reached capacity proof without its owned source."
+                )
+            }
         }
     }
 

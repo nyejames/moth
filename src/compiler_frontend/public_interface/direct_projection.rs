@@ -35,15 +35,21 @@ use super::type_projection::{
     project_defaults_provenance, project_free_function_semantics, project_struct_parts,
 };
 use crate::compiler_frontend::ast::AstPublicInterfaceProjectionInput;
+use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_template::PublicTemplateSites;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, PublicTemplateSites, TemplateOutput, TemplatePiece,
+};
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
     convert_const_value_to_folded_value_with_sites,
@@ -333,8 +339,19 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
                 string_table,
                 path_fork,
             })?;
+        // Each surface names only the nominals its own bindings export.
+        let surface_type_origins = export_seed
+            .export_bindings()
+            .iter()
+            .filter_map(|binding| match binding.origin() {
+                OriginDeclarationId::Type(origin) => Some(origin.clone()),
+                _ => None,
+            })
+            .collect::<FxHashSet<_>>();
         let type_context = DeclarationTypeProjectionContext {
             type_projection_context: &type_projection_context,
+            public_source_nominal_type_origins,
+            surface_type_origins: &surface_type_origins,
             public_source_trait_origins,
             type_environment,
             string_table,
@@ -428,6 +445,9 @@ pub(super) struct FoldedValueJoinContext<'a> {
 /// the type environment and related inputs shared by per-binding projection helpers.
 struct DeclarationTypeProjectionContext<'a> {
     type_projection_context: &'a CanonicalTypeProjectionContext<'a>,
+    public_source_nominal_type_origins: &'a FxHashMap<PathId, OriginTypeId>,
+    /// Nominal origins the projected surface exports.
+    surface_type_origins: &'a FxHashSet<OriginTypeId>,
     public_source_trait_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTraitId>,
     type_environment: &'a TypeEnvironment,
@@ -667,6 +687,7 @@ fn project_declaration_records<'a>(
                     )
                     .into());
                 };
+                validate_public_slot_types(root.path, type_context)?;
                 let type_identity = project_constant_type_identity(
                     *type_id,
                     type_context.type_environment,
@@ -802,6 +823,168 @@ fn receiver_methods_for_origin(
     }
 
     Ok((methods, provenance))
+}
+
+/// Reject a public wrapper whose slot types name a type outside the public surface.
+///
+/// WHAT: checks each receiver of the constant's published pattern, then every slot-loop source
+/// the pattern retains, against the nominals the projected surface exports, as AST
+/// nameability judges each exporting root. A receiver reports its slot. A source bound by an
+/// earlier application reports the declaration.
+/// WHY: a slot-loop source type belongs to the caller contract even when the constant's own
+/// type never mentions it, so it follows the parameter rule instead of reaching projection as
+/// an unresolvable nominal. Only slot-loop sources hold elements a text pattern cannot render,
+/// so they are the only pattern types the constant's own type does not already cover.
+fn validate_public_slot_types(
+    defining_path: PathId,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Result<(), PublicInterfaceDraftBuildFailure> {
+    let const_values = context.folded_value_context.const_values;
+    let Some(ConstValuePayload::Template { template, .. }) = const_values
+        .value_for_path(&defining_path)
+        .and_then(|value_id| const_values.payload(value_id))
+    else {
+        return Ok(());
+    };
+    let pattern = template.pattern();
+    let sites = template.sites();
+    let receiver = pattern
+        .receivers
+        .iter()
+        .enumerate()
+        .find_map(|(index, receiver)| {
+            private_output_type(&receiver.output, context).map(|type_id| {
+                let span = sites
+                    .and_then(|sites| sites.receivers.get(index))
+                    .and_then(|site| site.span);
+                (type_id, span)
+            })
+        });
+    let Some((type_id, span)) =
+        receiver.or_else(|| private_pattern_source_type(pattern, context).map(|id| (id, None)))
+    else {
+        return Ok(());
+    };
+    let exported_name = context.path_fork.component(defining_path).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "Public constant root had no source-path name.",
+        )
+    })?;
+    let span = span.or_else(|| sites.and_then(|sites| sites.declaration));
+    Err(generics_traits_api::private_type_in_exported_api(exported_name, type_id, span).into())
+}
+
+fn private_output_type(
+    output: &TemplateOutput<TypeId>,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    match *output {
+        TemplateOutput::FixedText(type_id)
+        | TemplateOutput::Ordered {
+            collection: type_id,
+            ..
+        } if !type_is_publicly_nameable(type_id, context) => Some(type_id),
+        _ => None,
+    }
+}
+
+fn private_pattern_source_type(
+    pattern: &ConstTemplatePattern<LocalLeaves>,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    private_piece_source_type(&pattern.pieces, context).or_else(|| {
+        pattern
+            .conditional_child_wrappers
+            .iter()
+            .find_map(|wrapper| private_pattern_source_type(wrapper, context))
+    })
+}
+
+fn private_piece_source_type(
+    pieces: &[TemplatePiece<LocalLeaves>],
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    pieces.iter().find_map(|piece| match piece {
+        TemplatePiece::SlotLoop {
+            output,
+            source,
+            body,
+            ..
+        } => private_output_type(output, context)
+            .or_else(|| private_piece_source_type(source, context))
+            .or_else(|| private_piece_source_type(body, context)),
+        TemplatePiece::InsertChild { body, .. }
+        | TemplatePiece::SuppliedGuard { body, .. }
+        | TemplatePiece::Member { body, .. } => private_piece_source_type(body, context),
+        TemplatePiece::Group { wrappers, body, .. } => private_piece_source_type(body, context)
+            .or_else(|| {
+                wrappers
+                    .iter()
+                    .find_map(|wrapper| private_pattern_source_type(wrapper, context))
+            }),
+        TemplatePiece::Slot(slot) => slot
+            .applied_child_wrappers
+            .iter()
+            .chain(&slot.child_wrappers)
+            .find_map(|wrapper| private_pattern_source_type(wrapper, context)),
+        TemplatePiece::Text(_)
+        | TemplatePiece::Provenance(_)
+        | TemplatePiece::Splice(_)
+        | TemplatePiece::LoopItem { .. }
+        | TemplatePiece::LoopIndex { .. } => None,
+    })
+}
+
+fn type_is_publicly_nameable(
+    type_id: TypeId,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> bool {
+    let nominal_is_public = |path: &PathId| {
+        context
+            .public_source_nominal_type_origins
+            .get(path)
+            .is_some_and(|origin| context.surface_type_origins.contains(origin))
+    };
+    match context.type_environment.get(type_id) {
+        Some(TypeDefinition::Custom(definition)) => nominal_is_public(&definition.path),
+        Some(TypeDefinition::Constructed(definition)) => definition
+            .arguments
+            .iter()
+            .all(|argument| type_is_publicly_nameable(*argument, context)),
+        Some(TypeDefinition::GenericInstance(definition)) => {
+            context
+                .type_environment
+                .nominal_path_by_id(definition.base)
+                .is_some_and(nominal_is_public)
+                && definition
+                    .arguments
+                    .iter()
+                    .all(|argument| type_is_publicly_nameable(*argument, context))
+        }
+        Some(TypeDefinition::Function(definition)) => {
+            definition
+                .parameters
+                .iter()
+                .all(|parameter| type_is_publicly_nameable(parameter.type_id, context))
+                && definition.return_contract.ordinary().is_none_or(|returns| {
+                    returns
+                        .success()
+                        .iter()
+                        .all(|return_type| type_is_publicly_nameable(*return_type, context))
+                        && returns
+                            .error()
+                            .is_none_or(|error_type| type_is_publicly_nameable(error_type, context))
+                })
+        }
+        Some(
+            TypeDefinition::Builtin(..)
+            | TypeDefinition::External(..)
+            | TypeDefinition::GenericParameter(..)
+            | TypeDefinition::AnonymousConstRecordMarker,
+        ) => true,
+        None => false,
+    }
 }
 
 /// Fold one public constant root's value by exact defining path and collect its value provenance.

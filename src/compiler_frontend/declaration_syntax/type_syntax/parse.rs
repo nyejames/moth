@@ -1031,7 +1031,7 @@ pub(crate) fn token_can_start_type_specification(tag: TokenTag) -> bool {
     token_can_start_type_atom(tag) || matches!(tag, TokenTag::MUTABLE | TokenTag::HASH)
 }
 
-fn token_can_start_type_atom(tag: TokenTag) -> bool {
+pub(crate) fn token_can_start_type_atom(tag: TokenTag) -> bool {
     tag.is_builtin_scalar_type_name()
         || matches!(
             tag,

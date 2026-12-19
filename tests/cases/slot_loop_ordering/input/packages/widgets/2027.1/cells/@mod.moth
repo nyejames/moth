@@ -1,0 +1,2 @@
+$export
+package_cells #String = [$html:[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]

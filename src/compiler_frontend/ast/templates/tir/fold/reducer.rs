@@ -2082,7 +2082,8 @@ fn fold_tir_dynamic_expression(
     inline: bool,
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
-    if fold_input.projection_enabled {
+    // Only an open slot loop binds projected item and index reads.
+    if fold_input.projection_enabled && fold_context.open_slot_loops != 0 {
         if let Some(read) = projected_loop_read(expression, ordered_role, fold_context)? {
             output_state.append_loop_read(read)?;
             return Ok(());

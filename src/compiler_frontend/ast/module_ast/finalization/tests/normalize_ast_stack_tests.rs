@@ -30,6 +30,7 @@ fn check_deep_chain(discard: bool) {
                 string_table: &mut strings,
                 template_ir_store: Rc::new(RefCell::new(TemplateIrStore::new())),
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 module_resources: None,
                 expression_pending: Vec::new(),
                 expression_results: Vec::new(),
