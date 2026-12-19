@@ -1,3 +1,6 @@
+//! Converts test drafts into compact diagnostic views, resolving deferred
+//! span covers against the fixture source before freezing the report.
+
 use super::boundary_accumulator::BoundaryAccumulator;
 use super::compaction::CompactOutcome;
 use super::draft::DiagnosticDraft;

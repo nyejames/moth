@@ -25,3 +25,7 @@ $export
 grid #String = [loop from [String] |row, i|:[loop from cols [String] |col, j|:[row][i][col][j];]]
 $export
 relay #String = [cells:[from rows]]
+$export
+nested #String = [loop from [String] |word|:[[:x[word]]]]
+$export
+defaulted #String = [styled_cells:[from rows = words]]

@@ -22,6 +22,9 @@ rendered_output_exact = '''|
 |
 <td style="">0=p</td><td style="">1=q</td>|<td style="">0=p</td><td style="">1=q</td>
 x0y0;x0q1;z1y0;z1q1;|x0y0;x0q1;z1y0;z1q1;
+xa|xa|xb|xb
+<li style="">bound</li><li style="">cells</li>|<li style="">z</li>|
+<k><li style="">bound</li><li style="">cells</li>|<k><li style="">z</li>|<k>
 4,5,/1,2,3,/2,1,|4,5,/1,2,3,/2,1,
 <td style="">0=spliced</td><td style="">1=value</td>|<td style="">0=spliced</td><td style="">1=value</td>
 x0y0;x0q1;z1y0;z1q1;|x0y0;x0q1;z1y0;z1q1;

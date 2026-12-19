@@ -1,3 +1,6 @@
+//! Checks how AST finalisation collects expression overrides and uses the
+//! effective TIR view to distinguish foldable templates from runtime work.
+
 use super::*;
 use crate::compiler_frontend::ast::const_eval::FoldServices;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;

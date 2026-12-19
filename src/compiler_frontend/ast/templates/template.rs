@@ -317,14 +317,10 @@ pub struct Template {
     /// Exact authored source range for this template, when available.
     pub span: Option<SourceSpan>,
 
-    /// Authored `$note` or `if from` token span when this template carries one.
-    ///
-    /// WHAT: keeps the placement-bearing directive location beside the durable template handle.
-    /// WHY: `$note` and `if from` are valid only as children of a template body, and every
-    ///      diagnostic that rejects one elsewhere reports at the authored directive, not at the
-    ///      template opener. Its consumers are the expression-position rejection, the direct
-    ///      source-fragment root rejection (const fragment and `~[...]` runtime fragment) and the
-    ///      statement-position rejection.
+    /// Authored `$note`, `if from` or `from` site. Expression, fragment and statement
+    /// checks use the template kind to reject misplaced notes and guards, then report
+    /// this site rather than the opening bracket. A plain slot read also records a
+    /// site, so the span alone doesn't identify a child-only form.
     pub(crate) body_only_directive_span: Option<SourceSpanCover>,
 }
 

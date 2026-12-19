@@ -535,6 +535,7 @@ unit_code! {
         SlotLoopUnsupportedOperation = 59,
         SlotLoopSharedHead = 60,
         SlotLoopTextSource = 61,
+        SlotLoopMissingItemBinding = 62,
     }
 }
 
@@ -722,6 +723,9 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
                 (Self::SlotLoopMissingCollectionType, None, None)
             }
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding => {
+                (Self::SlotLoopMissingItemBinding, None, None)
+            }
             InvalidTemplateStructureReason::SlotLoopMapSource => {
                 (Self::SlotLoopMapSource, None, None)
             }
@@ -906,6 +910,9 @@ impl InvalidTemplateStructureCode {
             Self::SlotLoopMissingCollectionType => {
                 InvalidTemplateStructureReason::SlotLoopMissingCollectionType
             }
+            Self::SlotLoopMissingItemBinding => {
+                InvalidTemplateStructureReason::SlotLoopMissingItemBinding
+            }
             Self::SlotLoopMapSource => InvalidTemplateStructureReason::SlotLoopMapSource,
             Self::SlotLoopFixedCapacitySource => {
                 InvalidTemplateStructureReason::SlotLoopFixedCapacitySource
@@ -1066,6 +1073,7 @@ diagnostic_family! {
         labels: [
             LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
             LabelMessageCode::TEMPLATE_STARTS_HERE,
+            LabelMessageCode::SLOT_LOOP_STARTS_HERE,
             LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,

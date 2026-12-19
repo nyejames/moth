@@ -601,12 +601,11 @@ fn owned_handoff_renders_unrouted_occurrence_default() {
             .expect("handoff materialization should succeed")
     };
 
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::ConstantText { text }) =
-        handoff.body
+    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Text { text }) = handoff.body
     else {
         panic!("an unrouted occurrence default should materialize as authored constant text");
     };
-    assert_eq!(text.clone().into_text().as_deref(), Some("fallback"));
+    assert_eq!(text.into_text().as_deref(), Some("fallback"));
 }
 
 #[test]

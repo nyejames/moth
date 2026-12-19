@@ -1,3 +1,6 @@
+//! Exercises control-flow preparation in constant and runtime contexts,
+//! including which effective TIR reads determine whether a body can fold.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;

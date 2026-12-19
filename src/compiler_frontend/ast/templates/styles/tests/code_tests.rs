@@ -1,3 +1,6 @@
+//! Tests code highlighting and HTML escaping directly, including how the
+//! formatter preserves opaque pieces among highlighted text.
+
 use crate::compiler_frontend::ast::templates::formatter_contract::{
     FormatterInput, FormatterInputPiece, FormatterOpaqueKind, FormatterOpaquePiece,
     FormatterOutputPiece, FormatterTextPiece,

@@ -38,7 +38,6 @@ use crate::compiler_frontend::ast::templates::tir::ids::{
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
-    TirSlotPlaceholder,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     NumericTemplateIntakeIndex, NumericTemplateIntakeRecord, RetainedCollectionHeaderRecord,
@@ -159,7 +158,7 @@ pub(crate) struct TemplateIrStore {
     insert_contribution_names: FxHashMap<TemplateIrNodeId, StringId>,
     /// Authored `in` token spans for slot insert helper templates.
     ///
-    /// WHAT: maps one slot insert helper template to its authored directive site.
+    /// WHAT: maps each insert helper to its `in` keyword site.
     /// WHY: only slot insert helpers need the site, so a sparse side table keeps the
     ///      optional span out of every `TemplateIr` row.
     slot_insert_directive_spans: FxHashMap<TemplateIrId, SourceSpan>,
@@ -523,7 +522,6 @@ impl TemplateIrStore {
             )
         })?;
         summary.head_node_count = source_template.summary.head_node_count;
-        summary.wrapper_count = source_template.summary.wrapper_count;
 
         Ok(TemplateIr {
             root: new_root,
@@ -543,7 +541,7 @@ impl TemplateIrStore {
     /// Publishes one derived version and carries its source's template-level side facts.
     ///
     /// WHAT: pushes the version, then gives it the source's presence-only payload range and its
-    ///       authored insert directive span.
+    ///       authored `in` keyword span.
     /// WHY: every derivation path publishes here, so a formatted, copied or composed version
     ///      cannot silently drop a const-validation obligation or the authored helper site its
     ///      source owed.
@@ -946,22 +944,6 @@ impl TemplateIrStore {
     ) -> Result<(), InfrastructureFailure> {
         self.node_mut(node_id)?.ordered_role = Some(role);
         Ok(())
-    }
-
-    /// Looks up the unique module-local slot placeholder for an occurrence ID.
-    ///
-    /// Public const-template projection uses this lookup to resolve the
-    /// donor-local slot metadata before the TIR store is dropped.
-    pub(crate) fn slot_placeholder(
-        &self,
-        occurrence: SlotOccurrenceId,
-    ) -> Option<&TirSlotPlaceholder> {
-        self.nodes.iter().find_map(|node| match &node.kind {
-            TemplateIrNodeKind::Slot { placeholder } if placeholder.occurrence_id == occurrence => {
-                Some(placeholder)
-            }
-            _ => None,
-        })
     }
 }
 

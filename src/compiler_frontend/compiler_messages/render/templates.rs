@@ -688,6 +688,9 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
             "A slot loop needs a growable ordered collection type such as `[String]` after its source key.".to_string()
         }
+        InvalidTemplateStructureReason::SlotLoopMissingItemBinding => {
+            "A slot loop needs an item binding. Put the item name between pipes after the collection type and before `:`.".to_string()
+        }
         InvalidTemplateStructureReason::SlotLoopMapSource => {
             "A slot loop cannot iterate a map. Use a growable ordered collection such as `[String]`.".to_string()
         }
@@ -704,7 +707,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "A slot loop does not support a `by` step.".to_string()
         }
         InvalidTemplateStructureReason::SlotLoopSharedHead => {
-            "A slot loop cannot share its template head with values or a receiver yet. Put the loop in its own template, for example `[:P[loop from [String] |item|:[item]]]`.".to_string()
+            "A slot loop cannot share its template head with values or a receiver yet. Put the loop in its own template inside the wrapper body.".to_string()
         }
         InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation } => {
             let action = match operation {
@@ -716,7 +719,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
                 SlotLoopOperation::Step => "compute a loop step from",
                 SlotLoopOperation::Other => "perform this operation on",
             };
-            format!("A slot loop cannot {action} its item or index yet. Prepare the values in an ordinary loop first, for example `prices [String] = [loop products |product|:[:[product.price] GBP]]`, then supply `[cells:[prices]]`.")
+            format!("A slot loop cannot {action} its item or index yet. Prepare the values in an ordinary loop first, then supply the collection to the wrapper.")
         }
         InvalidTemplateStructureReason::SlotLoopTextSource => {
             "A slot loop cannot iterate the characters of text yet. Take a `[String]` source, or loop over a `String` value with an ordinary loop.".to_string()
@@ -840,7 +843,19 @@ pub(crate) fn render_invalid_template_structure(
             let reason = reason
                 .to_reason(None, facts.limit)
                 .expect("the template-structure code stores the data its reason names");
-            (invalid_template_structure_message(reason), Vec::new())
+            let guidance = match reason {
+                InvalidTemplateStructureReason::SlotLoopMissingItemBinding => {
+                    vec!["For example, write `[loop from [I32] |item|:[item]]`.".to_owned()]
+                }
+                InvalidTemplateStructureReason::SlotLoopSharedHead => {
+                    vec!["For example, write `[:P[loop from [String] |item|:[item]]]`.".to_owned()]
+                }
+                InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { .. } => {
+                    vec!["For example, write `prices [String] = [loop products |product|:[:[product.price] GBP]]`, then supply `[cells:[prices]]`.".to_owned()]
+                }
+                _ => Vec::new(),
+            };
+            (invalid_template_structure_message(reason), guidance)
         }
     };
     RenderedPayload { message, guidance }

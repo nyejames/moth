@@ -9,11 +9,12 @@ use crate::compiler_frontend::ast::const_eval::{BindingFold, fold_expression_wit
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::ast::templates::template_head_parser::resolve_eager_ordered_constant_reference;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 use super::types::{TemplateBranchSelector, TemplateLoopHeader};
@@ -24,6 +25,7 @@ pub(crate) fn inline_source_consts_for_const_required_if_condition(
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     string_table: &mut StringTable,
+    paths: &PathInternerFork,
 ) -> Result<TemplateBranchSelector, TemplateError> {
     Ok(match condition {
         TemplateBranchSelector::Bool(condition) => {
@@ -33,6 +35,7 @@ pub(crate) fn inline_source_consts_for_const_required_if_condition(
                 expressions,
                 constants,
                 string_table,
+                paths,
             )?)
         }
         TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
@@ -43,6 +46,7 @@ pub(crate) fn inline_source_consts_for_const_required_if_condition(
                     expressions,
                     constants,
                     string_table,
+                    paths,
                 )?,
                 pattern,
             }
@@ -56,17 +60,50 @@ pub(crate) fn inline_source_consts_for_const_required_expression(
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     string_table: &mut StringTable,
+    paths: &PathInternerFork,
 ) -> Result<ExprId, TemplateError> {
-    // The visibility-filtered declaration table is the source authority. Collect only paths
-    // actually reached by this expression, without reconstructing declaration values.
-    let mut substitutions = Vec::new();
-    collect_source_substitutions(
-        expressions.view(expression)?,
+    // Imported constants have folded content but no initializer. Use the same
+    // occurrence replacement as ordered body operands while scope is available.
+    let resolved = resolve_eager_ordered_constant_reference(
+        expressions.own(expression),
         context,
         expressions,
         constants,
-        &mut substitutions,
+        paths,
     )?;
+    if resolved.id() != expression {
+        return Ok(resolved.id());
+    }
+
+    // The visibility-filtered declaration table is the source authority. Collect only paths
+    // actually reached by this expression, without reconstructing declaration values.
+    let mut substitutions = Vec::new();
+    let mut pending = Vec::new();
+    let mut current = expressions.view(expression)?;
+    loop {
+        if let ExpressionOperationView::Reference(path) = current.operation()
+            && let Some(declaration) = context
+                .shared
+                .top_level_declarations
+                .get_visible_resolved_by_path(&path, context.visible_declaration_ids.as_deref())
+            && let Some(initializer) = declaration.value.initializer()
+            && expression_is_compile_time_constant_from_effective_tir(
+                current.bind(initializer)?,
+                context,
+                expressions,
+                constants,
+            )?
+        {
+            substitutions.push((path, initializer));
+        }
+
+        // Preserve authored order without recursing down long operator chains.
+        let start = pending.len();
+        current.visit_children(|child| pending.push(child));
+        pending[start..].reverse();
+        let Some(next) = pending.pop() else { break };
+        current = next;
+    }
     if substitutions.is_empty() {
         return Ok(expression);
     }
@@ -87,36 +124,6 @@ pub(crate) fn inline_source_consts_for_const_required_expression(
         },
     )?
     .expression)
-}
-
-fn collect_source_substitutions(
-    expression: ExpressionView<'_>,
-    context: &ScopeContext,
-    expressions: &AstExpressionBuilder,
-    constants: &ConstValueStore,
-    substitutions: &mut Vec<(PathId, ExprId)>,
-) -> Result<(), TemplateError> {
-    if let crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Reference(path) = expression.operation()
-        && let Some(declaration) = context.shared.top_level_declarations.get_visible_resolved_by_path(&path, context.visible_declaration_ids.as_deref())
-        && let Some(initializer) = declaration.value.initializer()
-    {
-        let initializer_view = expression.bind(initializer)?;
-        if expression_is_compile_time_constant_from_effective_tir(initializer_view, context, expressions, constants)? {
-            substitutions.push((path, initializer));
-        }
-    }
-    let mut failure = None;
-    expression.visit_children(|child| {
-        if failure.is_none() {
-            failure =
-                collect_source_substitutions(child, context, expressions, constants, substitutions)
-                    .err();
-        }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    Ok(())
 }
 
 pub(crate) fn loop_body_const_evaluation_bindings(

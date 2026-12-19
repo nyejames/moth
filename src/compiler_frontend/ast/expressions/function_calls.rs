@@ -803,13 +803,24 @@ pub(crate) fn const_argument_kind(
     {
         const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
     }
-    // A scheduled declaration has no runtime parameters. Its lexical loop
-    // and pattern bindings become values only when TIR selects the body.
-    // Preparation checks the exact binding paths, including inactive sites.
-    if context.retains_required_calls()
-        && !context.in_discarded_payload()
-        && let ExpressionOperationView::Reference(path) = view.operation()
-        && context.is_body_local_path(path)
+    // TIR checks calls over slot captures at the enclosing operation, even
+    // in discarded payloads. Other locals can stand for future values only
+    // in required declarations, not arbitrary discarded runtime expressions.
+    let binding = match view.operation() {
+        ExpressionOperationView::Reference(path) => {
+            if context.in_required_declaration()
+                && !context.in_discarded_payload()
+                && context.is_body_local_path(path)
+            {
+                return Ok(ConstValueKind::Composite);
+            }
+            Some(path)
+        }
+        ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+        _ => None,
+    };
+    if let Some(path) = binding
+        && context.slot_loop_bindings().any(|(id, _)| id == path)
     {
         return Ok(ConstValueKind::Composite);
     }

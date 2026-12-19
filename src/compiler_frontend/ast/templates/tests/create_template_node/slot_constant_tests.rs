@@ -1,3 +1,6 @@
+//! Tests when an open slot wrapper remains a compile-time template and
+//! when a reference in its head or body requires runtime evaluation.
+
 use super::*;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;

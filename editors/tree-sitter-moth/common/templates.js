@@ -77,7 +77,7 @@ const templateRules = {
     ),
     _code_head: $ => formattedHead($, $.code_directive, optional(",")),
     _controlled_code_head: $ => formattedHead($, $.code_directive, seq(",", $._control)),
-    _slot_read_head: $ => $.slot_read,
+    _slot_read_head: $ => seq($.slot_read, optional(",")),
     // A slot loop owns its head, like a read, and shares it only with a
     // preceding formatter. A code formatter keeps the listing body mode.
     _slot_loop_head: $ => seq(
@@ -88,7 +88,7 @@ const templateRules = {
         formatter($.code_directive), ",",
         alias($._slot_loop, $.loop_header),
     ),
-    _slot_loop: $ => seq("loop", field("source", $.slot_source), optional(field("bindings", $.loop_bindings))),
+    _slot_loop: $ => seq("loop", field("source", $.slot_source), field("bindings", $.loop_bindings)),
 
     formatter_directive: $ => choice(
         "$html", "$md", "$raw", "$escape_html",
@@ -116,8 +116,8 @@ const templateRules = {
     )),
     _note_head: $ => seq($.note_directive, optional(",")),
     // A guard shares its head only with a preceding formatter.
-    _guard_head: $ => seq(optional(seq(formatter($.formatter_directive), ",")), $.slot_guard),
-    _guard_code_head: $ => seq(formatter($.code_directive), ",", $.slot_guard),
+    _guard_head: $ => seq(optional(seq(formatter($.formatter_directive), ",")), $.slot_guard, optional(",")),
+    _guard_code_head: $ => seq(formatter($.code_directive), ",", $.slot_guard, optional(",")),
     template_body: $ => repeat1($._body_item),
     // Beat code extras so whitespace and -- stay in the authored text runs.
     template_text: bodyText,

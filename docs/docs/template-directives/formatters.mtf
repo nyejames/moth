@@ -1,10 +1,11 @@
 A formatter establishes a character collection as its output. A fixed
 character buffer still needs a proven bound. Any other element type conflicts
-with the formatter. Choose one formatter per
-head. Each formatter applies to its own body. A nested child chooses its own
-formatting. In a `.mtf` file the outer body and nested templates without an
-explicit directive default to `$md`. Any explicit nested directive overrides
-that default. See @../moth-templates (Moth template files).
+with the formatter. Choose one formatter per head. Each formatter applies
+to its own body.
+
+In a `.mtf` file the outer body, ordinary nested bodies, `if from` guards
+and slot loops default to `$md`. An `in` insert doesn't. Use `in name, $md`
+to request Markdown there. See @../moth-templates/#template-scope (Template scope).
 
 ### Whitespace and Markdown
 

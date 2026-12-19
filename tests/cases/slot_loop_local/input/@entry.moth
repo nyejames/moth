@@ -45,6 +45,15 @@ live_cells #String = [cells:[live_source()]]
 live_empty_cells #String = [cells:[live_empty_source()]]
 ~[:[live_cells]|[live_empty_cells]]
 
+stamp #{text String -> String: return [:<b>[text]</b>]}
+badges #String = [loop from [String] |word|:[stamp("k")][word]]
+one_badge #String = [badges:[:one]]
+runtime_badges {value String -> String: return [badges:[value]]}
+~[:[badges:]|[one_badge]|[runtime_badges("two")]]
+presence #String = [:[if from flag:Y]]
+guarded #String = [loop from [String] |word|:[word][presence:[in flag:[stamp("discarded")]]]]
+~[:[guarded:[:a][:b]]]
+
 Product = |price I32|
 format_price {
     price I32 -> String

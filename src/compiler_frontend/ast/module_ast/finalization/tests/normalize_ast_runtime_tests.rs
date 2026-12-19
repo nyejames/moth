@@ -1,3 +1,6 @@
+//! Follows nested templates through finalisation to check what folds, what
+//! enters the owned runtime handoff and which helpers cannot escape into it.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;

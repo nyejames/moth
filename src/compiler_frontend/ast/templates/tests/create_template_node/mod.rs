@@ -1,3 +1,15 @@
+//! Shared fixtures for constructing templates from source. Publish the tokenised
+//! source before parsing so diagnostics and folded output refer to the same
+//! input. The context helpers select constant or runtime parsing. The composed
+//! wrapper fixture shares one TIR store between the wrapper and its application
+//! so tests can inspect the same tree that folding consumes.
+//!
+//! `head_tests` covers head parsing and control flow. The directive suites
+//! cover head items and formatters. `parser_tir_tests` inspects parser output,
+//! while `tir/tests` can build TIR directly to isolate store and view rules.
+//! `slot_constant_tests` and `wrapper_tests` cover composition. The rendering,
+//! Markdown and whitespace suites check the resulting text.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValueStore};

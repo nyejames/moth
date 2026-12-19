@@ -37,6 +37,7 @@ use crate::compiler_frontend::ast::templates::tir::view::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, SlotLoopOperation,
 };
@@ -204,7 +205,13 @@ impl<'scope> PreparationWalk<'scope> {
             visiting_templates: FxHashSet::default(),
             visiting_nodes: FxHashSet::default(),
             prepared_sources: FxHashMap::default(),
-            slot_captures: Vec::new(),
+            // A nested value may fold away a guard-only argument before its
+            // parent loop is assembled. Check those uses in the lexical scope.
+            slot_captures: source_scope
+                .into_iter()
+                .flat_map(ScopeContext::slot_loop_bindings)
+                .map(|(id, span)| (id, Some(span)))
+                .collect(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
             needs_const_validation: false,
@@ -714,6 +721,7 @@ impl PreparationWalk<'_> {
                     let effective_selector =
                         effective_selector_override.as_ref().unwrap_or(selector);
                     self.validate_slot_operation(
+                        view,
                         effective_selector.condition_expression(),
                         Some(SlotLoopOperation::Condition),
                     )?;
@@ -816,7 +824,7 @@ impl PreparationWalk<'_> {
                     self.record_runtime(RuntimeTemplateReason::RuntimeSlotSite);
                     Ok(facts)
                 }
-                TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source, .. } => {
+                TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source } => {
                     self.validate_contribution_source_marker(*plan, *source, view, role)?;
                     let facts = PreparationFacts::default();
                     self.record_runtime(RuntimeTemplateReason::RuntimeSlotSite);
@@ -831,7 +839,7 @@ impl PreparationWalk<'_> {
                         .effective_expression_for_site(self.expressions, *site_id)?
                         .map(ExpressionView::id)
                         .unwrap_or(*expression);
-                    self.validate_slot_operation(effective_expression, None)?;
+                    self.validate_slot_operation(view, effective_expression, None)?;
                     self.walk_expression(view, effective_expression, loop_binding_paths, role)
                 }
 
@@ -1012,6 +1020,7 @@ impl PreparationWalk<'_> {
     /// capture inside a call or field chain.
     fn validate_slot_operation(
         &self,
+        view: &TirView<'_>,
         expression: ExprId,
         header_use: Option<SlotLoopOperation>,
     ) -> Result<(), TemplateError> {
@@ -1025,7 +1034,12 @@ impl PreparationWalk<'_> {
         let usage = match header_use {
             Some(usage) => usage,
             None => match operation.operation() {
-                ExpressionOperationView::Reference(_) => return Ok(()),
+                // A nested body places its own expressions. Its captures were
+                // checked before conversion to an owned runtime handoff.
+                ExpressionOperationView::Reference(_)
+                | ExpressionOperationView::Template(_)
+                | ExpressionOperationView::RuntimeTemplate(_)
+                | ExpressionOperationView::RuntimeSlotApplication(_) => return Ok(()),
                 ExpressionOperationView::FieldAccess { .. } => SlotLoopOperation::Field,
                 ExpressionOperationView::Call(_)
                 | ExpressionOperationView::MethodCall { .. }
@@ -1037,24 +1051,48 @@ impl PreparationWalk<'_> {
             },
         };
         let mut pending = Vec::new();
+        let mut nested_views = FxHashSet::default();
         let mut current = operation;
         loop {
             let reference = match current.operation() {
                 ExpressionOperationView::Reference(path) => Some(path),
                 ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+                ExpressionOperationView::Template(template) => {
+                    // A template used as an operand still feeds the outer
+                    // operation. Its TIR payloads aren't expression edges.
+                    let nested = view.nested_template_value(template.tir_reference)?;
+                    if nested_views.insert(nested.identity()) {
+                        super::expression_sites::walk_tir_view_expression_payloads(
+                            &nested,
+                            self.expressions,
+                            &mut |child| {
+                                pending.push(child);
+                                Ok(())
+                            },
+                        )?;
+                    }
+                    None
+                }
                 _ => None,
             };
             if let Some(path) = reference
                 && let Some((_, header)) =
                     self.slot_captures.iter().rev().find(|(id, _)| *id == path)
             {
+                let site = match operation.operation() {
+                    ExpressionOperationView::NumericUnary { facts, .. }
+                    | ExpressionOperationView::NumericBinary { facts, .. }
+                    | ExpressionOperationView::Compare { facts, .. }
+                    | ExpressionOperationView::Range { facts, .. } => facts.span,
+                    _ => None,
+                };
                 return Err(templates::invalid_template_structure(
                     InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
                         operation: usage,
                     },
-                    operation.span(),
+                    site.or(operation.span()),
                 )
-                .with_label(*header, None)
+                .with_label(*header, Some(LabelDraftMessage::SlotLoopStartsHere))
                 .into());
             }
             current.visit_children(|child| pending.push(child));
@@ -1094,17 +1132,29 @@ impl PreparationWalk<'_> {
         // Ordinary discarded arguments need the structural walk for retained
         // numeric positions, not const classification of completed operands.
         // Required arguments and prepared bodies still validate every cast.
+        let expression = self.expressions.view(expression)?;
         if role.presence_only && !self.checks_const_payloads() {
+            if !self.slot_captures.is_empty()
+                && let ExpressionOperationView::Template(template) = expression.operation()
+            {
+                let nested = view.nested_template_value(template.tir_reference)?;
+                self.walk_template(
+                    template.tir_reference.root,
+                    &nested,
+                    nested_template_binding_paths,
+                    *role,
+                )?;
+            }
             return Ok(PreparationFacts::default());
         }
-        let expression = self.expressions.view(expression)?;
         let external_package_registry = self.external_package_registry;
         // A scheduled declaration will execute selected calls later. A discarded
         // payload also retains typed calls, but has no execution site at all.
         let deferred = self.mode == TemplatePreparationMode::ConstRequired
-            && self
-                .source_scope
-                .is_some_and(|scope| role.presence_only || scope.retains_required_calls());
+            && (role.presence_only
+                || self
+                    .source_scope
+                    .is_some_and(ScopeContext::retains_required_calls));
         let prepared = self.prepared_const_executables;
         let source_call_evaluable =
             |path| deferred || prepared.is_some_and(|rows| rows.contains_key(&path));
@@ -1258,20 +1308,26 @@ impl PreparationWalk<'_> {
     ) -> Result<PreparationFacts, TemplateError> {
         if !self.slot_captures.is_empty() {
             match header {
-                TemplateLoopHeader::Conditional { condition } => {
-                    self.validate_slot_operation(*condition, Some(SlotLoopOperation::Condition))?
-                }
+                TemplateLoopHeader::Conditional { condition } => self.validate_slot_operation(
+                    view,
+                    *condition,
+                    Some(SlotLoopOperation::Condition),
+                )?,
                 TemplateLoopHeader::Range { range, .. } => {
-                    self.validate_slot_operation(range.start, Some(SlotLoopOperation::Source))?;
-                    self.validate_slot_operation(range.end, Some(SlotLoopOperation::Source))?;
+                    self.validate_slot_operation(
+                        view,
+                        range.start,
+                        Some(SlotLoopOperation::Source),
+                    )?;
+                    self.validate_slot_operation(view, range.end, Some(SlotLoopOperation::Source))?;
                     if let Some(step) = range.step {
-                        self.validate_slot_operation(step, Some(SlotLoopOperation::Step))?;
+                        self.validate_slot_operation(view, step, Some(SlotLoopOperation::Step))?;
                     }
                 }
                 TemplateLoopHeader::Collection { iterable, step, .. } => {
-                    self.validate_slot_operation(*iterable, Some(SlotLoopOperation::Source))?;
+                    self.validate_slot_operation(view, *iterable, Some(SlotLoopOperation::Source))?;
                     if let Some(step) = step {
-                        self.validate_slot_operation(*step, Some(SlotLoopOperation::Step))?;
+                        self.validate_slot_operation(view, *step, Some(SlotLoopOperation::Step))?;
                     }
                 }
                 TemplateLoopHeader::SlotCollection { .. } => {}

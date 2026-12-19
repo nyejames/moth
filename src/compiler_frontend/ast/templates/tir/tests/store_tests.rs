@@ -1,14 +1,15 @@
+//! Exercises the module-local TIR store's lookup and publication rules,
+//! including when reserved slot plans become visible to readers.
+
 use super::super::ids::{TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId};
 use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
 use super::super::overlays::{TemplateViewContext, TirSlotResolution, TirSlotResolutionOverlay};
 use super::super::refs::TemplateTirChildReference;
 use super::super::slot_plan::{
     TemplateSlotContributionSourcePlan, TemplateSlotPlan, TemplateSlotSitePlan,
-    push_runtime_slot_contribution_source,
 };
 use super::super::store::{ControlFlowBodyKind, TemplateIrStore};
 use super::super::summary::TemplateIrSummary;
-use super::super::tir_node_is_control_flow_root;
 use super::super::view::TemplateTirPhase;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -24,7 +25,6 @@ use crate::compiler_frontend::ast::templates::template_slots::{
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::SlotOccurrenceId;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::convert_tir_tree_to_active_slot_plan;
-use crate::compiler_frontend::ast::templates::tir::store::MalformedTirStore;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -276,23 +276,6 @@ fn overlay_allocation_rejects_duplicate_slot_occurrence_keys() {
 }
 
 #[test]
-fn slot_placeholder_lookup_uses_the_store_not_raw_vectors() {
-    let mut store = TemplateIrStore::new();
-    let occurrence = store.next_slot_occurrence_id();
-    let placeholder = TirSlotPlaceholder::new(SlotKey::Default, occurrence, None);
-    store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Slot { placeholder },
-        None,
-    ));
-
-    let found = store
-        .slot_placeholder(occurrence)
-        .expect("the store must find the unique slot occurrence");
-    assert_eq!(found.occurrence_id, occurrence);
-    assert_eq!(found.key, SlotKey::Default);
-}
-
-#[test]
 fn control_flow_body_replacement_rejects_missing_owner() {
     let mut store = TemplateIrStore::new();
     let replacement = store.push_node(TemplateIrNode::new(
@@ -510,135 +493,6 @@ fn reserved_plan_is_invisible_to_preparation_lookup() {
     let reserved = store.reserve_slot_plan();
     assert!(store.get_slot_plan(reserved).is_none());
     assert!(store.get_slot_plan(TemplateSlotPlanId::new(99)).is_none());
-}
-
-#[test]
-fn control_flow_lookup_recognizes_a_control_flow_marker() {
-    let mut store = TemplateIrStore::new();
-    let plan = store.push_slot_plan(TemplateSlotPlan {
-        contribution_sources: vec![],
-        slot_sites: vec![],
-    });
-    let marker = push_runtime_slot_contribution_source(
-        &mut store,
-        plan,
-        RuntimeSlotContributionSourceId(0),
-        true,
-        None,
-    );
-
-    assert_eq!(
-        store
-            .control_flow_node_id_in_subtree(marker)
-            .expect("marker subtree lookup should succeed"),
-        Some(marker),
-        "a control-flow marker must report conditional emission to subtree consumers"
-    );
-}
-
-#[test]
-fn control_flow_lookup_recognizes_a_supplied_guard() {
-    let mut store = TemplateIrStore::new();
-    let body = empty_sequence(&mut store);
-    let guard =
-        TemplateIrBuilder::new(&mut store).push_supplied_guard_node(SlotKey::Default, body, None);
-
-    assert_eq!(
-        store
-            .control_flow_node_id_in_subtree(guard)
-            .expect("guard subtree lookup should succeed"),
-        Some(guard),
-        "a guard may emit nothing, so subtree consumers must see conditional output"
-    );
-}
-
-#[test]
-fn control_flow_classifier_recognizes_marker_rooted_child_template() {
-    let mut store = TemplateIrStore::new();
-    let plan = store.push_slot_plan(TemplateSlotPlan {
-        contribution_sources: vec![],
-        slot_sites: vec![],
-    });
-    let marker = push_runtime_slot_contribution_source(
-        &mut store,
-        plan,
-        RuntimeSlotContributionSourceId(0),
-        true,
-        None,
-    );
-    let template_id = store.push_template(TemplateIr::new(
-        marker,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    ));
-    let child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                template_id,
-                TemplateTirPhase::Parsed,
-                TemplateViewContext::default(),
-            ),
-        },
-        None,
-    ));
-
-    assert!(
-        tir_node_is_control_flow_root(&store, child)
-            .expect("child-template control-flow classification should read"),
-        "a marker-rooted child template must preserve conditional emission for recursive composition"
-    );
-}
-
-#[test]
-fn control_flow_lookup_reports_missing_node_as_error() {
-    let store = TemplateIrStore::new();
-    let error = store
-        .control_flow_node_id_in_subtree(TemplateIrNodeId::new(99))
-        .expect_err("missing nodes are compiler errors");
-    assert!(error.message.contains("no node"));
-}
-
-#[test]
-fn control_flow_lookup_reports_missing_forwarding_template_as_error() {
-    let mut store = TemplateIrStore::new();
-    let child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                TemplateIrId::new(99),
-                TemplateTirPhase::Parsed,
-                TemplateViewContext::default(),
-            ),
-        },
-        None,
-    ));
-    let sequence = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence {
-            children: vec![child],
-        },
-        None,
-    ));
-    let error = store
-        .control_flow_node_id_in_subtree(sequence)
-        .expect_err("missing forwarding templates are compiler errors");
-    assert!(error.message.contains("no forwarding template"));
-}
-
-#[test]
-fn control_flow_lookup_reports_cycle_as_error() {
-    let mut store = TemplateIrStore::new();
-    let sequence = empty_sequence(&mut store);
-    MalformedTirStore::new(&mut store).set_node_kind(
-        sequence,
-        TemplateIrNodeKind::Sequence {
-            children: vec![sequence],
-        },
-    );
-    let error = store
-        .control_flow_node_id_in_subtree(sequence)
-        .expect_err("cycles are compiler errors");
-    assert!(error.message.contains("cycle"));
 }
 
 #[test]

@@ -1,0 +1,5 @@
+guard #String = [:[if from flag:Y]]
+probe_9 #String = [loop from [String] |word|:
+    [guard:[in flag:[loop [:x[word]] |c|:[c]]]]
+]
+out #String = [probe_9:[:x]]

@@ -359,7 +359,9 @@ impl UnsupportedBackendFeatureReason {
             Self::NumberValues => "Dec values",
             Self::VariantPayloadValues => "variant payload fields",
             Self::UnaryOperators => "unary operators",
-            Self::NonEmptyCollections => "collection literals other than empty String collections",
+            Self::NonEmptyCollections => {
+                "non-text collection iteration or mutation, or collection literals other than empty String collections"
+            }
             Self::StructRangeVariantPayloadExpressions => {
                 "struct literals, ranges, and variant payload reads"
             }
@@ -1208,6 +1210,8 @@ pub enum InvalidTemplateStructureReason {
     OpenHeadWrapperRequiresBody,
     /// A slot loop omitted or left empty its mandatory collection type annotation.
     SlotLoopMissingCollectionType,
+    /// A slot loop reached its body without binding the current element.
+    SlotLoopMissingItemBinding,
     /// A slot loop names a map source instead of a growable ordered collection.
     SlotLoopMapSource,
     /// A slot loop names a fixed-capacity collection instead of a growable one.

@@ -361,12 +361,9 @@ fn loop_header_error<T>(
     Err(choices_control_flow::invalid_loop_header(reason, span).into())
 }
 
-/// Parses the optional binding suffix of a template slot loop and declares its immutable bindings.
-///
-/// WHAT: reuses the ordinary loop binding-pipe grammar, duplicate-name rejection, naming warnings
-///       and declarations against the resolved element type and `I32` source index.
-/// WHY: slot loops accept the same item/index binding rules as ordinary template loops. The
-///      caller has already parsed the slot key and collection type.
+/// The template parser requires an opening pipe after the slot's collection type.
+/// Parse the suffix with ordinary loop rules so both forms share name checks and
+/// declare the same immutable item and optional `I32` index.
 #[allow(
     clippy::too_many_arguments,
     reason = "matches the shared loop-header parser inputs"

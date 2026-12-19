@@ -1,3 +1,6 @@
+//! Checks built-in directive classifications, head compatibility and
+//! diagnostic suggestions. Structural slot keywords stay outside the registry.
+
 use super::*;
 
 #[test]

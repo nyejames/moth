@@ -1,0 +1,4 @@
+id #{text String -> String: return text}
+w #String = [loop from [String] |word|:
+    [id(copy word)]
+]

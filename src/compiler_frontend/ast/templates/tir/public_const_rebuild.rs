@@ -177,7 +177,7 @@ fn local_slot_occurrence_exists(
 ) -> bool {
     let Some((first, rest)) = chain.split_first() else {
         return pieces.iter().any(|piece| match piece {
-            FoldedConstTemplatePiece::LocalSlot(source) => {
+            FoldedConstTemplatePiece::Slot { source, .. } => {
                 store.get_node(*source).is_some_and(|node| {
                     matches!(
                         &node.kind,
@@ -477,7 +477,7 @@ impl Rebuild<'_> {
                     node.ordered_role = Some(OrderedContributionRole::SpliceElements);
                     self.store.push_node(node)
                 }
-                Piece::LocalSlot(source) => {
+                Piece::Slot { source, .. } => {
                     let mut node = self
                         .store
                         .get_node(source)
@@ -612,10 +612,10 @@ impl Rebuild<'_> {
                         self.span,
                     ))
                 }
-                Piece::Slot { .. } | Piece::InsertChild { .. } => {
+                Piece::InsertChild { .. } => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
-                        "Portable slot in a local collection pattern.",
+                        "Insert child in a local wrapper pattern.",
                     )
                     .into());
                 }

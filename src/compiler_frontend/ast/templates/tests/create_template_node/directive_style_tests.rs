@@ -1,3 +1,6 @@
+//! Checks slot grammar and formatter operands at the head parser, then
+//! follows the selected style through formatting and warning reporting.
+
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValuePayload};
 use crate::compiler_frontend::ast::cursor::AstCursor;

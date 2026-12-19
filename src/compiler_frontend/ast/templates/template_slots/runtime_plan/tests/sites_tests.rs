@@ -5,7 +5,6 @@
 //! WHY: these facts live in the TIR store and cannot be inspected from
 //!      rendered strings.
 
-use super::super::types::RuntimeSlotContributionSourceDraft;
 use super::RuntimeWrapperSitePlanBuilder;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
@@ -64,7 +63,6 @@ fn contribution_fill(store: &mut TemplateIrStore, plan: TemplateSlotPlanId) -> T
         TemplateIrNodeKind::RuntimeSlotContributionSource {
             plan,
             source: RuntimeSlotContributionSourceId(0),
-            control_flow: false,
         },
         None,
     ))
@@ -155,15 +153,12 @@ fn routed_source_suppresses_slot_site_default() {
         .root;
     let plan = push_slot_plan(&mut store);
     let source_root = contribution_fill(&mut store, plan);
-    let sources = vec![RuntimeSlotContributionSourceDraft {
-        source: TemplateSlotContributionSourcePlan {
-            output: ConstructionOutput::Text,
-            source: RuntimeSlotContributionSourceId(0),
-            target: SlotKey::Default,
-            render_root: source_root,
-            span: None,
-        },
-        control_flow: false,
+    let sources = [TemplateSlotContributionSourcePlan {
+        output: ConstructionOutput::Text,
+        source: RuntimeSlotContributionSourceId(0),
+        target: SlotKey::Default,
+        render_root: source_root,
+        span: None,
     }];
     let sites = RuntimeWrapperSitePlanBuilder {
         sources: &sources,
@@ -212,7 +207,6 @@ fn node_contains_runtime_source(
         TemplateIrNodeKind::RuntimeSlotContributionSource {
             plan: marker_plan,
             source: marker_source,
-            ..
         } => *marker_plan == plan && *marker_source == source,
         TemplateIrNodeKind::Sequence { children } => children
             .iter()

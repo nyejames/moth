@@ -29,8 +29,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
-    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
-    ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+    ast_error_primary_span, ast_first_error_rendered_message, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
@@ -1321,6 +1322,82 @@ fn parse_lex_diagnostic(
 }
 
 #[test]
+fn structural_slot_repairs_name_the_missing_operand_or_invalid_loop_key() {
+    for (source, site, reason, repair) in [
+        (
+            "[in:x]",
+            LayoutSite::nth(":", 1),
+            "missing_argument",
+            "bare slot name",
+        ),
+        (
+            "[in]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "bare slot name",
+        ),
+        (
+            "[from =]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "compile-time default after `=`",
+        ),
+        (
+            "[from title =]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "compile-time default after `=`",
+        ),
+        (
+            "[loop from 0 [I32] |a|:[a]]",
+            LayoutSite::first("0"),
+            "invalid_slot_target",
+            "loop from 1 [I32]",
+        ),
+        (
+            "[loop from \"rows\" [I32] |a|:[a]]",
+            LayoutSite::first("\"rows\""),
+            "invalid_slot_target",
+            "loop from 1 [I32]",
+        ),
+    ] {
+        let source = format!("w #String = [:{source}]");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some(&format!("invalid_template_directive.{reason}")),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source)),
+            "{source}"
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains(repair), "{source}: {message}");
+    }
+}
+
+#[test]
+fn slot_loop_repair_prepares_values_in_an_ordinary_loop_before_routing() {
+    let (ast, _, strings) = parse_single_file_ast(concat!(
+        "Product = |price I32|\n",
+        "cells #String = [loop from [String] |item|:<li>[item]</li>]\n",
+        "price_cells {products [Product] -> String:\n",
+        "    prices [String] = [loop products |product|:[:[product.price] GBP]]\n",
+        "    return [cells:[prices]]\n",
+        "}\n",
+        "labels #[String] = [\"2 GBP\", \"3 GBP\"]\n",
+        "[:[cells:[labels]][loop labels:!]]\n",
+    ));
+    let ConstStringValue::Text(value) = ast.const_top_level_fragments[0].value else {
+        panic!("expected the price list to fold to text");
+    };
+    assert_eq!(strings.resolve(value), "<li>2 GBP</li><li>3 GBP</li>!!");
+}
+
+#[test]
 fn retired_child_decorator_directives_report_at_their_authored_span() {
     for (directive, expected_reason, message) in [
         (
@@ -1361,6 +1438,14 @@ fn retired_child_decorator_directives_report_at_their_authored_span() {
         let rendered =
             terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
         assert!(rendered.contains(message), "{source}: {rendered}");
+        if directive != "$fresh" {
+            assert_eq!(rendered.split('|').count(), 5);
+            assert!(rendered.contains("`loop from`"), "{rendered}");
+            assert!(!rendered.contains("/item/"), "{rendered}");
+            let guidance =
+                terminal::format_guidance_view(view, DiagnosticRenderContext::new(&string_table));
+            assert!(guidance.iter().any(|line| line.contains("|item|")));
+        }
     }
 }
 

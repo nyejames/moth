@@ -365,7 +365,6 @@ fn retained_condition_intake_is_domain_scoped_and_installs_once_at_its_position(
         .expect("retained loop")
         .summary
         .clone();
-    assert!(published_summary.has_control_flow());
     assert_eq!(published_summary.slot_count, 1);
     assert_eq!(published_summary.closed_slot_count, 0);
     assert!(published_summary.has_nested_slots_or_guards);

@@ -1,0 +1,8 @@
+@core/html td
+
+-- A runtime style without cells generates a length check but no push.
+render {style String -> String:
+    return [td:[in style:[style]]]
+}
+
+~[:before[render("color:red")]after]

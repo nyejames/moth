@@ -1,3 +1,5 @@
+//! Template control-flow suffixes, body binding scopes and slot-loop source diagnostics.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
@@ -157,7 +159,6 @@ fn assert_slot_loop_source_parts(
     template: &Template,
     context: &ScopeContext,
     expected_key: SlotKey,
-    expected_item: bool,
     expected_index: bool,
 ) {
     let loop_node = expect_loop_node(template, context);
@@ -174,16 +175,14 @@ fn assert_slot_loop_source_parts(
     let TemplateLoopHeader::SlotCollection { bindings } = header else {
         panic!("expected a slot-collection loop header");
     };
-    assert_eq!(bindings.item.is_some(), expected_item);
+    let item = bindings.item.as_ref().expect("slot loops bind their item");
     assert_eq!(bindings.index.is_some(), expected_index);
 
     let source = slot_source
         .as_ref()
         .expect("slot loop should carry a TIR-local source child");
     assert_eq!(source.key, expected_key);
-    if let Some(item) = bindings.item.as_ref() {
-        assert_eq!(item.type_id, source.element_type);
-    }
+    assert_eq!(item.type_id, source.element_type);
     let TemplateIrNodeKind::ChildTemplate { reference } = &store
         .get_node(source.source)
         .expect("source child node should exist")
@@ -229,10 +228,12 @@ fn assert_slot_loop_diagnostic(
     expected_text: &str,
 ) {
     let diagnostic = parse_template_error(source);
+    assert_eq!(diagnostic.len(), 1, "{source}");
     assert_invalid_template_structure(&diagnostic, reason);
     let view = diagnostic
         .first()
         .expect("slot-loop diagnostic should compact to one record");
+    assert_eq!(view.descriptor().code, "MOTH-SYNTAX-0022");
     let SiteRef::Local(span) = view.primary_site() else {
         panic!("slot-loop diagnostic should retain a local source span");
     };
@@ -256,7 +257,7 @@ fn control_flow_suffix_slot_loop_default_key_parses() {
         &mut const_values,
     );
 
-    assert_slot_loop_source_parts(&template, &context, SlotKey::Default, true, false);
+    assert_slot_loop_source_parts(&template, &context, SlotKey::Default, false);
 }
 
 #[test]
@@ -264,13 +265,13 @@ fn control_flow_suffix_slot_loop_named_key_parses() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_runtime_template_without_validation(
-        "[loop from rows [String] |row, index|:[row][index]]",
+        "[loop from rows\n[String] |row, index|:[row][index]]",
         &mut expression_builder,
         &mut const_values,
     );
     let key = SlotKey::Named(string_table.intern("rows"));
 
-    assert_slot_loop_source_parts(&template, &context, key, true, true);
+    assert_slot_loop_source_parts(&template, &context, key, true);
 }
 
 #[test]
@@ -283,12 +284,32 @@ fn control_flow_suffix_slot_loop_positional_key_parses() {
         &mut const_values,
     );
 
-    assert_slot_loop_source_parts(&template, &context, SlotKey::Positional(1), true, false);
+    assert_slot_loop_source_parts(&template, &context, SlotKey::Positional(1), false);
 }
 
 #[test]
 fn control_flow_suffix_slot_loop_diagnostics_have_expected_reasons_and_spans() {
     for (source, reason, expected) in [
+        (
+            "[loop from [I32]:x]",
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
+            ":",
+        ),
+        (
+            "[loop from rows [String]\n:x]",
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
+            ":",
+        ),
+        (
+            "[loop from 1 |item|:[item]]",
+            InvalidTemplateStructureReason::SlotLoopMissingCollectionType,
+            "from 1",
+        ),
+        (
+            "[loop from rows\n|item|:[item]]",
+            InvalidTemplateStructureReason::SlotLoopMissingCollectionType,
+            "from rows",
+        ),
         (
             "[loop from:x]",
             InvalidTemplateStructureReason::SlotLoopMissingCollectionType,

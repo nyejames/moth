@@ -1,3 +1,6 @@
+//! Checks placement errors for standalone helpers and guards and the
+//! collection of folded entry fragments in source order.
+
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};

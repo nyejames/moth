@@ -54,9 +54,7 @@ pub(crate) struct TemplateIrSummary {
     pub(crate) runtime_slot_contribution_source_count: u32,
 
     pub(crate) insert_contribution_count: u32,
-    pub(crate) wrapper_count: u32,
     pub(crate) max_depth: usize,
-    pub(crate) has_control_flow: bool,
 }
 
 impl TemplateIrSummary {
@@ -74,20 +72,13 @@ impl TemplateIrSummary {
             runtime_slot_site_count: 0,
             runtime_slot_contribution_source_count: 0,
             insert_contribution_count: 0,
-            wrapper_count: 0,
             max_depth: 0,
-            has_control_flow: false,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn has_slots(&self) -> bool {
         self.slot_count > 0
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_control_flow(&self) -> bool {
-        self.has_control_flow
     }
 
     pub(crate) fn set_head_node_count(&mut self, head_node_count: u32) {
@@ -115,10 +106,6 @@ impl TemplateIrSummary {
 
     pub(crate) fn has_open_slots_or_guards(&self) -> bool {
         self.slot_count > self.closed_slot_count || self.has_nested_slots_or_guards
-    }
-
-    pub(crate) fn record_control_flow(&mut self) {
-        self.has_control_flow = true;
     }
 
     pub(crate) fn record_runtime_slot_site(&mut self) {
@@ -281,9 +268,6 @@ fn accumulate_nodes(
             }
 
             TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-                // A guard may emit nothing, so a child template whose output contains one
-                // must take output-conditioned wrappers rather than unconditional ones.
-                summary.record_control_flow();
                 summary.has_nested_slots_or_guards = true;
                 accumulate_nodes(
                     store,
@@ -304,7 +288,6 @@ fn accumulate_nodes(
             | TemplateIrNodeKind::Loop { .. }
             | TemplateIrNodeKind::RetainedNumericIntake(_) => {
                 if let Some((body, wrapper)) = node.kind.control_roots() {
-                    summary.record_control_flow();
                     let depth = child_depth(depth)?;
                     let source = node.kind.slot_source_root();
                     for root in source
@@ -331,14 +314,8 @@ fn accumulate_nodes(
                 summary.record_runtime_slot_site();
             }
 
-            TemplateIrNodeKind::RuntimeSlotContributionSource { control_flow, .. } => {
+            TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {
                 summary.record_runtime_slot_contribution_source();
-                // The marker replaces a control-flow contribution, so summaries of
-                // wrapper templates containing it must report conditional emission
-                // exactly as the authored root would.
-                if *control_flow {
-                    summary.record_control_flow();
-                }
             }
 
             TemplateIrNodeKind::AggregateOutput => {}

@@ -1,3 +1,8 @@
+//! Shared head fixtures parse source or build TIR directly to isolate view
+//! transitions. `template_head_tests` covers grammar and diagnostic sites,
+//! `handler_runtime_tests` covers preparation and `control_flow_tests`
+//! inspects the resulting conditional and loop structure.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -235,7 +240,6 @@ fn const_required_option_capture_template_with_direct_tir(
             text_byte_count: "Hello ".len(),
             dynamic_expression_count: 1,
             max_depth: 2,
-            has_control_flow: true,
             ..TemplateIrSummary::default()
         };
 
@@ -258,6 +262,83 @@ fn const_required_option_capture_template_with_direct_tir(
         },
         span: None,
         body_only_directive_span: None,
+    }
+}
+
+#[test]
+fn slot_loop_operation_reports_the_outer_use_and_owning_header() {
+    use crate::compiler_frontend::compiler_messages::SlotLoopOperation;
+    use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+
+    for (source, operation, token) in [
+        (
+            "[loop from [I32] |n|:[1000 +\n n]]",
+            SlotLoopOperation::Arithmetic,
+            "+",
+        ),
+        (
+            "[loop from [I32] |n|:[if 0 < n:yes]]",
+            SlotLoopOperation::Condition,
+            "<",
+        ),
+        (
+            "[loop from [Bool] |b|:[if true and b:yes]]",
+            SlotLoopOperation::Condition,
+            "and",
+        ),
+        (
+            "[loop from [Bool] |b|:[if false or b:yes]]",
+            SlotLoopOperation::Condition,
+            "or",
+        ),
+        (
+            "[loop from [String] |s|:[s.length()]]",
+            SlotLoopOperation::Call,
+            "length",
+        ),
+        (
+            "[loop from [[I32]] |row|:[loop row |v|:[v]]]",
+            SlotLoopOperation::Source,
+            "row",
+        ),
+        (
+            "[loop from [I32] |n|:[loop 0 to 4 by 1 + n |i|:[i]]]",
+            SlotLoopOperation::Step,
+            "+",
+        ),
+        (
+            "[loop from [I32] |n|:[0 < n]]",
+            SlotLoopOperation::Other,
+            "<",
+        ),
+    ] {
+        let diagnostic = parse_template_error(source);
+        assert_invalid_template_structure(
+            &diagnostic,
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation },
+        );
+        let view = diagnostic.first().unwrap();
+        let mut labels = view.durable_labels();
+        let header = labels.next().expect("slot loop header");
+        assert!(matches!(
+            header.message,
+            DurableLabelMessage::SlotLoopStartsHere
+        ));
+        assert!(labels.next().is_none());
+        for (site, expected) in [(view.primary_site(), token), (header.site, "loop")] {
+            let SiteRef::Local(span) = site else {
+                panic!("expected local slot loop site");
+            };
+            let range = span.local().inline_range().unwrap();
+            assert_eq!(
+                &source[range.start() as usize..range.end() as usize],
+                expected,
+                "{source}"
+            );
+            if expected == "loop" {
+                assert_eq!(range.start(), 1);
+            }
+        }
     }
 }
 
@@ -1028,16 +1109,29 @@ fn assert_body_node_static_excludes(
     );
 }
 
-fn expect_conditional_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
-    let store = context.template_ir_store.borrow();
-    let template_root = store
+fn control_flow_root(template: &Template, store: &TemplateIrStore) -> TemplateIrNodeId {
+    let root = store
         .get_template(template.tir_reference.root)
         .expect("template should exist in the store")
         .root;
-    let control_flow_node_id = store
-        .control_flow_node_id_in_subtree(template_root)
-        .expect("control-flow lookup")
-        .expect("template should contain a control-flow node");
+    match &store
+        .get_node(root)
+        .expect("template root should exist")
+        .kind
+    {
+        TemplateIrNodeKind::Sequence { children } => {
+            let [control] = children.as_slice() else {
+                panic!("expected a single control-flow child, found {children:?}");
+            };
+            *control
+        }
+        _ => root,
+    }
+}
+
+fn expect_conditional_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
+    let store = context.template_ir_store.borrow();
+    let control_flow_node_id = control_flow_root(template, &store);
     let node = store
         .get_node(control_flow_node_id)
         .expect("control-flow node should exist in the store");
@@ -1050,14 +1144,7 @@ fn expect_conditional_node(template: &Template, context: &ScopeContext) -> Templ
 
 fn expect_loop_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
     let store = context.template_ir_store.borrow();
-    let template_root = store
-        .get_template(template.tir_reference.root)
-        .expect("template should exist in the store")
-        .root;
-    let control_flow_node_id = store
-        .control_flow_node_id_in_subtree(template_root)
-        .expect("control-flow lookup")
-        .expect("template should contain a control-flow node");
+    let control_flow_node_id = control_flow_root(template, &store);
     let node = store
         .get_node(control_flow_node_id)
         .expect("control-flow node should exist in the store");

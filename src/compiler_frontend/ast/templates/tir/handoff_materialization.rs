@@ -21,7 +21,6 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeSlotLoopSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
     OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
-use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
@@ -557,17 +556,9 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 })
             }
 
-            TemplateIrNodeKind::Text { text, origin, .. } => {
-                let value = self.string_table.resolve(*text);
-                let text = OwnedFoldedString::Text(value.to_owned());
-                // A retained zero-width node or a portable folded run is a selected
-                // output piece. Only raw body layout uses whitespace as non-output.
-                if value.is_empty() || *origin == TemplateSegmentOrigin::Head {
-                    Ok(OwnedRuntimeTemplateNode::ConstantText { text })
-                } else {
-                    Ok(OwnedRuntimeTemplateNode::Text { text })
-                }
-            }
+            TemplateIrNodeKind::Text { text, .. } => Ok(OwnedRuntimeTemplateNode::Text {
+                text: OwnedFoldedString::Text(self.string_table.resolve(*text).to_owned()),
+            }),
 
             TemplateIrNodeKind::DynamicExpression {
                 expression,
@@ -779,7 +770,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 })
             }
 
-            TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source, .. } => {
+            TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source } => {
                 if Some(*plan) != active_slot_plan {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -1025,7 +1016,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 self.string_table,
             )?
         };
-        Ok(OwnedRuntimeTemplateNode::ConstantText { text })
+        Ok(OwnedRuntimeTemplateNode::Text { text })
     }
 
     fn get_slot_plan<'store>(

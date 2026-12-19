@@ -1036,7 +1036,6 @@ fn preparation_rejects_contribution_marker_with_wrong_plan() {
         &mut store,
         other_plan,
         RuntimeSlotContributionSourceId(0),
-        false,
         None,
     );
     MalformedTirStore::new(&mut store)
@@ -1073,7 +1072,6 @@ fn preparation_rejects_contribution_marker_outside_owning_plan() {
             &mut store,
             plan,
             RuntimeSlotContributionSourceId(0),
-            false,
             None,
         )
     };
@@ -1115,7 +1113,6 @@ fn preparation_rejects_out_of_range_contribution_source() {
         &mut store,
         plan,
         RuntimeSlotContributionSourceId(1),
-        false,
         None,
     );
     MalformedTirStore::new(&mut store)
@@ -1157,7 +1154,6 @@ fn preparation_rejects_source_identity_mismatch() {
         &mut store,
         plan,
         RuntimeSlotContributionSourceId(0),
-        false,
         None,
     );
     MalformedTirStore::new(&mut store)
@@ -1198,7 +1194,6 @@ fn preparation_rejects_plan_a_source_inside_plan_b() {
         &mut store,
         plan_a,
         RuntimeSlotContributionSourceId(0),
-        false,
         None,
     );
     let plan_b = store.push_slot_plan(TemplateSlotPlan {
@@ -1245,7 +1240,6 @@ fn preparation_keeps_nested_plans_with_local_source_zero_independent() {
             &mut store,
             inner_plan,
             RuntimeSlotContributionSourceId(0),
-            false,
             None,
         );
         MalformedTirStore::new(&mut store)
@@ -1287,7 +1281,6 @@ fn preparation_keeps_nested_plans_with_local_source_zero_independent() {
         &mut store,
         outer_plan,
         RuntimeSlotContributionSourceId(0),
-        false,
         None,
     );
     MalformedTirStore::new(&mut store).replace_slot_sites(

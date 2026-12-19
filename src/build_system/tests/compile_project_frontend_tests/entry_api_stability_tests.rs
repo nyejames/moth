@@ -1,3 +1,6 @@
+//! Compares project compilations across source edits to distinguish changes
+//! to entry output from changes to published interfaces and their consumers.
+
 use super::*;
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::compiler_frontend::ast::generic_functions::reuse_probe;

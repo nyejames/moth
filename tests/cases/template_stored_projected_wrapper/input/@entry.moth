@@ -1,5 +1,4 @@
--- Direct and aliased compile-time record fields must materialize their stored
--- wrapper when composed explicitly inside a runtime-capable receiver body.
+-- Forward the runtime style through the stored prefix on all three projection paths.
 theme #= (
     prefix = [$html:<tr data-site="[@/]" data-icon="[@assets/icon.svg]" style="[from tone]">],
 )
@@ -10,4 +9,10 @@ direct_rows #String = [:[theme.prefix:[in tone:[from tone]]][from][$html:</tr>]]
 record_alias_rows #String = [:[theme_alias.prefix:[in tone:[from tone]]][from][$html:</tr>]]
 prefix_alias_rows #String = [:[prefix_alias:[in tone:[from tone]]][from][$html:</tr>]]
 
-~[:[direct_rows:[in tone:background: blue;][:direct]][record_alias_rows:[in tone:background: blue;][:record-alias]][prefix_alias_rows:[in tone:background: blue;][:prefix-alias]]]
+render_rows {
+    style String -> String
+:
+    return [:[direct_rows:[in tone:[style]][:direct]][record_alias_rows:[in tone:[style]][:record-alias]][prefix_alias_rows:[in tone:[style]][:prefix-alias]]]
+}
+
+~[:[render_rows("background: blue;")]]

@@ -213,22 +213,22 @@ fn bounded_output_charges_projection_text_and_structural_pieces() {
 
 #[test]
 fn originated_slots_charge_pieces_but_received_slots_do_not() {
-    let occurrence = SlotOccurrenceId::new(0);
+    let source = TemplateIrNodeId::new(0);
 
     let mut origin = projected_output_state(16, 1);
     origin
-        .append_slot(occurrence, false)
+        .append_slot(source, false)
         .expect("the first slot fits the piece ceiling");
     assert_eq!(retained_pieces(&origin), 1);
     assert!(
-        origin.append_slot(occurrence, false).is_err(),
+        origin.append_slot(source, false).is_err(),
         "an originated slot must pay the piece ceiling"
     );
 
     let mut receiver = projected_output_state(16, 1);
     receiver
         .append_pieces(Some(&[FoldedConstTemplatePiece::Slot {
-            occurrence,
+            source,
             selected_default: false,
         }]))
         .expect("a received slot is already charged by its producer");
@@ -244,9 +244,12 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 
 #[test]
 fn child_projection_joins_text_but_keeps_slot_boundaries() {
-    use FoldedConstTemplatePiece::{LocalSlot, Text};
+    use FoldedConstTemplatePiece::{Slot, Text};
     let mut state = projected_output_state(32, 4);
-    let slot = LocalSlot(TemplateIrNodeId::new(0));
+    let slot = Slot {
+        source: TemplateIrNodeId::new(0),
+        selected_default: false,
+    };
     state.append_text("left").unwrap();
     state
         .append_owned_pieces(Some(vec![
@@ -293,9 +296,10 @@ fn projected_replay_charges_nested_occurrences_before_copying() {
     let mut output = projected_output_state(16, 3);
     let pieces = [FoldedConstTemplatePiece::SuppliedGuard {
         key: SlotKey::Default,
-        body: vec![FoldedConstTemplatePiece::LocalSlot(TemplateIrNodeId::new(
-            0,
-        ))],
+        body: vec![FoldedConstTemplatePiece::Slot {
+            source: TemplateIrNodeId::new(0),
+            selected_default: false,
+        }],
         span: None,
     }];
     output.replay_pieces(&pieces).unwrap();

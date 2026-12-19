@@ -3,7 +3,7 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<td style=\"text-align: center;\">Priya</td><td style=\"text-align: center;\">24</td>"
+rendered_output_exact = " <td style=\"text-align: center;\">Priya</td> <td style=\"text-align: center;\">24</td>"
 
 [backends.html_wasm]
 mode = "failure"

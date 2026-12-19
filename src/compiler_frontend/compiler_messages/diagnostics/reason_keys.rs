@@ -562,6 +562,7 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::SecondHeadReceiver => "invalid_template_structure.second_head_receiver",
         &InvalidTemplateStructureCode::OpenHeadWrapperRequiresBody => "invalid_template_structure.open_head_wrapper_requires_body",
         &InvalidTemplateStructureCode::SlotLoopMissingCollectionType => "invalid_template_structure.slot_loop_missing_collection_type",
+        &InvalidTemplateStructureCode::SlotLoopMissingItemBinding => "invalid_template_structure.slot_loop_missing_item_binding",
         &InvalidTemplateStructureCode::SlotLoopMapSource => "invalid_template_structure.slot_loop_map_source",
         &InvalidTemplateStructureCode::SlotLoopFixedCapacitySource => "invalid_template_structure.slot_loop_fixed_capacity_source",
         &InvalidTemplateStructureCode::SlotLoopSourceNotCollection => "invalid_template_structure.slot_loop_source_not_collection",

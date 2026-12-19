@@ -1,11 +1,9 @@
-//! AST runtime slot application planning.
+//! Plans a runtime slot application in the module's TIR store and returns
+//! the derived TIR root. `sources` records contributions in evaluation order
+//! and `sites` plans where each slot occurrence replays them.
 //!
-//! WHAT: TIR-native runtime slot plan materialization that produces owned
-//! handoff payloads for the AST/HIR boundary.
-//!
-//! WHY: HIR should only consume prepared source/site plans. The runtime slot
-//! planner writes side-tables into the module-scoped TIR store, then returns
-//! neutral owned handoff shapes defined in `runtime_handoff.rs`.
+//! After preparation, `tir/handoff_materialization.rs` converts the plan
+//! into the owned payload that HIR consumes.
 
 mod sites;
 mod sources;
@@ -96,7 +94,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     .build_slot_sites(scratch_tir_root, output)?;
 
     let slot_plan = TemplateSlotPlan {
-        contribution_sources: sources.into_iter().map(|source| source.source).collect(),
+        contribution_sources: sources,
         slot_sites,
     };
 

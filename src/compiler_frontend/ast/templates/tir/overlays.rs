@@ -154,9 +154,8 @@ impl TirSlotResolution {
 /// WHAT: carries expression overrides keyed by `ExpressionSiteId`. Each entry
 ///       replaces the structural expression at one dynamic-expression splice
 ///       site (or branch-selector / loop-header site) when the overlay applies.
-/// WHY: expression overlays are one of the three overlay dimensions; storing
-///      overrides as a keyed list lets `TirView` resolve effective expressions
-///      for a site without traversing the structural tree.
+/// WHY: `TirView` can resolve a site's effective expression by ID without
+///      traversing the structural tree.
 ///
 /// Realistic overlays contain few entries. A flat list needs no lookup table;
 /// copied and retained sites need not appear in site-ID order.
@@ -187,9 +186,8 @@ impl TirExpressionOverlay {
 /// WHAT: carries slot resolutions keyed by `SlotOccurrenceId`. Each entry
 ///       describes what contribution fills one slot occurrence when the
 ///       overlay applies.
-/// WHY: slot resolution is one of the three overlay dimensions; storing
-///      resolutions as a keyed list lets `TirView` resolve effective slot
-///      content for an occurrence without traversing the structural tree.
+/// WHY: `TirView` can resolve each occurrence independently, even when
+///      several occurrences of one key have different defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TirSlotResolutionOverlay {
     /// Slot resolutions, keyed by document-order `SlotOccurrenceId`.

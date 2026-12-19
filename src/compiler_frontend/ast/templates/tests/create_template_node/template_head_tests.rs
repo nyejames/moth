@@ -1,3 +1,6 @@
+//! Checks which head items can appear together and where the parser
+//! reports conflicting items, unresolved names and missing delimiters.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;

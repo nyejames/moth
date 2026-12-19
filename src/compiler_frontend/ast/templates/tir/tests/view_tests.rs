@@ -655,9 +655,12 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
     let slot_overlay = store
         .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
         .expect("test overlay allocation");
+    let parent_slots = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
+        .expect("parent overlay allocation");
     let parent_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay),
-        slot_resolution: None,
+        slot_resolution: Some(parent_slots),
     };
     let referenced_context = TemplateViewContext {
         expression_overlay: None,
@@ -678,13 +681,7 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
             referenced_context,
         ))
         .expect("parsed child transition should construct");
-    assert_eq!(
-        parsed_child.context(),
-        TemplateViewContext {
-            expression_overlay: Some(expression_overlay),
-            slot_resolution: None,
-        }
-    );
+    assert_eq!(parsed_child.context(), parent_context);
 
     let composed_child = parent_view
         .structural_child(TemplateTirChildReference::new(

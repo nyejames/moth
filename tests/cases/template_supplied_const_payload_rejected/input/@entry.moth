@@ -5,6 +5,8 @@
 -- discarded payload accepted without reopening it.
 holder #= [$html:<b[if from note:[" note"]]>[from]</b>]
 looped #= [loop 0 to 2 |i|:[holder:[in note:[i]]]]
+items #[I32] = [1, 2]
+named #= [holder:[in note:[loop items |x|:[x]]]]
 applied #= [holder:[in note:"x"]]
 reused #= [$html:<div>[loop 0 to 2 |i|:[..applied:[i]]]</div>]
-[:[looped][reused]]
+[:[looped][named][reused]]

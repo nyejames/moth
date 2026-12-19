@@ -34,6 +34,8 @@ grouped_file_card #= ((@article.mtf))
 $export
 selected_loop #String = [:[if from flag:[loop 0 to 1 |i|:[i][" "]]][from]]
 $export
+space #String = [:[if from flag:[if true: ]][from]]
+$export
 skipped_guard #String = [:[if from flag:[if false:never]]]
 $export
 prefix #String = [:[from pre]]

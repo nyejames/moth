@@ -1,3 +1,6 @@
+//! Inspects parser-emitted TIR to check that text, child boundaries and
+//! structural forms survive construction before later passes consume them.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
@@ -464,11 +467,6 @@ fn parser_tir_records_loop_node() {
         &mut const_values,
     );
     let store = store.borrow();
-
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-    assert!(parent_template.summary.has_control_flow);
 
     let (header, body, aggregate_wrapper) =
         match parser_tir_control_flow_root_kind(&template, &store) {
@@ -1181,21 +1179,9 @@ fn pure_direct_dynamic_formatter_template_records_formatted_tir_phase() {
         &mut string_table,
     );
 
-    let has_control_flow = {
-        let store = context.template_ir_store.borrow();
-        let template_root = store
-            .get_template(template.tir_reference.root)
-            .expect("template should exist in the store")
-            .root;
-        store
-            .control_flow_node_id_in_subtree(template_root)
-            .expect("control-flow lookup")
-            .is_some()
-    };
-    let tir_reference = &mut template.tir_reference;
     install_formatted_tir_reference_for_linear_template(
-        tir_reference,
-        has_control_flow,
+        &mut template.tir_reference,
+        false,
         &style,
         &context,
         &mut expression_builder,
@@ -1976,15 +1962,6 @@ fn formatted_tir_reference_installs_formatted_conditional_body() {
     );
     let store = store.borrow();
 
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-
-    assert!(
-        parent_template.summary.has_control_flow,
-        "owner parser TIR must record control-flow presence"
-    );
-
     let conditional_body = match parser_tir_control_flow_root_kind(&template, &store) {
         TemplateIrNodeKind::Conditional { body, .. } => *body,
         other => panic!("expected parser TIR Conditional node, found {other:?}"),
@@ -2013,11 +1990,6 @@ fn formatted_tir_reference_installs_formatted_loop_body() {
         &mut const_values,
     );
     let store = store.borrow();
-
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-    assert!(parent_template.summary.has_control_flow);
 
     let (header, body, aggregate_wrapper) =
         match parser_tir_control_flow_root_kind(&template, &store) {
@@ -2217,7 +2189,6 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
         .get_template(child_template_id)
         .expect("referenced child parser TIR template should exist");
     assert_eq!(child_template.summary.text_node_count, 1);
-    assert!(!child_template.summary.has_control_flow);
 
     let parent_template = store
         .get_template(template.tir_reference.root)
@@ -2225,7 +2196,6 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
     assert_eq!(parent_template.summary.child_template_count, 1);
     assert_eq!(parent_template.summary.dynamic_expression_count, 0);
     assert_eq!(parent_template.summary.slot_count, 0);
-    assert!(!parent_template.summary.has_control_flow);
     assert_eq!(parent_template.summary.max_depth, 1);
 }
 

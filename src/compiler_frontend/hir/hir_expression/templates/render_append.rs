@@ -107,82 +107,45 @@ impl<'a> HirBuilder<'a> {
 
     fn append_text_to_accumulator(
         &mut self,
-        text: String,
+        text: &OwnedFoldedString,
         accumulator: LocalId,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
-        if self.local_type_id_or_error(accumulator)? != builtin_type_ids::STRING {
-            let region = self.current_region_or_error()?;
-            for scalar in text.chars() {
-                let element = self.make_expression(
-                    span_ref,
-                    HirExpressionKind::Char(scalar),
-                    builtin_type_ids::CHAR,
-                    ValueKind::Const,
-                    region,
-                )?;
-                self.emit_collection_append(accumulator, element, span_ref)?;
+        let kind = match text {
+            OwnedFoldedString::Text(text) => {
+                if text.is_empty() {
+                    return Ok(());
+                }
+                if self.local_type_id_or_error(accumulator)? != builtin_type_ids::STRING {
+                    let region = self.current_region_or_error()?;
+                    for scalar in text.chars() {
+                        let element = self.make_expression(
+                            span_ref,
+                            HirExpressionKind::Char(scalar),
+                            builtin_type_ids::CHAR,
+                            ValueKind::Const,
+                            region,
+                        )?;
+                        self.emit_collection_append(accumulator, element, span_ref)?;
+                    }
+                    return Ok(());
+                }
+                HirExpressionKind::StringLiteral(text.clone())
             }
-            return Ok(());
-        }
+            // Keep the entire run together so resource anchors stay in authored order.
+            OwnedFoldedString::Pieces(pieces) => HirExpressionKind::StructuralString {
+                pieces: self.hir_pieces_from_owned_pieces(pieces, span_ref)?,
+            },
+        };
         let region = self.current_region_or_error()?;
         let chunk = self.make_expression(
             span_ref,
-            HirExpressionKind::StringLiteral(text),
+            kind,
             builtin_type_ids::STRING,
             ValueKind::Const,
             region,
         )?;
-
         self.append_template_chunk_to_accumulator(chunk, accumulator, span_ref)
-    }
-
-    /// Appends one piece-bearing owned text payload to an accumulator.
-    ///
-    /// WHAT: converts the payload's ordered pieces into one structural constant chunk and
-    ///       appends it with the ordinary chunk path, then marks the payload as structural
-    ///       output.
-    /// WHY: a payload reaching here carries at least one `Resource` or `SiteRoot` anchor, and
-    ///       every anchor is real output; appending the whole list at once keeps authored order
-    ///       and never fuses text across an anchor.
-    fn append_structural_text_node_to_accumulator(
-        &mut self,
-        text: &OwnedFoldedString,
-        append_context: RuntimeTemplateAppendContext<'_>,
-        span_ref: &Option<SourceSpan>,
-    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let OwnedFoldedString::Pieces(pieces) = text else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Piece-bearing runtime-template text node carried neither plain text nor pieces.",
-            )
-            .into());
-        };
-
-        let region = self.current_region_or_error()?;
-        let chunk_kind = HirExpressionKind::StructuralString {
-            pieces: self.hir_pieces_from_owned_pieces(pieces, span_ref)?,
-        };
-        let chunk = self.make_expression(
-            span_ref,
-            chunk_kind,
-            builtin_type_ids::STRING,
-            ValueKind::Const,
-            region,
-        )?;
-
-        self.append_template_chunk_to_accumulator(
-            chunk,
-            append_context.target_accumulator,
-            span_ref,
-        )?;
-
-        self.mark_owned_runtime_template_output_if_needed(
-            RuntimeTemplateEmission::Output,
-            append_context,
-            span_ref,
-        )?;
-
-        Ok(RuntimeTemplateEmission::Output)
     }
 
     fn append_expression_to_accumulator(
@@ -276,64 +239,9 @@ impl<'a> HirBuilder<'a> {
                 Ok(RuntimeTemplateEmission::NoOutput)
             }
 
-            OwnedRuntimeTemplateNode::Text { text, .. } => {
-                // Piece-bearing payloads append as one structural constant chunk in authored
-                // order; every anchor inside the payload is a real output, so whitespace-only
-                // trimming questions only apply to plain-text payloads.
-                let Some(text_value) = text.clone().into_text() else {
-                    return self.append_structural_text_node_to_accumulator(
-                        text,
-                        append_context,
-                        span_ref,
-                    );
-                };
-
-                if text_value.is_empty() {
-                    return Ok(RuntimeTemplateEmission::NoOutput);
-                }
-                let whitespace_only = text_value.trim().is_empty();
-
-                self.append_text_to_accumulator(
-                    text_value,
-                    append_context.target_accumulator,
-                    span_ref,
-                )?;
-
-                // Preserve whitespace bytes for replay, but don't let whitespace
-                // alone select a wrapper that depends on structural output.
-                if whitespace_only {
-                    return Ok(RuntimeTemplateEmission::NoOutput);
-                }
-
-                self.mark_owned_runtime_template_output_if_needed(
-                    RuntimeTemplateEmission::Output,
-                    append_context,
-                    span_ref,
-                )?;
-
-                Ok(RuntimeTemplateEmission::Output)
-            }
-
-            OwnedRuntimeTemplateNode::ConstantText { text } => {
-                // A selected authored constant is output by identity, not by its
-                // characters. Empty and whitespace-only fallbacks still mark the
-                // parent as emitted so an enclosing aggregate wrapper renders.
-                let Some(text_value) = text.clone().into_text() else {
-                    return self.append_structural_text_node_to_accumulator(
-                        text,
-                        append_context,
-                        span_ref,
-                    );
-                };
-
-                if !text_value.is_empty() {
-                    self.append_text_to_accumulator(
-                        text_value,
-                        append_context.target_accumulator,
-                        span_ref,
-                    )?;
-                }
-
+            OwnedRuntimeTemplateNode::Text { text } => {
+                self.append_text_to_accumulator(text, append_context.target_accumulator, span_ref)?;
+                // Selecting text matters even when there were no bytes to append.
                 self.mark_owned_runtime_template_output_if_needed(
                     RuntimeTemplateEmission::Output,
                     append_context,
@@ -615,7 +523,7 @@ impl<'a> HirBuilder<'a> {
             lowered.value,
             collection_type,
             element_type,
-            span_ref,
+            &span_ref.or(anchor.span()),
             emitter,
         )
     }
@@ -975,7 +883,6 @@ impl<'a> HirBuilder<'a> {
         append_context: RuntimeTemplateAppendContext<'_>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        // Replay authored bytes even when whitespace-only text did not set the structural flag.
         self.append_aggregate_local_to_accumulator(
             source_locals.accumulator,
             append_context.target_accumulator(),

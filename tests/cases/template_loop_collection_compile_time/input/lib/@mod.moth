@@ -1,0 +1,14 @@
+$export
+@numbers stored as pins
+
+$export
+items #[I32] = [7, 8, 9]
+
+$export
+first #I16 = 1
+
+$export
+last #I16 = 4
+
+$export
+enabled #Bool = true

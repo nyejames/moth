@@ -1,3 +1,6 @@
+//! Checks how a file's module role controls exports, entry work and the
+//! visibility of root-local declarations during header preparation.
+
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView, InvalidTemplateStructureCode,

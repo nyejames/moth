@@ -184,11 +184,6 @@ impl TirSlotContributions {
             named_nodes: FxHashMap::default(),
             positional_nodes: FxHashMap::default(),
         };
-        for (target, presence) in &self.presence {
-            if let (SlotKey::Named(name), SlotPresence::Empty) = (target, presence) {
-                replay.named_nodes.entry(*name).or_default();
-            }
-        }
         for (target, node) in self.authored_nodes() {
             match target {
                 SlotKey::Default => replay.default_nodes.push(node),

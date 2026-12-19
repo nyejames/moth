@@ -1000,7 +1000,7 @@ Each consumer folds its borrowed prepared view directly. There is no fold cache.
 
 Recursive consumers use two explicit view transitions:
 
-- Structural child and wrapper transitions preserve the current complete expression overlay. Parsed references inherit the current slot resolution. Composed or later references supply their own slot resolution. Resolved slot sources and structural helpers retain the complete current context.
+- Structural children preserve the current complete expression overlay. Parsed references inherit the current slot resolution. Composed or later references supply their own slot resolution. Resolved slot sources and structural helpers retain the complete current context.
 - Nested-value transitions enter an independently owned nested `Template` through that value's complete context rather than inheriting the containing structural root's expression overlay.
 
 A conditional TIR node retains one selector and one body. A loop node retains its header and body. A composed or finalised root overlay contains effective overrides for every structurally reachable descendant, including child templates, wrappers, resolved slot sources, conditional selectors and bodies, loop headers and bodies and helper roots. Exact-view traversal reads those effective values through the complete overlay, with structural fallback when no override exists.

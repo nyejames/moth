@@ -69,17 +69,13 @@ Syntax Phase 8 publishes each exported template's declaration and slot sites, so
 
 Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by an exported generic function is frozen into its sidecar. The public interface fingerprint did not change when the probe edited that private wrapper, so the evidence came from code reading instead. Check whether the sidecar's implementation fingerprint invalidates consumers that instantiate the generic.
 
+### Required calls lose ordinary loop bindings inside template arguments
+
+`id #{text String -> String: return text}` followed by `words #[String] = ["a"]` and `w #String = [loop words |s|:[id([:x[s]])]]` reports `MOTH-RULE-0053`. Passing `s` directly succeeds. Admitting the nested argument alone leaves the call non-foldable. Trace binding substitution through the nested template in `template_folding.rs` and required-call execution. Keep the independent slot-loop restriction on calls using the item or index.
+
 ### Inline literal loop sources can fail constant classification
 
 `out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
-
-### Text constants cannot loop over a named constant collection
-
-With `pair #[I32] = [5, 6]`, the declaration `two #String = [loop pair |v|:<[v]>]` reports `MOTH-SYNTAX-0022` at 2:21: the collection-loop source must fold to a collection. The same loop succeeds with an `#[I32]` result and as a direct entry fragment. Inside an open slot-loop wrapper, an ordinary loop over a named constant collection fails the same way. Template preparation keeps the boundary of a general named collection source, so text folding never sees its members.
-
-### A completed const call in a slot loop body reaches runtime lowering
-
-With `wrap #{s String -> String: return [:<b>[s]</b>]}` and `p #String = [loop from [String] |w|:[wrap("k")]]`, applying the wrapper with `~[:[p:]]` reports `MOTH-INFRA-0001`: a required const call reached runtime HIR lowering. The call does not read the item, so V1 admits it. A release CLI built before `9dcc0cff7` fails the same way. Unverified suspicion: the slot loop body keeps the call node after its value is complete. Check how slot loop bodies publish completed const calls before HIR lowering.
 
 ### Read-only iteration can reject rows from repeated splices
 
@@ -431,13 +427,6 @@ result #= probe(pair)
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
-
-### Raw template whitespace selects aggregate wrappers only during const folding
-
-- Reproduction after the 8B decorator removal: define `box #String = [:<b>[from]</b>]` and `card #String = [:[if from flag:[if true: ]][from]]`. Fold `[box, loop 0 to 1:[card:[in flag:]]]` as a constant. Then return `[box, loop 0 to 1:[card:[in flag:]][if show:extra]]` from a runtime function with a `Bool` parameter and pass `false`.
-- Observed: const folding renders `"<b> </b>"`. Runtime rendering produces `""`. The optional `extra` text only forces the runtime path. Child decorators showed the same split before their removal, including a local versus imported mismatch for nested applications.
-- Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/aggregate.rs` and `render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
-- Next: agree on one rule for both lanes, then verify direct and imported aggregate wrappers.
 
 ### A Markdown inline code span splits across an empty printed slot
 

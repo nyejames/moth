@@ -4,7 +4,6 @@
 //! WHY: an explicitly empty contribution must keep suppressing the occurrence
 //!      default on the runtime path, which is source-driven.
 
-use super::super::types::RuntimeSlotContributionSourceDraft;
 use super::build_tir_native_contribution_sources;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -26,7 +25,7 @@ fn routed_empty_named_target_still_plans_one_presence_source() {
     let mut contributions = TirSlotContributions::default();
     contributions.extend_nodes(&SlotKey::Named(name), []);
 
-    let sources: Vec<RuntimeSlotContributionSourceDraft> = build_tir_native_contribution_sources(
+    let sources = build_tir_native_contribution_sources(
         &schema,
         &contributions,
         &string_table,
@@ -36,14 +35,10 @@ fn routed_empty_named_target_still_plans_one_presence_source() {
     .expect("presence source planning should succeed");
 
     assert_eq!(sources.len(), 1, "routing presence must produce a source");
-    assert_eq!(sources[0].source.target, SlotKey::Named(name));
-    assert!(
-        !sources[0].control_flow,
-        "an empty presence source cannot be a control-flow root"
-    );
+    assert_eq!(sources[0].target, SlotKey::Named(name));
 
     let render_root = store
-        .get_node(sources[0].source.render_root)
+        .get_node(sources[0].render_root)
         .expect("presence render root exists");
     let TemplateIrNodeKind::Sequence { children } = &render_root.kind else {
         panic!("presence source must use a neutral empty sequence render root");

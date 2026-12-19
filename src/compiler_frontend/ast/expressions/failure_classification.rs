@@ -2692,7 +2692,6 @@ fn classify_owned_runtime_node(
         // Naming them here keeps this classifier exhaustive without duplicating that recursion.
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::Ordered { .. }

@@ -1,3 +1,6 @@
+//! Uses table wrappers to check that composition preserves cell grouping
+//! and keeps the size of the resulting TIR bounded as rows accumulate.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::cursor::AstCursor;

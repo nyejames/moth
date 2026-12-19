@@ -1835,8 +1835,7 @@ fn missing_slot_renders_as_empty() {
     let expanded_root = expand_tir_slot_placeholders(&mut store, wrapper, &routed)
         .expect("expansion should succeed");
 
-    // A named slot with no routed contributions expands to a fresh empty
-    // Sequence node, not the original placeholder and not a dropped child.
+    // Removing the only placeholder leaves an empty sequence at the wrapper root.
     match &store
         .get_node(expanded_root)
         .expect("expanded root should exist")

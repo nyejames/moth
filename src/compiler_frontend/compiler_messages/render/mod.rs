@@ -447,6 +447,8 @@ pub(crate) fn invalid_template_directive_message(
             format!("Unknown directive '{name}'.")
         }
         InvalidTemplateDirectiveReason::MissingArgument => match name {
+            "in" => "`in` needs a bare slot name. Write `[in title: ...]`.".to_owned(),
+            "from" => "Supply a compile-time default after `=` or remove `=` to leave the slot without a default.".to_owned(),
             "doc" | "todo" => {
                 format!("`${name}` requires exactly one compile-time `String` operand.")
             }
@@ -463,10 +465,10 @@ pub(crate) fn invalid_template_directive_message(
                 "Retired directive `$in`. Write `[in title: ...]` instead.".to_owned()
             }
             RetiredTemplateDirective::Before => {
-                "Retired directive `$before`. Child decorators were removed. Write the markup in the wrapper body, or loop over the supplied items with `[loop from [String] |item|:...]`.".to_owned()
+                "Retired directive `$before`. Child decorators were removed. Write the markup in the wrapper body or use `loop from` to repeat it for each supplied item.".to_owned()
             }
             RetiredTemplateDirective::After => {
-                "Retired directive `$after`. Child decorators were removed. Write the markup in the wrapper body, or loop over the supplied items with `[loop from [String] |item|:...]`.".to_owned()
+                "Retired directive `$after`. Child decorators were removed. Write the markup in the wrapper body or use `loop from` to repeat it for each supplied item.".to_owned()
             }
             RetiredTemplateDirective::Fresh => {
                 "Retired directive `$fresh`. Child decorators were removed, so there is nothing to suppress. Delete it.".to_owned()
@@ -556,6 +558,9 @@ pub(crate) fn invalid_template_directive_message(
                     .to_owned()
             }
         },
+        InvalidTemplateDirectiveReason::InvalidSlotTarget if name == "loop from" => {
+            "After `loop from`, omit the key or use a bare name or positive whole-number position before the collection type, as in `loop from 1 [I32]`.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSlotTarget => {
             "`from` accepts no target, a name or a positive whole-number position.\n                 Use `[from]`, `[from title]` or `[from 1]`.".to_owned()
         }
@@ -668,12 +673,21 @@ pub(crate) fn render_invalid_template_directive(
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
     let reason = facts.reason.to_reason(facts.detail);
-    let guidance = if facts.reason == InvalidTemplateDirectiveCode::UnknownDirective {
-        vec![
+    // The terse protocol reserves pipes for field separators. Keep binding examples in guidance.
+    let guidance = match facts.reason {
+        InvalidTemplateDirectiveCode::UnknownDirective => vec![
             "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, the `$export` and `$config` source modifiers, and the `$fast_math`, `$safe_math` and `$infallible` source constraints.".to_owned(),
-        ]
-    } else {
-        Vec::new()
+        ],
+        InvalidTemplateDirectiveCode::RetiredBeforeDirective
+        | InvalidTemplateDirectiveCode::RetiredAfterDirective => {
+            vec!["For example, write `[loop from [String] |item|:<li>[item]</li>]`.".to_owned()]
+        }
+        InvalidTemplateDirectiveCode::InvalidSlotTarget
+            if facts.directive_name.is_some_and(|id| context.string_table.resolve(id) == "loop from") =>
+        {
+            vec!["For example, write `[loop from 1 [I32] |item|:[item]]`.".to_owned()]
+        }
+        _ => Vec::new(),
     };
     RenderedPayload {
         message: invalid_template_directive_message(

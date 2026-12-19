@@ -61,7 +61,7 @@ table #String = [$html:
 ]
 
 $export
-td #String = [$html:[loop from [String] |cell|:<td style="[from style]">[cell]</td>]]
+td #String = [$html:[loop from [String] |cell|: <td style="[from style]">[cell]</td>]]
 
 $export
 th #String = [$html:[loop from [String] |cell|:<th scope="col" style="[from style]">[cell]</th>]]

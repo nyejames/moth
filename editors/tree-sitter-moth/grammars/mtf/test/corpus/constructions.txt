@@ -84,9 +84,9 @@ Qualified variants reject exact source words but keep Unicode continuations
 ==================
 Slot reads, guards, inserts and slot loops share the source key and type roles
 ==================
-[if from title:## [from title = "Draft"]]
+[if from title,:## [from title = "Draft",]]
 [loop from rows [String] |row, index|:[index]. [row]]
-[loop from 1 [[Stringé]]:[from]]
+[loop from 1 [[Stringé]] |row|:[from]]
 [card:[in title, $md:Guide]]
 ---
 
@@ -106,7 +106,8 @@ Slot reads, guards, inserts and slot loops share the source key and type roles
   (template_text)
   (construction
     head: (construction_head (loop_header
-      source: (slot_source target: (number) type: (slot_type element: (collection_type element: (type_name (identifier)))))))
+      source: (slot_source target: (number) type: (slot_type element: (collection_type element: (type_name (identifier)))))
+      bindings: (loop_bindings item: (identifier))))
     body: (template_body (construction head: (construction_head (slot_read)))))
   (template_text)
   (construction head: (construction_head (identifier))
@@ -123,7 +124,7 @@ Slot loops accept a preceding formatter and ordinary element types
 [loop from [[capacity I32]] |row|:[row]]
 [loop from [Box of I32] |box|:[box]]
 [loop from [[String = I32]] |map|:[map]]
-[loop from nodes [html.Node]:[from]]
+[loop from nodes [html.Node] |node|:[from]]
 ---
 
 (template_file
@@ -188,8 +189,16 @@ Slot loops accept a preceding formatter and ordinary element types
     head: (construction_head
       (loop_header
         source: (slot_source target: (identifier) type: (slot_type
-          element: (qualified_type (identifier) (identifier))))))
+          element: (qualified_type (identifier) (identifier))))
+        bindings: (loop_bindings item: (identifier))))
     body: (template_body (construction head: (construction_head (slot_read))))))
+
+==================
+Slot loop requires an item binding
+:error
+==================
+[loop from nodes [html.Node]:[from]]
+---
 
 ==================
 Slot loop rejects an expression prefix

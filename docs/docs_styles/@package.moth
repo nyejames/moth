@@ -617,7 +617,7 @@ styled_table #= [$html:
 ]
 
 $export
-data #String = [$html:[loop from [String] |cell|:<td style="padding: 0.1em 0.5em; [from style]">[cell]</td>]]
+data #String = [$html:[loop from [String] |cell|: <td style="padding: 0.1em 0.5em; [from style]">[cell]</td>]]
 
 $export
 codeblock #= [$html:

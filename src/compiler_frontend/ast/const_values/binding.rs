@@ -388,24 +388,30 @@ pub(crate) fn complete_initializer_template(
         constants,
         scope,
         TemplatePreparationMode::ConstRequired,
+        &[],
     )?;
     let output = view.root_template()?.output;
-    if output.constructs_collection()
-        && preparation.facts.has_open_slots
+    let open_schema = if preparation.facts.has_open_slots
         && preparation.outcome == TemplatePreparationOutcome::Foldable
     {
+        Some(
+            store
+                .completed_slot_schema(reference.root, reference.context)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Open initializer lost its completed slot schema.",
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
+    if let Some(schema) = open_schema.filter(|schema| schema.needs_local_pattern(output)) {
         // Select declaration work once. The binder must see the completed
         // local pattern, not the source with its executable sites still live.
         let mut template = template.clone();
-        let schema = store
-            .completed_slot_schema(reference.root, reference.context)
-            .cloned()
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Open initializer lost its completed slot schema.",
-                )
-            })?;
+        let schema = std::rc::Rc::clone(schema);
         let mode = original.value_mode();
         let (limits, work) = standalone_template_budget(constants, template.span);
         let mut context = scope
@@ -621,8 +627,7 @@ fn project_prepared_const_template_with_types(
     ) && let Some(schema) = view
         .store()
         .completed_slot_schema(view.root_ref(), view.context())
-        && (root.output.constructs_collection()
-            || !schema.is_portable_text()
+        && (schema.needs_local_pattern(root.output)
             || kind == TemplateConstValueKind::SlotInsertHelper
                 && prepared.facts.has_escaped_insert_helpers)
     {
@@ -893,16 +898,18 @@ impl PatternProjection<'_, '_, '_, '_> {
                     projected.push(TemplatePiece::Provenance(provenance.clone()));
                 }
                 Piece::Slot {
-                    occurrence,
+                    source,
                     selected_default,
                 } => {
-                    let placeholder =
-                        self.view.slot_placeholder(*occurrence).ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::ConstantEvaluation,
-                                "Const-template fold returned a slot occurrence absent from its TIR store.",
-                            )
-                        })?;
+                    let TemplateIrNodeKind::Slot { placeholder } =
+                        &self.view.effective_node(*source)?.kind
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "A projected slot did not retain its slot node.",
+                        )
+                        .into());
+                    };
                     let slot = self.slot(placeholder)?;
                     if *selected_default
                         && let Some(folded_provenance) = folded_provenance.as_deref_mut()
@@ -911,22 +918,6 @@ impl PatternProjection<'_, '_, '_, '_> {
                         folded_provenance.merge(&default.provenance);
                     }
                     projected.push(TemplatePiece::Slot(slot));
-                }
-                Piece::LocalSlot(node) => {
-                    let node = self.view.store().get_node(*node).ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::ConstantEvaluation,
-                            "Const-template fold returned a slot node absent from its TIR store.",
-                        )
-                    })?;
-                    let TemplateIrNodeKind::Slot { placeholder } = &node.kind else {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::ConstantEvaluation,
-                            "A selected local slot did not retain its slot node.",
-                        )
-                        .into());
-                    };
-                    projected.push(TemplatePiece::Slot(self.slot(placeholder)?));
                 }
                 Piece::InsertChild { body } => projected.push(TemplatePiece::InsertChild {
                     body: self.pieces(body, output, None)?,

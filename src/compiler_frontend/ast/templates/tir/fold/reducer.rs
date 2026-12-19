@@ -38,7 +38,7 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
+    ExpressionSiteId, TemplateIrId, TemplateIrNodeId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind;
 use crate::compiler_frontend::ast::templates::tir::overlays::TirSlotResolutionKind;
@@ -105,10 +105,17 @@ pub(super) fn reject_slot_insert_template(kind: &TemplateType) -> Result<(), Tem
 #[derive(Clone, Copy)]
 pub(super) struct FoldTraversalInput<'view, 'store> {
     pub(super) view: &'view TirView<'store>,
-    pub(super) projection_enabled: bool,
+    pub(super) projection: Projection,
     pub(super) projection_allowed_slot_insert_root: Option<TemplateIrId>,
     pub(super) slot_replay: Option<&'view SlotFoldReplay<'view>>,
     pub(super) receiver_span: Option<SourceSpan>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Projection {
+    None,
+    Text,
+    Local,
 }
 
 pub(super) struct SlotFoldReplay<'a> {
@@ -139,14 +146,8 @@ impl<'a> SlotFoldReplay<'a> {
 }
 
 impl<'view, 'store> FoldTraversalInput<'view, 'store> {
-    fn projects_local_pattern(&self) -> bool {
-        self.projection_enabled
-            && self.projection_allowed_slot_insert_root.is_some_and(|id| {
-                self.view
-                    .store()
-                    .get_template(id)
-                    .is_some_and(|template| template.output.constructs_collection())
-            })
+    pub(super) fn projects_pattern(&self) -> bool {
+        self.projection != Projection::None
     }
 
     pub(super) fn with_view<'next>(
@@ -158,7 +159,7 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
     {
         FoldTraversalInput {
             view,
-            projection_enabled: self.projection_enabled,
+            projection: self.projection,
             projection_allowed_slot_insert_root: self.projection_allowed_slot_insert_root,
             slot_replay: self.slot_replay,
             receiver_span: None,
@@ -191,7 +192,7 @@ pub(crate) struct FoldedConstTemplatePattern {
 
 /// One pre-coalesced piece in a const-template projection.
 ///
-/// `Members`, `LocalSlot`, `Group` and `Member` belong only to local
+/// `Members`, `Group` and `Member` belong only to local
 /// reconstruction. They have no portable text encoding.
 /// Text coalescing stops at resources and site roots. Public projection keeps
 /// slots, supplied guards and `InsertChild` boundaries: the receiving application
@@ -202,7 +203,6 @@ pub(crate) enum FoldedConstTemplatePiece {
     /// A selected ordered run, including a selected empty splice. Replay shares
     /// the charged membership until local TIR takes ownership of the run.
     Members(Rc<FoldedOrderedMembers>),
-    LocalSlot(TemplateIrNodeId),
     /// Preserve a splice boundary when its own fixed capacity must survive
     /// local projection.
     Group {
@@ -222,7 +222,7 @@ pub(crate) enum FoldedConstTemplatePiece {
     Resource(ResourceId),
     SiteRoot,
     Slot {
-        occurrence: SlotOccurrenceId,
+        source: TemplateIrNodeId,
         selected_default: bool,
     },
     /// A direct character insert child. It stays one contribution until the
@@ -387,7 +387,7 @@ impl FoldOutputState {
             reserve_tir_fold_output_buffer(estimated_bytes),
             provenance,
             fold_context.template_output_limits.clone(),
-            fold_input.projection_enabled,
+            fold_input.projects_pattern(),
         );
         state.work = fold_context.template_work.clone();
         state
@@ -941,13 +941,13 @@ impl FoldOutputState {
     /// projection is appended by [`Self::append_pieces`], which does not charge again.
     pub(super) fn append_slot(
         &mut self,
-        occurrence: SlotOccurrenceId,
+        source: TemplateIrNodeId,
         selected_default: bool,
     ) -> Result<(), TemplateError> {
         self.charge_piece()?;
         if let Some(pieces) = &mut self.projection_pieces {
             pieces.push(FoldedConstTemplatePiece::Slot {
-                occurrence,
+                source,
                 selected_default,
             });
         }
@@ -1196,7 +1196,7 @@ fn fold_prepared_emission(
     fold_exact_view(
         &FoldTraversalInput {
             view: &view,
-            projection_enabled: false,
+            projection: Projection::None,
             projection_allowed_slot_insert_root: root_slot.then_some(view.root_ref()),
             slot_replay: None,
             receiver_span: None,
@@ -1243,10 +1243,24 @@ pub(crate) fn fold_prepared_const_template_pattern(
         .into());
     }
 
+    // Select once for the declaration. Descendant views can have different
+    // output types and slot overlays, but contribute to this same pattern.
+    let output = view.root_template()?.output;
+    let local = view
+        .store()
+        .completed_slot_schema(view.root_ref(), view.context())
+        .map_or_else(
+            || output.constructs_collection(),
+            |schema| schema.needs_local_pattern(output),
+        );
     let mut result = finish_eager_fold(fold_exact_view(
         &FoldTraversalInput {
             view: &view,
-            projection_enabled: true,
+            projection: if local {
+                Projection::Local
+            } else {
+                Projection::Text
+            },
             projection_allowed_slot_insert_root: Some(view.root_ref()),
             slot_replay: None,
             receiver_span: None,
@@ -1709,7 +1723,7 @@ pub(super) fn fold_tir_node_into_buffer(
             } else {
                 fold_child_template_with_insertion(insertion, fold_context, child_input)?
             };
-            if fixed_receiver && fold_input.projects_local_pattern() && node.ordered_role.is_none()
+            if fixed_receiver && fold_input.projection == Projection::Local && node.ordered_role.is_none()
                 && let Some(body) = emission.projection_pieces.take()
             {
                 emission.projection_pieces = Some(project_group(
@@ -1752,7 +1766,7 @@ pub(super) fn fold_tir_node_into_buffer(
             // is applied again in the consumer, and that application owns the presence
             // decision. Folding the body here keeps the projection on the canonical reducer
             // instead of a second body walker.
-            if !fold_input.projection_enabled {
+            if !fold_input.projects_pattern() {
                 return Ok(());
             }
             let mut body_state = FoldOutputState::for_output(
@@ -1799,18 +1813,14 @@ pub(super) fn fold_tir_node_into_buffer(
                 return Ok(());
             }
 
-            // Local collection patterns keep the occurrence, not a speculative
-            // copy of its default. Only the eventual application knows presence.
-            if !occurrence_closed && resolution.is_none() && fold_input.projects_local_pattern()
+            // Keep the occurrence, not a speculative replay of its default.
+            if !occurrence_closed && resolution.is_none() && fold_input.projection == Projection::Local
             {
                 if let Some(default) = placeholder.default {
                     let (_, _, provenance) = resolve_const_value(&*fold_context.const_values, default)?;
                     output_state.merge_provenance(&provenance)?;
                 }
-                output_state.charge_piece()?;
-                if let Some(pieces) = &mut output_state.projection_pieces {
-                    pieces.push(FoldedConstTemplatePiece::LocalSlot(node_id));
-                }
+                output_state.append_slot(node_id, false)?;
                 output_state.emitted_output = true;
                 return Ok(());
             }
@@ -1861,7 +1871,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 // projection must carry the fallback's structural pieces directly instead
                 // of a marker an importing receiver could fill.
                 if occurrence_closed
-                    && fold_input.projection_enabled
+                    && fold_input.projects_pattern()
                 {
                     if output_state.projection_pieces.is_none() {
                         return Err(InfrastructureFailure::internal(
@@ -1876,12 +1886,12 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.emitted_output = true;
             }
 
-            if fold_input.projection_enabled && !occurrence_closed {
+            if fold_input.projects_pattern() && !occurrence_closed {
                 // An open occurrence keeps a marker so the enclosing application can
                 // still route content into it. The application that composed a closed
                 // occurrence already materialized its fallback above.
                 output_state.append_slot(
-                    placeholder.occurrence_id,
+                    node_id,
                     resolution.is_none() && placeholder.default.is_some(),
                 )?;
                 output_state.emitted_output = true;
@@ -1987,7 +1997,7 @@ fn fold_tir_dynamic_expression(
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
     // Only an open slot loop binds projected item and index reads.
-    if fold_input.projection_enabled
+    if fold_input.projects_pattern()
         && fold_context.open_slot_loops != 0
         && let Some(read) = projected_loop_read(expression, ordered_role, fold_context)?
     {
@@ -2407,7 +2417,7 @@ fn fold_ordered_template_leaves(
                     &reference,
                     context,
                     &FoldTraversalInput {
-                        projection_enabled: false,
+                        projection: Projection::None,
                         ..*fold_input
                     },
                 )?;
@@ -2689,12 +2699,8 @@ pub(super) fn expression_provenance(
         .map_or(&EMPTY, |facts| &facts.provenance)
 }
 
-/// Folds a child-template root while carrying one virtual insertion mode.
-///
-/// Ordinary child references use the exact-view fold path above. Wrapper and
-/// aggregate reducers instead keep their insertion active through the child
-/// root so slots or aggregate markers nested below the reference are handled
-/// by the same reducer.
+/// Carries the completed loop output through a child reference so nested
+/// `AggregateOutput` markers can insert it without folding the loop again.
 fn fold_child_template_with_insertion(
     insertion: FoldInsertion<'_>,
     fold_context: &mut TirFoldContext<'_>,

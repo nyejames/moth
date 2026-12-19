@@ -52,6 +52,7 @@ pub(crate) enum LabelDraftMessage {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    SlotLoopStartsHere,
     TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
@@ -135,6 +136,7 @@ impl LabelMessageCode {
     pub(super) const MAP_KEY_USE: Self = Self(38);
     pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
     pub(super) const EARLIER_MAP_KEY: Self = Self(40);
+    pub(super) const SLOT_LOOP_STARTS_HERE: Self = Self(41);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -183,6 +185,7 @@ impl LabelMessageCode {
             Self::RECEIVER_METHOD_SITE => "RECEIVER_METHOD_SITE",
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
+            Self::SLOT_LOOP_STARTS_HERE => "SLOT_LOOP_STARTS_HERE",
             Self::TEMPLATE_INSERT_APPLICATION => "TEMPLATE_INSERT_APPLICATION",
             Self::EARLIER_MAP_KEY => "EARLIER_MAP_KEY",
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
@@ -299,6 +302,7 @@ pub(super) fn encode_label(
             plain(LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM)
         }
         LabelDraftMessage::TemplateStartsHere => plain(LabelMessageCode::TEMPLATE_STARTS_HERE),
+        LabelDraftMessage::SlotLoopStartsHere => plain(LabelMessageCode::SLOT_LOOP_STARTS_HERE),
         LabelDraftMessage::TemplateInsertApplication => {
             plain(LabelMessageCode::TEMPLATE_INSERT_APPLICATION)
         }
@@ -529,6 +533,7 @@ impl LabelWord {
                 DurableLabelMessage::ConflictsWithEarlierHeadItem
             }
             LabelMessageCode::TEMPLATE_STARTS_HERE => DurableLabelMessage::TemplateStartsHere,
+            LabelMessageCode::SLOT_LOOP_STARTS_HERE => DurableLabelMessage::SlotLoopStartsHere,
             LabelMessageCode::TEMPLATE_INSERT_APPLICATION => {
                 DurableLabelMessage::TemplateInsertApplication
             }
@@ -624,6 +629,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    SlotLoopStartsHere,
     TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,

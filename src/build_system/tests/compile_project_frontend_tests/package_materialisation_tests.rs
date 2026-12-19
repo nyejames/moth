@@ -1,3 +1,6 @@
+//! Exercises project and package discovery through frontend compilation,
+//! including which roots run and which source owns a package diagnostic.
+
 use super::*;
 use crate::build_system::BuildProfile;
 use crate::build_system::backend_build_context::BackendBuildContext;

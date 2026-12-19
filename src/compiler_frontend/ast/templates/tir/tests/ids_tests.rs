@@ -1,3 +1,5 @@
+//! Checks that TIR ID domains stay distinct across compact storage and display.
+
 use super::super::ids::{TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId};
 
 #[test]

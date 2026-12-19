@@ -2,6 +2,7 @@ Product = |price I32|
 format_price #{price I32 -> String: return [:[price] GBP]}
 
 probe_4 #String = [loop from [I32] |number, index|:
-    [if false:[index + 1]]
+    [if false:[1000 +
+        index]]
 ]
 [:[probe_4:]]

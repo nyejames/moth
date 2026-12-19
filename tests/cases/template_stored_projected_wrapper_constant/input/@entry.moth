@@ -8,4 +8,7 @@ prefix_alias #= theme.prefix
 direct_folded #String = [:[theme.prefix:[in tone:[from tone]]][from][$html:</tr>]]
 alias_folded #String = [:[prefix_alias:[in tone:[from tone]]][from][$html:</tr>]]
 
-~[:[direct_folded:[in tone:background: green;][:constant-direct]][alias_folded:[in tone:background: green;][:constant-alias]]]
+direct_row #String = [direct_folded:[in tone:background: green;][:constant-direct]]
+alias_row #String = [alias_folded:[in tone:background: green;][:constant-alias]]
+
+~[:[direct_row][alias_row]]

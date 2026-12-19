@@ -1,4 +1,6 @@
 @lib cells
+@lib nested
+@lib defaulted
 @lib named_cells
 @lib positional_cells
 @lib stamped_cells
@@ -117,6 +119,13 @@ line_19 #String = [:[grid_imported]|[grid_local_value]]
 ~[:[line_17]]
 ~[:[line_18]]
 ~[:[line_19]]
+nested_local #String = [loop from [String] |word|:[[:x[word]]]]
+nested_runtime {value String -> String: return [:[nested:[value]]|[nested_local:[value]]]}
+~[:[nested:[:a]]|[nested_local:[:a]]|[nested_runtime("b")]]
+stamp #{text String -> String: return [:<[text]>]}
+defaulted_local #String = [:[stamp("k")][styled_cells_local:[from rows = words_local]]]
+~[:[defaulted:]|[defaulted:[in rows:[:z]]]|[defaulted:[in rows:]]]
+~[:[defaulted_local:]|[defaulted_local:[in rows:[:z]]]|[defaulted_local:[in rows:]]]
 ~[:[ordered_text()]]
 ~[:[render_runtime(words)]]
 ~[:[grid_runtime(["x", "z"], ["y", "q"])]]

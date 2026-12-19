@@ -80,25 +80,9 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
-    /// Owned literal or structural string payload.
-    ///
-    /// WHAT: keeps plain text compact while carrying `Resource` and `SiteRoot`
-    /// pieces as owned data across the AST/HIR handoff.
-    /// WHY: runtime handoff crosses the donor TIR view, so it must preserve
-    /// structural string identity without exposing TIR IDs or flattening URLs.
+    /// Routing has already discarded layout. Every retained text node selects
+    /// output, even when empty, with resource and site-root pieces left intact.
     Text {
-        text: OwnedFoldedString,
-    },
-
-    /// Authored constant `String` value selected as output.
-    ///
-    /// WHAT: carries a slot occurrence's own compile-time fallback as owned
-    /// structural text.
-    /// WHY: selecting the fallback is an authored output decision, so an empty
-    /// or whitespace-only constant still counts as emitted output for an
-    /// enclosing aggregate wrapper. Ordinary template `Text` keeps
-    /// formatting-only whitespace outside that classification.
-    ConstantText {
         text: OwnedFoldedString,
     },
 
@@ -442,7 +426,6 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_node(&head.replay, callback)?;
         }
         OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
@@ -555,7 +538,6 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             walk_owned_runtime_template_node_mut(&mut head.replay, callback)?;
         }
         OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }

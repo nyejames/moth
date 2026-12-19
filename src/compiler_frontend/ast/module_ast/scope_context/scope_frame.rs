@@ -238,6 +238,50 @@ impl ScopeArena {
     }
 }
 
+/// A nested template expression can finish before its enclosing loop has a
+/// TIR node. Keep the lexical binding identities until that node takes over.
+struct SlotLoopScope {
+    paths: [Option<PathId>; 2],
+    header: SourceSpan,
+    outer: Option<Rc<SlotLoopScope>>,
+}
+
+impl ScopeContext {
+    pub(crate) fn enter_slot_loop(
+        &mut self,
+        bindings: &crate::compiler_frontend::ast::ast_nodes::LoopBindings,
+        header: SourceSpan,
+    ) {
+        let mut arena = self.arena.borrow_mut();
+        let frame = arena.frame_mut(self.current_frame_id);
+        frame.slot_loop = Some(Rc::new(SlotLoopScope {
+            paths: [
+                bindings.item.as_ref().map(|item| item.id),
+                bindings.index.as_ref().map(|index| index.id),
+            ],
+            header,
+            outer: frame.slot_loop.take(),
+        }));
+    }
+
+    pub(crate) fn slot_loop_bindings(&self) -> impl Iterator<Item = (PathId, SourceSpan)> {
+        let active = self
+            .arena
+            .borrow()
+            .frame(self.current_frame_id)
+            .slot_loop
+            .clone();
+        std::iter::successors(active, |scope| scope.outer.clone()).flat_map(|scope| {
+            let header = scope.header;
+            scope
+                .paths
+                .into_iter()
+                .flatten()
+                .map(move |id| (id, header))
+        })
+    }
+}
+
 impl Default for ScopeArena {
     fn default() -> Self {
         Self::new()
@@ -309,6 +353,8 @@ pub(crate) struct ScopeFrame {
     /// Module constants live in the top-level `ResolvedConstantSet`; this path-keyed set owns only
     pub(crate) explicit_compile_time_constant_declarations: Option<Rc<FxHashSet<PathId>>>,
 
+    slot_loop: Option<Rc<SlotLoopScope>>,
+
     /// Parent frame holding visible ancestor declarations.
     parent: Option<ScopeFrameId>,
     /// The parent may acquire more locals before a retained child resumes.
@@ -328,6 +374,7 @@ impl ScopeFrame {
             local_declarations: Vec::with_capacity(declarations_capacity),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
+            slot_loop: None,
             parent: None,
             parent_len: 0,
             depth: 0,
@@ -343,6 +390,7 @@ impl ScopeFrame {
             local_declarations: Vec::new(),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
+            slot_loop: source.slot_loop.clone(),
             parent: Some(parent),
             parent_len: source.local_declarations.len() as u32,
             depth: source.depth + 1,

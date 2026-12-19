@@ -249,18 +249,25 @@ A stored insert can be used as a direct contribution to the receiving wrapper.
 An ordinary operand or function argument is a value position even inside a
 bracket construction. Complete the composition before using its result there.
 
-A named insert passes each direct child to the receiver separately. When the
-named slot collects a collection, such as a slot loop source, each child
-supplies its own element.
+Each direct child of a named insert contributes separately. For a slot of
+type `["[T]"]`, a `T` supplies one element. A compatible collection supplies
+all its elements in order, so an empty collection supplies none.
 
 [codeblock, $code "moth":
     cells #String = [loop from cell [String] |text|:{[text]}]
     pair #= [in cell:["a"]["b"]]
-    result #String = [cells:[pair]]
+    grouped #= [in cell:[:["a"]["b"]]]
+    words #[String] = ["a", "b"]
+    listed #[String] = [in cell:[words]]
+
+    separate #String = [cells:[pair]]      -- {a}{b}
+    together #String = [cells:[grouped]]   -- {ab}
+    spliced #String = [cells:[listed]]     -- {a}{b}
 ]
 
-The result is `{a}{b}`. Grouping both children in one inner template instead
-gives `{ab}`. Inline, stored and projected inserts keep the same boundaries.
+`grouped` builds one string before routing it. The single child in `listed`
+supplies two strings. Inline, stored and projected inserts keep the same
+boundaries. See @#slot-loops (Slot loops).
 
 ### Storage of structural helpers
 

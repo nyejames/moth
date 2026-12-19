@@ -110,29 +110,15 @@ pub(super) fn convert_runtime_slot_site(
     ))
 }
 
-/// Plants one plan-qualified contribution-source marker.
-///
-/// WHAT: constructs the only TIR splice representation used by runtime slot
-///       site planning. The marker always carries the active slot plan and the
-///       authored contribution facts it replaced.
-/// WHY: a marker without a plan cannot be checked against its owning source
-///      list, and nested plans may reuse the same local source index. The
-///      control-flow class travels on the marker because the marker can be
-///      classified long after the source drafts that knew the authored node are
-///      out of reach.
+/// Qualify each marker with its plan because nested plans can reuse a source index.
 pub(crate) fn push_runtime_slot_contribution_source(
     store: &mut TemplateIrStore,
     plan: TemplateSlotPlanId,
     source: RuntimeSlotContributionSourceId,
-    control_flow: bool,
     span: Option<SourceSpan>,
 ) -> TemplateIrNodeId {
     store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::RuntimeSlotContributionSource {
-            plan,
-            source,
-            control_flow,
-        },
+        TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source },
         span,
     ))
 }

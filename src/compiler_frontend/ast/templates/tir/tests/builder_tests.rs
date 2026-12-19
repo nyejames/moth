@@ -1,3 +1,6 @@
+//! Builds TIR directly to check how nodes acquire site and occurrence IDs
+//! and which identities survive when a new root reuses existing nodes.
+
 use super::super::node::{TemplateIr, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites};
 use super::super::store::TemplateIrStore;
 use super::super::summary::TemplateIrSummary;

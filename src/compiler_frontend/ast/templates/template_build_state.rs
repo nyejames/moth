@@ -23,16 +23,12 @@ pub(crate) struct TemplateBuildState {
     pub(crate) kind: TemplateType,
     pub(super) retained_slot_default: Option<Box<RetainedTemplateOperand>>,
     pub(crate) style: Style,
-    /// Authored `$note` or `if from` token span when this template carries one.
-    ///
-    /// WHAT: parser-local copy of the directive location; `Template` keeps it durable.
-    /// WHY: the durable template span starts at the opener, while the diagnostics that reject a
-    ///      body-only directive outside a template body report at the directive token.
+    /// The parser records the `$note`, `if from` or `from` site here until
+    /// `Template` takes it. Only notes and guards need the child placement check.
     pub(crate) body_only_directive_span: Option<SourceSpanCover>,
     /// Authored `in` token span when the head declares a slot insert helper.
     ///
-    /// WHAT: transient parser-local copy of the helper directive location; the TIR side table
-    ///       keeps it durable.
+    /// WHAT: the parser retains the keyword site until the TIR side table can store it.
     /// WHY: finalization rejects an escaped helper at the authored `in`, not at the template
     ///      opener, so a multiline helper reports its placement line. The head parser runs before
     ///      `TemplateConstructionContext::finish` allocates the TIR root, so the span has no store

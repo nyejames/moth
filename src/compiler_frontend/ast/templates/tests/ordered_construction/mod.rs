@@ -33,7 +33,6 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 mod capacity;
 mod declarations;
-mod decorators;
 mod diagnostics;
 mod inactive_capacity;
 mod inference;

@@ -1,3 +1,6 @@
+//! Checks schema-driven MON decoding, including how nested failures retain
+//! their input paths and spans and where the reader charges resource limits.
+
 use super::*;
 use crate::{Field, Limits, Schema, SchemaType, Variant};
 

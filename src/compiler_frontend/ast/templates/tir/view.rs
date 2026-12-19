@@ -54,7 +54,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::templates::template::Template;
 
-use super::node::{TemplateIr, TemplateIrNode, TirSlotPlaceholder};
+use super::node::{TemplateIr, TemplateIrNode};
 use crate::compiler_frontend::source::SourceSpan;
 
 use super::overlays::{
@@ -106,10 +106,11 @@ pub(super) fn structural_transition_context(
 ) -> TemplateViewContext {
     TemplateViewContext {
         expression_overlay: parent_context.expression_overlay,
-        slot_resolution: reference_phase
-            .is_at_least(TemplateTirPhase::Composed)
-            .then_some(referenced_context.slot_resolution)
-            .flatten(),
+        slot_resolution: if reference_phase.is_at_least(TemplateTirPhase::Composed) {
+            referenced_context.slot_resolution
+        } else {
+            parent_context.slot_resolution
+        },
     }
 }
 
@@ -281,9 +282,8 @@ impl<'a> TirView<'a> {
 
     /// Enters a structural child while retaining the current complete expression overlay.
     ///
-    /// Parsed references cannot yet authorize their slot or wrapper dimensions. Composed and
-    /// later references carry those dimensions, while the current root overlay remains the
-    /// expression authority for the complete structural subtree.
+    /// A parsed child inherits the parent's slot resolution. From composition onwards
+    /// the child supplies its own slot resolution, even when it has no overrides.
     pub(crate) fn structural_child(
         &self,
         reference: super::refs::TemplateTirChildReference,
@@ -383,14 +383,6 @@ impl<'a> TirView<'a> {
     /// Borrows the store that owns this view.
     pub(crate) fn store(&self) -> &'a TemplateIrStore {
         self.store
-    }
-
-    /// Looks up a slot placeholder by occurrence.
-    pub(crate) fn slot_placeholder(
-        &self,
-        occurrence: SlotOccurrenceId,
-    ) -> Option<&'a TirSlotPlaceholder> {
-        self.store.slot_placeholder(occurrence)
     }
 
     /// A forwarded receiver is filled by the outer application, not by

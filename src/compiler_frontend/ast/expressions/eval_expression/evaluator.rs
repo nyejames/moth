@@ -336,8 +336,14 @@ fn evaluate_expression_inner(
         path_fork,
         value_mode.as_owned(),
     )?;
-    // The occurrence anchors at its first operand; operator facts keep the exact operator span.
-    let root = if expressions.view_owned(root)?.span() != span {
+    // Logical operations have no separate resolved facts. Keep their operator
+    // site rather than replacing it with an unrelated left operand.
+    let resolved = expressions.view_owned(root)?;
+    let root = if resolved.span() != span
+        && !matches!(
+            resolved.operation(),
+            ExpressionOperationView::LogicalBinary { .. }
+        ) {
         let mut input = expressions
             .view_owned(root)?
             .to_completed_input(expressions)?;

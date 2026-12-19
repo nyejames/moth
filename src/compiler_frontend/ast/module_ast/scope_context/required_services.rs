@@ -10,6 +10,7 @@ use super::*;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
+use crate::compiler_frontend::headers::binding_environment::NamespaceValueMember;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::traits::ids::TraitId;
@@ -60,9 +61,9 @@ impl ScopeContext {
         const_values.value_for_path(path)
     }
 
-    /// A prepared body already resolved this path in its declaring file. Execution may use a
-    /// different caller scope, while the declaration and its explicit constant binding still
-    /// belong to the current module's stores.
+    /// Read a canonical module path already resolved in the declaring file.
+    /// A namespace member need not be visible as a bare name, and a prepared
+    /// body can execute in a different caller scope. Neither changes its binding.
     pub(crate) fn prepared_module_constant_value(
         &self,
         path: &PathId,
@@ -74,7 +75,7 @@ impl ScopeContext {
             .flatten()
     }
 
-    /// Apply ordinary visibility and authored `#` provenance before reading folded content.
+    /// Apply source visibility and authored `#` provenance before reading folded content.
     pub(crate) fn explicit_constant_value(
         &self,
         path: &PathId,
@@ -82,6 +83,19 @@ impl ScopeContext {
         const_values: &ConstValueStore,
     ) -> Option<ConstValueId> {
         if let Some(value) = self.resolved_module_constant_value(path, const_values) {
+            return Some(value);
+        }
+
+        // A namespace-only constant may be re-exported under a different
+        // spelling. Only a visible member targeting this declaration admits it.
+        if let Some(value) = self.prepared_module_constant_value(path, const_values)
+            && let Some(visibility) = &self.shared.file_visibility
+            && visibility.visible_namespace_records.values().any(|record| {
+                record.value_members.values().any(|member| {
+                    matches!(member, NamespaceValueMember::SourceDeclaration(target) if target.local_path() == path)
+                })
+            })
+        {
             return Some(value);
         }
 

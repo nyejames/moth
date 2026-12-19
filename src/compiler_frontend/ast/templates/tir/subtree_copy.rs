@@ -334,18 +334,10 @@ fn copy_tir_node_with_active_slot_plan(
             Ok(node_id)
         }
 
-        TemplateIrNodeKind::RuntimeSlotContributionSource {
-            plan,
-            source,
-            control_flow,
-        } => {
+        TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source } => {
             copy_state.record_runtime_slot_contribution_source();
             let node_id = store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::RuntimeSlotContributionSource {
-                    plan,
-                    source,
-                    control_flow,
-                },
+                TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source },
                 span,
             ));
             Ok(node_id)
@@ -450,9 +442,7 @@ fn copy_tir_node_with_active_slot_plan(
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
-            // Keep the copied summary equal to `summarize_existing_root`: a guard makes
-            // output conditional.
-            copy_state.record_control_flow();
+            copy_state.update_depth();
             copy_state.enter_depth();
             let body = copy_tir_node_with_active_slot_plan(
                 body,
@@ -473,7 +463,7 @@ fn copy_tir_node_with_active_slot_plan(
             selector_site_id,
             body,
         } => {
-            copy_state.record_control_flow();
+            copy_state.update_depth();
             copy_state.enter_depth();
             let new_body = copy_tir_node_with_active_slot_plan(
                 body,
@@ -509,7 +499,7 @@ fn copy_tir_node_with_active_slot_plan(
             aggregate_wrapper,
             slot_source,
         } => {
-            copy_state.record_control_flow();
+            copy_state.update_depth();
             copy_state.enter_depth();
             let new_slot_source = slot_source
                 .map(|slot_source| {
@@ -611,7 +601,6 @@ fn copy_tir_node_with_active_slot_plan(
                     body,
                     render_unit,
                 } => {
-                    copy_state.record_control_flow();
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
@@ -637,7 +626,6 @@ fn copy_tir_node_with_active_slot_plan(
                     body,
                     render_unit,
                 } => {
-                    copy_state.record_control_flow();
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
@@ -665,7 +653,6 @@ fn copy_tir_node_with_active_slot_plan(
                     body,
                     render_unit,
                 } => {
-                    copy_state.record_control_flow();
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
@@ -694,7 +681,6 @@ fn copy_tir_node_with_active_slot_plan(
                     kind,
                     render_unit,
                 } => {
-                    copy_state.record_control_flow();
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
@@ -753,6 +739,7 @@ fn copy_retained_control_flow_body(
     copy_state: &mut TirCopyState,
     mut identity_remap: Option<&mut TirCopyIdentityRemap>,
 ) -> Result<(TemplateIrNodeId, Option<RetainedControlFlowRenderUnit>), TemplateError> {
+    copy_state.update_depth();
     copy_state.enter_depth();
     let copied_body = copy_tir_node_with_active_slot_plan(
         body,

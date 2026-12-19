@@ -277,7 +277,7 @@ pub(crate) enum TemplateIrNodeKind {
     /// Structural slot placeholder awaiting composition.
     Slot { placeholder: TirSlotPlaceholder },
 
-    /// Unresolved presence guard authored by a `if from` directive.
+    /// Unresolved `if from` presence guard.
     ///
     /// WHAT: pairs the receiving slot key with the authored guard body, a
     /// [`TemplateIrNodeKind::ChildTemplate`] edge to a template that owns the
@@ -296,7 +296,7 @@ pub(crate) enum TemplateIrNodeKind {
         body: TemplateIrNodeId,
     },
 
-    /// Content contributed by an `in` directive.
+    /// Content supplied by a named `in` insert.
     InsertContribution { template: TemplateIrId },
 
     /// One conditional selector and its selected body.
@@ -385,14 +385,6 @@ pub(crate) enum TemplateIrNodeKind {
     RuntimeSlotContributionSource {
         plan: TemplateSlotPlanId,
         source: RuntimeSlotContributionSourceId,
-
-        /// Whether the source root emits only through template control flow.
-        ///
-        /// WHAT: lets the shared control-flow classifier answer for a marker
-        /// exactly as it answers for an authored conditional or loop root.
-        /// WHY: render-unit and subtree classification happen before the runtime
-        /// source can be evaluated, so the marker must keep the authored class.
-        control_flow: bool,
     },
 
     /// Payload-free position of one numeric-dependent template position.

@@ -316,8 +316,18 @@ pub(crate) fn classify_template_from_effective_tir<'a>(
             } else {
                 TemplatePreparationMode::Value
             };
-            let prepared =
-                prepare_required_template(&view, expression_builder, const_values, scope, mode)?;
+            // A nested argument's template view omits its enclosing slot
+            // loops. Admit their bindings for classification only. The
+            // enclosing TIR checks their use at the call itself.
+            let bindings: Vec<_> = scope.slot_loop_bindings().map(|(id, _)| id).collect();
+            let prepared = prepare_required_template(
+                &view,
+                expression_builder,
+                const_values,
+                scope,
+                mode,
+                &bindings,
+            )?;
             // The selector can itself be a staged call. Validate an otherwise
             // eligible argument even when selection will skip the callee.
             if scope.stages_expression_calls()
@@ -331,6 +341,7 @@ pub(crate) fn classify_template_from_effective_tir<'a>(
                     const_values,
                     scope,
                     TemplatePreparationMode::ConstRequired,
+                    &bindings,
                 )?
             } else {
                 prepared
@@ -350,6 +361,7 @@ pub(super) fn prepare_required_template(
     constants: &ConstValueStore,
     scope: &ScopeContext,
     mode: TemplatePreparationMode,
+    const_bound_paths: &[PathId],
 ) -> Result<TemplatePreparation, TemplateError> {
     let eager = scope.completes_calls_eagerly();
     let executables = if eager {
@@ -364,7 +376,7 @@ pub(super) fn prepare_required_template(
         constants,
         mode,
         scope,
-        &[],
+        const_bound_paths,
         prepared.as_deref(),
     )
 }

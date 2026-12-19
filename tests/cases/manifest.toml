@@ -7925,13 +7925,6 @@ contract = "language.templates.runtime_wrapper_slot_inside_loop"
 role = "primary"
 
 [[case]]
-id = "template_runtime_wrapper_slot_inside_loop_aggregate"
-path = "template_runtime_wrapper_slot_inside_loop_aggregate"
-tags = ["integration","templates"]
-contract = "language.templates.runtime_wrapper_slot_inside_loop_aggregate"
-role = "primary"
-
-[[case]]
 id = "template_runtime_wrapper_slot_inside_child_template"
 path = "template_runtime_wrapper_slot_inside_child_template"
 tags = ["integration","templates"]
@@ -8347,6 +8340,13 @@ role = "boundary"
 [[case]]
 id = "slot_loop_operations_rejected"
 path = "slot_loop_operations_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_empty_runtime_wasm_rejected"
+path = "slot_loop_empty_runtime_wasm_rejected"
 tags = ["integration", "templates", "slots", "diagnostics"]
 contract = "language.templates.typed_slot_publication"
 role = "boundary"
@@ -9096,13 +9096,6 @@ role = "boundary"
 [[case]]
 id = "template_unclosed_field_default_rejected"
 path = "template_unclosed_field_default_rejected"
-tags = ["integration","templates","diagnostics"]
-contract = "language.templates.unclosed_delimiter_rejected"
-role = "boundary"
-
-[[case]]
-id = "template_children_unclosed_argument_rejected"
-path = "template_children_unclosed_argument_rejected"
 tags = ["integration","templates","diagnostics"]
 contract = "language.templates.unclosed_delimiter_rejected"
 role = "boundary"

@@ -1036,7 +1036,7 @@ pub(super) fn fold_tir_loop(
                     "TIR fold: slot loop header lost its TIR source.",
                 )
             })?;
-            if fold_input.projection_enabled {
+            if fold_input.projects_pattern() {
                 let source_result =
                     fold_slot_loop_source(slot_source.source, fold_context, fold_input)?;
                 let TemplateFoldResult {

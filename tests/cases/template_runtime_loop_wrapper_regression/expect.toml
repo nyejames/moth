@@ -1,7 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = [
-    "<li>onetwo</li>",
-]
-rendered_output_not_contains = ["<li></li>"]
+rendered_output_exact = "<ul><li>onetwo</li></ul>|"

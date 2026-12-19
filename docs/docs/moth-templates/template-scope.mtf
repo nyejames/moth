@@ -75,11 +75,24 @@ The qualified expression inserts the helper's string.
 
 ### Nested templates
 
-Nested templates inside a `.mtf` body are valid. A nested template with no explicit directive defaults to `$md`. Any explicit directive (such as `$raw`, `$html`, `$code`, `$css` or `$escape_html`) overrides the moth template Markdown default for that nested template.
+In a `.mtf` file, ordinary nested bodies, `if from` guards and `loop from`
+slot loops default to `$md` even inside a `$html` template. An explicit
+formatter such as `$raw` overrides the default for its own body.
 
 [codeblock, $code "text":
     [$raw: <div>Raw HTML output</div>]
 ]
+
+An `in` insert doesn't inherit Markdown. For example, if a wrapper has a
+`summary` slot, these inserts supply different text:
+
+[codeblock, $code "text":
+    [in summary:**bold**]
+    [in summary, $md:**bold**]
+]
+
+The first supplies the literal `**bold**`. The second requests Markdown
+and supplies `<p><strong>bold</strong></p>`.
 
 ### Constants versus runtime values
 

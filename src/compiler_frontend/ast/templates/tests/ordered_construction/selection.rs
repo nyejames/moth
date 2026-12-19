@@ -63,6 +63,34 @@ fn presence_only_inline_insert_checks_calls_without_executing_them() {
 }
 
 #[test]
+fn unresolved_guard_cannot_cross_a_skipped_aggregate_wrapper() {
+    for source in [
+        "Record = |value I32|\n\
+         number #{this Record -> I32: return this.value}\n\
+         author #String = [..\"prefix\", loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
+         result #= author\n",
+        "Record = |value I32|\n\
+         number #{this Record -> I32: return this.value}\n\
+         prefix #String = \"prefix\"\n\
+         author #String = [..prefix, $html, loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
+         result #= author\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let error = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.supplied_guard_across_skipped_wrapper"),
+        );
+        let span = ast_error_primary_span(error).expect("authored guard");
+        let extended = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
+        let range = span.resolve_with(
+            extended.resolver_for(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT),
+        );
+        assert_eq!(range.start() as usize, source.find("[if from").unwrap());
+    }
+}
+
+#[test]
 fn discarded_calls_keep_typed_projections_and_cast_requirements() {
     for method in ["", "number #{this Record -> I32: return this.value}\n"] {
         let declarations = format!(

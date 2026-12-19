@@ -7,18 +7,19 @@
 //! placeholders replay it. Every site renders a marker for each routed source,
 //! so the source plan stays the only owner of the authored contribution.
 
-use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotSiteId};
+use super::types::RuntimeSlotSiteId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateSlotPlanId,
-    TemplateSlotSitePlan, TirSlotPlaceholder, TirSlotPlaceholderRef, collect_tir_slot_placeholders,
+    TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
+    TemplateSlotContributionSourcePlan, TemplateSlotPlanId, TemplateSlotSitePlan,
+    TirSlotPlaceholder, TirSlotPlaceholderRef, collect_tir_slot_placeholders,
     push_runtime_slot_contribution_source,
 };
 use crate::compiler_frontend::source::SourceSpan;
 
 pub(super) struct RuntimeWrapperSitePlanBuilder<'a> {
-    pub(super) sources: &'a [RuntimeSlotContributionSourceDraft],
+    pub(super) sources: &'a [TemplateSlotContributionSourcePlan],
     pub(super) slot_plan_id: TemplateSlotPlanId,
     pub(super) store: &'a mut TemplateIrStore,
 }
@@ -51,15 +52,14 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
         let mut fill_roots = Vec::new();
 
         for source in self.sources {
-            if source.source.target != placeholder.key {
+            if source.target != placeholder.key {
                 continue;
             }
             fill_roots.push(push_runtime_slot_contribution_source(
                 self.store,
                 self.slot_plan_id,
-                source.source.source,
-                source.control_flow,
-                source.source.span,
+                source.source,
+                source.span,
             ));
         }
 

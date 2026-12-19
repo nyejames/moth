@@ -554,11 +554,11 @@ fn head_items_share_receiver(
                     // Structural keyword forms shape the control's own output, but they
                     // never open the receiver that a nested payload must resolve first.
                     TokenTag::FROM | TokenTag::IN => !receiver_only,
-                    TokenTag::IF
-                        if next_meaningful_tag_in(cursor, position + 1, end)
-                            == Some(TokenTag::FROM) =>
-                    {
-                        !receiver_only
+                    TokenTag::IF if !receiver_only => {
+                        let next = cursor.after_newlines(position + 1);
+                        next < end
+                            && cursor.token_ref_at(next).map(|token| token.tag())
+                                == Some(TokenTag::FROM)
                     }
                     TokenTag::STYLE_DIRECTIVE => !receiver_only,
                     _ => false,
@@ -624,11 +624,8 @@ fn inline_template_opens_receiver(
         return Ok(false);
     }
     let head_end = head.body_start.unwrap_or(close);
-    if find_head_structural_keyword(cursor, opening + 1, head_end, |kind| {
-        matches!(
-            kind,
-            HeadStructuralKeyword::SlotDeclaration | HeadStructuralKeyword::PresenceGuard
-        ) || !receiver_only && kind == HeadStructuralKeyword::Insert
+    if find_head_structural_keyword(cursor, opening + 1, head_end, |tag| {
+        tag == TokenTag::FROM || !receiver_only && tag == TokenTag::IN
     })
     .is_some()
     {
@@ -673,11 +670,8 @@ pub(crate) fn body_receiver_evidence(
             position += 1;
             continue;
         };
-        if find_head_structural_keyword(cursor, position + 1, child_close, |kind| {
-            matches!(
-                kind,
-                HeadStructuralKeyword::SlotDeclaration | HeadStructuralKeyword::PresenceGuard
-            )
+        if find_head_structural_keyword(cursor, position + 1, child_close, |tag| {
+            tag == TokenTag::FROM
         })
         .is_some()
         {
@@ -835,27 +829,6 @@ fn skip_carrier_layout(
     }
 }
 
-/// The structural template-head keyword forms that can affect output or receiver shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HeadStructuralKeyword {
-    SlotDeclaration,
-    Insert,
-    PresenceGuard,
-}
-
-/// Return the first meaningful token tag in `start..end`, skipping authored newlines.
-fn next_meaningful_tag_in(cursor: &AstCursor<'_>, start: usize, end: usize) -> Option<TokenTag> {
-    let mut position = start;
-    while position < end {
-        let tag = cursor.token_ref_at(position)?.tag();
-        if tag != TokenTag::NEWLINE {
-            return Some(tag);
-        }
-        position += 1;
-    }
-    None
-}
-
 /// Preselect the named argument before parsing head operands, even when `[in ...]` follows one.
 /// The structural keyword parser still owns syntax validation for the target.
 pub(crate) fn named_insert_head_target(
@@ -866,9 +839,9 @@ pub(crate) fn named_insert_head_target(
     let Some(end) = cursor.bracket_closer_position(opening) else {
         return Ok(None);
     };
-    let Some(directive) = find_head_structural_keyword(cursor, opening + 1, end, |kind| {
-        kind == HeadStructuralKeyword::Insert
-    }) else {
+    let Some(directive) =
+        find_head_structural_keyword(cursor, opening + 1, end, |tag| tag == TokenTag::IN)
+    else {
         return Ok(None);
     };
     let target = cursor.after_newlines(directive + 1);
@@ -883,12 +856,13 @@ pub(crate) fn named_insert_head_target(
         .map(super::super::template::SlotKey::named))
 }
 
-/// Match a structural keyword form on this bracket's own head, not inside its operands.
+/// Search only this bracket's head. Reads, guards and slot loops all expose
+/// `from` at this depth. The parser distinguishes their grammar.
 fn find_head_structural_keyword(
     cursor: &AstCursor<'_>,
     mut position: usize,
     end: usize,
-    matches_kind: impl Fn(HeadStructuralKeyword) -> bool,
+    matches_tag: impl Fn(TokenTag) -> bool,
 ) -> Option<usize> {
     let mut depth = NestingDepth::default();
     while position < end {
@@ -900,35 +874,8 @@ fn find_head_structural_keyword(
             if tag == TokenTag::START_TEMPLATE_BODY {
                 break;
             }
-            let keyword = match tag {
-                TokenTag::FROM => Some((HeadStructuralKeyword::SlotDeclaration, position + 1)),
-                TokenTag::IN => Some((HeadStructuralKeyword::Insert, position + 1)),
-                TokenTag::IF => {
-                    let mut from_position = position + 1;
-                    let mut found = None;
-                    while from_position < end {
-                        let next_tag = cursor.token_ref_at(from_position).map(|token| token.tag());
-                        if next_tag == Some(TokenTag::NEWLINE) {
-                            from_position += 1;
-                            continue;
-                        }
-                        if next_tag == Some(TokenTag::FROM) {
-                            found = Some(from_position);
-                        }
-                        break;
-                    }
-                    found.map(|from_position| {
-                        (HeadStructuralKeyword::PresenceGuard, from_position + 1)
-                    })
-                }
-                _ => None,
-            };
-            if let Some((kind, keyword_end)) = keyword {
-                if matches_kind(kind) {
-                    return Some(position);
-                }
-                position = keyword_end;
-                continue;
+            if matches_tag(tag) {
+                return Some(position);
             }
         }
         if tag == TokenTag::TEMPLATE_HEAD

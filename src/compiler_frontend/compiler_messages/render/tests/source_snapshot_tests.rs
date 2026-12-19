@@ -14,6 +14,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
     duplicate_declaration, unknown_value_name,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     DurableLabelMessage, GenericSubstitutionDiagnostic, LabelDraftMessage,
@@ -25,12 +26,15 @@ use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnos
 use crate::compiler_frontend::compiler_messages::render::dev_server::render_compilation_result_html;
 use crate::compiler_frontend::compiler_messages::render::subject::DiagnosticSubject;
 use crate::compiler_frontend::compiler_messages::render::terminal::{
-    format_label_messages_view, format_terminal_source_frame_for_test,
+    format_guidance_view, format_label_messages_view, format_terminal_source_frame_for_test,
 };
 use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_view;
 use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticRenderContext, compact_label_message_text, primary_caret_padding,
     primary_underline_length,
+};
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateStructureReason, SlotLoopOperation,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityContext, FrozenIdentityHandle, LocalSpan, SourceDatabase,
@@ -329,6 +333,69 @@ fn inline_span(source: SourceId, start: u32, length: u32) -> SourceSpan {
         source,
         LocalSpan::exact(start, length, &mut builder).expect("test span should fit inline"),
     )
+}
+
+#[test]
+fn slot_loop_remedies_keep_pipe_examples_out_of_terse_fields() {
+    let directory = tempfile::tempdir().expect("test directory");
+    let mut strings = StringTable::new();
+    let text = concat!(
+        "a #String = [loop from [I32]:x]\n",
+        "b #String = [1, loop from [I32] |n|:[n]]\n",
+        "c #String = [loop from [I32] |n|:[n + 1]]\n",
+    );
+    let (database, source) =
+        retained_source_database(directory.path(), "slots.moth", text, &mut strings);
+    let identity = FrozenIdentityContext::from_parts(strings, database);
+    let context = DiagnosticRenderContext::new(identity.strings()).with_frozen_identity(&identity);
+    for (reason, token, location, remedy, example) in [
+        (
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
+            ":x",
+            "1:29",
+            "item name between pipes",
+            "|item|",
+        ),
+        (
+            InvalidTemplateStructureReason::SlotLoopSharedHead,
+            "loop from [I32] |n|",
+            "2:17",
+            "own template",
+            "|item|",
+        ),
+        (
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
+                operation: SlotLoopOperation::Arithmetic,
+            },
+            "+",
+            "3:37",
+            "ordinary loop",
+            "|product|",
+        ),
+    ] {
+        let start = text
+            .find(token)
+            .expect("fixture contains the offending token");
+        let compact = compact_draft_for_test(invalid_template_structure(
+            reason,
+            Some(inline_span(source, start as u32, 1)),
+        ));
+        let view = compact.first().expect("slot loop diagnosis");
+        let terse = format_terse_diagnostic_view(view, context);
+        let fields: Vec<_> = terse.split('|').collect();
+        assert_eq!(fields.len(), 5, "{terse}");
+        assert_eq!(
+            &fields[..4],
+            ["E", "MOTH-SYNTAX-0022", "src/slots.moth", location]
+        );
+        assert!(fields[4].contains(remedy), "{terse}");
+        assert!(!fields[4].contains('/'), "{terse}");
+        let guidance = format_guidance_view(view, context);
+        assert!(
+            guidance.iter().any(|line| line.contains(example)),
+            "{guidance:?}"
+        );
+    }
 }
 
 #[test]

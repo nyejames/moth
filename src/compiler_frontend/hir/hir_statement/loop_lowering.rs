@@ -1560,7 +1560,7 @@ impl<'a> HirBuilder<'a> {
             runtime,
             span_ref,
             *span_ref,
-            None,
+            *span_ref,
             LoopBodyEmitter {
                 first_entry,
                 body: emit_body,

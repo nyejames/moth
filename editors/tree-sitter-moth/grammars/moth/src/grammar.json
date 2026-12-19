@@ -6894,8 +6894,25 @@
       ]
     },
     "_slot_read_head": {
-      "type": "SYMBOL",
-      "name": "slot_read"
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "slot_read"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
     },
     "_slot_loop_head": {
       "type": "SEQ",
@@ -6978,20 +6995,12 @@
           }
         },
         {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "FIELD",
-              "name": "bindings",
-              "content": {
-                "type": "SYMBOL",
-                "name": "loop_bindings"
-              }
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
+          "type": "FIELD",
+          "name": "bindings",
+          "content": {
+            "type": "SYMBOL",
+            "name": "loop_bindings"
+          }
         }
       ]
     },
@@ -7669,6 +7678,18 @@
         {
           "type": "SYMBOL",
           "name": "slot_guard"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         }
       ]
     },
@@ -7690,6 +7711,18 @@
         {
           "type": "SYMBOL",
           "name": "slot_guard"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         }
       ]
     },

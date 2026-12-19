@@ -23,6 +23,7 @@ local_grouped_fill #= (fill)
 local_file_card #= @article.mtf
 local_grouped_file_card #= ((@article.mtf))
 local_selected_loop #String = [:[if from flag:[loop 0 to 1 |i|:[i][" "]]][from]]
+local_space #String = [:[if from flag:[if true: ]][from]]
 local_skipped_guard #String = [:[if from flag:[if false:never]]]
 local_mixed_skip #= [:[loop 0 to 0 |i|:never][loop false:never][if false:never][from]]
 local_prefix #String = [:[from pre]]
@@ -51,6 +52,12 @@ grouped_fill #= [:|[local_printing, local_grouped_fill:]/[imported.printing, imp
 file_values #= [:|[local_file_card:]/[local_grouped_file_card:]/[imported.file_card:]/[imported.grouped_file_card:]/[forwarded.file_card:]/[forwarded.grouped_file_card:]]
 selected_loop #= [:|[box:[local_selected_loop:[in flag:]]]/[box:[imported.selected_loop:[in flag:]]]/[box:[forwarded.selected_loop:[in flag:]]]]
 no_output #= [:|[box:[local_skipped_guard:[in flag:]]]/[box:[imported.skipped_guard:[in flag:]]]/[box:[forwarded.skipped_guard:[in flag:]]]/[box:[local_mixed_skip:]]]
+
+-- Only the space inside the selected `if` is content. Layout beside the insert
+-- must not add characters. Empty text selects the wrapper, absence skips it.
+space_group #= [:[wrap, loop 0 to 1:[local_space: [in flag:] ]]/[wrap, loop 0 to 1:[imported.space: [in flag:] ]]/[wrap, loop 0 to 1:[forwarded.space: [in flag:] ]]]
+empty_group #= [:|[wrap, loop 0 to 1:[local_space:[""]]]/[wrap, loop 0 to 1:[imported.space:[""]]]/[wrap, loop 0 to 1:[forwarded.space:[""]]]]
+absent_group #= [:|[wrap, loop 0 to 1:[local_space:]]/[wrap, loop 0 to 1:[imported.space:]]/[wrap, loop 0 to 1:[forwarded.space:]]]
 
 bare_head #= [:[local:Head]/[imported.card:Head]/[forwarded.card:Head]]
 grouped_head #= [:|[((local)):Head]/[((imported.card)):Head]/[((forwarded.card)):Head]]
@@ -83,9 +90,19 @@ render_no_output {show Bool -> String:
     return [:|[wrap, loop 0 to 1:[local_skipped_guard:[in flag:]][if show:extra]]/[wrap, loop 0 to 1:[imported.skipped_guard:[in flag:]][if show:extra]]/[wrap, loop 0 to 1:[forwarded.skipped_guard:[in flag:]][if show:extra]]/[wrap, loop 0 to 1:[local_mixed_skip:][if show:extra]]]
 }
 
+render_groups {
+    show Bool -> String
+:
+    spaces = [:[wrap, loop 0 to 1:[local_space: [in flag:] ][if show:extra]]/[wrap, loop 0 to 1:[imported.space: [in flag:] ][if show:extra]]/[wrap, loop 0 to 1:[forwarded.space: [in flag:] ][if show:extra]]]
+    empty = [:|[wrap, loop 0 to 1:[local_space:[""]][if show:extra]]/[wrap, loop 0 to 1:[imported.space:[""]][if show:extra]]/[wrap, loop 0 to 1:[forwarded.space:[""]][if show:extra]]]
+    absent = [:|[wrap, loop 0 to 1:[local_space:][if show:extra]]/[wrap, loop 0 to 1:[imported.space:][if show:extra]]/[wrap, loop 0 to 1:[forwarded.space:][if show:extra]]]
+    return [:[spaces][empty][absent]]
+}
+
 read_alias { -> String:
     a = local_text
     b = a
     return [:[b]]
 }
 ~[:[defaults]["\n"][empty_fill]["\n"][guard_fill]["\n"][printed_fill]["\n"][absent_closed]["\n"][empty_closed]["\n"]|[render(false)]["\n"][guard_only][grouped][grouped_fill][file_values]["\n"][selected_loop][no_output]["\n"][render_explicit(false)][render_selection(false)][render_no_output(false)]|[read_alias()]["\n"][bare_head][grouped_head]["\n"][bare_field][grouped_field][decorators][file_decorators][file_heads][bare_alias]]
+~[:[space_group][empty_group][absent_group]["\n"][render_groups(false)]]

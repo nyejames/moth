@@ -1,3 +1,6 @@
+//! Tests TIR shape counts, malformed-tree rejection and summary recomputation
+//! when formatters publish derived templates.
+
 use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind};
 use super::super::refs::TemplateTirChildReference;
 use super::super::slot_plan::push_runtime_slot_contribution_source;
@@ -26,11 +29,9 @@ fn empty_summary_has_zero_counts_and_false_flags() {
     assert_eq!(summary.slot_count, 0);
     assert_eq!(summary.runtime_slot_site_count, 0);
     assert_eq!(summary.insert_contribution_count, 0);
-    assert_eq!(summary.wrapper_count, 0);
     assert_eq!(summary.max_depth, 0);
     assert!(!summary.has_slots());
-    assert_eq!(summary.insert_contribution_count, 0);
-    assert!(!summary.has_control_flow);
+    assert!(!summary.has_open_slots_or_guards());
 }
 
 #[test]
@@ -42,7 +43,6 @@ fn record_helpers_preserve_summary_shape_contracts() {
     summary.record_dynamic_expression();
     summary.record_child_template();
     summary.record_child_template();
-    summary.record_control_flow();
     summary.record_runtime_slot_site();
     summary.record_insert_contribution();
 
@@ -53,7 +53,6 @@ fn record_helpers_preserve_summary_shape_contracts() {
     assert_eq!(summary.child_template_count, 2);
     assert_eq!(summary.runtime_slot_site_count, 1);
     assert!(!summary.has_slots());
-    assert!(summary.has_control_flow);
     assert_eq!(summary.insert_contribution_count, 1);
 
     let mut unresolved_slot_summary = TemplateIrSummary::empty();
@@ -80,7 +79,6 @@ fn contribution_source_marker_recompute_records_the_source_count() {
         &mut store,
         plan,
         RuntimeSlotContributionSourceId(0),
-        false,
         None,
     );
     let sequence = store.push_node(TemplateIrNode::new(
@@ -94,35 +92,10 @@ fn contribution_source_marker_recompute_records_the_source_count() {
 
     assert_eq!(recomputed.runtime_slot_contribution_source_count, 1);
     assert_eq!(recomputed.runtime_slot_site_count, 0);
-    assert!(!recomputed.has_control_flow());
 }
 
 #[test]
-fn control_flow_contribution_marker_recompute_records_control_flow() {
-    let mut store = TemplateIrStore::new();
-    let plan = store.push_slot_plan(super::super::slot_plan::TemplateSlotPlan {
-        contribution_sources: vec![],
-        slot_sites: vec![],
-    });
-    let marker = push_runtime_slot_contribution_source(
-        &mut store,
-        plan,
-        RuntimeSlotContributionSourceId(0),
-        true,
-        None,
-    );
-
-    let recomputed = summarize_existing_root(&store, marker).expect("a marker root has no cycle");
-
-    assert_eq!(recomputed.runtime_slot_contribution_source_count, 1);
-    assert!(
-        recomputed.has_control_flow(),
-        "a marker's summary must preserve the conditional emission class of its source"
-    );
-}
-
-#[test]
-fn supplied_guard_recompute_records_control_flow() {
+fn supplied_guard_keeps_a_receiver_open_without_a_slot_read() {
     let mut store = TemplateIrStore::new();
     let body = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::Sequence { children: vec![] },
@@ -138,10 +111,8 @@ fn supplied_guard_recompute_records_control_flow() {
 
     let recomputed = summarize_existing_root(&store, guard).expect("a guard root has no cycle");
 
-    assert!(
-        recomputed.has_control_flow(),
-        "a guard may emit nothing, so its summary must record control flow"
-    );
+    assert_eq!(recomputed.slot_count, 0);
+    assert!(recomputed.has_open_slots_or_guards());
 }
 
 #[test]

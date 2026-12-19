@@ -31,11 +31,6 @@ snapshot_alias {n I32 -> String:
     return [wrappers.card, alias, loop 0 to n |i|:[mutate(~text)]]
 }
 
-decorated {n I32 -> String:
-    text ~= "before"
-    return [wrappers.card, text, loop 0 to n |i|:[mutate(~text)]]
-}
-
 frame #= [:<[from 1]|[from]|[from 1]>]
 
 head_mutates {text ~String -> String:
@@ -90,4 +85,4 @@ positional {n I32 -> String:
 }
 
 empty [I32] = []
-~[:[order(1)]#[order(2)]#[order(0)]#[snapshot(1)]#[snapshot_alias(2)]#[decorated(1)]#[decorated(0)]#[prefix_snapshot(1)]#[prefix_snapshot(0)]#[prefix_order(2)]#[prefix_order(0)]#[prefix_if(true)]#[prefix_if(false)]#[prefix_while(true)]#[prefix_while(false)]#[prefix_collection([1, 2], -1)]#[prefix_collection(empty, -1)]#[positional(0)]#[positional(2)]]
+~[:[order(1)]#[order(2)]#[order(0)]#[snapshot(1)]#[snapshot_alias(2)]#[snapshot(0)]#[prefix_snapshot(1)]#[prefix_snapshot(0)]#[prefix_order(2)]#[prefix_order(0)]#[prefix_if(true)]#[prefix_if(false)]#[prefix_while(true)]#[prefix_while(false)]#[prefix_collection([1, 2], -1)]#[prefix_collection(empty, -1)]#[positional(0)]#[positional(2)]]

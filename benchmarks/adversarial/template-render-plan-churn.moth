@@ -1,6 +1,6 @@
 -- template-render-plan-churn.moth
--- Stresses template render-plan construction: nested composition,
--- slots, inserts, before/after wrappers, and runtime template rebuilding.
+-- Stresses render-plan construction with explicitly nested wrappers,
+-- slot replay, named inserts and runtime template rebuilding.
 
 page_title #= "Template Render Plan Churn"
 [in title:[page_title]]
@@ -43,7 +43,7 @@ row_template #= [:
     </div>
 ]
 
--- Wrapper chains.
+-- Wrappers nested in section_b.
 wrap_emphasis #String = [:<em class="emphasis">[from]</em>]
 
 wrap_strong #String = [:<strong class="strong">[from]</strong>]

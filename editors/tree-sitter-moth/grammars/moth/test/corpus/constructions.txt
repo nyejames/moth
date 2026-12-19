@@ -89,8 +89,8 @@ invalid = ["key" = 1:body]
 Construction slots, insert, presence guard and slot loops retain syntactic roles
 ==================
 card #= [:
-    [from 1]
-    [$html, if from title:<h2>[from title = "Default"]</h2>]
+    [from 1,]
+    [$html, if from title,:<h2>[from title = "Default"]</h2>]
     [loop from rows [String] |row, index|:[index]. [row]]
     [from]
 ]
@@ -188,7 +188,7 @@ Construction slot loops read default, named and positional keys with a bracketed
 cells #String = [:
     [loop from [String] |cell|:<td>[cell]</td>]
     [loop from 1 [[Char]] |label|:[label]]
-    [loop from nodes [html.Node]:[from]]
+    [loop from nodes [html.Node] |node|:[from]]
 ]
 ---
 
@@ -210,7 +210,8 @@ cells #String = [:
       (template_text)
       (construction
         head: (construction_head (loop_header
-          source: (slot_source target: (identifier) type: (slot_type element: (qualified_type (identifier) (identifier))))))
+          source: (slot_source target: (identifier) type: (slot_type element: (qualified_type (identifier) (identifier))))
+          bindings: (loop_bindings item: (identifier))))
         body: (template_body (construction head: (construction_head (slot_read)))))
       (template_text)))))
 
@@ -256,7 +257,7 @@ values = [:
     [loop from [[capacity I32]] |row|:[row]]
     [loop from [Box of I32] |box|:[box]]
     [loop from [[String = I32]] |map|:[map]]
-    [loop from nodes [html.Node]:[from]]
+    [loop from nodes [html.Node] |node|:[from]]
 ]
 ---
 
@@ -313,7 +314,8 @@ values = [:
         head: (construction_head
           (loop_header
             source: (slot_source target: (identifier) type: (slot_type
-              element: (qualified_type (identifier) (identifier))))))
+              element: (qualified_type (identifier) (identifier))))
+            bindings: (loop_bindings item: (identifier))))
         body: (template_body (construction head: (construction_head (slot_read)))))
       (template_text)))))
 
@@ -482,6 +484,13 @@ Construction slot loop requires a bracketed collection type
 :error
 ==================
 value = [loop from rows |row|:[row]]
+---
+
+==================
+Construction slot loop requires an item binding
+:error
+==================
+value = [loop from [I32]:x]
 ---
 
 ==================

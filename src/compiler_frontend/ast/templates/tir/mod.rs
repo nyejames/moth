@@ -14,8 +14,7 @@
 //!
 //! `TemplateViewContext` carries `expression_overlay` and `slot_resolution` by
 //! value. `TirView` is the sole structural read surface and owns
-//! structural-child, wrapper, resolved-source, helper, and nested-value
-//! transitions.
+//! structural-child, resolved-source, helper and nested-value transitions.
 //!
 //! ## Construction
 //!
@@ -45,7 +44,7 @@
 //! | `overlays.rs` | Value-carried view context and overlay payloads |
 //! | `view.rs` | Exact `TirView` identity, reads, and structural/nested-value transitions |
 //! | `store.rs` | One module-scoped store for TIR arenas, overlays, and side tables |
-//! | `store/control_flow.rs` | Checked control-flow lookup and body mutation |
+//! | `store/control_flow.rs` | Checked body and loop aggregate-wrapper mutation |
 //! | `store/slot_plans.rs` | Slot-plan reservation, commit validation and lookup |
 //! | `store/overlays.rs` | Checked overlay allocation |
 //! | `node.rs` | TIR roots and structural node kinds |
@@ -57,7 +56,6 @@
 //! | `slot_layout.rs` | One cycle-guarded slot-schema and placeholder-occurrence walk |
 //! | `slot_composition/` | Apply receiving wrappers and route slot contributions |
 //! | `slot_plan.rs` | Store-owned runtime slot site and source plans |
-//! | `contribution_shape.rs` | Share child and control-flow contribution decisions |
 //! | `copy_state.rs` and `subtree_copy.rs` | Copy module-local derived subtrees for runtime slot planning |
 //! | `expression_constness.rs` | Shared expression constness, exact branch/loop overlay payload selection and the narrow runtime-contribution structural query |
 //! | `expression_sites.rs` | Walk expression payloads through exact TIR views and nested expression values |
@@ -75,7 +73,6 @@
 //  Submodules
 // -------------------------
 
-mod contribution_shape;
 mod copy_state;
 mod expression_constness;
 mod expression_overlays;
@@ -152,8 +149,6 @@ pub(crate) use overlays::{
 
 #[cfg(test)]
 pub(crate) use tests::builder::TemplateIrBuilder;
-
-pub(crate) use contribution_shape::tir_node_is_control_flow_root;
 
 pub(crate) use node::TirSlotPlaceholder;
 #[cfg(test)]

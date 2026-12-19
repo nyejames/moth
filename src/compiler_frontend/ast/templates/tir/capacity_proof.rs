@@ -658,7 +658,7 @@ impl<'a> Proof<'a> {
                     .ok_or_else(missing_proof_input)?;
                 self.node(view, site.render_root, input)?.at(span)
             }
-            TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source, .. } => {
+            TemplateIrNodeKind::RuntimeSlotContributionSource { plan, source } => {
                 let plan = view
                     .store()
                     .get_slot_plan(*plan)

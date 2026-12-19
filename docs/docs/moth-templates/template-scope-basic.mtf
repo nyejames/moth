@@ -37,7 +37,9 @@ That prelude comes from the official Core `@core/html` and `@core/css` packages.
     [$raw: <div>Raw HTML here</div>]
 ]
 
-Nested templates default to `$md`, but an explicit directive overrides that.
+Ordinary nested bodies, `if from` guards and slot loops default to Markdown.
+Here `$raw` keeps the text as written. Named inserts don't get Markdown
+unless you request it with `in name, $md`.
 
 ### Compile-time only
 

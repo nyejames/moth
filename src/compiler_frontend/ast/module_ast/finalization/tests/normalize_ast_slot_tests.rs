@@ -1,3 +1,6 @@
+//! Checks that resolved slots publish as text while reusable templates
+//! preserve occurrence defaults and structural resources across projection.
+
 use super::*;
 use crate::compiler_frontend::ast::const_eval::FoldServices;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueMetadata, StoredConstTemplate};

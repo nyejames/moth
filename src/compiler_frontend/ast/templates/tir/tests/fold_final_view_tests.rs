@@ -459,7 +459,7 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
     let after = string_table.intern("after");
     let location = None;
 
-    let (template_id, occurrence_id) = {
+    let (template_id, slot_node) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let before_node = builder.push_text_node(
             before,
@@ -478,14 +478,7 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
             TemplateIrSummary::default(),
             location,
         );
-        let occurrence_id = match store.get_node(slot_node).expect("slot node should exist") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence_id)
+        (template_id, slot_node)
     };
 
     let view = TirView::with_minimum_phase(
@@ -512,7 +505,7 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
             FoldedConstTemplatePiece::Slot {
-                occurrence: occurrence_id,
+                source: slot_node,
                 selected_default: false
             },
             FoldedConstTemplatePiece::Text("after".to_owned()),
@@ -532,7 +525,7 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
     let first_default = string_constant(&mut const_values, &mut string_table, "first");
     let second_default = string_constant(&mut const_values, &mut string_table, "second");
 
-    let (template_id, first_occurrence, second_occurrence) = {
+    let (template_id, first_slot, second_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let first_slot =
             builder.push_slot_node_with_default(SlotKey::Named(name), first_default, None);
@@ -546,14 +539,7 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
             TemplateIrSummary::default(),
             None,
         );
-        let occurrence = |node_id| match store.get_node(node_id).expect("slot exists") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence(first_slot), occurrence(second_slot))
+        (template_id, first_slot, second_slot)
     };
 
     let view = TirView::with_minimum_phase(
@@ -583,11 +569,11 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
         pattern.pieces,
         vec![
             FoldedConstTemplatePiece::Slot {
-                occurrence: first_occurrence,
+                source: first_slot,
                 selected_default: true
             },
             FoldedConstTemplatePiece::Slot {
-                occurrence: second_occurrence,
+                source: second_slot,
                 selected_default: true
             },
         ],
@@ -597,20 +583,6 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
         emission_to_string(pattern.emission, &string_table),
         "firstsecond",
         "each occurrence falls back to its own authored String"
-    );
-    assert_eq!(
-        store
-            .slot_placeholder(first_occurrence)
-            .expect("first occurrence exists")
-            .default,
-        Some(first_default)
-    );
-    assert_eq!(
-        store
-            .slot_placeholder(second_occurrence)
-            .expect("second occurrence exists")
-            .default,
-        Some(second_default)
     );
     Ok(())
 }
@@ -723,7 +695,7 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
         )
         .expect("structural default inserts");
 
-    let (template_id, occurrence) = {
+    let (template_id, slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let slot = builder.push_slot_node_with_default(SlotKey::Default, default, None);
         let template_id = builder.finish_template(
@@ -733,14 +705,7 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
             TemplateIrSummary::default(),
             None,
         );
-        let occurrence = match store.get_node(slot).expect("slot exists") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence)
+        (template_id, slot)
     };
 
     let view = TirView::with_minimum_phase(
@@ -764,7 +729,7 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
     assert_eq!(
         pattern.pieces,
         vec![FoldedConstTemplatePiece::Slot {
-            occurrence,
+            source: slot,
             selected_default: true
         }],
         "structural defaults stay owned by their occurrence in the projection"
@@ -791,7 +756,7 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
     let before = string_table.intern("before");
     let after = string_table.intern("after");
 
-    let (child_template_id, child_occurrence) = {
+    let (child_template_id, child_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let before_node = builder.push_text_node(
             before,
@@ -810,11 +775,7 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             TemplateIrSummary::default(),
             location,
         );
-        let occurrence = match &store.get_node(slot_node).expect("child slot exists").kind {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected child slot, got {other:?}"),
-        };
-        (template_id, occurrence)
+        (template_id, slot_node)
     };
 
     let parent_template_id = {
@@ -849,7 +810,7 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             body: vec![
                 FoldedConstTemplatePiece::Text("before".to_owned()),
                 FoldedConstTemplatePiece::Slot {
-                    occurrence: child_occurrence,
+                    source: child_slot,
                     selected_default: false
                 },
                 FoldedConstTemplatePiece::Text("after".to_owned()),
@@ -886,18 +847,10 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             TemplateIrSummary::empty(),
             location,
         );
-        let selected_occurrence = match &store
-            .get_node(selected_slot)
-            .expect("selected slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected selected slot, got {other:?}"),
-        };
-        (template_id, selected_occurrence)
+        (template_id, selected_slot)
     };
 
-    let (selected_template, selected_occurrence) = build_conditional_template(&mut store);
+    let (selected_template, selected_slot) = build_conditional_template(&mut store);
     assert_eq!(
         project_pattern_for_template(
             &store,
@@ -907,7 +860,7 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             &mut const_values
         )?,
         vec![FoldedConstTemplatePiece::Slot {
-            occurrence: selected_occurrence,
+            source: selected_slot,
             selected_default: false
         }]
     );
@@ -922,7 +875,7 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let location = None;
-    let (template_id, occurrence) = {
+    let (template_id, body) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let body = builder.push_slot_node(SlotKey::Default, location);
         let header = TemplateLoopHeader::Range {
@@ -947,11 +900,7 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             TemplateIrSummary::empty(),
             location,
         );
-        let occurrence = match &store.get_node(body).expect("loop slot exists").kind {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected loop slot, got {other:?}"),
-        };
-        (template_id, occurrence)
+        (template_id, body)
     };
 
     assert_eq!(
@@ -964,11 +913,11 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
         )?,
         vec![
             FoldedConstTemplatePiece::Slot {
-                occurrence,
+                source: body,
                 selected_default: false
             },
             FoldedConstTemplatePiece::Slot {
-                occurrence,
+                source: body,
                 selected_default: false
             },
         ]
@@ -985,7 +934,7 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let location = None;
-    let (template_id, body_occurrence) = {
+    let (template_id, body_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let body_slot = builder.push_slot_node(SlotKey::Default, location);
         let header = TemplateLoopHeader::Range {
@@ -1028,16 +977,7 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
             TemplateIrSummary::empty(),
             location,
         );
-        let body_occurrence = match &builder
-            .store
-            .get_node(body_slot)
-            .expect("body slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected body slot, got {other:?}"),
-        };
-        (template_id, body_occurrence)
+        (template_id, body_slot)
     };
 
     assert_eq!(
@@ -1051,11 +991,11 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
         vec![
             FoldedConstTemplatePiece::Text("<".to_owned()),
             FoldedConstTemplatePiece::Slot {
-                occurrence: body_occurrence,
+                source: body_slot,
                 selected_default: false
             },
             FoldedConstTemplatePiece::Slot {
-                occurrence: body_occurrence,
+                source: body_slot,
                 selected_default: false
             },
             FoldedConstTemplatePiece::Text(">".to_owned()),

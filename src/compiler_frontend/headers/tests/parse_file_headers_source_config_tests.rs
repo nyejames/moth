@@ -1,3 +1,6 @@
+//! Checks that header preparation validates source config contracts without
+//! exposing their names or initialisers as ordinary module dependencies.
+
 use super::*;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 

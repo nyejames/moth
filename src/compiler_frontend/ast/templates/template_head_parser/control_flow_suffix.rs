@@ -189,6 +189,7 @@ pub(crate) fn parse_if_suffix(
                         expression_builder,
                         const_values,
                         string_table,
+                        path_fork,
                     )?,
                 )
             }
@@ -311,7 +312,7 @@ pub(crate) fn parse_loop_suffix(
         let (slot_header, body_context) = parse_slot_loop_header(
             &mut window,
             slot_source,
-            start_index,
+            token_stream.span_at(body_start_index),
             trimmed_header_end,
             header_context,
             context,
@@ -345,7 +346,7 @@ pub(crate) fn parse_loop_suffix(
         context.emit_warning(warning);
     }
 
-    let header = match parsed_header {
+    let mut header = match parsed_header {
         ParsedTemplateLoopHeader::Slot(slot_header) => TemplateLoopHeaderDraft::SlotCollection {
             bindings: slot_header.bindings,
             key: slot_header.key,
@@ -354,20 +355,8 @@ pub(crate) fn parse_loop_suffix(
         },
         ParsedTemplateLoopHeader::Ordinary(parsed_header) => match parsed_header {
             ParsedLoopHeader::Conditional { condition } => match condition {
-                StatementExpression::Built(mut expression) => {
-                    if validation_mode == TemplateControlFlowValidationMode::ConstRequired {
-                        expression = inline_source_consts_for_const_required_expression(
-                            expression,
-                            context,
-                            expression_builder,
-                            const_values,
-                            string_table,
-                        )?;
-                    }
-
-                    TemplateLoopHeaderDraft::Concrete(TemplateLoopHeader::Conditional {
-                        condition: expression,
-                    })
+                StatementExpression::Built(condition) => {
+                    TemplateLoopHeaderDraft::Concrete(TemplateLoopHeader::Conditional { condition })
                 }
 
                 StatementExpression::Retained(deferred) => {
@@ -473,6 +462,36 @@ pub(crate) fn parse_loop_suffix(
         },
     };
 
+    // A required template can be prepared again without the declaration's
+    // visibility table. Retain every resolved header operand in source order.
+    if validation_mode == TemplateControlFlowValidationMode::ConstRequired
+        && let TemplateLoopHeaderDraft::Concrete(header) = &mut header
+    {
+        let mut resolve = |operand| {
+            inline_source_consts_for_const_required_expression(
+                operand,
+                context,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )
+        };
+        match header {
+            TemplateLoopHeader::Conditional { condition } => *condition = resolve(*condition)?,
+            TemplateLoopHeader::Range { range, .. } => {
+                range.start = resolve(range.start)?;
+                range.end = resolve(range.end)?;
+                range.step = range.step.map(resolve).transpose()?;
+            }
+            TemplateLoopHeader::Collection { iterable, step, .. } => {
+                *iterable = resolve(*iterable)?;
+                *step = step.map(resolve).transpose()?;
+            }
+            TemplateLoopHeader::SlotCollection { .. } => {}
+        }
+    }
+
     token_stream
         .set_position(body_start_index + 1)
         .map_err(TemplateError::from)?;
@@ -483,11 +502,16 @@ pub(crate) fn parse_loop_suffix(
         body_context.discard_payload();
     }
 
+    let span = SourceSpan::new(token_stream.source_id(), marker_span);
+    if let TemplateLoopHeaderDraft::SlotCollection { bindings, .. } = &header {
+        body_context.enter_slot_loop(bindings, span);
+    }
+
     Ok(TemplateBodyParseMode::Loop(Box::new(
         TemplateLoopBodyParseInput {
             header,
             body_context,
-            span: Some(SourceSpan::new(token_stream.source_id(), marker_span)),
+            span: Some(span),
         },
     )))
 }
@@ -495,7 +519,6 @@ pub(crate) fn parse_loop_suffix(
 /// Parsed slot-loop source metadata from the loop suffix.
 struct SlotLoopSourceSyntax {
     key: SlotKey,
-    key_span: Option<SourceSpan>,
     /// Opening bracket of `[T]`, or the `from`/key span when the type is missing.
     type_syntax: Result<usize, Option<SourceSpan>>,
 }
@@ -599,7 +622,6 @@ fn detect_slot_loop_source(
     let Some(after_from) = first_near_token(token_stream, first + 1, header_end) else {
         return Ok(Some(SlotLoopSourceSyntax {
             key: SlotKey::Default,
-            key_span: None,
             type_syntax: Err(token_stream.span_at(first)),
         }));
     };
@@ -613,35 +635,22 @@ fn detect_slot_loop_source(
         string_table,
         SlotKeyForm::Loop,
     )?;
-    let after_key = token_stream.position();
-    let key_is_default = matches!(key, SlotKey::Default);
-    let key_span = if key_is_default {
-        None
-    } else {
-        token_stream.span_at(after_from)
-    };
-    let type_syntax = if after_key == after_from {
-        if token_tag_in_window(token_stream, after_from) == Some(TokenTag::TEMPLATE_HEAD) {
-            Ok(after_from)
-        } else {
+    let type_start = first_near_token(token_stream, token_stream.position(), header_end);
+    let type_syntax = match type_start {
+        Some(index)
+            if token_tag_in_window(token_stream, index) == Some(TokenTag::TEMPLATE_HEAD) =>
+        {
+            Ok(index)
+        }
+        _ => {
+            let key_span = match key {
+                SlotKey::Default => None,
+                _ => token_stream.span_at(after_from),
+            };
             Err(inline_token_range_span(token_stream, first, after_from).or(key_span))
         }
-    } else {
-        match first_near_token(token_stream, after_key, header_end) {
-            Some(after_key)
-                if token_tag_in_window(token_stream, after_key)
-                    == Some(TokenTag::TEMPLATE_HEAD) =>
-            {
-                Ok(after_key)
-            }
-            _ => Err(inline_token_range_span(token_stream, first, after_from).or(key_span)),
-        }
     };
-    Ok(Some(SlotLoopSourceSyntax {
-        key,
-        key_span,
-        type_syntax,
-    }))
+    Ok(Some(SlotLoopSourceSyntax { key, type_syntax }))
 }
 
 /// Parse and resolve the slot-loop type, bindings and source child construction.
@@ -652,9 +661,9 @@ fn detect_slot_loop_source(
 fn parse_slot_loop_header(
     token_stream: &mut AstCursor<'_>,
     syntax: SlotLoopSourceSyntax,
-    header_start: usize,
+    body_separator: Option<SourceSpan>,
     header_end: usize,
-    mut header_context: ScopeContext,
+    header_context: ScopeContext,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -664,11 +673,7 @@ fn parse_slot_loop_header(
     path_fork: &mut PathInternerFork,
     loop_span: SourceSpan,
 ) -> ControlFlowSuffixResult<(ParsedSlotLoopHeader, ScopeContext)> {
-    let SlotLoopSourceSyntax {
-        key,
-        key_span,
-        type_syntax,
-    } = syntax;
+    let SlotLoopSourceSyntax { key, type_syntax } = syntax;
     let type_index = match type_syntax {
         Ok(type_index) => type_index,
         Err(missing_span) => {
@@ -824,38 +829,35 @@ fn parse_slot_loop_header(
         }
     }
 
-    let bindings = if let Some(binding_start) = first_near_token(token_stream, type_end, header_end)
-    {
-        if token_tag_in_window(token_stream, binding_start)
-            != Some(TokenTag::TYPE_PARAMETER_BRACKET)
-        {
-            return Err(templates::invalid_template_structure(
-                InvalidTemplateStructureReason::UnexpectedTokenAfterControlFlowSuffix,
-                token_stream.span_at(binding_start),
-            )
-            .into());
-        }
-        let (bindings, updated_context) = parse_slot_loop_bindings_cursor(
-            token_stream,
-            header_start,
-            header_end,
-            header_context,
-            element_type,
-            type_interner,
-            expression_builder,
-            const_values,
-            warnings,
-            string_table,
-            path_fork,
-        )?;
-        header_context = updated_context;
-        bindings
-    } else {
-        Box::new(LoopBindings {
-            item: None,
-            index: None,
-        })
+    // Unlike an ordinary collection loop, a slot loop must name its item. The colon
+    // is just outside the bounded header, even when newlines follow the type.
+    let Some(binding_start) = first_near_token(token_stream, type_end, header_end) else {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
+            body_separator,
+        )
+        .into());
     };
+    if token_tag_in_window(token_stream, binding_start) != Some(TokenTag::TYPE_PARAMETER_BRACKET) {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::UnexpectedTokenAfterControlFlowSuffix,
+            token_stream.span_at(binding_start),
+        )
+        .into());
+    }
+    let (bindings, header_context) = parse_slot_loop_bindings_cursor(
+        token_stream,
+        type_index,
+        header_end,
+        header_context,
+        element_type,
+        type_interner,
+        expression_builder,
+        const_values,
+        warnings,
+        string_table,
+        path_fork,
+    )?;
 
     let output = ConstructionOutput::Ordered {
         collection_type,
@@ -866,10 +868,9 @@ fn parse_slot_loop_header(
         let occurrence_id = store.next_slot_occurrence_id();
         let placeholder = TirSlotPlaceholder::new(key, occurrence_id, None);
         // The collection type is the receiving contract that diagnostics name.
-        let slot_span = type_span.or(key_span).or(Some(loop_span));
         let slot_node = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot { placeholder },
-            slot_span,
+            type_span,
         ));
         let root = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence {

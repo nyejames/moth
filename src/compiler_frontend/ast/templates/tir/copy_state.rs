@@ -143,12 +143,6 @@ impl TirCopyState {
         self.update_depth();
     }
 
-    /// Records a control-flow node (branch or loop).
-    pub(crate) fn record_control_flow(&mut self) {
-        self.summary.record_control_flow();
-        self.update_depth();
-    }
-
     /// Records a runtime slot site.
     pub(crate) fn record_runtime_slot_site(
         &mut self,
@@ -202,7 +196,7 @@ impl TirCopyState {
     }
 
     /// Bumps depth tracking for the current node.
-    fn update_depth(&mut self) {
+    pub(super) fn update_depth(&mut self) {
         if self.current_depth > self.summary.max_depth {
             self.summary.max_depth = self.current_depth;
         }

@@ -643,6 +643,12 @@ impl TirSlotSchema<ConstructionOutput> {
         Some(RoutedSlotArgument { key, receiving })
     }
 
+    /// A text result can still contain an ordered receiver. Its default must
+    /// remain replaceable when the pattern is applied, just like a collection root.
+    pub(crate) fn needs_local_pattern(&self, output: ConstructionOutput) -> bool {
+        output.constructs_collection() || !self.is_portable_text()
+    }
+
     pub(crate) fn is_portable_text(&self) -> bool {
         self.keys
             .values()

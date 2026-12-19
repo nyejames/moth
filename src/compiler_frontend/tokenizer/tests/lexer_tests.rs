@@ -1,3 +1,6 @@
+//! Checks token boundaries, retained payloads and diagnostic spans as the
+//! lexer switches between Moth code, template heads and body text.
+
 use super::*;
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::ast::cursor::AstCursor;

@@ -1,5 +1,19 @@
+@lib items, first, last, enabled
+@lib as library
+
 minimum #I64 = -9223372036854775808
 back_two #I32 = -2
+pair #[I32] = [5, 6]
+two #String = [loop pair |v|:<[v]>]
+labels #String = [loop from [String] |word|:[word][loop pair |v|:([v])]]
+paired #String = [labels:[:a][:b]]
+[:named=[two]|[paired]]
+
+imported #String = [loop items |item|:([item])]
+reverse #String = [loop from [String] |label|:[label][loop items by back_two |item|:([item])][if enabled:[loop last to first by back_two |value|:<[value]>]]]
+[:imported=[imported]|[reverse:[:a][:b]]]
+[loop items |item, index|:direct:[index]=[item];]
+[loop library.pins |pin|:pin=[pin];]
 
 [loop ["red", "green", "blue"] |color, index|:
     [index]=[color];
@@ -13,7 +27,8 @@ back_two #I32 = -2
 
 -- The same named step folds inside a const template value binding.
 render_named_step {  -> String:
-    value #= [loop ["red", "green", "blue"] by back_two |color, index|:val:[index]=[color];]
+    colors #[String] = ["red", "green", "blue"]
+    value #= [loop colors by back_two |color, index|:val:[index]=[color];]
     return value
 }
 

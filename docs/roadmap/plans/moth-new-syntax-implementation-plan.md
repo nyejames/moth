@@ -146,7 +146,7 @@ B10-12 and B19-22 govern the new work. Start from the [Phase 8 implementation tr
 
 **Exit.** Apply B25 A-D with the revised gate C. Require real imported HTML and CSS fixtures, output and failure parity, negative syntax coverage and a review of retained code. Continue with ordinary control flow, then confirm the complete cutover in Phases 13-14.
 
-**Accepted.** Slot reads, guards, inserts and typed slot loops replace the six retired directives. Child decoration is gone from every stage. Slice QA, two phase audit lanes and a correction review found a misreported missing loop type, two dead parameters, an unpinned HTML-Wasm refusal, stale cost figures and weakened migrated tests. All are fixed and the behavioural ones have regressions. A const call in a slot loop body and whitespace-only aggregate selection reproduce on the baseline and stay queued in the bug reports. The [8B results](../evidence/structural-slot-loops.md#phase-8b-results) record cost and deferrals.
+**Accepted.** Slot reads, guards, inserts and typed slot loops replace the six retired directives. Child decoration is gone from every stage. Slot loops require an item binding. The exit corrections cover nested placements, discarded sources, completed const calls, aggregate whitespace, named constant collections and operator attribution. The [8B results](../evidence/structural-slot-loops.md#phase-8b-results) record retirements, cost and deferrals.
 
 ## Phase 9. Finish control-flow grammar
 

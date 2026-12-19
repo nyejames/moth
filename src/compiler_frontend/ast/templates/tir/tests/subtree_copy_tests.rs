@@ -1109,7 +1109,7 @@ fn copied_context_rebases_shared_site_across_nested_and_enclosing_scopes() {
 }
 
 #[test]
-fn copied_supplied_guard_records_control_flow_in_the_copy_summary() {
+fn copied_supplied_guard_keeps_its_key_and_owns_its_body() {
     let mut store = TemplateIrStore::new();
     let body = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::Sequence { children: vec![] },
@@ -1134,10 +1134,5 @@ fn copied_supplied_guard_records_control_flow_in_the_copy_summary() {
                 if *copied_body != body
         ),
         "the copy must be a guard on the same key with its own body"
-    );
-    // Derived fills publish this summary, so it must match `summarize_existing_root`.
-    assert!(
-        copy_state.summary.has_control_flow(),
-        "a copied guard makes output conditional, like a recomputed guard summary"
     );
 }

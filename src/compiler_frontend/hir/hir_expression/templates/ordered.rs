@@ -298,9 +298,6 @@ impl HirBuilder<'_> {
             }
             OwnedRuntimeTemplateNode::Text {
                 text: OwnedFoldedString::Text(text),
-            }
-            | OwnedRuntimeTemplateNode::ConstantText {
-                text: OwnedFoldedString::Text(text),
             } => {
                 let region = self.current_region_or_error()?;
                 for scalar in text.chars() {
@@ -446,7 +443,13 @@ impl HirBuilder<'_> {
                 let mut nested = context.for_nested_value(context.target_accumulator);
                 // A guaranteed member needs no conditional append. Introducing
                 // a join here also obscures the fresh row's ownership.
-                if *requires_output && !self.ordered_guarantees_output(child, context) {
+                if *requires_output
+                    && !owned_runtime_template_node_guarantees_output(
+                        child,
+                        anchor,
+                        context.slot_sites,
+                    )
+                {
                     nested.emitted_output =
                         Some(self.initialize_runtime_template_emitted_flag(span)?);
                 }
@@ -569,20 +572,6 @@ impl HirBuilder<'_> {
             OrderedContributionRole::SpliceElements,
             accumulator,
             span,
-        )
-    }
-
-    fn ordered_guarantees_output(
-        &self,
-        node: &OwnedRuntimeTemplateNode,
-        context: RuntimeTemplateAppendContext<'_>,
-    ) -> bool {
-        owned_runtime_template_node_guarantees_output(
-            node,
-            context.anchor,
-            &self.module_const_values,
-            self.string_table,
-            context.slot_sites,
         )
     }
 
@@ -773,9 +762,6 @@ fn is_direct_member_sequence(
             ..
         }
         | OwnedRuntimeTemplateNode::Text {
-            text: OwnedFoldedString::Text(_),
-        }
-        | OwnedRuntimeTemplateNode::ConstantText {
             text: OwnedFoldedString::Text(_),
         }
         | OwnedRuntimeTemplateNode::Provenance(_) => true,
