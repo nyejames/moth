@@ -36,6 +36,22 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 - Syntax Phase 8 exit: [AUD-0188 Documentation](./audits/closed_audits/AUD-0188-typed-template-publication-documentation.md). `e3d0d73151`. No findings. Progress, roadmap, overview and index match typed publication and the imported text-insert limit.
 
+- Syntax Phase 8B exit: [AUD-0189 Diagnostics](./audits/closed_audits/AUD-0189-structural-slot-composition-diagnostics.md). `c2e9ce55b8`. Correct slot-loop sites and labels, mandatory binding and valid repairs.
+
+- Syntax Phase 8B exit: [AUD-0190 Performance](./audits/closed_audits/AUD-0190-structural-slot-composition-performance.md). `c2e9ce55b8`. Drop replay-only sequence nodes and empty-key buckets. Six matched probes reduced node counts without increasing allocation calls.
+
+- Syntax Phase 8B exit: [AUD-0191 Redundancy](./audits/closed_audits/AUD-0191-structural-slot-composition-redundancy.md). `c2e9ce55b8`. Remove the runtime classifier, draft and summary residue. Simplify receiver detection and key spans.
+
+- Syntax Phase 8B exit: [AUD-0192 Tests](./audits/closed_audits/AUD-0192-structural-slot-composition-tests.md). `c2e9ce55b8`. Restore distinct runtime, aggregate and V1 witnesses. Retire duplicate fixtures with surviving assertions.
+
+- Syntax Phase 8B exit: [AUD-0193 Style](./audits/closed_audits/AUD-0193-structural-slot-composition-style.md). `c2e9ce55b8`. Separate type detection from cursor movement and place surviving tests with their owners.
+
+- Syntax Phase 8B exit: [AUD-0194 Comments](./audits/closed_audits/AUD-0194-structural-slot-composition-comments.md). `c2e9ce55b8`. Correct view, capture, planning, keyword and fixture comments and document test module boundaries.
+
+- Syntax Phase 8B exit: [AUD-0195 Documentation](./audits/closed_audits/AUD-0195-structural-slot-composition-documentation.md). `c2e9ce55b8`. Distinguish stored child grouping from element count and explain the implicit Markdown boundary.
+
+Syntax Phase 8B verification at `c2e9ce55b8`: `just validate` passed (10,249 Rust test outcomes and 4,389 project outcomes, docs clean). `just test-honesty-audit` reported no hard or integrity findings. `cargo check -p moth --lib --features benchmark_counters`, `target/debug/moth build docs --release` and the native Tree-sitter `npm run validate` with Node 24.21.0 and npm 11.19.0 passed. ExitSlotIntegration and ExitSlotConsumers reviewed the combined changes. Editor Wasm, VS Code hosts and merge qualification were not run. The VS Code tokenisation test requires a different host revision. The pre-existing two header-test Clippy warnings remain outside this checkpoint.
+
 - Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
 
 - Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
