@@ -1,6 +1,6 @@
 -- The stored title belongs to outer. The independently applied child fills its body.
-outer #= [:<h1>[$slot title]</h1>[$slot]]
-inner #= [:<p>[$slot]</p>]
-ins #= [$in title:T]
+outer #= [:<h1>[from title]</h1>[from]]
+inner #= [:<p>[from]</p>]
+ins #= [in title:T]
 
 ~[outer, ins:[inner:Body]]

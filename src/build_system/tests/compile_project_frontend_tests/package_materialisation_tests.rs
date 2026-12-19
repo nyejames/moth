@@ -1076,8 +1076,8 @@ fn same_module_generated_sidecars_rebuild_const_templates_in_their_fresh_store()
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        r#"shell #= [:<span>[$slot]</span>]
-unused_insert #= [$in unused: unused]
+        r#"shell #= [:<span>[from]</span>]
+unused_insert #= [in unused: unused]
 
 wrap type T {value T  -> String:
     return [shell: generated]

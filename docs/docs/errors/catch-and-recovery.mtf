@@ -64,15 +64,42 @@ outer catch.
 Assuming named calls below cannot fail:
 
 [table:
-    [th: [: Expression] [: Safety catch]]
-    [td: [: `source.first().second()`] [: Eligible: two receiver-chain calls]]
-    [td: [: `left() is right()`] [: Eligible: two calls in separate operands]]
-    [td: [: `outer(inner())`] [: Ineligible by call count: one outer-level call]]
-    [td: [: `outer(inner())`, with fallible `inner`] [: Eligible through the actual failure producer]]
-    [td: [: `left is right`] [: Ineligible unless evaluation contains another qualifying operation]]
-    [td: [: `-value` for a valid signed numeric type] [: Eligible: authored arithmetic]]
-    [td: [: A supported infallible cast] [: Eligible: authored cast]]
-    [td: [: A literal or one infallible call] [: Ineligible without another qualifying operation]]
+    [th:
+        [: Expression]
+        [: Safety catch]
+    ]
+    [td:
+        [: `source.first().second()`]
+        [: Eligible: two receiver-chain calls]
+    ]
+    [td:
+        [: `left() is right()`]
+        [: Eligible: two calls in separate operands]
+    ]
+    [td:
+        [: `outer(inner())`]
+        [: Ineligible by call count: one outer-level call]
+    ]
+    [td:
+        [: `outer(inner())`, with fallible `inner`]
+        [: Eligible through the actual failure producer]
+    ]
+    [td:
+        [: `left is right`]
+        [: Ineligible unless evaluation contains another qualifying operation]
+    ]
+    [td:
+        [: `-value` for a valid signed numeric type]
+        [: Eligible: authored arithmetic]
+    ]
+    [td:
+        [: A supported infallible cast]
+        [: Eligible: authored cast]
+    ]
+    [td:
+        [: A literal or one infallible call]
+        [: Ineligible without another qualifying operation]
+    ]
 ]
 
 Eligibility belongs to this source occurrence. A reference to a binding or

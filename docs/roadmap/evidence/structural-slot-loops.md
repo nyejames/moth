@@ -100,7 +100,7 @@ The compiler accepts the final spelling `[loop from key [T] |item, index|:...]` 
 - Publication adds one structural loop piece holding the projected source, the binding flags and one body, plus item and index reads. Each read records the nesting level of its loop, so nested loops rebind correctly after import. The projected source keeps forwarded keys and already bound contributions. Rebuild creates fresh bindings and uses the shared aggregate wrapper for text output only.
 - `slot_loop_local` and `slot_loop_publication` render each imported application beside its local twin. They cover zero elements, one empty text, several strings, grouping, splices, named and positional sources, guarded sources, a body slot also used outside the loop, sibling loops, nested loops, forwarding with and without a fill, completed applications, facades, ordered results that splice or keep rows, constant and runtime inputs and the effect count of a style supplied beside an empty source.
 - Negative cases reject a missing, map or fixed source type, a fallback, a `by` step and a slot loop sharing its head with values or a receiver. Publication would lose that shared prefix, so 8A.2 rejects it uniformly for local and imported wrappers.
-- An item operation such as `[cell.length()]` still reports the general constant loop-body diagnostic at `loop`. 8B.2 owns the targeted V1 diagnostic at the operation.
+- 8A left an item operation such as `[cell.length()]` on the general constant loop-body diagnostic at `loop`. 8B.2 replaced it with the targeted V1 diagnostic at the operation.
 - A function containing six or more runtime ordered loops took seconds to check. The same growth reproduces on the baseline with ordinary loops and is the queued borrow-validation slowdown with nested ordered constructions. The publication case keeps its rendered lines in constants and its runtime probes in separate functions.
 
 ## Phase 8A.3 ordering and identity
@@ -155,10 +155,42 @@ Median `moth check` wall time over nine runs with the release CLI follows. Each 
 
 The shared [loop header parser](../../../src/compiler_frontend/ast/statements/loop_headers.rs) already splits the trailing bindings and optional step from the source. Keep its binding checks. The [runtime source planner](../../../src/compiler_frontend/ast/templates/template_slots/runtime_plan/sources.rs) already visits authored nodes in order and preserves empty supply. Reuse it with the full schema before dropping inactive sites. Never reconstruct evaluation order from a rendered body or a map of keys. The missing connection is a typed source read that the existing loop can consume after routing, including across a module boundary.
 
-## Deletion and measurement checklist
+## Phase 8B results
 
-- Remove decorator operand parsing, compatibility checks, pending edges and their scheduler cases. [Child decorator parsing](../../../src/compiler_frontend/ast/templates/template_head_parser/child_decorators.rs) also owns ordered pending diagnostics, operands, children and defaults. Move remaining shared work to its existing construction owner. Do not delete those obligations.
-- Audit all users of [wrapper sets](../../../src/compiler_frontend/ast/templates/tir/wrapper_sets.rs) and [child wrapping](../../../src/compiler_frontend/ast/templates/tir/slot_composition/child_wrappers.rs). Remove decorator-only IDs, inherited overlays, parent suppression, edge composition and traversals for named decorator slots. Simplify [schema expansion](../../../src/compiler_frontend/ast/templates/tir/slot_composition/schema.rs), layout, fold, capacity proofs, preparation, handoff, publication, rebuild, site accounting and fingerprints together.
-- Preserve receiving wrappers, grouped element boundaries, structural absence, aggregate loops, guards, defaults, replay and resources. Audit local and portable patterns before deleting any grouping piece. A node carrying a fixed receiver may still be needed after its decorator disappears.
-- Feed the loop source type and ordinary receiving context into the existing contract and default checker. Skip deferred target selection only when the type is already settled. Keep validation of repeated keys, guards and inactive inputs. Preserve the flat text path. Avoid a second annotated-slot evaluator or speculative cache.
-- Compare the same Phase 6 depth, width and replay probes and Phase 8 baseline with real docs tables, large runtime lists and an undecorated control. Record production code removed and added, allocations, retained pattern bytes, TIR nodes, compilation time, runtime materialisation and output parity. Check both success and first failure. Defer loop fusion until the ordinary materialised path is correct and measurement justifies it.
+- **Grammar.** `from` and `in` are reserved words. `[from]`, `[from key]`, `[in key:...]`, `[if from key:...]` and `[loop from [T] |item, index|:...]` replace `$slot`, `$in` and `$supplied`. The six retired directives report MOTH-SYNTAX-0021 at the authored directive with a replacement. An insert, value or receiver cannot share a slot loop head. Only a formatter can.
+- **V1 limit.** Preparation checks every item or index use in a slot loop body before const selection, zero trips or a discarded payload can hide it. One diagnostic marks the outer operation, names it and labels the loop header. A field read, call, arithmetic, condition, nested source and step each have a rejection and an ordinary-loop twin over an available collection in `slot_loop_operations_rejected` and `slot_loop_local`.
+- **Deletion.** Child decorators, wrapper sets, inherited wrapper-context overlays, parent suppression, conditional child wrappers, ordered slot insertion, child-template occurrence IDs, derived metadata and their counters are gone. Against `9dcc0cff7`, production Rust under `src`, excluding `tests` directories and `*_tests.rs` files, gained 2,310 lines and lost 11,687, including the new 287-line `pending_declarations.rs`. Rust tests under `src` gained 2,444 lines and lost 14,430. Receiving wrappers, grouping, guards, defaults, replay, aggregate loops and resources remain.
+- **Witnesses.** The Core HTML table helpers keep their names. `slot_loop_table` checks two CSS inserts, a projected style, meaningful spaces, implicit Markdown from an `.mtf` row, empty cells and the real Core `table`. The nested facade conflict cases assert both primary and secondary owners. Runtime settlement cases now use one-trip aggregate wrappers, which keep their HTML and HTML-Wasm outputs without a runtime slot loop. `slot_loop_table` writes exceptional markup beside constant and runtime slot loop applications in place of `$fresh`.
+
+Debug `data_layout_memory_probe` runs compared the same probes on `9dcc0cff7` and the candidate. The `cells` probes apply the Core `td` with two CSS inserts N times. The `wrappers` probes apply N imported wrappers once each. Debug times are single runs and only indicative.
+
+| Probe | TIR nodes before | TIR nodes after | Pattern bytes before | Pattern bytes after | Peak bytes before | Peak bytes after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| cells 64 | 2,505 | 2,209 | 22,744 | 15,872 | 2,229,562 | 1,892,598 |
+| cells 1,024 | 34,185 | 30,049 | 22,744 | 15,872 | 23,897,832 | 18,619,828 |
+| wrappers 1,024 | 15,736 | 15,696 | 424,152 | 343,552 | 19,925,645 | 19,616,027 |
+| width 16 | 502 | 462 | 23,032 | 16,112 | 898,904 | 886,949 |
+| depth 16 | 591 | 551 | 23,032 | 16,112 | 933,898 | 925,371 |
+| replay 16 | 456 | 416 | 24,592 | 17,312 | 899,645 | 887,675 |
+| runtime 1,024 rows | 432 | 392 | 23,712 | 16,648 | 1,692,205 | 1,686,886 |
+
+Allocation calls fell by 0.5 to 2 percent on every probe. Every probe succeeded on both trees with the same outcome.
+
+Median release `moth check` wall time over nine runs on one host follows, using release CLIs built from `9dcc0cff7` and the candidate. The plain control applies no wrapper. The failure probe appends a type error after cells 1,024 and reports the same diagnostic on both trees. Each docs run checks its own tree's documentation, so that row compares migrated tables rather than identical input.
+
+| Probe | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| wrappers 64 | 18.7 | 18.6 |
+| wrappers 256 | 25.4 | 25.0 |
+| wrappers 1,024 | 64.1 | 62.4 |
+| cells 64 | 18.1 | 17.9 |
+| cells 256 | 23.0 | 22.1 |
+| cells 1,024 | 42.2 | 38.4 |
+| plain 1,024 | 20.8 | 21.2 |
+| runtime 1,024 rows | 19.7 | 19.3 |
+| first failure after cells 1,024 | 41.7 | 37.7 |
+| docs | 203.3 | 194.6 |
+
+Styled cells improved by about 9 percent at 1,024 applications. Other probes stayed within noise. Loop fusion stays deferred.
+
+**Deferred capabilities.** Slot loop item or index operations, `by` steps, `[Char]` sources and a slot loop sharing its head with values remain unsupported with targeted diagnostics. Prepare values in an ordinary loop and supply the resulting collection. HTML-Wasm refuses a runtime slot loop application with `MOTH-RULE-0064`, because it cannot yet lower the runtime collection the loop consumes. `slot_loop_runtime_wasm_rejected` pins the refusal beside the HTML output. Named constant collection sources in text constants stay queued in the bug reports.

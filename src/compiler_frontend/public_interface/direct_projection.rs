@@ -905,12 +905,7 @@ fn private_pattern_source_type(
     pattern: &ConstTemplatePattern<LocalLeaves>,
     context: &DeclarationTypeProjectionContext<'_>,
 ) -> Option<TypeId> {
-    private_piece_source_type(&pattern.pieces, context).or_else(|| {
-        pattern
-            .conditional_child_wrappers
-            .iter()
-            .find_map(|wrapper| private_pattern_source_type(wrapper, context))
-    })
+    private_piece_source_type(&pattern.pieces, context)
 }
 
 fn private_piece_source_type(
@@ -926,21 +921,12 @@ fn private_piece_source_type(
         } => private_output_type(output, context)
             .or_else(|| private_piece_source_type(source, context))
             .or_else(|| private_piece_source_type(body, context)),
-        TemplatePiece::InsertChild { body, .. }
+        TemplatePiece::InsertChild { body }
         | TemplatePiece::SuppliedGuard { body, .. }
-        | TemplatePiece::Member { body, .. } => private_piece_source_type(body, context),
-        TemplatePiece::Group { wrappers, body, .. } => private_piece_source_type(body, context)
-            .or_else(|| {
-                wrappers
-                    .iter()
-                    .find_map(|wrapper| private_pattern_source_type(wrapper, context))
-            }),
-        TemplatePiece::Slot(slot) => slot
-            .applied_child_wrappers
-            .iter()
-            .chain(&slot.child_wrappers)
-            .find_map(|wrapper| private_pattern_source_type(wrapper, context)),
-        TemplatePiece::Text(_)
+        | TemplatePiece::Member { body, .. }
+        | TemplatePiece::Group { body, .. } => private_piece_source_type(body, context),
+        TemplatePiece::Slot(_)
+        | TemplatePiece::Text(_)
         | TemplatePiece::Provenance(_)
         | TemplatePiece::Splice(_)
         | TemplatePiece::LoopItem { .. }

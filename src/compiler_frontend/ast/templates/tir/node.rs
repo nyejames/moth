@@ -38,10 +38,8 @@ use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
-use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
-    TemplateSlotPlanId, TemplateWrapperSetId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
@@ -79,17 +77,6 @@ pub(crate) struct TemplateIr {
     pub(crate) span: Option<SourceSpan>,
     /// Where a rebuilt stored template was declared. `None` means `span`.
     pub(crate) declaration_site: Option<super::slot_layout::TemplateSite>,
-    /// Parent `$before`/`$after` wrappers that must be applied around this
-    /// template's output during folding.
-    ///
-    /// WHAT: references a `TemplateWrapperSet` side-table entry that stores
-    /// store-local TIR IDs for wrappers inherited from the AST `Template`. The
-    /// TIR fold path resolves the ID and applies those wrapper templates.
-    /// WHY: wrapper sets live in the store so identical wrapper combinations can
-    /// be shared in later phases, and so `TemplateIr` does not own recursive
-    /// wrapper template values per template.
-    pub(crate) conditional_child_wrapper_set: Option<TemplateWrapperSetId>,
-
     /// AST-prepared runtime slot application plan, when this template is the
     /// wrapper output for a runtime slot application.
     ///
@@ -140,11 +127,11 @@ impl InsertRouteSource {
 }
 
 impl TemplateIr {
-    /// Creates a top-level TIR template with no wrapper set or slot plan attached.
+    /// Creates a top-level TIR template with no slot plan attached.
     ///
     /// WHAT: stores the root node, style, kind, summary, and source span.
-    /// WHY: side-table links (`conditional_child_wrapper_set`, `runtime_slot_plan`) are
-    ///      attached later by composition or slot-plan materialization.
+    /// WHY: the `runtime_slot_plan` side-table link is attached later by
+    ///      slot-plan materialization.
     pub(crate) fn new(
         root: TemplateIrNodeId,
         style: Style,
@@ -160,7 +147,6 @@ impl TemplateIr {
             insert_route_source: InsertRouteSource::Authored,
             span,
             declaration_site: None,
-            conditional_child_wrapper_set: None,
             runtime_slot_plan: None,
             output: ConstructionOutput::Text,
             is_receiver_application: false,
@@ -286,22 +272,12 @@ pub(crate) enum TemplateIrNodeKind {
         /// WHY: a bare `TemplateIrId` is not enough for precise folding or
         /// traversal keys that include phase and overlay context.
         reference: TemplateTirChildReference,
-
-        /// Document-order occurrence ID assigned when this node is emitted.
-        ///
-        /// WHAT: a per-store counter assigns this ID in construction order so
-        /// wrapper overlays can address this child-template boundary
-        /// deterministically.
-        /// WHY: stable occurrence keys let later overlay phases map wrapper
-        /// contexts to the correct child-template without relying on traversal
-        /// order.
-        occurrence_id: ChildTemplateOccurrenceId,
     },
 
     /// Structural slot placeholder awaiting composition.
     Slot { placeholder: TirSlotPlaceholder },
 
-    /// Unresolved presence guard authored by a `$supplied` directive.
+    /// Unresolved presence guard authored by a `if from` directive.
     ///
     /// WHAT: pairs the receiving slot key with the authored guard body, a
     /// [`TemplateIrNodeKind::ChildTemplate`] edge to a template that owns the
@@ -320,7 +296,7 @@ pub(crate) enum TemplateIrNodeKind {
         body: TemplateIrNodeId,
     },
 
-    /// Content contributed by an `$in` directive.
+    /// Content contributed by an `in` directive.
     InsertContribution { template: TemplateIrId },
 
     /// One conditional selector and its selected body.
@@ -410,22 +386,12 @@ pub(crate) enum TemplateIrNodeKind {
         plan: TemplateSlotPlanId,
         source: RuntimeSlotContributionSourceId,
 
-        /// Authored contribution shape the marker replaced.
-        ///
-        /// WHAT: records whether the source is a child-template contribution and
-        /// whether it uses `$fresh`.
-        /// WHY: recursive structural named composition splices markers into
-        /// wrapper trees away from the source drafts, so the shared classifier
-        /// must recover the authored shape from the marker itself.
-        shape: ContributionShape,
-
         /// Whether the source root emits only through template control flow.
         ///
         /// WHAT: lets the shared control-flow classifier answer for a marker
         /// exactly as it answers for an authored conditional or loop root.
-        /// WHY: wrapper decisions for named markers happen during structural
-        /// composition, before the runtime source can be evaluated, and an empty
-        /// source must never emit its wrapper.
+        /// WHY: render-unit and subtree classification happen before the runtime
+        /// source can be evaluated, so the marker must keep the authored class.
         control_flow: bool,
     },
 
@@ -655,7 +621,7 @@ impl TemplateIrNodeKind {
 //  TIR Slot Placeholder
 // -------------------------
 
-/// One authored slot occurrence with its own fallback and wrapper identities.
+/// One authored slot occurrence with its own fallback.
 #[derive(Clone, Debug)]
 pub(crate) struct TirSlotPlaceholder {
     /// Routing key shared by occurrences with the same name or position.
@@ -663,6 +629,10 @@ pub(crate) struct TirSlotPlaceholder {
 
     /// Stable occurrence ID for this slot placeholder.
     pub(crate) occurrence_id: SlotOccurrenceId,
+
+    /// Routing splices an insert's children into another tree. Keep the published
+    /// receiver and donor site reachable after the insert root is no longer an ancestor.
+    pub(super) published_insert: Option<ConstValueId>,
 
     /// Compile-time fallback authored on this exact occurrence and checked against its receiver.
     ///
@@ -673,18 +643,9 @@ pub(crate) struct TirSlotPlaceholder {
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
     pub(crate) default: Option<ConstValueId>,
 
-    /// Receiver edges accumulated when this occurrence was forwarded through another slot.
-    pub(crate) applied_child_wrapper_set: Option<TemplateWrapperSetId>,
-
-    /// Decorators declared on the construction that owns this occurrence.
-    pub(crate) child_wrapper_set: Option<TemplateWrapperSetId>,
-
-    /// `$fresh` skips the immediate parent, not the occurrence's own decorators.
-    pub(crate) skip_parent_child_wrappers: bool,
-
     /// Whether this exact occurrence is fixed by the application that composed it.
     ///
-    /// WHAT: set when constant composition or wrapper filling consumed this
+    /// WHAT: set when constant composition consumed this
     ///       occurrence with no routed contribution and an authored fallback. The
     ///       fallback stays on the placeholder, but no enclosing application may
     ///       route content into it. Occurrences without a fallback are removed
@@ -696,22 +657,27 @@ pub(crate) struct TirSlotPlaceholder {
 }
 
 impl TirSlotPlaceholder {
-    /// Creates a slot placeholder with TIR-owned wrapper-set context.
-    pub(crate) fn with_wrapper_sets(
+    pub(super) fn published_receiver(
+        &self,
+        store: &super::TemplateIrStore,
+    ) -> Option<super::slot_layout::TirSlotReceivingType> {
+        let root = store.rebuilt_const_template_root(self.published_insert?)?;
+        store
+            .completed_slot_schema(root, Default::default())?
+            .receiving_type(&self.key)
+    }
+
+    /// Creates an open slot placeholder for one authored occurrence.
+    pub(crate) fn new(
         key: SlotKey,
         occurrence_id: SlotOccurrenceId,
         default: Option<ConstValueId>,
-        applied_child_wrapper_set: Option<TemplateWrapperSetId>,
-        child_wrapper_set: Option<TemplateWrapperSetId>,
-        skip_parent_child_wrappers: bool,
     ) -> Self {
         Self {
             key,
             occurrence_id,
+            published_insert: None,
             default,
-            applied_child_wrapper_set,
-            child_wrapper_set,
-            skip_parent_child_wrappers,
             closed: false,
         }
     }

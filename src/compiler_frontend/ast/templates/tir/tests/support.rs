@@ -4,9 +4,7 @@
 //! view span lookups and mutation walkers live here so test builds do not
 //! grow extra semantic states or convenience methods on the compiler path.
 
-use super::super::slot_composition::child_wrappers::wrap_tir_node_in_wrappers_into;
 use super::super::slot_composition::schema::expand_tir_slot_placeholders_into;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionView,
 };
@@ -16,16 +14,11 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
-    TemplateSlotPlanId, TemplateWrapperSetId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIrNode, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
 };
-use crate::compiler_frontend::ast::templates::tir::overlays::{
-    TirWrapperApplicationMode, TirWrapperContext,
-};
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::TemplateSlotPlan;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::TirView;
@@ -34,20 +27,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::source::SourceSpan;
 
 use std::collections::HashSet;
-
-impl TirWrapperContext {
-    pub(crate) fn empty() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn inherited(wrapper_set: TemplateWrapperSetId) -> Self {
-        Self {
-            inherited_wrapper_set: Some(wrapper_set),
-            skip_parent_child_wrappers: false,
-            application_mode: TirWrapperApplicationMode::Always,
-        }
-    }
-}
 
 // -------------------------
 //  View inspection
@@ -86,20 +65,6 @@ impl<'a> TirView<'a> {
             {
                 span
             }
-            _ => None,
-        })
-    }
-
-    pub(crate) fn source_span_for_child_template_occurrence(
-        &self,
-        occurrence_id: ChildTemplateOccurrenceId,
-    ) -> Result<Option<SourceSpan>, InfrastructureFailure> {
-        let root_node_ref = self.root_template()?.root;
-        find_span_in_subtree(self, root_node_ref, &|kind, span| match kind {
-            TemplateIrNodeKind::ChildTemplate {
-                occurrence_id: child_id,
-                ..
-            } if *child_id == occurrence_id => span,
             _ => None,
         })
     }
@@ -208,69 +173,15 @@ fn expression_site_in_header(
 
 pub(crate) fn expand_tir_slot_placeholders(
     store: &mut TemplateIrStore,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
     wrapper_template_id: TemplateIrId,
     routed_contributions: &super::super::slot_composition::TirSlotContributions,
-    string_table: &crate::compiler_frontend::symbols::string_interning::StringTable,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     expand_tir_slot_placeholders_into(
         store,
-        expressions,
-        const_values,
         wrapper_template_id,
         &routed_contributions.replay_buckets(),
-        string_table,
     )
     .map(|(root, _)| root)
-}
-
-pub(crate) fn wrap_tir_node_in_wrappers(
-    store: &mut TemplateIrStore,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    child_node_id: TemplateIrNodeId,
-    wrapper_template_ids: &[TemplateIrId],
-    string_table: &crate::compiler_frontend::symbols::string_interning::StringTable,
-) -> Result<TemplateIrNodeId, TemplateError> {
-    let wrapper_references = wrapper_template_ids
-        .iter()
-        .map(|template_id| {
-            TemplateWrapperReference::new(
-                *template_id,
-                super::super::view::TemplateTirPhase::Parsed,
-                super::super::overlays::TemplateViewContext::default(),
-            )
-        })
-        .collect::<Vec<_>>();
-    wrap_tir_node_in_wrappers_into(
-        store,
-        expressions,
-        const_values,
-        child_node_id,
-        &wrapper_references,
-        &rustc_hash::FxHashMap::default(),
-        string_table,
-    )
-}
-
-pub(crate) fn wrap_tir_node_in_wrapper_references(
-    store: &mut TemplateIrStore,
-    expressions: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    child_node_id: TemplateIrNodeId,
-    wrapper_references: &[TemplateWrapperReference],
-    string_table: &crate::compiler_frontend::symbols::string_interning::StringTable,
-) -> Result<TemplateIrNodeId, TemplateError> {
-    wrap_tir_node_in_wrappers_into(
-        store,
-        expressions,
-        const_values,
-        child_node_id,
-        wrapper_references,
-        &rustc_hash::FxHashMap::default(),
-        string_table,
-    )
 }
 
 // -------------------------
@@ -582,7 +493,7 @@ where
                 Ok(children)
             }
 
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 Ok(vec![TirExpressionWalkChild::Template(reference.root)])
             }
 

@@ -559,9 +559,8 @@ fn resolve_field_member(
         let stored_structure = classify(stored_template_use.reports_record_escape())?;
         stored_template_use.validate(stored_structure, member_span, || classify(false))?;
         if !pending_receiver
-            && ((receiver_is_const_record && scope.inlines_authored_constants())
-                || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
-                    && (receiver_is_const_record || stored_structure.is_some()))
+            && stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+            && (receiver_is_const_record || stored_structure.is_some())
         {
             let facts = projected_field_facts(
                 field,

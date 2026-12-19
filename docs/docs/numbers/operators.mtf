@@ -29,19 +29,58 @@ domain from the complete declared ranges:
 - No 32-bit minimum applies. Reject a pair when no supported type contains both ranges.
 
 [table:
-    [th: [: Operands] [: Result type]]
-    [td: [: I8 + I8] [: I8]]
-    [td: [: U8 + U8] [: U8]]
-    [td: [: I8 + I16] [: I16]]
-    [td: [: U8 + U16] [: U16]]
-    [td: [: I8 + U8] [: I16]]
-    [td: [: I16 + U8] [: I16]]
-    [td: [: I8 + U16] [: I32]]
-    [td: [: I16 + U16] [: I32]]
-    [td: [: I32 + U32] [: I64]]
-    [td: [: I64 + U32] [: I64]]
-    [td: [: I64 + U64] [: invalid]]
-    [td: [: I32 + U64] [: invalid]]
+    [th:
+        [: Operands]
+        [: Result type]
+    ]
+    [td:
+        [: I8 + I8]
+        [: I8]
+    ]
+    [td:
+        [: U8 + U8]
+        [: U8]
+    ]
+    [td:
+        [: I8 + I16]
+        [: I16]
+    ]
+    [td:
+        [: U8 + U16]
+        [: U16]
+    ]
+    [td:
+        [: I8 + U8]
+        [: I16]
+    ]
+    [td:
+        [: I16 + U8]
+        [: I16]
+    ]
+    [td:
+        [: I8 + U16]
+        [: I32]
+    ]
+    [td:
+        [: I16 + U16]
+        [: I32]
+    ]
+    [td:
+        [: I32 + U32]
+        [: I64]
+    ]
+    [td:
+        [: I64 + U32]
+        [: I64]
+    ]
+    [td:
+        [: I64 + U64]
+        [: invalid]
+    ]
+    [td:
+        [: I32 + U64]
+        [: invalid]
+    ]
 ]
 
 The common type must contain every input value, not every possible result.
@@ -72,14 +111,38 @@ value.
 Unary `-` preserves the type of a fixed signed integer or binary float:
 
 [table:
-    [th: [: Negated operand type] [: Result type]]
-    [td: [: -I8] [: I8]]
-    [td: [: -I16] [: I16]]
-    [td: [: -I32] [: I32]]
-    [td: [: -I64] [: I64]]
-    [td: [: -F16] [: F16]]
-    [td: [: -F32] [: F32]]
-    [td: [: -F64] [: F64]]
+    [th:
+        [: Negated operand type]
+        [: Result type]
+    ]
+    [td:
+        [: -I8]
+        [: I8]
+    ]
+    [td:
+        [: -I16]
+        [: I16]
+    ]
+    [td:
+        [: -I32]
+        [: I32]
+    ]
+    [td:
+        [: -I64]
+        [: I64]
+    ]
+    [td:
+        [: -F16]
+        [: F16]
+    ]
+    [td:
+        [: -F32]
+        [: F32]
+    ]
+    [td:
+        [: -F64]
+        [: F64]
+    ]
 ]
 
 Negating a signed integer minimum overflows in that same type. Unary minus on a
@@ -94,10 +157,22 @@ precision. Equal precisions retain their type; `F16` has no minimum-`F32`
 domain:
 
 [table:
-    [th: [: Operands] [: Result type]]
-    [td: [: F16 + F16] [: F16]]
-    [td: [: F16 + F32] [: F32]]
-    [td: [: F32 + F64] [: F64]]
+    [th:
+        [: Operands]
+        [: Result type]
+    ]
+    [td:
+        [: F16 + F16]
+        [: F16]
+    ]
+    [td:
+        [: F16 + F32]
+        [: F32]
+    ]
+    [td:
+        [: F32 + F64]
+        [: F64]
+    ]
 ]
 
 `$fast_math` changes failure delivery only. Rounding and finite-result checks

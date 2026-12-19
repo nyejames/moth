@@ -4,17 +4,16 @@
 //! converts routed TIR nodes into deterministic source plans.
 //!
 //! WHY: Source plans describe authored contribution work that HIR should lower
-//! exactly once. Wrapper-local child-wrapper and `$fresh` behavior belongs to
-//! site planning so repeated placeholders can replay the same source safely.
+//! exactly once. Site planning replays the same source at every repeated
+//! placeholder.
 
 use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotContributionSourceId};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::{
-    ContributionShape, TemplateIrNode, TemplateIrNodeKind, TemplateIrStore,
-    TemplateSlotContributionSourcePlan, TirCopyState, TirSlotContributions, TirSlotSchema,
-    classify_tir_contribution_node, copy_tir_subtree_with_active_slot_plan,
+    TemplateIrNode, TemplateIrNodeKind, TemplateIrStore, TemplateSlotContributionSourcePlan,
+    TirCopyState, TirSlotContributions, TirSlotSchema, copy_tir_subtree_with_active_slot_plan,
     tir_node_is_const_evaluable_value, tir_node_is_control_flow_root,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -84,7 +83,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
 
         // A contribution's own new slots must survive independently of the receiver's plan.
         let render_root = copy_tir_subtree_with_active_slot_plan(node_id, None, store, copy_state)?;
-        let shape = classify_tir_contribution_node(store, node_id)?;
         let control_flow = tir_node_is_control_flow_root(store, render_root)?;
 
         sources.push(RuntimeSlotContributionSourceDraft {
@@ -95,7 +93,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
                 render_root,
                 span: source_span,
             },
-            shape,
             control_flow,
         });
     }
@@ -117,7 +114,6 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
                     render_root,
                     span: None,
                 },
-                shape: ContributionShape::Other,
                 control_flow: false,
             });
         }

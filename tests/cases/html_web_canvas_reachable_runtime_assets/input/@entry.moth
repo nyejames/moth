@@ -2,8 +2,8 @@
 @builder/web/canvas as drawing_api
 
 [canvas:
-  [$in id:game_canvas]
-  [$in style:
+  [in id:game_canvas]
+  [in style:
     width: 320px;
     height: 180px;
   ]

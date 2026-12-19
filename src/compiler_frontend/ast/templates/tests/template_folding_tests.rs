@@ -32,7 +32,6 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
-use rustc_hash::FxHashMap;
 
 fn context<'a>(
     strings: &'a mut StringTable,
@@ -49,7 +48,6 @@ fn context<'a>(
         template_work: None,
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings,
         required_call_rewriter: None,
         open_slot_loops: 0,

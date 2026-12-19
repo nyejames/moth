@@ -1,5 +1,5 @@
 $export
 wrapper #[I32] = [:
     [0]
-    [$slot 1]
+    [from 1]
 ]

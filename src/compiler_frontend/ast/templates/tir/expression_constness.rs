@@ -451,7 +451,7 @@ impl StructuralConstness<'_> {
                     self.expression(expression, bindings)
                 }
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 self.nested(reference.root, &[], standalone)
             }
             TemplateIrNodeKind::InsertContribution { template } => {

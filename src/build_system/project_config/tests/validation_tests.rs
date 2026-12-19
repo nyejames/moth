@@ -445,7 +445,6 @@ fn converts_concrete_templates_to_declared_string_fields() {
                 output: TemplateOutput::Text,
                 receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::Text(piece)],
-                conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
             }),
             folded: None,
@@ -483,11 +482,7 @@ fn rejects_unresolved_templates_in_open_schema_nodes() {
             pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
                 key: PublicTemplateSlotKey::Named("title".to_owned()),
                 default: None,
-                applied_child_wrappers: Vec::new(),
-                child_wrappers: Vec::new(),
-                skip_parent_child_wrappers: false,
             })],
-            conditional_child_wrappers: Vec::new(),
             folded_provenance: Default::default(),
         }),
         folded: None,
@@ -1309,7 +1304,7 @@ fn typed_template_config_settings_report_ordinary_value_diagnostics() {
         ),
     ] {
         let mut strings = StringTable::new();
-        let source = format!("frame #[8 Char] = [:[$slot]]\n{settings}\n");
+        let source = format!("frame #[8 Char] = [:[from]]\n{settings}\n");
         let compiled = compile_config_source(
             ConfigCompilationRequest {
                 authored_path: Path::new("project/@config.moth"),

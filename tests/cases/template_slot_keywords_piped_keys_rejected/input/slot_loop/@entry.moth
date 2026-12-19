@@ -1,0 +1,2 @@
+cells #= [:[loop from |rows| [String] |row|:<td>[row]</td>]]
+[:[cells:]]

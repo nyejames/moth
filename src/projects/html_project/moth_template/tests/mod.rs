@@ -956,7 +956,7 @@ fn content_source_preparation_failures_name_the_logical_source() {
         ("page.mtf", "# Page\n\n[@docs/broken.mtf]"),
         (
             "docs/broken.mtf",
-            "# Broken\n\n[$slot title = \"unterminated]\n",
+            "# Broken\n\n[from title = \"unterminated]\n",
         ),
     ]);
     let mut string_table = StringTable::new();
@@ -992,7 +992,7 @@ fn content_source_preparation_failures_name_the_logical_source() {
     };
     assert_eq!(
         report.context().retained_text(span.source()),
-        Some("# Broken\n\n[$slot title = \"unterminated]\n"),
+        Some("# Broken\n\n[from title = \"unterminated]\n"),
         "the diagnosed boundary should retain the exact content snapshot",
     );
     let position = DiagnosticRenderContext::for_report(report)
@@ -1105,7 +1105,7 @@ fn failed_content_producer_keeps_its_diagnostic_beside_an_undecodable_sibling() 
         ),
         (
             "docs/broken.mtf",
-            "# Broken\n\n[$slot title = \"unterminated]\n",
+            "# Broken\n\n[from title = \"unterminated]\n",
         ),
     ]);
     fs::write(
@@ -2289,17 +2289,6 @@ fn source_input_nested_raw_directive_overrides_bd_markdown_default() {
     let output = compile_ok(MothTemplateInput::Sources(vec![MothTemplateSource {
         display_path: PathBuf::from("memory/raw-nested.mtf"),
         source_text: "[$raw:# Nested]".to_owned(),
-    }]));
-
-    assert_eq!(output.documents.len(), 1);
-    assert_eq!(output.documents[0].content, "# Nested");
-}
-
-#[test]
-fn source_input_nested_non_formatter_directive_overrides_bd_markdown_default() {
-    let output = compile_ok(MothTemplateInput::Sources(vec![MothTemplateSource {
-        display_path: PathBuf::from("memory/fresh-nested.mtf"),
-        source_text: "[$fresh:# Nested]".to_owned(),
     }]));
 
     assert_eq!(output.documents.len(), 1);

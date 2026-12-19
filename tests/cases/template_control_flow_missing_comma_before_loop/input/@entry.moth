@@ -1,4 +1,4 @@
-list #String = [:[$slot]]
+list #String = [:[from]]
 items = [1, 2]
 
 ~[list loop items |item|:

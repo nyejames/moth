@@ -1,0 +1,39 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0023", "MOTH-SYNTAX-0030", "MOTH-SYNTAX-0023", "MOTH-SYNTAX-0030"]
+message_contains = ["`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0023"
+occurrence = 1
+reason = "invalid_expression.from_outside_template_head"
+path = "input/from_expression/@entry.moth"
+line = 1
+column = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0030"
+occurrence = 1
+reason = "invalid_statement_position.from_outside_template_head"
+path = "input/from_statement/@entry.moth"
+line = 2
+column = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0023"
+occurrence = 2
+reason = "invalid_expression.in_outside_template_head"
+path = "input/in_expression/@entry.moth"
+line = 2
+column = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0030"
+occurrence = 2
+reason = "invalid_statement_position.in_outside_template_head"
+path = "input/in_statement/@entry.moth"
+line = 1
+column = 1

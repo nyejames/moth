@@ -1,0 +1,2 @@
+card #= [:<p>[from title]</p>]
+[:[card:[$in title: x]]]

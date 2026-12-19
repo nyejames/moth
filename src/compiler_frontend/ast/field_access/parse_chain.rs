@@ -303,45 +303,6 @@ pub(super) fn expression_template_escape(
     }
 }
 
-/// Builds the expression payload for a declaration reference whose consumer requires a
-/// compile-time value even when the surrounding template is runtime-capable.
-///
-/// WHAT: applies the same authored-initializer inlining and imported/const template rebuild
-///       that a constant context receives. The caller establishes that the declaration has
-///       authored compile-time provenance; this function only performs the value resolution.
-/// WHY: direct-child decorator values are compile-time composition patterns inside ordinary
-///      templates, so a stored constant wrapper must resolve to its template instead of
-///      staying a runtime `Reference`.
-pub(crate) fn constant_reference_expression_from_declaration(
-    reference_arg: &Declaration,
-    context: &ScopeContext,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    base_span: Option<SourceSpan>,
-) -> Result<OwnedExpr, ExpressionParseError> {
-    let resolved = reference_expression_from_declaration(
-        reference_arg,
-        context,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-        base_span,
-        StoredTemplateUse::CONSTANT_COMPOSITION,
-    )?;
-    materialize_constant_template_expression(
-        resolved,
-        context,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-        base_span,
-    )
-}
-
 /// Rebuilds a folded `Constant` template payload into a `Template` expression.
 ///
 /// WHAT: a constant occurrence that carries the stable public template projection instead of an
@@ -448,16 +409,14 @@ pub(crate) fn reference_expression_from_declaration(
         && !context.is_local_const_initializer()
         && context.is_const_body()
         && context.is_body_local_declaration(reference_arg);
-    let resolve_constant = context.inlines_authored_constants()
-        && context.is_explicit_compile_time_constant(reference_arg)
-        || !live_local
-            && (context.kind.is_constant_context()
-                || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
-                || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
-                    && stored_structure.is_some())
-                || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
-                    && (stored_structure.is_some()
-                        || context.is_explicit_compile_time_constant(reference_arg))));
+    let resolve_constant = !live_local
+        && (context.kind.is_constant_context()
+            || stored_template_use == StoredTemplateUse::CONSTANT_COMPOSITION
+            || (stored_template_use == StoredTemplateUse::BODY_INTERPOLATION
+                && stored_structure.is_some())
+            || (stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
+                && (stored_structure.is_some()
+                    || context.is_explicit_compile_time_constant(reference_arg))));
     // A settled named String reads its binding, not the syntax that produced it.
     let default = folded
         .filter(|&id| matches!(const_values.payload(id), Some(ConstValuePayload::String(_))))

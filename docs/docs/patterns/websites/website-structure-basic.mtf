@@ -39,8 +39,8 @@ without copying source or running the package as a page.
     @components navbar, sidebar
     @introduction content as introduction
 
-    [$in title:Functions]
-    [$in description:Functions, parameters and returns.]
+    [in title:Functions]
+    [in description:Functions, parameters and returns.]
 
     [..navbar]
     [..sidebar]

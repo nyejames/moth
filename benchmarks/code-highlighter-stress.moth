@@ -244,17 +244,17 @@ code_block #= [$code "moth":
     value = 42
 ]
 
-page_wrapper #= [$before [:<div class="card">], $after [:</div>]:
-    <article>[$slot]</article>
+page_wrapper #String = [:
+    <article>[loop from [String] |item|:<div class="card">[item]</div>]</article>
 ]
 
-named_slot #= [$slot title]
-insert_block #= [$in aside: sidebar text]
+named_slot #= [from title]
+insert_block #= [in aside: sidebar text]
 raw_block #= [$raw: <b>kept</b>]
 html_block #= [$html: <main class="content"></main>]
 css_block #= [$css: .card { border: 1px solid; }]
 escape_block #= [$escape_html: <div>&</div>]
-fresh_child #= [$fresh]
+list_items #String = [loop from [String] |item, index|:<li>[index]. [item]</li>]
 
 -- grouped imports and aliases
 @core/io print as log, line as write_line
@@ -595,22 +595,22 @@ render_main_page || -> String:
 ;
 
 -- component style helpers
-primary_button #= [: <button class="primary">[$slot]</button> ]
-secondary_button #= [: <button class="secondary">[$slot]</button> ]
-icon #= [: <span class="icon">[$slot]</span> ]
-badge #= [: <span class="badge">[$slot]</span> ]
+primary_button #= [: <button class="primary">[from]</button> ]
+secondary_button #= [: <button class="secondary">[from]</button> ]
+icon #= [: <span class="icon">[from]</span> ]
+badge #= [: <span class="badge">[from]</span> ]
 
 -- layout templates
-sidebar_layout #= [$before [:<aside>], $after [:</aside>]:
-    <div class="sidebar">[$slot]</div>
+sidebar_layout #String = [:
+    <div class="sidebar">[loop from [String] |item|:<aside>[item]</aside>]</div>
 ]
 
-main_layout #= [$before [:<main>], $after [:</main>]:
-    <article>[$slot]</article>
+main_layout #String = [:
+    <article>[loop from [String] |item|:<main>[item]</main>]</article>
 ]
 
-header_layout #= [$in title: Document title]
-footer_layout #= [$in footer: Copyright notice]
+header_layout #= [in title: Document title]
+footer_layout #= [in footer: Copyright notice]
 
 -- long template with markdown
 long_document #= [$md:
@@ -670,10 +670,10 @@ escaped_html #= [$escape_html:
 ]
 
 -- slots and inserts
-profile_page #= [$in profile: Profile section]
-settings_page #= [$in settings: Settings section]
-history_page #= [$in history: History section]
-notifications_page #= [$in notifications: Notifications section]
+profile_page #= [in profile: Profile section]
+settings_page #= [in settings: Settings section]
+history_page #= [in history: History section]
+notifications_page #= [in notifications: Notifications section]
 
 -- unicode identifiers
 héllo #= 1
@@ -982,12 +982,12 @@ float_pair #= Pair(1.0, 2.0)
 mixed_pair #= Pair("name", 42)
 
 -- constant templates
-title_template #= [: <h1>[$slot title]</h1> ]
-subtitle_template #= [: <h2>[$slot subtitle]</h2> ]
-paragraph_template #= [: <p>[$slot]</p> ]
-link_template #= [: <a href="[$slot href]">[$slot label]</a> ]
-list_template #= [: <ul>[$slot]</ul> ]
-item_template #= [: <li>[$slot]</li> ]
+title_template #= [: <h1>[from title]</h1> ]
+subtitle_template #= [: <h2>[from subtitle]</h2> ]
+paragraph_template #= [: <p>[from]</p> ]
+link_template #= [: <a href="[from href]">[from label]</a> ]
+list_template #= [: <ul>[from]</ul> ]
+item_template #= [: <li>[from]</li> ]
 
 -- import alias table
 @core/io print as p, line as l
@@ -1029,11 +1029,11 @@ local_io = io
 -- directives in context
 [$md]
 [$code]
-[$slot]
-[$in name:]
-[$before]
-[$after]
-[$fresh]
+[from]
+[in name:]
+[if from name:]
+[loop from [String] |item|:[item]]
+[from 1]
 [$html]
 [$css]
 [$raw]
@@ -1330,23 +1330,23 @@ counter_state ~= 0
 ~counter_state += 1
 
 -- Example: template components
-component_button #= [$before [:<button class="btn">], $after [:</button>]:
-    <span class="label">[$slot]</span>
+component_button #String = [:
+    <span class="label">[loop from [String] |item|:<button class="btn">[item]</button>]</span>
 ]
 
-component_input #= [$before [:<label>], $after [:</label>]:
-    <input type="text" placeholder="[$slot]">
+component_input #String = [$html:
+    <label>[if from:<input type="text" placeholder="[from]">]</label>
 ]
 
-component_badge #= [$before [:<span class="badge">], $after [:</span>]:
-    <em>[$slot]</em>
+component_badge #String = [:
+    <em>[loop from [String] |item|:<span class="badge">[item]</span>]</em>
 ]
 
 -- Example: page fragments
-fragment_header #= [: <header class="page-header">[$slot title]</header> ]
-fragment_nav #= [: <nav class="page-nav">[$slot]</nav> ]
-fragment_main #= [: <main class="page-main">[$slot]</main> ]
-fragment_footer #= [: <footer class="page-footer">[$slot copyright]</footer> ]
+fragment_header #= [: <header class="page-header">[from title]</header> ]
+fragment_nav #= [: <nav class="page-nav">[from]</nav> ]
+fragment_main #= [: <main class="page-main">[from]</main> ]
+fragment_footer #= [: <footer class="page-footer">[from copyright]</footer> ]
 
 -- Example: deep constant folding
 fold_01 #= ((1 + 2 + 3 + 4 + 5) * 6) - ((7 + 8) * 9)
@@ -1394,7 +1394,7 @@ render_box |title String = "Untitled", padding I32 = 8| -> String:
     return [:
         <div class="box" style="padding: [padding]px;">
             <h2>[title]</h2>
-            <div>[$slot]</div>
+            <div>[from]</div>
         </div>
     ]
 ;

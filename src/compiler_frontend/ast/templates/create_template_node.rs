@@ -28,8 +28,8 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     validate_runtime_template_control_flow_slot_artifacts,
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
-    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, finish_child_decorators,
-    install_receiver, parse_template_head, prepare_child_decorators,
+    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, install_receiver,
+    parse_template_head,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
@@ -37,15 +37,15 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
 };
 use crate::compiler_frontend::ast::templates::tir::{
     CapacityProofMode, ClaimedTemplateOperand, ConstructionOutput, ContributionEvidence,
-    DerivedTemplateMetadata, NumericTemplateIntakeSiteId, RuntimeTemplateReason,
-    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation,
-    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
-    TemplateTirPhase, TirView, WrapperApplicationInputs, apply_head_receiver,
-    attach_wrapper_context_overlay, named_insert_head_target, prepare_tir_view_with_source_scope,
-    prove_fixed_template_capacity, resolve_construction_output,
+    NumericTemplateIntakeSiteId, RuntimeTemplateReason, TemplateConstructionContext,
+    TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation, TemplatePreparationMode,
+    TemplatePreparationOutcome, TemplateReceivingEvidence, TemplateTirPhase, TirView,
+    WrapperApplicationInputs, apply_head_receiver, named_insert_head_target,
+    prepare_tir_view_with_source_scope, prove_fixed_template_capacity, resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -156,7 +156,6 @@ impl PreparedTemplateConstruction {
             {
                 return Ok(self);
             }
-            let skips_parent_child_wrappers = root.style.skip_parent_child_wrappers;
             let shape = context
                 .numeric_state_mut()
                 .intern_shape(KnownShape::Concrete {
@@ -188,7 +187,6 @@ impl PreparedTemplateConstruction {
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
-                    skips_parent_child_wrappers,
                     typed_errors,
                     replay: std::cell::RefCell::new(TemplateReplay::Typed {
                         template: self.template,
@@ -209,7 +207,9 @@ pub(crate) struct TemplateFrame {
 
 enum TemplateStage {
     Head,
-    Decorators {
+    /// Pending head declarations completed before the body parse. A directive
+    /// suspension resumes at the saved body boundary with the same parse mode.
+    HeadDeclarations {
         position: usize,
         mode: TemplateBodyParseMode<ScopeContext<()>>,
         style: Option<Style>,
@@ -261,8 +261,6 @@ impl TemplateFinish {
 #[derive(Debug)]
 pub(crate) struct DeferredTemplateConstruction {
     pub(crate) shape: KnownShapeId,
-    /// Authored occurrence fact, available before the deferred value exists.
-    pub(super) skips_parent_child_wrappers: bool,
     replay: std::cell::RefCell<TemplateReplay>,
     pub(crate) typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
 }
@@ -740,7 +738,6 @@ impl Template {
                         token_stream,
                         token_stream.position(),
                         string_table,
-                        context,
                     )?
                     .is_some();
             if let Some(argument) = named_argument.filter(|argument| argument.output().is_ordered())
@@ -763,11 +760,11 @@ impl Template {
         };
 
         // A Moth content entry supplies the virtual `$md` directive effects without adding
-        // wrapper tokens to the donor stream. Ordinary templates still parse their authored head.
+        // template-head tokens to the donor stream. Ordinary templates still parse their authored head.
         let (body_mode, start) = if let TemplateStage::Body(start) = stage {
             (TemplateBodyParseMode::Normal, start)
         } else {
-            let (body_mode, default_style, end_policy) = if let TemplateStage::Decorators {
+            let (body_mode, default_style, end_policy) = if let TemplateStage::HeadDeclarations {
                 position,
                 mode,
                 style,
@@ -880,15 +877,15 @@ impl Template {
             match build_state.kind {
                 TemplateType::Supplied(_) => {
                     // A pending guard must not escape through the structural
-                    // operand continuation as an open head or decorator.
+                    // operand continuation as an open head.
                     if position == TemplatePosition::Value
                         && construction_context.head_declarations.is_some()
                     {
-                        return Err(templates::supplied_outside_template_body(
-                            string_table.intern(
-                                crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME,
-                            ),
-                            build_state.body_only_directive_span.or(construction_span),
+                        return Err(templates::presence_guard_outside_template_body(
+                            string_table.intern(PRESENCE_GUARD_SPELLING),
+                            build_state
+                                .body_only_directive_span
+                                .unwrap_or_else(|| construction_span.into()),
                         )
                         .into());
                     }
@@ -904,16 +901,11 @@ impl Template {
                 }
                 TemplateType::String | TemplateType::StringFunction => {}
                 _ => {
-                    if !build_state.has_child_decorators() {
-                        construction_context.pending_declarations = None;
-                    }
+                    construction_context.pending_declarations = None;
                     construction_context.head_declarations = None;
                 }
             }
-            if build_state.has_child_decorators()
-                || construction_context.pending_declarations.is_some()
-                    && construction_context.output().is_some()
-            {
+            if construction_context.pending_declarations.is_some() {
                 let mut services = DeferredExpressionServices {
                     context,
                     type_interner,
@@ -922,9 +914,9 @@ impl Template {
                     string_table,
                     path_fork,
                 };
-                match prepare_child_decorators(
-                    &mut build_state,
-                    &mut construction_context,
+                match super::pending_declarations::complete_pending_declarations(
+                    &build_state,
+                    &construction_context,
                     &mut services,
                 ) {
                     Err(TemplateError::DirectiveOperand(mut wait)) => {
@@ -932,7 +924,7 @@ impl Template {
                             .push(DirectiveFrame::Template(Box::new(TemplateFrame {
                                 build: build_state,
                                 construction: construction_context,
-                                stage: TemplateStage::Decorators {
+                                stage: TemplateStage::HeadDeclarations {
                                     position: token_stream.position(),
                                     mode: body_mode.map_scope(|scope| scope.suspend()),
                                     style: default_style,
@@ -1185,10 +1177,6 @@ impl Template {
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
-                    skips_parent_child_wrappers: finish
-                        .build_state
-                        .style
-                        .skip_parent_child_wrappers,
                     replay: std::cell::RefCell::new(TemplateReplay::Pending(Box::new(
                         TemplateReplayDraft {
                             finish,
@@ -1214,7 +1202,6 @@ impl Template {
                 return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                     DeferredTemplateConstruction {
                         shape,
-                        skips_parent_child_wrappers: child.skips_parent_wrappers(),
                         // This is a structural marker, not an expression value.
                         typed_errors: (None, None),
                         replay: std::cell::RefCell::new(TemplateReplay::Structural(Some(child))),
@@ -1641,7 +1628,7 @@ pub(super) fn finish_template(
 
 fn finish_prepared_template(
     finish: TemplateFinish,
-    mut services: DeferredExpressionServices<'_, '_>,
+    services: DeferredExpressionServices<'_, '_>,
 ) -> PreparedTemplateConstructionResult {
     let TemplateFinish {
         mut construction_context,
@@ -1652,13 +1639,6 @@ fn finish_prepared_template(
         complete_independent_body,
         structural_child,
     } = finish;
-    if !build_state.unbound_named_insert
-        && !(construction_context.is_ordered()
-            && build_state.ordered_insert_has_restricted_directive())
-        && let Some(output) = construction_context.output()
-    {
-        finish_child_decorators(&mut build_state, output, &mut services)?;
-    }
     let DeferredExpressionServices {
         context,
         type_interner,
@@ -1738,33 +1718,19 @@ fn finish_prepared_template(
             type_interner.environment_mut_for_derived_types(),
             context,
         )?;
-        tir_reference.root = store.push_structurally_derived_template(
-            template_id,
-            composed,
-            DerivedTemplateMetadata::preserve_source(),
-        )?;
+        tir_reference.root = store.push_structurally_derived_template(template_id, composed)?;
     }
 
-    // Routing lifts an insert's children out of this root. Attach its edges to
-    // those children, not to an overlay that stays behind on the carrier.
+    // Routing lifts a control-headed insert's children out of this root. Keep
+    // a shared control as one aggregate contribution so branches and iterations
+    // reach the receiver together.
     if matches!(build_state.kind, TemplateType::SlotInsert(_))
-        && (has_control_flow
-            || !build_state.child_wrappers.is_empty()
-            || build_state.style.skip_parent_child_wrappers)
+        && has_control_flow
         && !construction_is_ordered
     {
-        super::tir::attach_insert_edges(
+        super::tir::route_control_insert_as_one_contribution(
             &mut context.template_ir_store.borrow_mut(),
             &mut tir_reference,
-            &build_state.child_wrappers,
-            build_state.style.skip_parent_child_wrappers,
-        )?;
-    } else if !build_state.child_wrappers.is_empty() {
-        attach_wrapper_context_overlay(
-            &mut tir_reference,
-            &build_state.child_wrappers,
-            is_application,
-            &context.template_ir_store,
         )?;
     }
     if skip_linear_formatting && !tir_reference.phase.is_at_least(TemplateTirPhase::Composed) {
@@ -1781,15 +1747,9 @@ fn finish_prepared_template(
         })?;
         if root.summary.has_open_slots_or_guards()
             || root.summary.insert_contribution_count != 0
-            || root.conditional_child_wrapper_set.is_some()
-            || tir_reference.context.wrapper_context.is_some()
             || matches!(root.kind, TemplateType::SlotInsert(_))
         {
-            let schema = super::tir::collect_tir_slot_schema_with_context(
-                &store,
-                tir_reference.root,
-                tir_reference.context,
-            )?;
+            let schema = super::tir::collect_tir_slot_schema(&store, tir_reference.root)?;
             if let Some(conflict) = schema.conflict() {
                 let later = context.template_site_owners.resolve(conflict.later.site());
                 let earlier = context
@@ -2041,7 +2001,7 @@ fn apply_default_style_if_needed(
     parsed_head: &ParsedTemplateHead,
     default_style: Option<&Style>,
 ) {
-    // A `$supplied` guard selects a body; it does not choose how that body is formatted.
+    // An `if from` guard selects a body; it does not choose how that body is formatted.
     // Its guard template therefore takes the ambient default style like an ordinary nested
     // control-flow child, unless the head authored its own formatter or style directive.
     let supplied_guard_uses_default_style = matches!(build_state.kind, TemplateType::Supplied(_))

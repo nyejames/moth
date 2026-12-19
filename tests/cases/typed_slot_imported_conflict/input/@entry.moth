@@ -1,2 +1,3 @@
 @lib deco
-outer #String = [$before deco:[$slot tone]]
+outer #String = [:[deco:[in tone:[from tone]]]
+    [from tone]]

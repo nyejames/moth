@@ -110,7 +110,6 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
     /// declaration selected away.
     pub(crate) receivers: Vec<SlotReceiver<L>>,
     pub(crate) pieces: Vec<TemplatePiece<L>>,
-    pub(crate) conditional_child_wrappers: Vec<ConstTemplatePattern<L>>,
     /// Dependencies of the companion folded String, excluding guards retained only for reuse.
     pub(crate) folded_provenance: SyntheticInterfaceProvenance,
 }
@@ -122,8 +121,7 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
 ///       `None` for the holding module. A public owner is the donor package, `None` for the
 ///       exporting one.
 /// WHY: an imported wrapper's diagnostics label its donor declaration and slots exactly as a
-///      local wrapper does, including when one wrapper composes a local declaration with an
-///      imported decorator. Sites stay beside the pattern, outside its contract, so moving
+///      local wrapper does. Sites stay beside the pattern, outside its contract, so moving
 ///      source never changes what a consumer receives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TemplateSites<O> {
@@ -166,20 +164,19 @@ pub(crate) struct TemplateLoopBindings {
 /// One authored text run, contribution or unresolved composition boundary.
 ///
 /// WHAT: carries text runs, completed splices, grouped members, slots, direct insert children
-/// and unresolved `$supplied` guards in authored order.
+/// and unresolved `if from` guards in authored order.
 /// WHY: a guard keeps its authored body so a consumer that applies the wrapper again resolves
-/// presence against its own routed contributions. A group keeps its decoration and its own fixed
-/// capacity, and a member stays one element even when it contains open slots.
+/// presence against its own routed contributions. A group keeps its own fixed capacity, and a
+/// member stays one element even when it contains open slots.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     Text(L::Text),
     /// A dependency of this output position. It contributes no text or output presence.
     Provenance(SyntheticInterfaceProvenance),
     Slot(TemplateSlot<L>),
-    /// A direct character insert child, after its own decoration but before the receiving
-    /// occurrence applies its edges.
+    /// A direct character insert child. It stays one contribution until the receiving
+    /// occurrence routes it.
     InsertChild {
-        skip_parent_child_wrappers: bool,
         body: Vec<TemplatePiece<L>>,
     },
     SuppliedGuard {
@@ -195,10 +192,9 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         inline: bool,
         body: Vec<TemplatePiece<L>>,
     },
-    /// A splice boundary that keeps its decoration or its own fixed capacity.
+    /// A splice boundary that keeps its own fixed capacity.
     Group {
         output: TemplateOutput<L::Type>,
-        wrappers: Vec<ConstTemplatePattern<L>>,
         body: Vec<TemplatePiece<L>>,
     },
     /// A structural slot loop retaining its source construction and one loop body.
@@ -226,9 +222,6 @@ pub(crate) struct TemplateSlot<L: TemplateLeaves> {
     pub(crate) key: L::Key,
     /// `None` is an occurrence with no fallback. An empty value is an authored empty fallback.
     pub(crate) default: Option<SlotDefault<L>>,
-    pub(crate) applied_child_wrappers: Vec<ConstTemplatePattern<L>>,
-    pub(crate) child_wrappers: Vec<ConstTemplatePattern<L>>,
-    pub(crate) skip_parent_child_wrappers: bool,
 }
 
 /// One occurrence-owned completed fallback of the receiving type.
@@ -246,17 +239,11 @@ pub(crate) struct SlotDefault<L: TemplateLeaves> {
 impl<L: TemplateLeaves> ConstTemplatePattern<L> {
     /// Whether a reference must apply this template rather than read its folded String.
     ///
-    /// WHAT: an insert helper, any declared receiver or a conditional child wrapper that itself
-    ///       needs application.
+    /// WHAT: an insert helper or any declared receiver.
     /// WHY: the receiver list is the authored schema, so a key whose only occurrence sat in a
     ///      selected-away body still opens the template.
     pub(crate) fn needs_application(&self) -> bool {
-        matches!(self.kind, TemplatePatternKind::SlotInsert(_))
-            || !self.receivers.is_empty()
-            || self
-                .conditional_child_wrappers
-                .iter()
-                .any(Self::needs_application)
+        matches!(self.kind, TemplatePatternKind::SlotInsert(_)) || !self.receivers.is_empty()
     }
 }
 
@@ -270,10 +257,6 @@ impl ConstTemplatePattern<LocalLeaves> {
         })
         .saturating_add(cloned_slice_bytes(&self.pieces, local_piece_bytes))
         .saturating_add(self.folded_provenance.cloned_allocation_bytes())
-        .saturating_add(cloned_slice_bytes(
-            &self.conditional_child_wrappers,
-            Self::cloned_allocation_bytes,
-        ))
     }
 }
 
@@ -292,31 +275,19 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
         }
         TemplatePiece::Text(ConstStringValue::Text(_)) | TemplatePiece::Splice(_) => 0,
         TemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
-        TemplatePiece::InsertChild { body, .. }
+        TemplatePiece::InsertChild { body }
         | TemplatePiece::SuppliedGuard { body, .. }
-        | TemplatePiece::Member { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
+        | TemplatePiece::Member { body, .. }
+        | TemplatePiece::Group { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
         TemplatePiece::SlotLoop { source, body, .. } => {
             cloned_slice_bytes(source, local_piece_bytes)
                 .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
         }
         TemplatePiece::LoopItem { .. } | TemplatePiece::LoopIndex { .. } => 0,
-        TemplatePiece::Group { wrappers, body, .. } => cloned_slice_bytes(body, local_piece_bytes)
-            .saturating_add(cloned_slice_bytes(
-                wrappers,
-                ConstTemplatePattern::cloned_allocation_bytes,
-            )),
         TemplatePiece::Slot(slot) => slot
             .default
             .as_ref()
-            .map_or(0, |default| default.provenance.cloned_allocation_bytes())
-            .saturating_add(cloned_slice_bytes(
-                &slot.applied_child_wrappers,
-                ConstTemplatePattern::cloned_allocation_bytes,
-            ))
-            .saturating_add(cloned_slice_bytes(
-                &slot.child_wrappers,
-                ConstTemplatePattern::cloned_allocation_bytes,
-            )),
+            .map_or(0, |default| default.provenance.cloned_allocation_bytes()),
     }
 }
 
@@ -331,9 +302,6 @@ impl ConstTemplatePattern<PublicLeaves> {
                 .visit(&mut |identity| identity.visit(visitor));
         }
         visit_piece_types(&self.pieces, visitor);
-        for wrapper in &self.conditional_child_wrappers {
-            wrapper.visit_type_identities(visitor);
-        }
     }
 }
 
@@ -353,30 +321,12 @@ fn visit_piece_types(
                     default.type_id.visit(visitor);
                     default.value.visit_type_identities(visitor);
                 }
-                for wrapper in slot
-                    .applied_child_wrappers
-                    .iter()
-                    .chain(&slot.child_wrappers)
-                {
-                    wrapper.visit_type_identities(visitor);
-                }
             }
-            TemplatePiece::InsertChild { body, .. } | TemplatePiece::SuppliedGuard { body, .. } => {
+            TemplatePiece::InsertChild { body } | TemplatePiece::SuppliedGuard { body, .. } => {
                 visit_piece_types(body, visitor);
             }
-            TemplatePiece::Member { output, body, .. } => {
+            TemplatePiece::Member { output, body, .. } | TemplatePiece::Group { output, body } => {
                 output.visit(&mut |identity| identity.visit(visitor));
-                visit_piece_types(body, visitor);
-            }
-            TemplatePiece::Group {
-                output,
-                wrappers,
-                body,
-            } => {
-                output.visit(&mut |identity| identity.visit(visitor));
-                for wrapper in wrappers {
-                    wrapper.visit_type_identities(visitor);
-                }
                 visit_piece_types(body, visitor);
             }
             TemplatePiece::SlotLoop {

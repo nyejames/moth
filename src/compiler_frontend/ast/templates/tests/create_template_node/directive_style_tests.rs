@@ -358,12 +358,12 @@ fn slot_declaration_no_parens_returns_default() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot]",
+        "[from]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -392,12 +392,12 @@ fn slot_declaration_named_target() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot style]",
+        "[from style]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -426,12 +426,12 @@ fn slot_declaration_positive_positional() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot 1]",
+        "[from 1]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -460,12 +460,12 @@ fn slot_declaration_zero_errors() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot 0]",
+        "[from 0]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -491,13 +491,13 @@ fn slot_declaration_zero_errors() {
 
 #[test]
 fn slot_declaration_invalid_string_target_retains_exact_multibyte_span() {
-    let source = "[$slot \"π\"]";
+    let source = "[from \"π\"]";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens =
         directive_tokens(source, &mut string_table, &mut span_builder, &mut path_fork);
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -523,7 +523,7 @@ fn slot_declaration_invalid_string_target_retains_exact_multibyte_span() {
     };
     assert_eq!(primary_span.source(), SourceId::COMPILATION_ROOT);
     let range = primary_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!((range.start(), range.end()), (7, 11));
+    assert_eq!((range.start(), range.end()), (6, 10));
     assert_eq!(
         &source[range.start() as usize..range.end() as usize],
         "\"π\""
@@ -533,13 +533,13 @@ fn slot_declaration_invalid_string_target_retains_exact_multibyte_span() {
 
 #[test]
 fn slot_default_rejects_a_second_operand_at_its_own_span() {
-    let source = "[$slot title = \"a\" \"b\"]";
+    let source = "[from title = \"a\" \"b\"]";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens =
         directive_tokens(source, &mut string_table, &mut span_builder, &mut path_fork);
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -582,12 +582,12 @@ fn slot_declaration_negative_errors() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot -1]",
+        "[from -1]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -613,12 +613,12 @@ fn slot_declaration_old_parenthesized_form_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot(\"style\")]",
+        "[from(\"style\")]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -648,12 +648,12 @@ fn slot_declaration_named_default_is_retained() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot title = \"Untitled\"]",
+        "[from title = \"Untitled\"]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -691,7 +691,7 @@ fn slot_declaration_folded_default_keeps_occurrence_provenance() {
     let mut expression_builder = AstExpressionBuilder::new().expect("test expression builder");
     let mut const_values = ConstValueStore::default();
     let file_tokens = directive_tokens(
-        "[$slot title = [..configured_label:[\"\"]]]",
+        "[from title = [..configured_label:[\"\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -793,12 +793,12 @@ fn slot_declaration_non_string_default_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$slot title = 1]",
+        "[from title = 1]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("slot");
+    let directive_name = string_table.intern("from");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -830,12 +830,8 @@ fn in_target_missing_name_errors() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
-    let file_tokens = directive_tokens(
-        "[$in]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
+    let file_tokens =
+        directive_tokens("[in]", &mut string_table, &mut span_builder, &mut path_fork);
     let directive_name = string_table.intern("in");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
@@ -859,7 +855,7 @@ fn in_target_named_ok() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in style:]",
+        "[in style:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -884,7 +880,7 @@ fn in_target_positional_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in 1:]",
+        "[in 1:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -912,7 +908,7 @@ fn in_target_old_parenthesized_form_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$in(\"style\")]",
+        "[in(\"style\")]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1129,24 +1125,24 @@ fn note_directive_rejects_arguments() {
 }
 
 #[test]
-fn slot_directive_must_be_alone_in_template_head() {
-    let expected = "`$slot` cannot be combined with an expression because a slot declaration must be the template head's only meaningful item.";
-    let before_error = template_parse_error("[\"prefix\", $slot]");
-    let after_error = template_parse_error("[$slot, \"suffix\"]");
+fn slot_declaration_must_be_alone_in_template_head() {
+    let expected = "`from` cannot be combined with an expression because a `[from ...]` slot declaration must be the template head's only meaningful item.";
+    let before_error = template_parse_error("[\"prefix\", from]");
+    let after_error = template_parse_error("[from, \"suffix\"]");
 
     assert!(
         before_error.contains(expected),
-        "expected the slot-exclusivity reason for a later $slot, got: {before_error}"
+        "expected the slot-exclusivity reason for a later from, got: {before_error}"
     );
     assert!(
         after_error.contains(expected),
-        "expected the slot-exclusivity reason for an earlier $slot, got: {after_error}"
+        "expected the slot-exclusivity reason for an earlier from, got: {after_error}"
     );
 
-    let directive_error = template_parse_error("[$slot, $fresh]");
+    let directive_error = template_parse_error("[from, $md]");
     assert!(
         directive_error.contains(
-            "`$slot` cannot be combined with `$fresh` because a slot declaration must be the template head's only meaningful item."
+            "`from` cannot be combined with `$md` because a `[from ...]` slot declaration must be the template head's only meaningful item."
         ),
         "expected the slot-exclusivity reason for a later directive, got: {directive_error}"
     );
@@ -1167,10 +1163,10 @@ fn note_directive_must_be_alone_in_template_head() {
 
 #[test]
 fn note_conflict_with_another_directive_names_both() {
-    let error = template_parse_error("[$note, $fresh]");
+    let error = template_parse_error("[$note, $md]");
     assert!(
         error.contains(
-            "`$note` cannot be combined with `$fresh` because a discarded comment directive must be the template's only meaningful head item."
+            "`$note` cannot be combined with `$md` because a discarded comment directive must be the template's only meaningful head item."
         ),
         "unexpected note-directive pair reason: {error}"
     );
@@ -1184,7 +1180,7 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[..\"prefix\", $in style: body]",
+        "[..\"prefix\", in style: body]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1219,27 +1215,27 @@ fn insert_directive_can_coexist_with_other_meaningful_head_items() {
 
 #[test]
 fn duplicate_insert_directives_are_rejected_in_one_head() {
-    let error = template_parse_error("[$in a, $in b: body]");
+    let error = template_parse_error("[in a, in b: body]");
     assert!(
-        error.contains("`$in` cannot appear more than once in a template head."),
+        error.contains("`in` cannot appear more than once in a template head."),
         "unexpected duplicate-insert reason: {error}"
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_slot_default() {
-    let error = template_parse_error("[$supplied title = \"x\": body]");
+fn presence_guard_rejects_a_slot_default() {
+    let error = template_parse_error("[if from title = \"x\": body]");
     assert!(
-        error.contains("`$supplied` does not accept a slot default."),
+        error.contains("`if from` does not accept a slot default."),
         "unexpected supplied-default reason: {error}"
     );
 }
 
 #[test]
-fn supplied_directive_requires_a_body() {
-    let error = template_parse_error("[$supplied title]");
+fn presence_guard_requires_a_body() {
+    let error = template_parse_error("[if from title]");
     assert!(
-        error.contains("`$supplied` requires a `:` body."),
+        error.contains("`if from` requires a `:` body."),
         "unexpected supplied-body reason: {error}"
     );
 }

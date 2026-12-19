@@ -122,7 +122,7 @@ literally inside inline code, insert a quoted string.
     -- Source in a .mtf file or a $md template body:
     Entry fragment: `["[...]"]`
     Runtime directive: `$runtime`
-    Builder slot: `["[$in title:...]"]`
+    Builder slot: `["[in title:...]"]`
 ]
 
 For example, `["[...]"]` displays literal fragment syntax without interpreting

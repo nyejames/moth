@@ -1,4 +1,4 @@
-looped #= [:<ul>[loop 0 to 2 |i, n|:[$slot x][n]]</ul>]
+looped #= [:<ul>[loop 0 to 2 |i, n|:[from x][n]]</ul>]
 
 $export
 live_user {value I32  -> String:
@@ -7,5 +7,5 @@ live_user {value I32  -> String:
             break
         ;
     ;
-    return [looped:[$in x: [value]]]
+    return [looped:[in x: [value]]]
 }

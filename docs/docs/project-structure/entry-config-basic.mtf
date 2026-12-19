@@ -17,8 +17,8 @@ Bind `@project` to read predefined project fields:
 Bare direct const inserts in `@entry.moth` set document metadata, without a `#` prefix:
 
 [codeblock, $code "moth":
-    [$in title:About]
-    [$in stylesheets:[@assets/site.css]]
+    [in title:About]
+    [in stylesheets:[@assets/site.css]]
     [: <main>About this site</main>]
 ]
 

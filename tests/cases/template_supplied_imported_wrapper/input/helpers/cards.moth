@@ -1,3 +1,3 @@
-badge #= [$html:<span[$supplied label:[" title=\""][$slot label]["\""]]>[$slot]</span>]
-panel #= [:<section>[:<em[$supplied note:[" data-note"]]>[$slot note]</em>][if true:[$supplied shown:[" data-shown"]]]</section>]
-marks #= [:<div[$supplied seeded:[" data-marks=\""][loop 0 to 2 |i|:x]["\""]]></div>]
+badge #= [$html:<span[if from label:[" title=\""][from label]["\""]]>[from]</span>]
+panel #= [:<section>[:<em[if from note:[" data-note"]]>[from note]</em>][if true:[if from shown:[" data-shown"]]]</section>]
+marks #= [:<div[if from seeded:[" data-marks=\""][loop 0 to 2 |i|:x]["\""]]></div>]

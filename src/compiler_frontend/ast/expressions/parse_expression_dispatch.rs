@@ -58,9 +58,8 @@ use crate::compiler_frontend::ast::statements::fallible_handling::{
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
 };
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::token_index_starts_match_arm_header;
-use crate::compiler_frontend::ast::templates::template_head_parser::{
-    HeadDeclarations, TemplateHeadLookup,
-};
+use crate::compiler_frontend::ast::templates::pending_declarations::HeadDeclarations;
+use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
 use crate::compiler_frontend::ast::templates::tir::{
     BodyReceiverEvidence, TemplateReceivingEvidence, body_receiver_evidence,
     collection_receiver_output, head_opens_own_receiver,
@@ -222,6 +221,15 @@ fn unexpected_token_at_current(
     string_table: &mut StringTable,
 ) -> Result<DiagnosticDraft, ExpressionParseError> {
     let span = Some(token_stream.current_span());
+
+    let structural_keyword_misuse = match token_stream.current_tag() {
+        TokenTag::FROM => Some(InvalidExpressionReason::FromOutsideTemplateHead),
+        TokenTag::IN => Some(InvalidExpressionReason::InOutsideTemplateHead),
+        _ => None,
+    };
+    if let Some(reason) = structural_keyword_misuse {
+        return Ok(token_lexical::invalid_expression(reason, span));
+    }
 
     // The tokenizer only emits a spaced binary minus after a reserved word in assignment name
     // position; every other reserved-word name before a spaced minus is diagnosed lexically. So
@@ -1143,8 +1151,7 @@ fn dispatch_non_group_expression_token(
                 && let Some(member) =
                     collection_receiver_output(*state.expected_type, lookup.environment)
                 && let (Some(start), Some(close)) = (head.body_start, head.closing_position)
-                && let Some(evidence) =
-                    body_receiver_evidence(token_stream, start, close, string_table, context)?
+                && let Some(evidence) = body_receiver_evidence(token_stream, start, close)?
             {
                 Some((output, member, evidence))
             } else {

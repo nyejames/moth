@@ -1,2 +1,2 @@
 $export
-deco #[8 Char] = [:<[$slot tone = "q"]>]
+deco #[8 Char] = [:<[from tone = "q"]>]

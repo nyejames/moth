@@ -1908,8 +1908,8 @@ fn generated_sidecar_warning_frontend(
         .expect("project page should be written");
     std::fs::write(
         package_root.join("@package.moth"),
-        r#"shell #= [:<span>[$slot]</span>]
-unused_insert #= [$in unused: unused]
+        r#"shell #= [:<span>[from]</span>]
+unused_insert #= [in unused: unused]
 
 wrap type T {value T  -> String:
     return [shell: generated]

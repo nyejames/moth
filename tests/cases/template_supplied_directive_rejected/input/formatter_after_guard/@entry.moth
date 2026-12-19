@@ -1,0 +1,2 @@
+-- A guard shares its head only with a preceding formatter.
+holder = [:<p>[if from title, $md: x]</p>]

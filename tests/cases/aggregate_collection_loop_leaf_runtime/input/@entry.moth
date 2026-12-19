@@ -16,7 +16,7 @@ receive_u64_list {values [U64]  -> String:
     return [:len=[len]]
 }
 
-list_shell #= [:<ul>[$slot]</ul>]
+list_shell #= [:<ul>[from]</ul>]
 
 before_receiver {  -> String:
     values = [4294967296, 2]

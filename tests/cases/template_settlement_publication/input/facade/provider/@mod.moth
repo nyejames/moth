@@ -1,5 +1,5 @@
 $export
-card #= [:<p>[$slot = "Draft"]</p>]
+card #= [:<p>[from = "Draft"]</p>]
 $export
 settled #= [card:]
 $export
@@ -9,22 +9,22 @@ numbers #[I32] = [:[1][2]]
 $export
 rows #[String] = [:[[[card:]]]]
 $export
-presence #String = [:[$supplied a:][$supplied b:B][$slot]]
+presence #String = [:[if from a:][if from b:B][from]]
 $export
-printing #String = [:[$slot a][$supplied b:B]]
+printing #String = [:[from a][if from b:B]]
 $export
-closed_guard #= [:[presence:][$slot dummy]]
+closed_guard #= [:[presence:][from dummy]]
 $export
-closed_empty #= [:[printing:[$in a:[""]]][$slot dummy]]
+closed_empty #= [:[printing:[in a:[""]]][from dummy]]
 $export
-guard_only #String = [:[$supplied a:][$supplied b:B]]
+guard_only #String = [:[if from a:][if from b:B]]
 $export
 grouped #= ((
     card
 ))
 $export
 grouped_record #= (wrapped = (card), ready = "ok")
-fill #= [$in a:chosen]
+fill #= [in a:chosen]
 $export
 grouped_fill #= (fill)
 $export
@@ -32,10 +32,10 @@ file_card #= @article.mtf
 $export
 grouped_file_card #= ((@article.mtf))
 $export
-selected_loop #String = [:[$supplied flag:[loop 0 to 1 |i|:[i][" "]]][$slot]]
+selected_loop #String = [:[if from flag:[loop 0 to 1 |i|:[i][" "]]][from]]
 $export
-skipped_guard #String = [:[$supplied flag:[if false:never]]]
+skipped_guard #String = [:[if from flag:[if false:never]]]
 $export
-prefix #String = [:[$slot pre]]
+prefix #String = [:[from pre]]
 $export
-suffix #String = [:[$slot post]]
+suffix #String = [:[from post]]

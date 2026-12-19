@@ -13,9 +13,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Aliases"]]
-[$in description:["Type aliases, dependency aliases and named field capture aliases in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Aliases"]]
+[in description:["Type aliases, dependency aliases and named field capture aliases in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -32,9 +32,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:type-aliases]
-        [$in title:Type aliases]
-        [$in advanced:[type_aliases]]
+        [in key:type-aliases]
+        [in title:Type aliases]
+        [in advanced:[type_aliases]]
 
         [type_aliases_basic]
     ]
@@ -42,9 +42,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:dependency-aliases]
-        [$in title:Dependency aliases]
-        [$in advanced:[dependency_aliases]]
+        [in key:dependency-aliases]
+        [in title:Dependency aliases]
+        [in advanced:[dependency_aliases]]
 
         [dependency_aliases_basic]
     ]
@@ -52,9 +52,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:payload-capture-aliases]
-        [$in title:Field capture aliases]
-        [$in advanced:[payload_capture_aliases]]
+        [in key:payload-capture-aliases]
+        [in title:Field capture aliases]
+        [in advanced:[payload_capture_aliases]]
 
         [payload_capture_aliases_basic]
     ]
@@ -62,9 +62,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../constants/]
-        [$in previous_title:Constants and compile-time behaviour]
-        [$in next_path:../generics/]
-        [$in next_title:Generics]
+        [in previous_path:../constants/]
+        [in previous_title:Constants and compile-time behaviour]
+        [in next_path:../generics/]
+        [in next_title:Generics]
     ]
 ]

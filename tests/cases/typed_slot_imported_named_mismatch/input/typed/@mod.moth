@@ -1,4 +1,4 @@
 $export
 named #[I32] = [:
-    [$slot tone]
+    [from tone]
 ]

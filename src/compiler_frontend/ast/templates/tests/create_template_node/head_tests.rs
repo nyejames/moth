@@ -714,7 +714,6 @@ fn install_expression_overlay_on_template(
     let context = TemplateViewContext {
         expression_overlay: Some(overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     {
@@ -755,7 +754,7 @@ fn find_slot_occurrence_id_in_subtree(
         } => find_slot_occurrence_id_in_subtree(store, *body).or_else(|| {
             aggregate_wrapper.and_then(|wrapper| find_slot_occurrence_id_in_subtree(store, wrapper))
         }),
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let template_id = reference.root;
             let template_ir = store.get_template(template_id)?;
             find_slot_occurrence_id_in_subtree(store, template_ir.root)
@@ -782,7 +781,6 @@ fn install_slot_resolution_overlay_on_template(
     let context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(overlay_id),
-        wrapper_context: None,
     };
 
     {
@@ -851,7 +849,7 @@ fn collect_static_tir_fragments(
             }
         }
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let child_id = reference.root;
             if let Some(template) = store.get_template(child_id) {
                 collect_static_tir_fragments(
@@ -959,7 +957,7 @@ fn tir_subtree_contains_slot(
             .iter()
             .any(|child| tir_subtree_contains_slot(*child, store)),
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => store
+        TemplateIrNodeKind::ChildTemplate { reference } => store
             .get_template(reference.root)
             .is_some_and(|template| tir_subtree_contains_slot(template.root, store)),
         TemplateIrNodeKind::InsertContribution { template } => store

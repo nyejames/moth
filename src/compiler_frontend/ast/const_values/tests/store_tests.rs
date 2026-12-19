@@ -157,7 +157,6 @@ fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
                         key: SlotKey::Default,
                         body: vec![TemplatePiece::Provenance(guard.clone())],
                     }],
-                    conditional_child_wrappers: Vec::new(),
                     folded_provenance: selected.clone(),
                 }),
                 authored_insert: None,

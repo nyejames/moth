@@ -211,12 +211,10 @@ fn an_imported_insert_child_keeps_its_resource_live() {
                 output: TemplateOutput::Text,
                 receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::InsertChild {
-                    skip_parent_child_wrappers: true,
                     body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
                         vec![OwnedFoldedStringPiece::Resource(resource.clone())],
                     ))],
                 }],
-                conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
             }),
             folded: None,
@@ -249,11 +247,7 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
                 ])),
                 provenance: SyntheticInterfaceProvenance::empty(),
             }),
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
         })],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let mut union = ResourceOriginUnion::new();

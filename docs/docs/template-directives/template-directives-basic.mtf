@@ -1,12 +1,14 @@
-Write a directive as `$name`. Some directives take an operand. For example,
-`$before "Item: "` supplies a prefix. Separate head items with a comma.
+Write a directive as `$name`. Some directives take an operand after a space.
+For example, `$code "moth"` names the language of a listing. Separate head
+items with a comma.
 
 [codeblock, $code "moth":
-    label = [$before "Item: ":[:Install]]
+    card #= [$html:<aside>[from note]</aside>[from]]
+    message = [card:[in note, $md:**Draft**]Ready to ship.]
 ]
 
-The child contributes `Install`. The parent adds its prefix to produce
-`Item: Install`.
+`in note` sends the content to the `note` slot and `$md` formats it, so the
+aside shows **Draft** in bold.
 
 ### Leave a comment with `$note`
 

@@ -135,7 +135,7 @@ source-directive attachment, so the fragment begins on a later line and a
 blank physical line breaks attachment. The directive does not change the
 default for later fragments.
 
-The target must be a direct entry fragment without a named builder `$in`
+The target must be a direct entry fragment without a named builder `in`
 destination. Assigned, returned or nested templates, ordinary declarations,
 functions and fragments outside `@entry.moth` are unsuitable targets. A
 template-head `$runtime` is a placement error. A nested construct cannot

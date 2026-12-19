@@ -14,7 +14,6 @@ use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
-use crate::compiler_frontend::ast::templates::tir::contribution_shape::ContributionShape;
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateSlotPlanId};
 use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
@@ -117,15 +116,14 @@ pub(super) fn convert_runtime_slot_site(
 ///       site planning. The marker always carries the active slot plan and the
 ///       authored contribution facts it replaced.
 /// WHY: a marker without a plan cannot be checked against its owning source
-///      list, and nested plans may reuse the same local source index. The shape
-///      and control-flow class travel on the marker because recursive named
-///      composition can splice it into wrappers long after the source drafts
-///      that knew the authored node are out of reach.
+///      list, and nested plans may reuse the same local source index. The
+///      control-flow class travels on the marker because the marker can be
+///      classified long after the source drafts that knew the authored node are
+///      out of reach.
 pub(crate) fn push_runtime_slot_contribution_source(
     store: &mut TemplateIrStore,
     plan: TemplateSlotPlanId,
     source: RuntimeSlotContributionSourceId,
-    shape: ContributionShape,
     control_flow: bool,
     span: Option<SourceSpan>,
 ) -> TemplateIrNodeId {
@@ -133,7 +131,6 @@ pub(crate) fn push_runtime_slot_contribution_source(
         TemplateIrNodeKind::RuntimeSlotContributionSource {
             plan,
             source,
-            shape,
             control_flow,
         },
         span,
@@ -236,7 +233,7 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             any_converted
         }
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let child_template_id = reference.root;
 
             let child_template = store.get_template(child_template_id).ok_or_else(|| {
@@ -268,11 +265,8 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             )?;
 
             if child_converted {
-                let derived_child_template_id = store.push_structurally_derived_template(
-                    child_template_id,
-                    child_root,
-                    crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-                )?;
+                let derived_child_template_id =
+                    store.push_structurally_derived_template(child_template_id, child_root)?;
                 store.replace_child_template_reference(root_node_id, derived_child_template_id)?;
             }
 

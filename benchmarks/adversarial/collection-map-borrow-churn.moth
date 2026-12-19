@@ -94,7 +94,7 @@ run_borrow_churn {  -> String:
     ~counter.increment()
 
     label ~= "count:"
-    result = [: [label] [counter.value]]
+    result String = [: [label] [counter.value]]
     return result
 }
 

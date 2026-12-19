@@ -77,12 +77,11 @@ function templateInjections(nodes, registry, language) {
     const headTypes = nodes.find(node => node.type === "construction_head").children.types.map(({ type }) => type);
     const headItems = types => alternatives(types.filter(type => type !== "grouped_expression"), [grouped("(_)"), "(comment)"]);
     const formats = headItems(headTypes);
-    // Supplied guards and fresh children change composition, not formatting.
-    const compositionDirectives = ["supplied_directive", "fresh_directive"];
-    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") || compositionDirectives.includes(type));
+    // A presence guard changes composition, not formatting. An insert does not inherit the default.
+    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") && type !== "slot_insert");
     const implicitHead = `(construction_head !formatter . ${headItems(defaultTypes)}+ .)`;
-    // Composition directives preserve the body default but never mark expressions.
-    const expressions = defaultTypes.filter(type => !type.endsWith("_directive") &&
+    // Slot forms preserve the body default but never mark expressions.
+    const expressions = defaultTypes.filter(type => !type.startsWith("slot_") &&
         !["construction", "grouped_expression", "if_header", "loop_header"].includes(type));
     const text = "(template_text) @injection.content";
     const markdown = `[${text}

@@ -27,12 +27,30 @@ operand when signedness matches. Mixed signedness selects the smallest signed
 type that holds both complete input ranges:
 
 [table:
-    [th: [: Operands] [: Result type]]
-    [td: [: I8 + I8] [: I8]]
-    [td: [: U8 + U8] [: U8]]
-    [td: [: I8 + U8] [: I16]]
-    [td: [: I8 + U16] [: I32]]
-    [td: [: I64 + U64] [: invalid]]
+    [th:
+        [: Operands]
+        [: Result type]
+    ]
+    [td:
+        [: I8 + I8]
+        [: I8]
+    ]
+    [td:
+        [: U8 + U8]
+        [: U8]
+    ]
+    [td:
+        [: I8 + U8]
+        [: I16]
+    ]
+    [td:
+        [: I8 + U16]
+        [: I32]
+    ]
+    [td:
+        [: I64 + U64]
+        [: invalid]
+    ]
 ]
 
 No 32-bit minimum applies. Narrow operations can overflow in their selected

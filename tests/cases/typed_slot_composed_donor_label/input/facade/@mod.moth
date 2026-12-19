@@ -1,4 +1,4 @@
 $export
 @provider deco
 $export
-outer #String = [$before deco:[$slot]]
+outer #String = [:[deco:[in tone:[from tone]]][from]]

@@ -9,10 +9,10 @@
 //! slot-plan cursor semantics required by nested runtime slot wrappers.
 
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::tir::collect_reachable_expression_sites;
 use crate::compiler_frontend::ast::templates::tir::expression_overlays::ReachableExpressionSiteCache;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
-    TemplateSlotPlanId, TemplateWrapperSetId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
@@ -21,16 +21,13 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 use crate::compiler_frontend::ast::templates::tir::slot_layout::template_has_runtime_slot_plan;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::convert_runtime_slot_site;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
-use crate::compiler_frontend::ast::templates::tir::{
-    ReachableExpressionRoot, collect_reachable_expression_sites,
-};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolutionOverlay,
-    TirSlotResolutionOverlayId, TirWrapperContextOverlay, TirWrapperContextOverlayId,
+    TirSlotResolutionOverlayId,
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use rustc_hash::FxHashMap;
@@ -159,8 +156,6 @@ pub(super) fn record_copied_identity<Key, Id>(
 struct TirCopyIdentityRemap {
     expression_sites: FxHashMap<ExpressionSiteId, CopiedIdentityDestinations<ExpressionSiteId>>,
     slot_occurrences: FxHashMap<SlotOccurrenceId, CopiedIdentityDestinations<SlotOccurrenceId>>,
-    child_occurrences:
-        FxHashMap<ChildTemplateOccurrenceId, CopiedIdentityDestinations<ChildTemplateOccurrenceId>>,
     reachability: ReachableExpressionSiteCache,
     next_record: u64,
 }
@@ -185,7 +180,7 @@ impl TirCopyIdentityRemap {
     }
 
     fn next_record(&mut self) -> u64 {
-        // At most three distinct u32 identity domains can be recorded per copy.
+        // At most two distinct u32 identity domains can be recorded per copy.
         let record = self.next_record;
         self.next_record += 1;
         record
@@ -199,15 +194,6 @@ impl TirCopyIdentityRemap {
     fn record_slot_occurrence(&mut self, source: SlotOccurrenceId, copied: SlotOccurrenceId) {
         let record = self.next_record();
         record_copied_identity(&mut self.slot_occurrences, record, source, copied);
-    }
-
-    fn record_child_occurrence(
-        &mut self,
-        source: ChildTemplateOccurrenceId,
-        copied: ChildTemplateOccurrenceId,
-    ) {
-        let record = self.next_record();
-        record_copied_identity(&mut self.child_occurrences, record, source, copied);
     }
 }
 
@@ -234,104 +220,6 @@ pub(crate) fn copy_tir_subtree_with_active_slot_plan(
 ) -> Result<TemplateIrNodeId, TemplateError> {
     increment_ast_counter(AstCounter::TirCopyPasses);
     copy_tir_node_with_active_slot_plan(source_node_id, active_slot_plan, store, copy_state, None)
-}
-
-/// Copies a finalized TIR subtree and rebases a value-carried view context onto
-/// the copied identity domain while retaining a source template's conditional
-/// child wrapper set for reachability.
-///
-/// WHAT: performs the deep copy, then rewrites every occurrence/site key of
-///       `view_context` that names a node from the copied subtree. Every fresh
-///       copy of a reused source site receives the override. Expression entries
-///       whose source site was not copied are kept only while the rebased context
-///       still reaches that unchanged site through wrapper applications, resolved
-///       slot sources, descendant reference contexts or shared runtime slot
-///       plans; the rest are dropped because they belong to a replaced structural
-///       root. The other overlay dimensions keep every entry whose occurrence key
-///       is still part of an unchanged reference. `retained_template_wrapper_set`
-///       names the source template's `conditional_child_wrapper_set` when the
-///       copied node will become the root of a structurally derived template
-///       that preserves it.
-/// WHY: occurrence-keyed overlays (notably `wrapper_context` for child
-///      wrappers) describe the *source* root. A runtime slot application replaces
-///      that root with a scratch copy whose child occurrences are fresh, so the
-///      receiver's context must move to the copied keys or fixed direct children
-///      silently lose their inherited wrappers and named content. Wrapper
-///      templates stay shared, so their expression overrides must keep applying
-///      after the rebase. Runtime-slot plan materialization copies a receiver
-///      template's *bare root* and later publishes it through
-///      `push_runtime_slot_derived_template`, which preserves that template-level
-///      wrapper set; rebasing from the node root alone cannot discover the set,
-///      so overrides that only the unchanged wrapper templates use would
-///      otherwise be removed as unreachable.
-pub(crate) fn copy_tir_subtree_with_active_slot_plan_and_retained_wrapper_context(
-    source_node_id: TemplateIrNodeId,
-    active_slot_plan: Option<TemplateSlotPlanId>,
-    view_context: TemplateViewContext,
-    retained_template_wrapper_set: Option<TemplateWrapperSetId>,
-    store: &mut TemplateIrStore,
-    copy_state: &mut TirCopyState,
-) -> Result<(TemplateIrNodeId, TemplateViewContext), TemplateError> {
-    // A fully empty context has no occurrence or expression key to rebase, so
-    // the copy must not retain identity maps for it. Nested reference contexts
-    // still record their own scoped identities while the tree is copied.
-    if view_context == TemplateViewContext::default() {
-        let copied_node_id = copy_tir_subtree_with_active_slot_plan(
-            source_node_id,
-            active_slot_plan,
-            store,
-            copy_state,
-        )?;
-        return Ok((copied_node_id, view_context));
-    }
-
-    let (copied_node_id, identity_remap, identity_scope) = copy_tir_subtree_collecting_identities(
-        source_node_id,
-        active_slot_plan,
-        store,
-        copy_state,
-    )?;
-    let reached_root = match retained_template_wrapper_set {
-        Some(conditional_child_wrapper_set) => ReachableExpressionRoot::DerivedNode {
-            node: copied_node_id,
-            conditional_child_wrapper_set,
-        },
-        None => ReachableExpressionRoot::Node(copied_node_id),
-    };
-    let copied_context = remap_view_context(
-        store,
-        view_context,
-        &identity_remap,
-        identity_scope,
-        reached_root,
-    )
-    .map_err(TemplateError::from)?;
-    Ok((copied_node_id, copied_context))
-}
-
-/// Copies one subtree while recording every minted identity in one flat map.
-///
-/// The returned scope addresses exactly the copies made by this pass, including
-/// all nested template copies, so the caller can rebase a context against the
-/// whole pass without any per-scope map folding.
-fn copy_tir_subtree_collecting_identities(
-    source_node_id: TemplateIrNodeId,
-    active_slot_plan: Option<TemplateSlotPlanId>,
-    store: &mut TemplateIrStore,
-    copy_state: &mut TirCopyState,
-) -> Result<(TemplateIrNodeId, TirCopyIdentityRemap, CopyIdentityScope), TemplateError> {
-    increment_ast_counter(AstCounter::TirCopyPasses);
-    let mut identity_remap = TirCopyIdentityRemap::default();
-    let root_scope_start = identity_remap.begin_scope();
-    let copied_node_id = copy_tir_node_with_active_slot_plan(
-        source_node_id,
-        active_slot_plan,
-        store,
-        copy_state,
-        Some(&mut identity_remap),
-    )?;
-    let root_scope = identity_remap.end_scope(root_scope_start);
-    Ok((copied_node_id, identity_remap, root_scope))
 }
 
 /// Recursively copies one TIR node, translating child-template references into
@@ -449,7 +337,6 @@ fn copy_tir_node_with_active_slot_plan(
         TemplateIrNodeKind::RuntimeSlotContributionSource {
             plan,
             source,
-            shape,
             control_flow,
         } => {
             copy_state.record_runtime_slot_contribution_source();
@@ -457,7 +344,6 @@ fn copy_tir_node_with_active_slot_plan(
                 TemplateIrNodeKind::RuntimeSlotContributionSource {
                     plan,
                     source,
-                    shape,
                     control_flow,
                 },
                 span,
@@ -465,10 +351,7 @@ fn copy_tir_node_with_active_slot_plan(
             Ok(node_id)
         }
 
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let needs_context_rebase = reference.context != TemplateViewContext::default();
 
             // A child context only names copies inside its own template, so a
@@ -510,25 +393,16 @@ fn copy_tir_node_with_active_slot_plan(
                     reference.context,
                     child_identity_remap,
                     child_scope,
-                    ReachableExpressionRoot::Template(new_child_id),
+                    new_child_id,
                 )?
             } else {
                 reference.context
             };
-            let copied_occurrence_id = store.next_child_template_occurrence_id();
-            if let Some(identity_remap) = identity_remap.as_deref_mut() {
-                identity_remap.record_child_occurrence(occurrence_id, copied_occurrence_id);
-            }
             let reference = reference
                 .with_root(new_child_id)
                 .with_context(reference_context);
-            let mut node = TemplateIrNode::new(
-                TemplateIrNodeKind::ChildTemplate {
-                    reference,
-                    occurrence_id: copied_occurrence_id,
-                },
-                span,
-            );
+            let mut node =
+                TemplateIrNode::new(TemplateIrNodeKind::ChildTemplate { reference }, span);
             node.is_head_receiver_application = source_node.is_head_receiver_application;
             node.inherits_slot_contract = source_node.inherits_slot_contract;
             node.ordered_role = source_node.ordered_role;
@@ -577,7 +451,7 @@ fn copy_tir_node_with_active_slot_plan(
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             // Keep the copied summary equal to `summarize_existing_root`: a guard makes
-            // output conditional, so derived fills must select output-conditioned wrappers.
+            // output conditional.
             copy_state.record_control_flow();
             copy_state.enter_depth();
             let body = copy_tir_node_with_active_slot_plan(
@@ -979,11 +853,7 @@ fn copy_tir_template_with_active_slot_plan(
     // The child template's own text/child/slot counts stay in its own summary.
     copy_state.runtime_slot_site_cursor = child_state.runtime_slot_site_cursor;
 
-    let template_id = store.push_structurally_derived_template(
-        source_template_id,
-        new_root,
-        crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-    )?;
+    let template_id = store.push_structurally_derived_template(source_template_id, new_root)?;
     store.remap_ordered_slot_fold_sources(template_id, &child_state.ordered_capture_remaps);
     copy_state
         .ordered_capture_remaps
@@ -1061,24 +931,17 @@ fn remap_view_context(
     context: TemplateViewContext,
     identity_remap: &TirCopyIdentityRemap,
     identity_scope: CopyIdentityScope,
-    reached_root: ReachableExpressionRoot,
+    reached_root: TemplateIrId,
 ) -> Result<TemplateViewContext, InfrastructureFailure> {
     // Overlay dimensions stay present even when their copied subtree has no
     // matching entries. Presence is part of the exact view identity.
     //
-    // Wrapper-context and slot-resolution entries are rebased first because the
-    // expression overlay keeps overrides that still name the unchanged wrapper
-    // templates and resolved sources those dimensions reference.
+    // Slot-resolution entries are rebased first because the expression overlay
+    // keeps overrides that still name the resolved sources that dimension references.
     let slot_resolution = context
         .slot_resolution
         .map(|overlay_id| {
             remap_slot_resolution_overlay(store, overlay_id, identity_remap, identity_scope)
-        })
-        .transpose()?;
-    let wrapper_context = context
-        .wrapper_context
-        .map(|overlay_id| {
-            remap_wrapper_context_overlay(store, overlay_id, identity_remap, identity_scope)
         })
         .transpose()?;
     let expression_overlay = context
@@ -1090,7 +953,6 @@ fn remap_view_context(
                 identity_remap,
                 identity_scope,
                 reached_root,
-                wrapper_context,
                 slot_resolution,
             )
         })
@@ -1099,7 +961,6 @@ fn remap_view_context(
     Ok(TemplateViewContext {
         expression_overlay,
         slot_resolution,
-        wrapper_context,
     })
 }
 
@@ -1108,8 +969,7 @@ fn remap_expression_overlay(
     overlay_id: TirExpressionOverlayId,
     identity_remap: &TirCopyIdentityRemap,
     identity_scope: CopyIdentityScope,
-    reached_root: ReachableExpressionRoot,
-    wrapper_context: Option<TirWrapperContextOverlayId>,
+    reached_root: TemplateIrId,
     slot_resolution: Option<TirSlotResolutionOverlayId>,
 ) -> Result<TirExpressionOverlayId, InfrastructureFailure> {
     // Sites still reachable through unchanged store-owned structure keep their
@@ -1123,7 +983,6 @@ fn remap_expression_overlay(
         TemplateViewContext {
             expression_overlay: None,
             slot_resolution,
-            wrapper_context,
         },
         &identity_remap.reachability,
     )?;
@@ -1144,8 +1003,8 @@ fn remap_expression_overlay(
         reachable_sites.retained_candidates(source_overrides.iter().map(|(site_id, _)| *site_id));
 
     // One source site can need several entries: every fresh copy of the source
-    // tree uses its own site identity, while an unchanged wrapper set that
-    // shares the same template keeps the original site. A site with neither use
+    // tree uses its own site identity, while an unchanged template that is still
+    // reachable keeps the original site. A site with neither use
     // has no meaning in the rebased view and must not leak.
     let mut overrides = Vec::with_capacity(source_overrides.len());
     for (site_id, expression) in source_overrides {
@@ -1184,27 +1043,4 @@ fn remap_slot_resolution_overlay(
     }
 
     store.allocate_slot_resolution_overlay(TirSlotResolutionOverlay { resolutions })
-}
-
-fn remap_wrapper_context_overlay(
-    store: &mut TemplateIrStore,
-    overlay_id: TirWrapperContextOverlayId,
-    identity_remap: &TirCopyIdentityRemap,
-    identity_scope: CopyIdentityScope,
-) -> Result<TirWrapperContextOverlayId, InfrastructureFailure> {
-    let source_overlay = store.wrapper_context_overlay(overlay_id).ok_or_else(|| {
-        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-            "active-context TIR copy: wrapper-context overlay {overlay_id} was not present in the store."
-        ))
-    })?;
-    let mut contexts = Vec::with_capacity(source_overlay.contexts.len());
-    for (occurrence_id, context) in &source_overlay.contexts {
-        if let Some(copied_occurrence_ids) = identity_remap.child_occurrences.get(occurrence_id) {
-            for copied_occurrence_id in copied_occurrence_ids.iter_in_scope(identity_scope) {
-                contexts.push((copied_occurrence_id, context.clone()));
-            }
-        }
-    }
-
-    store.allocate_wrapper_context_overlay(TirWrapperContextOverlay { contexts })
 }

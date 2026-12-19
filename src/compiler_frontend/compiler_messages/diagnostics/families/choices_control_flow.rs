@@ -82,6 +82,8 @@ unit_code! {
         UnexpectedScopeCloseInTemplate = 11,
         UnexpectedScopeCloseAtTopLevel = 12,
         ContentAfterRootFragment = 13,
+        FromOutsideTemplateHead = 14,
+        InOutsideTemplateHead = 15,
     }
 }
 unit_code! {

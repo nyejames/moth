@@ -1,4 +1,4 @@
-card #String = [:[$slot]]
+card #String = [:[from]]
 held #= (wrapped = card)
 
 bare {-> String: return [:A[held.wrapped]]}

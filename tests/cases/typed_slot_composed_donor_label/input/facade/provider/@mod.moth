@@ -1,4 +1,4 @@
 $export
 deco #[8 Char] = [
-    :<[$slot tone = "q"]>
+    :<[from tone = "q"]>
 ]

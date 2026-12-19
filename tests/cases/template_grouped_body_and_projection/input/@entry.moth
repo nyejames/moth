@@ -1,10 +1,10 @@
 @provider as imported
 @provider holder as imported_holder
 
-fill #= [$in who:X]
-receiver #String = [:[$slot who]]
-card #= [:<p>[$slot = "Draft"]</p>]
-box #String = [:[$slot]]
+fill #= [in who:X]
+receiver #String = [:[from who]]
+card #= [:<p>[from = "Draft"]</p>]
+box #String = [:[from]]
 holder #= (open = card, done = "local")
 
 inserts #= [:[receiver:[fill]]/[receiver:[((fill))]]/[receiver:[((

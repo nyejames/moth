@@ -1,0 +1,10 @@
+@row_helpers rows
+
+-- Regression: the wrapper body declares a named `row_style` slot inside a slot
+-- loop over its default [String] input. The enclosing application supplies
+-- row_style; every supplied element must render in a <tr> whose opening tag
+-- carries it.
+~[rows:
+    [in row_style:background: red;][:first]
+    [:second]
+]

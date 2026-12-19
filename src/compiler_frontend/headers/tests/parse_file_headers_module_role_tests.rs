@@ -272,7 +272,7 @@ fn empty_entry_root_keeps_one_start_and_no_fragments() {
 fn metadata_only_entry_root_keeps_start_and_const_fragment() {
     let headers = expect_header_success(
         parse_single_file_headers_with_options(
-            "[$in title: \"metadata only\"]\n",
+            "[in title: \"metadata only\"]\n",
             Path::new("src/@entry.moth"),
             entry_root_options(),
         ),

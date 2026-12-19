@@ -11,18 +11,13 @@
 //! unready roots, and overlay dimension accessors resolve entries through the
 //! value-carried view context.
 
-use super::super::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
-};
+use super::super::ids::{ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
 use super::super::node::TemplateIrNodeKind;
 use super::super::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolution,
     TirSlotResolutionKind, TirSlotResolutionOverlay, TirSlotResolutionOverlayId,
-    TirWrapperApplicationMode, TirWrapperContext, TirWrapperContextOverlay,
 };
-use super::super::refs::{
-    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
-};
+use super::super::refs::{TemplateTirChildReference, TemplateTirReference};
 use super::super::store::TemplateIrStore;
 use super::super::summary::TemplateIrSummary;
 use super::super::view::{TemplateTirPhase, TirView};
@@ -235,7 +230,6 @@ fn effective_expression_for_site_resolves_override_and_none_cases() {
         TemplateViewContext {
             expression_overlay: Some(present_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -281,7 +275,6 @@ fn effective_expression_for_site_resolves_override_and_none_cases() {
         TemplateViewContext {
             expression_overlay: Some(uncovered_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -319,7 +312,6 @@ fn effective_expression_for_node_resolves_override_and_none_cases() {
         TemplateViewContext {
             expression_overlay: Some(expression_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -355,7 +347,6 @@ fn effective_expression_for_node_resolves_override_and_none_cases() {
         TemplateViewContext {
             expression_overlay: Some(unused_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -391,7 +382,6 @@ fn effective_slot_resolution_resolves_present_and_none_cases() {
         TemplateViewContext {
             expression_overlay: None,
             slot_resolution: Some(slot_overlay_id),
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -420,83 +410,6 @@ fn effective_slot_resolution_resolves_present_and_none_cases() {
             .expect("slot resolution lookup should succeed")
             .is_none(),
         "no resolution without a slot-resolution overlay"
-    );
-}
-
-#[test]
-fn effective_wrapper_context_resolves_present_and_none_cases() {
-    let mut store = TemplateIrStore::new();
-    let template_id = build_empty_template(&mut store);
-
-    // Present: the typed wrapper context carries its exact field values.
-    let occurrence_id = store.next_child_template_occurrence_id();
-    let wrapper_context = TirWrapperContext {
-        inherited_wrapper_set: None,
-        skip_parent_child_wrappers: true,
-        application_mode: TirWrapperApplicationMode::IfChildEmits,
-    };
-    let wrapper_overlay_id = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(occurrence_id, wrapper_context.clone())],
-        })
-        .expect("test overlay allocation");
-    let present_view = TirView::new(
-        &store,
-        template_id,
-        TemplateTirPhase::Parsed,
-        TemplateViewContext {
-            expression_overlay: None,
-            slot_resolution: None,
-            wrapper_context: Some(wrapper_overlay_id),
-        },
-    )
-    .expect("view should construct");
-    let found = present_view
-        .effective_wrapper_context(occurrence_id)
-        .expect("wrapper context lookup should succeed")
-        .expect("wrapper context should be present");
-    assert_eq!(found, &wrapper_context);
-
-    // None without overlay: an empty context returns Ok(None).
-    let none_view = TirView::new(
-        &store,
-        template_id,
-        TemplateTirPhase::Parsed,
-        TemplateViewContext::default(),
-    )
-    .expect("view should construct");
-    assert!(
-        none_view
-            .effective_wrapper_context(occurrence_id)
-            .expect("wrapper context lookup should succeed")
-            .is_none(),
-        "no context without a wrapper-context overlay"
-    );
-
-    // None for uncovered occurrence: the overlay covers a different occurrence.
-    let uncovered_occurrence = store.next_child_template_occurrence_id();
-    let uncovered_overlay_id = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(uncovered_occurrence, TirWrapperContext::empty())],
-        })
-        .expect("test overlay allocation");
-    let uncovered_view = TirView::new(
-        &store,
-        template_id,
-        TemplateTirPhase::Parsed,
-        TemplateViewContext {
-            expression_overlay: None,
-            slot_resolution: None,
-            wrapper_context: Some(uncovered_overlay_id),
-        },
-    )
-    .expect("view should construct");
-    assert!(
-        uncovered_view
-            .effective_wrapper_context(ChildTemplateOccurrenceId::new(99))
-            .expect("wrapper context lookup should succeed")
-            .is_none(),
-        "no context for an occurrence not covered by the overlay"
     );
 }
 
@@ -742,18 +655,13 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
     let slot_overlay = store
         .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
         .expect("test overlay allocation");
-    let wrapper_overlay = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay::default())
-        .expect("test overlay allocation");
     let parent_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let referenced_context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(slot_overlay),
-        wrapper_context: Some(wrapper_overlay),
     };
     let parent_view = TirView::new(
         &store,
@@ -775,7 +683,6 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
         TemplateViewContext {
             expression_overlay: Some(expression_overlay),
             slot_resolution: None,
-            wrapper_context: None,
         }
     );
 
@@ -791,15 +698,10 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
         Some(expression_overlay)
     );
     assert_eq!(composed_child.context().slot_resolution, Some(slot_overlay));
-    assert_eq!(
-        composed_child.context().wrapper_context,
-        Some(wrapper_overlay)
-    );
 
     let nested_context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(slot_overlay),
-        wrapper_context: Some(wrapper_overlay),
     };
     let nested = parent_view
         .nested_template_value(TemplateTirReference {
@@ -809,20 +711,6 @@ fn named_view_transitions_preserve_their_documented_overlay_authority() {
         })
         .expect("nested template transition should construct");
     assert_eq!(nested.context(), nested_context);
-
-    let wrapper = parent_view
-        .wrapper(TemplateWrapperReference::new(
-            child_id,
-            TemplateTirPhase::Composed,
-            referenced_context,
-        ))
-        .expect("wrapper transition should construct");
-    assert_eq!(
-        wrapper.context().expression_overlay,
-        Some(expression_overlay)
-    );
-    assert_eq!(wrapper.context().slot_resolution, Some(slot_overlay));
-    assert_eq!(wrapper.context().wrapper_context, Some(wrapper_overlay));
 }
 
 #[test]
@@ -852,17 +740,8 @@ fn structural_transition_does_not_import_referenced_expression_overlay() {
             referenced_context,
         ))
         .expect("child view should construct");
-    let wrapper_view = parent_view
-        .wrapper(TemplateWrapperReference::new(
-            child_id,
-            TemplateTirPhase::Composed,
-            referenced_context,
-        ))
-        .expect("wrapper view should construct");
 
-    for structural_view in [child_view, wrapper_view] {
-        assert_eq!(structural_view.context().expression_overlay, None);
-    }
+    assert_eq!(child_view.context().expression_overlay, None);
 }
 
 #[test]
@@ -876,13 +755,9 @@ fn resolved_slot_source_and_structural_helper_preserve_exact_parent_view() {
     let slot_overlay = store
         .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
         .expect("test overlay allocation");
-    let wrapper_overlay = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay::default())
-        .expect("test overlay allocation");
     let parent_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay),
         slot_resolution: Some(slot_overlay),
-        wrapper_context: Some(wrapper_overlay),
     };
     let parent_view = TirView::new(
         &store,
@@ -923,18 +798,12 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
     store
         .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
         .expect("test overlay allocation");
-    store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay::default())
-        .expect("test overlay allocation");
 
     let expression_overlay_id = store
         .allocate_expression_overlay(TirExpressionOverlay::default())
         .expect("test overlay allocation");
     let slot_overlay_id = store
         .allocate_slot_resolution_overlay(TirSlotResolutionOverlay::default())
-        .expect("test overlay allocation");
-    let wrapper_overlay_id = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay::default())
         .expect("test overlay allocation");
 
     // Empty context: every dimension accessor returns None.
@@ -957,14 +826,7 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
             .expect("slot overlay lookup should succeed")
             .is_none()
     );
-    assert!(
-        empty_view
-            .wrapper_context_overlay()
-            .expect("wrapper overlay lookup should succeed")
-            .is_none()
-    );
-
-    // Expression dimension set: expression overlay resolves, the other two None.
+    // Expression dimension set: expression overlay resolves, the other None.
     let expression_view = TirView::new(
         &store,
         template_id,
@@ -972,7 +834,6 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
         TemplateViewContext {
             expression_overlay: Some(expression_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -992,14 +853,7 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
             .expect("slot overlay lookup should succeed")
             .is_none()
     );
-    assert!(
-        expression_view
-            .wrapper_context_overlay()
-            .expect("wrapper overlay lookup should succeed")
-            .is_none()
-    );
-
-    // Slot-resolution dimension set: slot overlay resolves, the other two None.
+    // Slot-resolution dimension set: slot overlay resolves, the other None.
     let slot_view = TirView::new(
         &store,
         template_id,
@@ -1007,7 +861,6 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
         TemplateViewContext {
             expression_overlay: None,
             slot_resolution: Some(slot_overlay_id),
-            wrapper_context: None,
         },
     )
     .expect("view should construct");
@@ -1026,47 +879,6 @@ fn overlay_dimension_accessors_resolve_each_dimension() {
         store
             .slot_resolution_overlay(slot_overlay_id)
             .expect("selected slot overlay should exist")
-    ));
-    assert!(
-        slot_view
-            .wrapper_context_overlay()
-            .expect("wrapper overlay lookup should succeed")
-            .is_none()
-    );
-
-    // Wrapper-context dimension set: wrapper overlay resolves, the other two None.
-    let wrapper_view = TirView::new(
-        &store,
-        template_id,
-        TemplateTirPhase::Parsed,
-        TemplateViewContext {
-            expression_overlay: None,
-            slot_resolution: None,
-            wrapper_context: Some(wrapper_overlay_id),
-        },
-    )
-    .expect("view should construct");
-    assert!(
-        wrapper_view
-            .expression_overlay()
-            .expect("expression overlay lookup should succeed")
-            .is_none()
-    );
-    assert!(
-        wrapper_view
-            .slot_resolution_overlay()
-            .expect("slot overlay lookup should succeed")
-            .is_none()
-    );
-    let wrapper_overlay = wrapper_view
-        .wrapper_context_overlay()
-        .expect("wrapper overlay lookup should succeed")
-        .expect("wrapper overlay should be present");
-    assert!(std::ptr::eq(
-        wrapper_overlay,
-        store
-            .wrapper_context_overlay(wrapper_overlay_id)
-            .expect("selected wrapper overlay should exist")
     ));
 }
 
@@ -1135,55 +947,6 @@ fn build_template_with_slot(
         }
     };
     (template_id, occurrence_id)
-}
-
-/// Builds a template whose root is a `Sequence` containing one `ChildTemplate`
-/// node referencing a second empty template in the module-local store.
-///
-/// WHAT: returns the parent template ID, the child template ID, and the
-///       child-template occurrence ID so tests can verify exact span recovery
-///       and that traversal does not cross into the child root.
-fn build_template_with_child_template(
-    store: &mut super::super::store::TemplateIrStore,
-    child_template_span: SourceSpan,
-    child_occurrence_span: SourceSpan,
-) -> (
-    TemplateIrId,
-    TemplateIrId,
-    super::super::ids::ChildTemplateOccurrenceId,
-) {
-    let mut builder = TemplateIrBuilder::new(store);
-
-    // Build the child template first so the parent can reference it.
-    let child_root = builder.push_sequence_node(vec![], None);
-    let child_template_id = builder.finish_template(
-        child_root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        Some(child_template_span),
-    );
-
-    let child_node =
-        builder.push_child_template_node(child_template_id, Some(child_occurrence_span));
-    let root = builder.push_sequence_node(vec![child_node], None);
-    let parent_template_id = builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    );
-
-    let occurrence_id = {
-        let node = store.get_node(child_node).expect("child node should exist");
-        match &node.kind {
-            TemplateIrNodeKind::ChildTemplate { occurrence_id, .. } => *occurrence_id,
-            _ => panic!("expected ChildTemplate node"),
-        }
-    };
-
-    (parent_template_id, child_template_id, occurrence_id)
 }
 
 /// Builds a template whose root is a `Sequence` containing one
@@ -1340,38 +1103,6 @@ fn source_span_for_slot_occurrence_resolves_present_and_missing() {
             .expect("lookup should succeed")
             .is_none(),
         "missing slot occurrence should return Ok(None)"
-    );
-}
-
-#[test]
-fn source_span_for_child_template_occurrence_resolves_present_and_missing() {
-    let mut store = TemplateIrStore::new();
-    let (parent_template_id, _child_template_id, occurrence_id) =
-        build_template_with_child_template(&mut store, span_at(1, 2), span_at(9, 20));
-
-    let view = TirView::new(
-        &store,
-        parent_template_id,
-        TemplateTirPhase::Parsed,
-        TemplateViewContext::default(),
-    )
-    .expect("view should construct");
-
-    // Present: the child-template occurrence span is recovered exactly.
-    assert_span(
-        view.source_span_for_child_template_occurrence(occurrence_id),
-        9,
-        20,
-    );
-
-    // Missing: an unknown occurrence id returns Ok(None).
-    assert!(
-        view.source_span_for_child_template_occurrence(
-            super::super::ids::ChildTemplateOccurrenceId::new(99)
-        )
-        .expect("lookup should succeed")
-        .is_none(),
-        "missing child-template occurrence should return Ok(None)"
     );
 }
 

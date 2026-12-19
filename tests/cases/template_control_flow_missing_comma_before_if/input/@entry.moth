@@ -1,4 +1,4 @@
-card #String = [:[$slot]]
+card #String = [:[from]]
 show = true
 
 ~[card if show:

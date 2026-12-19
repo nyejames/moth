@@ -1,109 +1,5 @@
 [
   {
-    "type": "after_directive",
-    "named": true,
-    "fields": {
-      "operand": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "binary_expression",
-            "named": true
-          },
-          {
-            "type": "boolean",
-            "named": true
-          },
-          {
-            "type": "call",
-            "named": true
-          },
-          {
-            "type": "cast_expression",
-            "named": true
-          },
-          {
-            "type": "character",
-            "named": true
-          },
-          {
-            "type": "choice_expression",
-            "named": true
-          },
-          {
-            "type": "construction",
-            "named": true
-          },
-          {
-            "type": "copy_expression",
-            "named": true
-          },
-          {
-            "type": "error_propagation",
-            "named": true
-          },
-          {
-            "type": "exclusive_access",
-            "named": true
-          },
-          {
-            "type": "file_path",
-            "named": true
-          },
-          {
-            "type": "float",
-            "named": true
-          },
-          {
-            "type": "grouped_expression",
-            "named": true
-          },
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "member",
-            "named": true
-          },
-          {
-            "type": "none",
-            "named": true
-          },
-          {
-            "type": "number",
-            "named": true
-          },
-          {
-            "type": "option_propagation",
-            "named": true
-          },
-          {
-            "type": "qualified_reference",
-            "named": true
-          },
-          {
-            "type": "record",
-            "named": true
-          },
-          {
-            "type": "site_root_url",
-            "named": true
-          },
-          {
-            "type": "string",
-            "named": true
-          },
-          {
-            "type": "unary_expression",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "annotated_declaration",
     "named": true,
     "fields": {
@@ -624,110 +520,6 @@
           },
           {
             "type": "match_expression",
-            "named": true
-          },
-          {
-            "type": "member",
-            "named": true
-          },
-          {
-            "type": "none",
-            "named": true
-          },
-          {
-            "type": "number",
-            "named": true
-          },
-          {
-            "type": "option_propagation",
-            "named": true
-          },
-          {
-            "type": "qualified_reference",
-            "named": true
-          },
-          {
-            "type": "record",
-            "named": true
-          },
-          {
-            "type": "site_root_url",
-            "named": true
-          },
-          {
-            "type": "string",
-            "named": true
-          },
-          {
-            "type": "unary_expression",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "before_directive",
-    "named": true,
-    "fields": {
-      "operand": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "binary_expression",
-            "named": true
-          },
-          {
-            "type": "boolean",
-            "named": true
-          },
-          {
-            "type": "call",
-            "named": true
-          },
-          {
-            "type": "cast_expression",
-            "named": true
-          },
-          {
-            "type": "character",
-            "named": true
-          },
-          {
-            "type": "choice_expression",
-            "named": true
-          },
-          {
-            "type": "construction",
-            "named": true
-          },
-          {
-            "type": "copy_expression",
-            "named": true
-          },
-          {
-            "type": "error_propagation",
-            "named": true
-          },
-          {
-            "type": "exclusive_access",
-            "named": true
-          },
-          {
-            "type": "file_path",
-            "named": true
-          },
-          {
-            "type": "float",
-            "named": true
-          },
-          {
-            "type": "grouped_expression",
-            "named": true
-          },
-          {
-            "type": "identifier",
             "named": true
           },
           {
@@ -2171,14 +1963,6 @@
       "required": false,
       "types": [
         {
-          "type": "after_directive",
-          "named": true
-        },
-        {
-          "type": "before_directive",
-          "named": true
-        },
-        {
           "type": "binary_expression",
           "named": true
         },
@@ -2227,10 +2011,6 @@
           "named": true
         },
         {
-          "type": "fresh_directive",
-          "named": true
-        },
-        {
           "type": "grouped_expression",
           "named": true
         },
@@ -2240,10 +2020,6 @@
         },
         {
           "type": "if_header",
-          "named": true
-        },
-        {
-          "type": "insert_directive",
           "named": true
         },
         {
@@ -2283,15 +2059,19 @@
           "named": true
         },
         {
-          "type": "slot_directive",
+          "type": "slot_guard",
+          "named": true
+        },
+        {
+          "type": "slot_insert",
+          "named": true
+        },
+        {
+          "type": "slot_read",
           "named": true
         },
         {
           "type": "string",
-          "named": true
-        },
-        {
-          "type": "supplied_directive",
           "named": true
         },
         {
@@ -3813,22 +3593,6 @@
     }
   },
   {
-    "type": "insert_directive",
-    "named": true,
-    "fields": {
-      "target": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "invalid_configuration_name",
     "named": true,
     "fields": {}
@@ -4299,6 +4063,10 @@
           },
           {
             "type": "site_root_url",
+            "named": true
+          },
+          {
+            "type": "slot_source",
             "named": true
           },
           {
@@ -6778,7 +6546,43 @@
     "fields": {}
   },
   {
-    "type": "slot_directive",
+    "type": "slot_guard",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "slot_insert",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "slot_read",
     "named": true,
     "fields": {
       "default": {
@@ -6889,6 +6693,76 @@
           },
           {
             "type": "number",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "slot_source",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "slot_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "slot_type",
+    "named": true,
+    "fields": {
+      "element": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "collection_type",
+            "named": true
+          },
+          {
+            "type": "fixed_collection_type",
+            "named": true
+          },
+          {
+            "type": "generic_type",
+            "named": true
+          },
+          {
+            "type": "map_type",
+            "named": true
+          },
+          {
+            "type": "optional_type",
+            "named": true
+          },
+          {
+            "type": "qualified_type",
+            "named": true
+          },
+          {
+            "type": "type_name",
             "named": true
           }
         ]
@@ -7205,26 +7079,6 @@
           {
             "type": "=",
             "named": false
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "supplied_directive",
-    "named": true,
-    "fields": {
-      "target": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "number",
-            "named": true
           }
         ]
       }
@@ -8003,14 +7857,6 @@
     "named": false
   },
   {
-    "type": "$after",
-    "named": false
-  },
-  {
-    "type": "$before",
-    "named": false
-  },
-  {
     "type": "$code",
     "named": false
   },
@@ -8035,23 +7881,11 @@
     "named": false
   },
   {
-    "type": "$in",
-    "named": false
-  },
-  {
     "type": "$md",
     "named": false
   },
   {
     "type": "$raw",
-    "named": false
-  },
-  {
-    "type": "$slot",
-    "named": false
-  },
-  {
-    "type": "$supplied",
     "named": false
   },
   {
@@ -8272,8 +8106,8 @@
     "named": true
   },
   {
-    "type": "fresh_directive",
-    "named": true
+    "type": "from",
+    "named": false
   },
   {
     "type": "identifier",
@@ -8281,6 +8115,10 @@
   },
   {
     "type": "if",
+    "named": false
+  },
+  {
+    "type": "in",
     "named": false
   },
   {

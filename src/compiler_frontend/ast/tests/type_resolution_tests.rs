@@ -1079,11 +1079,7 @@ fn slot_field_default_template() -> StoredConstTemplate {
             pieces: vec![TemplatePiece::Slot(TemplateSlot {
                 key: SlotKey::Default,
                 default: None,
-                applied_child_wrappers: Vec::new(),
-                child_wrappers: Vec::new(),
-                skip_parent_child_wrappers: false,
             })],
-            conditional_child_wrappers: Vec::new(),
             folded_provenance: Default::default(),
         }),
         authored_insert: None,

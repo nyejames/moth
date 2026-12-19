@@ -1,2 +1,2 @@
 $export
-img #= [:<img src="[$slot 1]" alt="[$slot]">]
+img #= [:<img src="[from 1]" alt="[from]">]

@@ -28,15 +28,51 @@ Backing is semantic, not a file-format choice. Precompiling or emitting a `MothS
         [: **Backing**]
     ]
 
-    [td: [:`@core/html`, `@core/css`] [: Core] [: MothSource]]
-    [td: [:`@builder/web/site`] [: Builder] [: MothSource]]
-    [td: [:`@core/collections`, `@core/io`, `@core/math`, `@core/text`, `@core/random`, `@core/time`] [: Core] [: ExternalBinding]]
-    [td: [:`@builder/web/canvas`, `@builder/web/graphics`, `@builder/web/page`] [: Builder] [: ExternalBinding]]
-    [td: [: A builder SDK host package such as `@builder/game/platform`] [: Builder] [: HostBinding]]
-    [td: [: Scoped `@package.moth` support package] [: ProjectLocal] [: MothSource]]
-    [td: [: An exact external build such as `@renderer::2027.2-debug` in config] [: Dependency] [: MothSource]]
-    [td: [: Project-root `@package.moth` facade] [: ProjectLocal] [: MothSource]]
-    [td: [: Annotated project-local `.js` file] [: ProjectLocal] [: ExternalBinding]]
+    [td:
+        [:`@core/html`, `@core/css`]
+        [: Core]
+        [: MothSource]
+    ]
+    [td:
+        [:`@builder/web/site`]
+        [: Builder]
+        [: MothSource]
+    ]
+    [td:
+        [:`@core/collections`, `@core/io`, `@core/math`, `@core/text`, `@core/random`, `@core/time`]
+        [: Core]
+        [: ExternalBinding]
+    ]
+    [td:
+        [:`@builder/web/canvas`, `@builder/web/graphics`, `@builder/web/page`]
+        [: Builder]
+        [: ExternalBinding]
+    ]
+    [td:
+        [: A builder SDK host package such as `@builder/game/platform`]
+        [: Builder]
+        [: HostBinding]
+    ]
+    [td:
+        [: Scoped `@package.moth` support package]
+        [: ProjectLocal]
+        [: MothSource]
+    ]
+    [td:
+        [: An exact external build such as `@renderer::2027.2-debug` in config]
+        [: Dependency]
+        [: MothSource]
+    ]
+    [td:
+        [: Project-root `@package.moth` facade]
+        [: ProjectLocal]
+        [: MothSource]
+    ]
+    [td:
+        [: Annotated project-local `.js` file]
+        [: ProjectLocal]
+        [: ExternalBinding]
+    ]
 ]
 
 Ordinary source uses the same dependency clause syntax after a package becomes available. Source-backed packages publish their public surface with `$export`. Binding-backed packages expose typed external symbols registered by the builder.

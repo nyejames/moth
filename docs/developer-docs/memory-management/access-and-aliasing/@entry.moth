@@ -1,9 +1,9 @@
 @access-and-aliasing content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Access and aliasing"]]
-[$in description:["How Moth shares, copies and requests exclusive access to values."]]
-[$in head:[theme_head]]
+[in title:["Access and aliasing"]]
+[in description:["How Moth shares, copies and requests exclusive access to values."]]
+[in head:[theme_head]]
 
 [:[navbar]]
 [:[sidebar]]

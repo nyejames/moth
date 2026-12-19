@@ -22,7 +22,7 @@ use std::sync::Arc;
 fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     let (mut build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result(concat!(
-            "probe type T, E {value T, err E, label String = [[:requester-default[$slot]]:]  -> T, E, E!:\n",
+            "probe type T, E {value T, err E, label String = [[:requester-default[from]]:]  -> T, E, E!:\n",
             "    return value, err\n",
             "}\n",
         ))

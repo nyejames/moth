@@ -29,11 +29,10 @@
 //!
 //! The view carries one `TemplateViewContext` produced by the shared
 //! composition path. The overlay-dimension entry accessors
-//! ([`TirView::expression_overlay`], [`TirView::slot_resolution_overlay`],
-//! [`TirView::wrapper_context_overlay`]) resolve which overlays are in play.
-//! Occurrence-keyed lookups ([`TirView::effective_expression_for_site`],
-//! [`TirView::effective_slot_resolution`], and
-//! [`TirView::effective_wrapper_context`]) resolve an effective value for a
+//! ([`TirView::expression_overlay`], [`TirView::slot_resolution_overlay`])
+//! resolve which overlays are in play. Occurrence-keyed lookups
+//! ([`TirView::effective_expression_for_site`] and
+//! [`TirView::effective_slot_resolution`]) resolve an effective value for a
 //! specific site or occurrence by reading the current view context. When no
 //! overlay entry covers the requested key, the caller falls back to the
 //! structural node.
@@ -49,7 +48,6 @@ use std::fmt;
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 
-use super::ids::ChildTemplateOccurrenceId;
 use super::ids::{ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionView,
@@ -61,7 +59,6 @@ use crate::compiler_frontend::source::SourceSpan;
 
 use super::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirSlotResolution, TirSlotResolutionOverlay,
-    TirWrapperContext, TirWrapperContextOverlay,
 };
 use super::store::TemplateIrStore;
 
@@ -112,10 +109,6 @@ pub(super) fn structural_transition_context(
         slot_resolution: reference_phase
             .is_at_least(TemplateTirPhase::Composed)
             .then_some(referenced_context.slot_resolution)
-            .flatten(),
-        wrapper_context: reference_phase
-            .is_at_least(TemplateTirPhase::Composed)
-            .then_some(referenced_context.wrapper_context)
             .flatten(),
     }
 }
@@ -295,24 +288,11 @@ impl<'a> TirView<'a> {
         &self,
         reference: super::refs::TemplateTirChildReference,
     ) -> Result<TirView<'a>, InfrastructureFailure> {
-        self.structural_transition(
+        self.transition(
             reference.root,
             reference.phase,
-            reference.context,
+            structural_transition_context(self.context(), reference.phase, reference.context),
             "structural_child",
-        )
-    }
-
-    /// Enters a wrapper through the same structural transition as a child template.
-    pub(crate) fn wrapper(
-        &self,
-        reference: super::refs::TemplateWrapperReference,
-    ) -> Result<TirView<'a>, InfrastructureFailure> {
-        self.structural_transition(
-            reference.root,
-            reference.phase,
-            reference.context,
-            "wrapper",
         )
     }
 
@@ -346,17 +326,6 @@ impl<'a> TirView<'a> {
             reference.context,
             "nested_template_value",
         )
-    }
-
-    fn structural_transition(
-        &self,
-        root: TemplateIrId,
-        phase: TemplateTirPhase,
-        referenced_context: TemplateViewContext,
-        owner: &str,
-    ) -> Result<TirView<'a>, InfrastructureFailure> {
-        let context = structural_transition_context(self.context(), phase, referenced_context);
-        self.transition(root, phase, context, owner)
     }
 
     fn transition(
@@ -553,29 +522,6 @@ impl<'a> TirView<'a> {
         Ok(Some(overlay))
     }
 
-    /// Resolves the wrapper-context overlay named by this view.
-    pub(crate) fn wrapper_context_overlay(
-        &self,
-    ) -> Result<Option<&'a TirWrapperContextOverlay>, InfrastructureFailure> {
-        let Some(overlay_id) = self.identity.context.wrapper_context else {
-            return Ok(None);
-        };
-
-        let overlay = self
-            .store
-            .wrapper_context_overlay(overlay_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "TirView::wrapper_context_overlay: overlay {} does not exist in the store",
-                        overlay_id
-                    ),
-                )
-            })?;
-
-        Ok(Some(overlay))
-    }
     /// Returns the override expression for an `ExpressionSiteId`, if the view
     /// context provides one.
     ///
@@ -624,26 +570,6 @@ impl<'a> TirView<'a> {
 
         Ok(overlay.resolution_for_occurrence(occurrence_id))
     }
-
-    /// Returns the effective wrapper context for a child-template occurrence.
-    ///
-    /// WHAT: resolves the wrapper-context overlay entry for this view's value
-    ///       context, then looks up the context for `occurrence_id` within that
-    ///       entry. Returns `Ok(None)` when no wrapper-context overlay exists or
-    ///       the overlay has no entry for this child occurrence.
-    /// WHY: view-native folding uses this to apply inherited child
-    ///      wrappers around a child-template emission without mutating the
-    ///      shared structural root.
-    pub(crate) fn effective_wrapper_context(
-        &self,
-        occurrence_id: ChildTemplateOccurrenceId,
-    ) -> Result<Option<&'a TirWrapperContext>, InfrastructureFailure> {
-        let Some(overlay) = self.wrapper_context_overlay()? else {
-            return Ok(None);
-        };
-
-        Ok(overlay.context_for_occurrence(occurrence_id))
-    }
 }
 
 // `owner` only reaches error text. Taking it as `Display` lets the transition pass
@@ -668,15 +594,6 @@ pub(crate) fn validate_context(
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!("{owner}: slot resolution overlay {id} does not exist in the store"),
-        ));
-    }
-
-    if let Some(id) = context.wrapper_context
-        && store.wrapper_context_overlay(id).is_none()
-    {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!("{owner}: wrapper context overlay {id} does not exist in the store"),
         ));
     }
 

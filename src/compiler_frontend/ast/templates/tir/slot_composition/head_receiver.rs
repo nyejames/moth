@@ -4,9 +4,8 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, RoutedSlotArgument, TirSlotSchema, collect_tir_slot_schema_with_context,
+    ConstructionOutput, RoutedSlotArgument, TirSlotSchema, collect_tir_slot_schema,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateTirReference,
@@ -19,7 +18,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::rc::Rc;
 
 use super::contributions::route_tir_fill_nodes_against_schema;
@@ -392,7 +391,7 @@ pub(in crate::compiler_frontend::ast::templates) fn open_receiver_schema(
     if let Some(schema) = store.completed_slot_schema(reference.root, reference.context) {
         return Ok(schema.has_any_slots().then(|| Rc::clone(schema)));
     }
-    let schema = collect_tir_slot_schema_with_context(store, reference.root, reference.context)?;
+    let schema = collect_tir_slot_schema(store, reference.root)?;
     Ok(schema.has_any_slots().then(|| Rc::new(schema)))
 }
 
@@ -440,7 +439,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
             )
         })?;
     let Some(TemplateIrNode {
-        kind: TemplateIrNodeKind::ChildTemplate { reference, .. },
+        kind: TemplateIrNodeKind::ChildTemplate { reference },
         span,
         ..
     }) = store.get_node(receiver.node)
@@ -450,8 +449,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         ));
     };
     let span = *span;
-    let reference =
-        TemplateWrapperReference::new(reference.root, reference.phase, reference.context);
+    let reference = *reference;
     let mut output = Vec::with_capacity(boundary + 1);
     output.extend_from_slice(&children[..boundary]);
     // The loop candidate appends its marker after all authored arguments.
@@ -488,23 +486,10 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         loop_body.filter(|_| typed_aggregate.is_none()),
     )?;
     let aggregate = typed_aggregate.or(late_aggregate);
-    let reference = compose_wrapper_application(
-        store,
-        inputs,
-        reference,
-        &schema,
-        fill,
-        &FxHashMap::default(),
-        aggregate,
-    )?;
-    let occurrence_id = store.next_child_template_occurrence_id();
-    let mut application = TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        },
-        span,
-    );
+    let reference =
+        compose_wrapper_application(store, inputs, reference.root, &schema, fill, aggregate)?;
+    let mut application =
+        TemplateIrNode::new(TemplateIrNodeKind::ChildTemplate { reference }, span);
     application.is_head_receiver_application = true;
     output.push(store.push_node(application));
     increment_ast_counter(AstCounter::TemplateTirHeadReceiverApplications);

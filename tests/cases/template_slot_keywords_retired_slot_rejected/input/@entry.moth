@@ -1,0 +1,2 @@
+card #= [:<p>[$slot title]</p>]
+[:[card:[in title:x]]]

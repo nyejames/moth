@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::templates::template::{
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBranchSelector;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrNodeId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrNodeId,
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -65,20 +65,6 @@ fn slot_occurrence_id(store: &TemplateIrStore, node_id: TemplateIrNodeId) -> Slo
     {
         TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
         other => panic!("expected Slot node, got {other:?}"),
-    }
-}
-
-fn child_template_occurrence_id(
-    store: &TemplateIrStore,
-    node_id: TemplateIrNodeId,
-) -> ChildTemplateOccurrenceId {
-    match &store
-        .get_node(node_id)
-        .expect("child-template node should exist")
-        .kind
-    {
-        TemplateIrNodeKind::ChildTemplate { occurrence_id, .. } => *occurrence_id,
-        other => panic!("expected ChildTemplate node, got {other:?}"),
     }
 }
 
@@ -237,7 +223,7 @@ fn push_child_template_node_stores_child_id() {
         .get_node(child_node_id)
         .expect("child template node should exist");
     match &node.kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             assert_eq!(reference.root, child_template_id);
         }
         other => panic!("expected ChildTemplate node, got {other:?}"),
@@ -323,7 +309,8 @@ fn push_slot_node_stores_placeholder_payload() {
             placeholder: stored_slot,
         } => {
             assert_eq!(stored_slot.key, SlotKey::Default);
-            assert!(stored_slot.child_wrapper_set.is_none());
+            assert!(stored_slot.default.is_none());
+            assert!(!stored_slot.closed);
         }
         other => panic!("expected Slot node, got {other:?}"),
     }
@@ -440,59 +427,6 @@ fn slot_occurrence_ids_assigned_in_document_order() {
 }
 
 #[test]
-fn child_template_occurrence_ids_assigned_in_document_order() {
-    let mut store = TemplateIrStore::new();
-    let mut string_table = StringTable::new();
-    let (id_a, id_b) = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-
-        let root_a = builder.push_text_node(
-            string_table.intern("a"),
-            1,
-            TemplateSegmentOrigin::Body,
-            None,
-        );
-        let template_a = builder.finish_template(
-            root_a,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        );
-
-        let root_b = builder.push_text_node(
-            string_table.intern("b"),
-            1,
-            TemplateSegmentOrigin::Body,
-            None,
-        );
-        let template_b = builder.finish_template(
-            root_b,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        );
-
-        let id_a = builder.push_child_template_node(template_a, None);
-        let id_b = builder.push_child_template_node(template_b, None);
-        (id_a, id_b)
-    };
-
-    let occurrence_a = match &store.get_node(id_a).expect("child a").kind {
-        TemplateIrNodeKind::ChildTemplate { occurrence_id, .. } => *occurrence_id,
-        other => panic!("expected ChildTemplate node, got {other:?}"),
-    };
-    let occurrence_b = match &store.get_node(id_b).expect("child b").kind {
-        TemplateIrNodeKind::ChildTemplate { occurrence_id, .. } => *occurrence_id,
-        other => panic!("expected ChildTemplate node, got {other:?}"),
-    };
-
-    assert_eq!(occurrence_a, ChildTemplateOccurrenceId::new(0));
-    assert_eq!(occurrence_b, ChildTemplateOccurrenceId::new(1));
-}
-
-#[test]
 fn expression_site_ids_assigned_in_document_order() {
     let mut store = TemplateIrStore::new();
     let mut string_table = StringTable::new();
@@ -540,7 +474,7 @@ fn expression_site_ids_assigned_in_document_order() {
 /// are inherently preserved: no re-allocation happens.
 /// WHY: derived roots are append-only, so shared nodes keep their original IDs.
 /// Overlay and slot-resolution phases rely on those IDs staying stable so
-/// contributions and wrappers remain unambiguous across derived roots.
+/// contributions remain unambiguous across derived roots.
 #[test]
 fn derived_root_preserves_existing_occurrence_and_site_ids() {
     let mut store = TemplateIrStore::new();
@@ -549,9 +483,9 @@ fn derived_root_preserves_existing_occurrence_and_site_ids() {
     let mut values = ConstValueStore::default();
 
     // Build a sequence root with one slot, one child template, and one
-    // dynamic expression so all three occurrence/site ID families are
-    // represented in the shared subtree.
-    let (root, first_template_id, slot_id, child_id, expr_id) = {
+    // dynamic expression so occurrence/site IDs are represented in the
+    // shared subtree.
+    let (root, first_template_id, slot_id, expr_id) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
 
         let slot_id = builder.push_slot_node(SlotKey::Default, None);
@@ -587,12 +521,11 @@ fn derived_root_preserves_existing_occurrence_and_site_ids() {
             None,
         );
 
-        (root, first_template_id, slot_id, child_id, expr_id)
+        (root, first_template_id, slot_id, expr_id)
     };
 
     // Capture the original occurrence/site IDs before creating the derived root.
     let original_slot_occurrence = slot_occurrence_id(&store, slot_id);
-    let original_child_occurrence = child_template_occurrence_id(&store, child_id);
     let original_expression_site = dynamic_expression_site_id(&store, expr_id);
 
     // Push a second template that structurally shares the same root node.
@@ -622,21 +555,17 @@ fn derived_root_preserves_existing_occurrence_and_site_ids() {
         original_slot_occurrence
     );
     assert_eq!(
-        child_template_occurrence_id(&store, child_id),
-        original_child_occurrence
-    );
-    assert_eq!(
         dynamic_expression_site_id(&store, expr_id),
         original_expression_site
     );
 }
 
 /// Newly created structural nodes receive fresh occurrence/site IDs that
-/// continue from existing counter values, covering all five ID families.
+/// continue from existing counter values.
 ///
-/// WHAT: builds a first round of slot, child-template, dynamic-expression,
-/// conditional-selector, and loop-header nodes, then builds a second round and
-/// asserts the new IDs are exactly one past the first-round values.
+/// WHAT: builds a first round of slot, dynamic-expression, conditional-selector,
+/// and loop-header nodes, then builds a second round and asserts the new IDs are
+/// exactly one past the first-round values.
 /// WHY: the per-store counters must be monotonic: a derived root or
 /// re-pushed template must never cause the counter to reset or re-issue an
 /// already-assigned ID.
@@ -652,12 +581,10 @@ fn newly_created_nodes_receive_fresh_ids_after_existing_allocations() {
 
     let (
         slot_occ_first,
-        child_occ_first,
         expr_site_first,
         conditional_site_first,
         loop_conditional_site_first,
         slot_occ_second,
-        child_occ_second,
         expr_site_second,
         conditional_site_second,
         range_start_second,
@@ -683,7 +610,7 @@ fn newly_created_nodes_receive_fresh_ids_after_existing_allocations() {
             TemplateIrSummary::default(),
             None,
         );
-        let child_first = builder.push_child_template_node(child_template_a, None);
+        let _child_first = builder.push_child_template_node(child_template_a, None);
 
         let expr_first = builder.push_dynamic_expression_node(
             string_literal(&mut expressions, &mut values, string_table.intern("e1")),
@@ -735,7 +662,7 @@ fn newly_created_nodes_receive_fresh_ids_after_existing_allocations() {
             TemplateIrSummary::default(),
             None,
         );
-        let child_second = builder.push_child_template_node(child_template_b, None);
+        let _child_second = builder.push_child_template_node(child_template_b, None);
 
         let expr_second = builder.push_dynamic_expression_node(
             string_literal(&mut expressions, &mut values, string_table.intern("e2")),
@@ -786,12 +713,10 @@ fn newly_created_nodes_receive_fresh_ids_after_existing_allocations() {
 
         (
             slot_occurrence_id(&store, slot_first),
-            child_template_occurrence_id(&store, child_first),
             dynamic_expression_site_id(&store, expr_first),
             conditional_selector_site_id(&store, conditional_first),
             conditional_loop_site_id(&store, loop_first),
             slot_occurrence_id(&store, slot_second),
-            child_template_occurrence_id(&store, child_second),
             dynamic_expression_site_id(&store, expr_second),
             conditional_selector_site_id(&store, conditional_second),
             range_start_second,
@@ -802,14 +727,12 @@ fn newly_created_nodes_receive_fresh_ids_after_existing_allocations() {
 
     // Round 1 IDs start from zero.
     assert_eq!(slot_occ_first, SlotOccurrenceId::new(0));
-    assert_eq!(child_occ_first, ChildTemplateOccurrenceId::new(0));
     assert_eq!(expr_site_first, ExpressionSiteId::new(0));
     assert_eq!(conditional_site_first, ExpressionSiteId::new(1));
     assert_eq!(loop_conditional_site_first, ExpressionSiteId::new(2));
 
     // Round 2 IDs continue from the round-1 counters: no reset, no re-issue.
     assert_eq!(slot_occ_second, SlotOccurrenceId::new(1));
-    assert_eq!(child_occ_second, ChildTemplateOccurrenceId::new(1));
     assert_eq!(expr_site_second, ExpressionSiteId::new(3));
     assert_eq!(conditional_site_second, ExpressionSiteId::new(4));
     assert_eq!(range_start_second, ExpressionSiteId::new(5));

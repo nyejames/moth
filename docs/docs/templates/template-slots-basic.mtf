@@ -1,8 +1,8 @@
 A wrapper leaves room for its caller to supply content. Mark that place with
-`$slot`, then put the wrapper in the head of a new template.
+`from`, then put the wrapper in the head of a new template.
 
 [codeblock, $code "moth":
-    card #= [$html:<article>[$slot]</article>]
+    card #= [$html:<article>[from]</article>]
     notice = [card:All tests passed.]
 ]
 
@@ -10,16 +10,16 @@ The default slot receives the body. Here `notice` contains
 `<article>All tests passed.</article>`.
 
 Give a slot a name when the caller has more than one kind of content to
-supply. Use `$in` to send content to that name.
+supply. Use `in` to send content to that name.
 
 [codeblock, $code "moth":
-    panel #= [$html:<h2>[$slot title = "Draft"]</h2><section>[$slot]</section>]
-    report = [panel:[$in title:Build]All tests passed.]
+    panel #= [$html:<h2>[from title = "Draft"]</h2><section>[from]</section>]
+    report = [panel:[in title:Build]All tests passed.]
 ]
 
 `Build` appears in the heading and the sentence appears in the section.
 If you omit the title insert, the heading uses `Draft`. An explicitly empty
-insert leaves the heading empty. A numbered slot such as `$slot 1` receives
+insert leaves the heading empty. A numbered slot such as `from 1` receives
 a loose contribution by position.
 
 [codeblock, $code "moth":

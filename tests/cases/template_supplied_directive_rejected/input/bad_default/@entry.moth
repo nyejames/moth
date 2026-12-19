@@ -1,2 +1,2 @@
 -- A guard has no slot default assignment.
-holder = [:<p>[$supplied title = "x": y]</p>]
+holder = [:<p>[if from title = "x": y]</p>]

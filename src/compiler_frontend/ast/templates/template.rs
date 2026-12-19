@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
 use std::sync::Arc;
@@ -30,9 +30,9 @@ use std::sync::Arc;
 /// Unique identifier for a template slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKey {
-    /// The default unnamed slot (`$slot`).
+    /// The default unnamed slot (`from`).
     Default,
-    /// A named slot (`$slot name`).
+    /// A named slot (`from name`).
     Named(StringId),
     /// A positional slot used in composition.
     Positional(usize),
@@ -44,7 +44,7 @@ impl SlotKey {
     }
 }
 
-/// One parsed `$slot` declaration.
+/// One parsed `from` declaration.
 ///
 /// WHAT: keeps the routing key apart from the compile-time default authored on
 ///       this specific slot occurrence.
@@ -78,11 +78,11 @@ pub enum TemplateType {
     /// slots, which makes it a compile-time wrapper rather than a direct string value.
     String,
 
-    /// `[$slot]`, `[$slot name]` and `[$slot 1]` parse as dedicated template
+    /// `[from]`, `[from name]` and `[from 1]` parse as dedicated template
     /// nodes, then become structural slot placeholders in the parent parser TIR.
     SlotDefinition(SlotDeclaration),
 
-    /// `[$supplied key: ...]` parses as a dedicated conditional child template.
+    /// `[if from key: ...]` parses as a dedicated conditional child template.
     ///
     /// WHAT: carries the receiving slot key from the head parser to the parent body
     /// recorder, which pairs it with the guard's own template as a TIR `SuppliedGuard`.
@@ -91,7 +91,7 @@ pub enum TemplateType {
     /// so no kind-based consumer sees `Supplied` past parsing.
     Supplied(SlotKey),
 
-    /// `[$in name: ...]` helpers carry contribution content that only an
+    /// `[in name: ...]` helpers carry contribution content that only an
     /// immediate parent template can consume during slot composition.
     SlotInsert(SlotKey),
 
@@ -112,7 +112,7 @@ pub enum TemplateConstValueKind {
     /// This is not automatically a backend-facing constant string in runtime paths.
     WrapperTemplate,
 
-    /// AST composition helper (e.g., `$in name: ...`) that must not escape as a
+    /// AST composition helper (e.g., `in name: ...`) that must not escape as a
     /// backend-facing runtime value. Helper identity alone is not sufficient to
     /// prove validity when nested under a wrapper-owned final template value.
     SlotInsertHelper,
@@ -228,10 +228,8 @@ pub(super) const RAW_STYLE_ID: &str = "raw";
 ///
 /// WHAT: non-recursive style metadata for a template: formatter, style ID,
 ///       whitespace policy, and suppress-child-template behavior.
-/// WHY: parser-local wrapper references and TIR wrapper-context overlays own
-///      `$before`/`$after` wrapper application, so `Style` remains a non-recursive config
-///      shape that can be stored on TIR entries without recursive wrapper
-///      payloads.
+/// WHY: `Style` remains a non-recursive config shape that can be stored on TIR
+///      entries without recursive wrapper payloads.
 #[derive(Clone, Debug)]
 pub struct Style {
     /// Semantic style label set by `StyleDirectiveHandlerSpec.style_id` or core directives.
@@ -240,10 +238,6 @@ pub struct Style {
     /// A callback function for how the string content of the template should be parsed
     /// If at all. Compiler will determine if this can be run at compile-time, or need a runtime call.
     pub(crate) formatter: Option<Formatter>,
-
-    /// When true, nested child templates skip the parent-applied `$before`/`$after`
-    /// wrappers while still allowing wrappers declared on the child itself.
-    pub skip_parent_child_wrappers: bool,
 
     /// The authored directive that disallows ordered output, retained through copying.
     pub(crate) ordered_directive_site: Option<(OrderedConstructionRestriction, SourceSpan)>,
@@ -260,7 +254,6 @@ impl Style {
         Style {
             id: "",
             formatter: None,
-            skip_parent_child_wrappers: false,
             ordered_directive_site: None,
             body_whitespace_policy: BodyWhitespacePolicy::DefaultTemplateBehavior,
             suppress_child_templates: false,
@@ -278,29 +271,18 @@ impl Style {
         }
     }
 
-    /// Retain the authored span and precedence for ordered named-fill routing.
+    /// Retain the first authored formatter span for ordered named-fill routing.
     pub(super) fn record_ordered_directive(
         &mut self,
         restriction: OrderedConstructionRestriction,
         span: SourceSpan,
     ) {
-        use OrderedConstructionRestriction::{After, Before, Formatter, Fresh, RawFormatter};
-        let priority = |restriction| match restriction {
-            Formatter | RawFormatter => 0,
-            Before => 1,
-            After => 2,
-            Fresh => 3,
-            _ => unreachable!("only authored restricted directives are recorded"),
-        };
-        if self
-            .ordered_directive_site
-            .is_none_or(|(earlier, _)| priority(restriction) < priority(earlier))
-        {
+        if self.ordered_directive_site.is_none() {
             self.ordered_directive_site = Some((restriction, span));
         }
     }
 
-    /// Restrictions on this template's own directives, independent of inherited wrappers.
+    /// Restrictions on this template's own directives.
     pub(crate) fn ordered_directive_restriction(
         &self,
     ) -> Option<(OrderedConstructionRestriction, Option<SourceSpan>)> {
@@ -308,9 +290,6 @@ impl Style {
             .map(|(restriction, span)| (restriction, Some(span)))
             .or_else(|| {
                 self.ordered_output_restriction()
-                    .or(self
-                        .skip_parent_child_wrappers
-                        .then_some(OrderedConstructionRestriction::Fresh))
                     .map(|restriction| (restriction, None))
             })
     }
@@ -323,7 +302,7 @@ impl Style {
 /// The central template representation in the AST.
 ///
 /// A `Template` is a narrow durable handle carrying its TIR identity and source
-/// span. Effective style, kind and wrapper context are owned by the `TemplateIr`
+/// span. Effective style and kind are owned by the `TemplateIr`
 /// entry resolved through `tir_reference`. The `Template` is the durable value
 /// passed between parsing, composition, formatting, folding and AST finalization.
 #[derive(Clone, Debug)]
@@ -338,15 +317,15 @@ pub struct Template {
     /// Exact authored source range for this template, when available.
     pub span: Option<SourceSpan>,
 
-    /// Authored `$note` or `$supplied` token span when this template carries one.
+    /// Authored `$note` or `if from` token span when this template carries one.
     ///
     /// WHAT: keeps the placement-bearing directive location beside the durable template handle.
-    /// WHY: `$note` and `$supplied` are valid only as children of a template body, and every
+    /// WHY: `$note` and `if from` are valid only as children of a template body, and every
     ///      diagnostic that rejects one elsewhere reports at the authored directive, not at the
     ///      template opener. Its consumers are the expression-position rejection, the direct
     ///      source-fragment root rejection (const fragment and `~[...]` runtime fragment) and the
     ///      statement-position rejection.
-    pub(crate) body_only_directive_span: Option<SourceSpan>,
+    pub(crate) body_only_directive_span: Option<SourceSpanCover>,
 }
 
 impl Template {
@@ -367,9 +346,9 @@ impl Template {
         }
     }
 
-    /// Returns the diagnostic site for a rejected standalone `$in` helper.
+    /// Returns the diagnostic site for a rejected standalone `in` helper.
     ///
-    /// WHAT: the authored `$in` token when the store retains it, otherwise the template opener.
+    /// WHAT: the authored `in` token when the store retains it, otherwise the template opener.
     /// WHY: a rebuilt or imported helper may have no authored site in this store, so the opener
     ///      keeps the diagnostic local instead of dropping its location.
     pub(crate) fn slot_insert_diagnostic_span(

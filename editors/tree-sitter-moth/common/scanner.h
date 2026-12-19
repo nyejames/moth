@@ -12,7 +12,7 @@ enum {
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
-    DIRECTIVE_OPERAND_START, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START, BARE_SLOT_ASSIGN,
+    DIRECTIVE_OPERAND_START, SLOT_KEY_START, SLOT_KEY_UNICODE_START,
     SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
     TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
@@ -82,8 +82,8 @@ static enum SourceWordClass scan_source_word(TSLexer *lexer) {
     };
     static const char *const words[] = {
         "Byte", "False", "None", "This", "True", "_", "and", "assert", "break", "by",
-        "case", "cast", "catch", "continue", "copy", "else", "false",
-        "if", "into", "is", "loop", "must", "none", "not", "of", "or",
+        "case", "cast", "catch", "continue", "copy", "else", "false", "from",
+        "if", "in", "into", "is", "loop", "must", "none", "not", "of", "or",
         "return", "then", "this", "to", "true", "type",
     };
     char word[sizeof("continue")];
@@ -583,9 +583,9 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         return !is_line_ending(lexer->lookahead) && finish_spaced_operator(lexer, CONTINUED_SUM_OPERATOR);
     }
 #endif
-    if (gap && (valid[DIRECTIVE_TARGET_START] || valid[DIRECTIVE_UNICODE_TARGET_START])
+    if (gap && (valid[SLOT_KEY_START] || valid[SLOT_KEY_UNICODE_START])
         && possible_label_char(ch)) {
-        return scan_symbol_start(lexer, valid, DIRECTIVE_TARGET_START, DIRECTIVE_UNICODE_TARGET_START);
+        return scan_symbol_start(lexer, valid, SLOT_KEY_START, SLOT_KEY_UNICODE_START);
     }
 #ifdef SCAN_MOTH_BINDINGS
     if (valid[INVALID_DEPENDENCY_NAME] && possible_label_start(ch)) {
@@ -795,12 +795,6 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     if (payload_open && horizontal && lexer->lookahead == '(') {
         return finish_token(lexer, PAYLOAD_OPEN);
     }
-#ifdef SCAN_MOTH_EXPRESSIONS
-    // Without a target on its line, `$slot` permits an attached default.
-    if (moth && horizontal && lexer->lookahead == '=' && valid_symbols[BARE_SLOT_ASSIGN]) {
-        return finish_token(lexer, BARE_SLOT_ASSIGN);
-    }
-#endif
     if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
 #ifdef SCAN_MOTH_EXPRESSIONS
         return moth && scan_moth_expression(lexer, valid_symbols, horizontal, gap, selection_gap);

@@ -1,13 +1,13 @@
 @helpers as helpers
 
-pattern #= (title = [$in title:record])
+pattern #= (title = [in title:record])
 
 show {text String  -> String:
     return text
 }
 
 argument {  -> String:
-    insert #= [$in title:function local]
+    insert #= [in title:function local]
     return [: [show(insert)]]
 }
 

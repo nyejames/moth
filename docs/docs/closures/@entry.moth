@@ -3,9 +3,9 @@
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager,
     sidebar, sync_navigation, sidebar_id
 
-[$in title:["Closures"]]
-[$in description:["Use a closure to read a row's current title or turn an edit into a message for that row."]]
-[$in head:[language_theme_head]]
+[in title:["Closures"]]
+[in description:["Use a closure to read a row's current title or turn an edit into a message for that row."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -20,18 +20,18 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:closures-reference]
-        [$in title:Using closures]
-        [$in advanced:[closures_reference]]
+        [in key:closures-reference]
+        [in title:Using closures]
+        [in advanced:[closures_reference]]
         [closures_basic]
     ]
 ]
 
 [section:
     [doc_pager:
-        [$in previous_path:../traits/]
-        [$in previous_title:Traits]
-        [$in next_path:../memory/]
-        [$in next_title:Memory and lifetimes]
+        [in previous_path:../traits/]
+        [in previous_title:Traits]
+        [in next_path:../memory/]
+        [in next_title:Memory and lifetimes]
     ]
 ]

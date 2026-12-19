@@ -1,4 +1,4 @@
-frame #[8 Char] = [:[$slot]]
+frame #[8 Char] = [:[from]]
 project #= (
     name = frame,
     const_work_limit = true,

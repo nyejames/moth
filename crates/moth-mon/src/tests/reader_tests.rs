@@ -1483,7 +1483,8 @@ fn reserved_name_error(source: &str, name: &str, path: Vec<PathSegment>, schema:
 fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     let scalar_schema = schema(vec![Field::required("value", SchemaType::I32)]);
     let reserved_names = [
-        "if", "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none",
+        "if", "__LoOp", "from", "__FrOm", "in", "_In", "_U64", "dec01", "dec257", "true", "false",
+        "none",
     ];
 
     for name in reserved_names {

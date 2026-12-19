@@ -61,7 +61,6 @@ fn build_resolved_slot_template_store() -> (Template, Rc<RefCell<TemplateIrStore
     let context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(slot_overlay_id),
-        wrapper_context: None,
     };
 
     let template = Template {
@@ -442,9 +441,6 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
                 crate::compiler_frontend::folded_value::PublicConstTemplateSlot {
                     key: crate::compiler_frontend::folded_value::PublicTemplateSlotKey::Default,
                     default: None,
-                    applied_child_wrappers: vec![],
-                    child_wrappers: vec![],
-                    skip_parent_child_wrappers: false,
                 }
             ),
         ],

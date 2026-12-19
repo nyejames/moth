@@ -1,7 +1,7 @@
 @lib put
 @lib make_imported
 
-wrap #[I32] = [:[$slot]]
+wrap #[I32] = [:[from]]
 
 -- A generic body, a const function and a captured content file each retain a typed wrapper.
 make_generic type T {unused T -> [I32]: return [wrap, 1:]}

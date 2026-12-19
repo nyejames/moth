@@ -60,10 +60,11 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidStandaloneStatementReason, InvalidTemplateDirectiveReason, ReservedNameOwner,
     SourceScopeConstruct,
 };
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet,
-    SourceOperandFoldResources, parse_statement_source_directive_run,
+    ConstraintDirectiveSpans, SourceConstraintSet, SourceOperandFoldResources,
+    parse_statement_source_directive_run,
 };
 use crate::compiler_frontend::symbols::identifier_policy;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -135,7 +136,7 @@ struct StatementTemplateResources<'a, 'env> {
 
 /// Parses one template that statement dispatch owns and rejects a root body-only directive.
 ///
-/// WHAT: a `$note` or `$supplied` belongs inside a template body, so a root one reports its
+/// WHAT: a `$note` or `if from` belongs inside a template body, so a root one reports its
 ///       placement error at the directive. Every other parsed template returns to the caller.
 /// WHY: the parsed root kind is authoritative. A literal or identifier merely spelled `note` is
 ///      ordinary content, and only the template parser knows which directive the head holds.
@@ -178,16 +179,18 @@ fn parse_statement_template(
                     "parsed statement template kind was missing from its module-local TIR store.",
                 )
             })?;
-        let directive_span = template.body_only_directive_span.or(template_span);
+        let directive_span = template
+            .body_only_directive_span
+            .unwrap_or_else(|| template_span.into());
         match template_ir.kind {
             TemplateType::Comment => Some(templates::note_outside_template_body(
                 string_table.intern("note"),
-                directive_span,
+                directive_span.anchor,
             )),
             // A guard is a template-body child. A statement or `~[...]` fragment root never
             // supplies the receiving application that owns its presence.
-            TemplateType::Supplied(_) => Some(templates::supplied_outside_template_body(
-                string_table.intern(SUPPLIED_DIRECTIVE_NAME),
+            TemplateType::Supplied(_) => Some(templates::presence_guard_outside_template_body(
+                string_table.intern(PRESENCE_GUARD_SPELLING),
                 directive_span,
             )),
             _ => None,

@@ -317,7 +317,7 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
 fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
     let compile = |capacity: u8, tone: &str| {
         let child = format!(
-            "frame #[{capacity} Char] = [:<[$slot]>]\n$export\nwrap #String = [:[frame:[$slot tone = \"{tone}\"]]]\n"
+            "frame #[{capacity} Char] = [:<[from]>]\n$export\nwrap #String = [:[frame:[from tone = \"{tone}\"]]]\n"
         );
         compile_fixture(&[
             ("src/@mod.moth", "$export\nunrelated #= 1\n"),
@@ -932,11 +932,11 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
     let compiled = compile_template_fixture(&[
         (
             "src/@entry.moth",
-            "@child fill\nwrap #String = [:[$slot key]]\n[wrap:[fill]]\n",
+            "@child fill\nwrap #String = [:[from key]]\n[wrap:[fill]]\n",
         ),
         (
             "src/child/@mod.moth",
-            "$export\nfill #String = [$in key, $md:[\"**word**\"]]\n",
+            "$export\nfill #String = [in key, $md:[\"**word**\"]]\n",
         ),
     ]);
     let interface = normal_interface_for(&compiled, "child");
@@ -966,12 +966,10 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
                 pieces: vec![
                     text("<p>"),
                     PublicConstTemplatePiece::InsertChild {
-                        skip_parent_child_wrappers: false,
                         body: vec![text("**word**")],
                     },
                     text("</p>"),
                 ],
-                conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
             }),
             folded: None,
@@ -980,14 +978,14 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
 }
 
 #[test]
-fn exported_text_keeps_decorators_from_record_projected_insert() {
+fn exported_text_keeps_nested_composition_from_record_projected_insert() {
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", "@child out\n[:[out]]\n"),
         (
             "src/child/@mod.moth",
-            "piece #String = [$in key, $md, $before \"{\", $after \"}\":[\"x\"]]\n\
+            "piece #String = [in key, $md:[\"{\"][:x][\"}\"]]\n\
          fills #= (piece = piece)\n\
-         wrap #String = [:[$slot key]]\n\
+         wrap #String = [:[from key]]\n\
          $export\nout #String = [wrap:[fills.piece]]\n",
         ),
     ]);
@@ -1008,8 +1006,8 @@ fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nbare #String = [:[$supplied icon:[@/][@anchor.svg]]]\n\
-             $export\npadded #String = [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
+            "$export\nbare #String = [:[if from icon:[@/][@anchor.svg]]]\n\
+             $export\npadded #String = [:[if from icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
         ),
         (
             "src/child/anchor.svg",
@@ -1364,7 +1362,7 @@ fn inactive_template_controls_keep_slot_default_and_capacity_dependencies() {
             ),
             (
                 "src/frames.moth",
-                "@data fallback\nframe #[I32] = [:[$slot key = fallback]]\n",
+                "@data fallback\nframe #[I32] = [:[from key = fallback]]\n",
             ),
             (
                 "src/data.moth",

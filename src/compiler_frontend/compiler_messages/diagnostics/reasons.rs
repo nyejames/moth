@@ -4,7 +4,7 @@
 
 use crate::compiler_frontend::compiler_messages::diagnostic_token::DiagnosticToken;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
@@ -897,10 +897,39 @@ pub enum InvalidExportRouteReason {
     ExtensionSegment,
 }
 
+/// Retired template directives whose `$name` spelling the lexer rejects.
+///
+/// WHAT: one payload variant per retired `$name`, so the lexer can report the replacement
+///       without a separate diagnostic family per directive.
+/// WHY: `$slot`, `$supplied` and `$in` have keyword replacements, while the child decorators
+///      `$before`, `$after` and `$fresh` were removed in favour of explicit composition and
+///      slot loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RetiredTemplateDirective {
+    Slot,
+    Supplied,
+    In,
+    Before,
+    After,
+    Fresh,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidTemplateDirectiveReason {
     UnknownDirective,
     MissingArgument,
+    /// A retired directive used its `$name` spelling.
+    RetiredDirective {
+        directive: RetiredTemplateDirective,
+    },
+    /// Piped slot key in a `[from ...]` declaration.
+    PipedSlotKey,
+    /// Piped slot key in an `[in ...]` insert.
+    PipedInsertKey,
+    /// Piped slot key in an `[if from ...]` guard.
+    PipedGuardKey,
+    /// Piped slot key in a `[loop from ...]` slot loop.
+    PipedLoopSlotKey,
     /// Optional helpful detail from the directive's own argument validation,
     /// for example an unsupported language name plus the supported aliases.
     InvalidArgument {
@@ -915,29 +944,23 @@ pub enum InvalidTemplateDirectiveReason {
     InvalidExportRoute {
         reason: InvalidExportRouteReason,
     },
-    /// `$slot` received an invalid target declaration.
+    /// `[from ...]` received an invalid target declaration.
     InvalidSlotTarget,
     /// A text slot default did not receive a completed compile-time string.
     InvalidSlotDefault,
     /// A collection slot default did not receive a completed value of its receiving type.
     InvalidTypedSlotDefault,
-    /// `$supplied` received an invalid target declaration.
+    /// `[if from ...]` received an invalid target declaration.
     InvalidSuppliedTarget,
-    /// `$supplied ... = ...` received a default assignment it does not accept.
+    /// `[if from ... = ...]` received a default assignment it does not accept.
     InvalidSuppliedDefault,
-    /// `$supplied` reached the head boundary without its required `:` body.
+    /// `[if from ...]` reached the head boundary without its required `:` body.
     MissingSuppliedBody,
     MissingDirectiveBody,
-    MissingDecoratorBodyContent,
     MissingFormatterBody,
     MissingEntryFormatterBody,
-    /// `$in` received an invalid slot name declaration.
+    /// `[in ...]` received an invalid slot name declaration.
     InvalidInsertTarget,
-    /// `$before` or `$after` received a value that is not a compile-time
-    /// `String` or constant template wrapper.
-    InvalidChildDecoratorValue,
-    /// The ordered edge requires one compatible, compile-time operand.
-    InvalidOrderedChildDecoratorValue,
     /// A known directive appeared in a context its definition does not allow.
     WrongContext,
     /// The same source modifier was attached twice to one item.
@@ -1014,10 +1037,10 @@ pub enum TemplateHeadConflictReason {
     DuplicateExclusiveDirective,
     /// `$note` discards its body, so nothing else may be rendered in the head.
     DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
-    /// A slot declaration must be the only meaningful item in its template head.
-    SlotDirectiveMustBeExclusive,
-    /// A `$supplied` guard may only share its template head with a formatter directive.
-    SuppliedDirectiveMustBeExclusive,
+    /// A `[from ...]` slot declaration must be the only meaningful item in its template head.
+    SlotDeclarationMustBeExclusive,
+    /// An `[if from ...]` guard may share its template head only with a preceding formatter.
+    PresenceGuardMustBeExclusive,
 }
 
 /// Which item declared the compatibility rule that rejected the pair.
@@ -1033,6 +1056,8 @@ pub enum TemplateHeadConflictOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TemplateHeadItemKind {
     Directive,
+    /// A structural template keyword such as `from`, `in` or `if from`.
+    Keyword,
     Expression,
     /// A trailing `if`/`loop` template control-flow suffix.
     ControlFlow,
@@ -1047,6 +1072,7 @@ pub enum TemplateHeadItemKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TemplateHeadItemName {
     Directive(StringId),
+    Keyword(StringId),
     Expression,
     ControlFlow,
 }
@@ -1055,6 +1081,7 @@ impl TemplateHeadItemName {
     pub(crate) const fn kind(self) -> TemplateHeadItemKind {
         match self {
             Self::Directive(_) => TemplateHeadItemKind::Directive,
+            Self::Keyword(_) => TemplateHeadItemKind::Keyword,
             Self::Expression => TemplateHeadItemKind::Expression,
             Self::ControlFlow => TemplateHeadItemKind::ControlFlow,
         }
@@ -1071,9 +1098,9 @@ pub struct TemplateHeadConflict {
     pub reason: TemplateHeadConflictReason,
     pub owner: TemplateHeadConflictOwner,
     pub earlier: TemplateHeadItemName,
-    pub earlier_span: SourceSpan,
+    pub earlier_span: SourceSpanCover,
     pub incoming: TemplateHeadItemName,
-    pub incoming_span: SourceSpan,
+    pub incoming_span: SourceSpanCover,
 }
 
 impl TemplateHeadConflict {
@@ -1083,10 +1110,14 @@ impl TemplateHeadConflict {
     /// the family string list holds.
     pub(crate) fn head_item_names(self) -> Vec<StringId> {
         let mut names = Vec::with_capacity(2);
-        if let TemplateHeadItemName::Directive(name) = self.incoming {
+        if let TemplateHeadItemName::Directive(name) | TemplateHeadItemName::Keyword(name) =
+            self.incoming
+        {
             names.push(name);
         }
-        if let TemplateHeadItemName::Directive(name) = self.earlier {
+        if let TemplateHeadItemName::Directive(name) | TemplateHeadItemName::Keyword(name) =
+            self.earlier
+        {
             names.push(name);
         }
         names
@@ -1145,7 +1176,7 @@ pub enum InvalidTemplateStructureReason {
     TemplateConstLoopExpansionLimitExceeded {
         limit: usize,
     },
-    /// A direct top-level `$in name` target is not registered by the active builder.
+    /// A direct top-level `[in name: ...]` target is not registered by the active builder.
     BuilderRootSlotNotRegistered,
     /// A `$md` section marker does not follow the `@#id` grammar.
     InvalidMarkdownSectionMarker,
@@ -1153,7 +1184,7 @@ pub enum InvalidTemplateStructureReason {
     DuplicateMarkdownSectionMarker {
         earlier_span: Option<SourceSpan>,
     },
-    /// An unresolved `$supplied` guard would cross a wrapper that only applies when its
+    /// An unresolved `[if from ...]` guard would cross a wrapper that only applies when its
     /// folded content emits output, so a public const-template projection cannot keep it.
     SuppliedGuardAcrossSkippedWrapper,
     EmptyBody {
@@ -1188,7 +1219,9 @@ pub enum InvalidTemplateStructureReason {
     /// A slot loop source carried a `by` step.
     SlotLoopStepNotSupported,
     /// A slot-loop body performs an operation V1 cannot publish or rebuild.
-    SlotLoopUnsupportedOperation,
+    SlotLoopUnsupportedOperation {
+        operation: SlotLoopOperation,
+    },
     /// A slot loop shares its template head with values, spreads or a receiver.
     SlotLoopSharedHead,
     /// A slot loop names `[Char]`, which is `String`, as its source.
@@ -1208,12 +1241,21 @@ pub enum RedundantTemplateBodyRepair {
     RemoveCollectionColon,
 }
 
+/// The outer operation that would require executable work on a published capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotLoopOperation {
+    Field,
+    Call,
+    Arithmetic,
+    Condition,
+    Source,
+    Step,
+    Other,
+}
+
 /// Restriction or evidence failure for a typed ordered construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrderedConstructionRestriction {
-    Before,
-    After,
-    Fresh,
     Formatter,
     Wrapper,
     RawText,
@@ -1906,12 +1948,6 @@ pub enum InvalidTemplateSlotReason {
     InsertTargetsUnknownNamedSlot,
     InsertTargetsUnknownPositionalSlot,
     SlotDefinitionOutsideTemplateBody,
-    /// A `$before`/`$after` value contains the default `$slot`.
-    DefaultSlotInChildDecorator,
-    /// A `$before`/`$after` value contains a positional `$slot n`.
-    PositionalSlotInChildDecorator,
-    /// A `$before`/`$after` value contains an unnamed or positional `$supplied`.
-    UnnamedSuppliedInChildDecorator,
     ArgumentTypeMismatch,
     TextCollectionArgumentMismatch,
     ReceiverOutputMismatch,
@@ -2270,6 +2306,10 @@ pub enum InvalidExpressionReason {
     MisplacedSpread,
     SpreadTypo,
     MissingSpreadOperand,
+    /// `from` appeared in an ordinary expression instead of a template head.
+    FromOutsideTemplateHead,
+    /// `in` appeared in an ordinary expression instead of a template head.
+    InOutsideTemplateHead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2347,6 +2387,10 @@ pub enum InvalidStatementPositionReason {
     UnexpectedScopeCloseAtTopLevel,
     /// Authored code follows a root page fragment on the same physical line.
     ContentAfterRootFragment,
+    /// `from` appeared in an ordinary statement instead of a template head.
+    FromOutsideTemplateHead,
+    /// `in` appeared in an ordinary statement instead of a template head.
+    InOutsideTemplateHead,
 }
 
 /// WHAT: the exact symbolic construct whose whitespace is wrong.

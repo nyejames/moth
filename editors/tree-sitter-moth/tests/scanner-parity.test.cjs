@@ -210,13 +210,13 @@ test("dependency lookahead cannot steal a following binding across a CRLF", (t) 
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
         'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +
-        '[$in\r\ntrue_name:ok][$in trueé:ok][$slot="Fallback"]',
+        '[in\r\ntrue_name:ok][in trueé:ok][from="Fallback"]',
     );
     const formatter = original.indexOf("$code") + 1;
     const operand = formatter + "code".length;
     const targetSuffix = original.indexOf("true_name") + "true".length;
     const unicodeSuffix = original.indexOf("trueé") + "true".length;
-    const bareAssign = original.indexOf('="Fallback"');
+    const slotDefault = original.indexOf('="Fallback"');
     assertReplay(parserFixture(t, "mtf"), original, [
         [formatter, 4, "html", 0],
         [formatter, 4, "code", 0],
@@ -227,8 +227,8 @@ test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
         [targetSuffix, 0, "_name", 0],
         [unicodeSuffix, 2, "—", 1],
         [unicodeSuffix, 3, "é", 0],
-        [bareAssign, 0, "\r\n", 1],
-        [bareAssign, 2, "", 0],
+        [slotDefault, 0, " 0", 1],
+        [slotDefault, 2, "", 0],
     ], /\(template_text\b/);
 });
 

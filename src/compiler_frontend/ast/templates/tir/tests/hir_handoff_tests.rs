@@ -33,12 +33,11 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 };
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirSlotResolution, TirSlotResolutionOverlay,
-    TirSlotResolutionOverlayId, TirWrapperApplicationMode, TirWrapperContext,
-    TirWrapperContextOverlay,
+    TirSlotResolutionOverlayId,
 };
 use crate::compiler_frontend::ast::templates::tir::preparation::TemplatePreparationFacts;
 use crate::compiler_frontend::ast::templates::tir::refs::{
-    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
+    TemplateTirChildReference, TemplateTirReference,
 };
 use crate::compiler_frontend::ast::templates::tir::store::{MalformedTirStore, TemplateIrStore};
 use crate::compiler_frontend::ast::templates::tir::summary::{
@@ -224,7 +223,6 @@ fn expression_overlay_context(
     TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     }
 }
 
@@ -239,7 +237,6 @@ fn slot_resolution_context(
     TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(slot_resolution_overlay_id),
-        wrapper_context: None,
     }
 }
 
@@ -248,12 +245,8 @@ fn child_template_node_id(
     store: &mut TemplateIrStore,
     reference: TemplateTirChildReference,
 ) -> TemplateIrNodeId {
-    let occurrence_id = store.next_child_template_occurrence_id();
     store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        },
+        TemplateIrNodeKind::ChildTemplate { reference },
         None,
     ))
 }
@@ -337,327 +330,6 @@ fn assert_owned_text_node(node: &OwnedRuntimeTemplateNode, expected: &str) {
         }
         _ => panic!("expected owned text or child node, got {:?}", node),
     }
-}
-
-// ---------------------------------------------------------------------------
-//  Wrapper template builders
-// ---------------------------------------------------------------------------
-
-fn build_conditional_wrapper_template(
-    store: &mut TemplateIrStore,
-    expressions: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-) -> TemplateIrId {
-    let selector = expressions
-        .bool(const_values, true, None, ValueMode::ImmutableOwned)
-        .expect("conditional wrapper selector should construct")
-        .id();
-    let mut builder = TemplateIrBuilder::new(store);
-    let default_slot = builder.push_slot_node(SlotKey::Default, None);
-    let positional_slot = builder.push_slot_node(SlotKey::Positional(2), None);
-    let body = builder.push_sequence_node(vec![default_slot, positional_slot], None);
-    let root = builder.push_conditional_node(TemplateBranchSelector::Bool(selector), body, None);
-    builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    )
-}
-
-fn build_loop_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-    expressions: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-) -> TemplateIrId {
-    let mut builder = TemplateIrBuilder::new(store);
-    let body_default_slot = builder.push_slot_node(SlotKey::Default, None);
-    let aggregate_before = builder.push_text_node(
-        string_table.intern("aggregate-before"),
-        "aggregate-before".len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let aggregate_positional_slot = builder.push_slot_node(SlotKey::Positional(1), None);
-    let aggregate_after = builder.push_text_node(
-        string_table.intern("aggregate-after"),
-        "aggregate-after".len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let aggregate_wrapper = builder.push_sequence_node(
-        vec![aggregate_before, aggregate_positional_slot, aggregate_after],
-        None,
-    );
-    let root = builder.push_loop_node(
-        TemplateLoopHeader::Conditional {
-            condition: expressions
-                .bool(const_values, true, None, ValueMode::ImmutableOwned)
-                .expect("loop wrapper condition should construct")
-                .id(),
-        },
-        body_default_slot,
-        Some(aggregate_wrapper),
-        None,
-    );
-    builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    )
-}
-
-fn build_child_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-) -> TemplateIrId {
-    let mut builder = TemplateIrBuilder::new(store);
-    let nested_before = builder.push_text_node(
-        string_table.intern("nested-before"),
-        "nested-before".len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let nested_positional_slot = builder.push_slot_node(SlotKey::Positional(0), None);
-    let nested_after = builder.push_text_node(
-        string_table.intern("nested-after"),
-        "nested-after".len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let nested_root = builder.push_sequence_node(
-        vec![nested_before, nested_positional_slot, nested_after],
-        None,
-    );
-    let nested_template_id = builder.finish_template(
-        nested_root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    );
-    let nested_child = builder.push_child_template_node(nested_template_id, None);
-    builder.finish_template(
-        nested_child,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    )
-}
-
-fn build_expression_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    expressions: &mut AstExpressionBuilder,
-) -> (TemplateIrId, ExpressionSiteId) {
-    let expression_site_id = store.next_expression_site_id();
-    let expression_node = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::DynamicExpression {
-            expression: bool_reference_expression(expressions, path_fork, string_table, "original"),
-            origin: TemplateSegmentOrigin::Body,
-            site_id: expression_site_id,
-        },
-        None,
-    ));
-    let mut builder = TemplateIrBuilder::new(store);
-    let slot_node = builder.push_slot_node(SlotKey::Default, None);
-    let root = builder.push_sequence_node(vec![expression_node, slot_node], None);
-    let template_id = builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    );
-    (template_id, expression_site_id)
-}
-
-fn build_slotless_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-) -> TemplateIrId {
-    text_template(store, string_table, "slotless-wrapper")
-}
-
-fn build_named_only_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-) -> TemplateIrId {
-    let named_slot_name = string_table.intern("named");
-    let mut builder = TemplateIrBuilder::new(store);
-    let named_slot = builder.push_slot_node(SlotKey::Named(named_slot_name), None);
-    builder.finish_template(
-        named_slot,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    )
-}
-
-/// Builds a before/slot/after wrapper template with a default slot and
-/// caller-supplied marker text so distinct wrappers can be told apart.
-///
-/// WHY: identical wrappers cannot prove the innermost-to-outermost handoff
-///      nesting order; distinct before/after markers expose which layer is
-///      innermost.
-fn build_slot_wrapper_template(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-    before: &str,
-    after: &str,
-) -> TemplateIrId {
-    let mut builder = TemplateIrBuilder::new(store);
-    let before_node = builder.push_text_node(
-        string_table.intern(before),
-        before.len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let slot_node = builder.push_slot_node(SlotKey::Default, None);
-    let after_node = builder.push_text_node(
-        string_table.intern(after),
-        after.len(),
-        TemplateSegmentOrigin::Body,
-        None,
-    );
-    let root = builder.push_sequence_node(vec![before_node, slot_node, after_node], None);
-    builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::empty(),
-        None,
-    )
-}
-
-/// Builds one parent child occurrence with an inherited wrapper and returns the
-/// parent plus the wrapper-context overlay that activates it. The wrapper's own
-/// view context is `empty_context` unless a separate wrapper overlay is
-/// supplied through `build_parent_with_inherited_wrapper_and_overlay`.
-fn build_parent_with_inherited_wrapper(
-    store: &mut TemplateIrStore,
-    wrapper_template_id: TemplateIrId,
-    empty_context: TemplateViewContext,
-    string_table: &mut StringTable,
-) -> (TemplateIrId, TemplateViewContext) {
-    build_parent_with_inherited_wrapper_and_overlay(
-        store,
-        wrapper_template_id,
-        empty_context,
-        empty_context,
-        string_table,
-    )
-}
-
-fn build_parent_with_inherited_wrapper_and_overlay(
-    store: &mut TemplateIrStore,
-    wrapper_template_id: TemplateIrId,
-    empty_context: TemplateViewContext,
-    wrapper_context: TemplateViewContext,
-    string_table: &mut StringTable,
-) -> (TemplateIrId, TemplateViewContext) {
-    let (parent_template_id, wrapper_set_id, child_occurrence_id) = {
-        let child_template_id = text_template(store, string_table, "child");
-        let child_occurrence_id = store.next_child_template_occurrence_id();
-        let child_reference = child_reference(child_template_id, empty_context);
-        let child_node = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference: child_reference,
-                occurrence_id: child_occurrence_id,
-            },
-            None,
-        ));
-        let parent_template_id = finish_text_template(store, child_node);
-        let wrapper_reference = TemplateWrapperReference::new(
-            wrapper_template_id,
-            TemplateTirPhase::Finalized,
-            wrapper_context,
-        );
-        let wrapper_set_id = store.push_or_reuse_wrapper_set(&[wrapper_reference]);
-        (parent_template_id, wrapper_set_id, child_occurrence_id)
-    };
-
-    let wrapper_overlay_id = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                child_occurrence_id,
-                TirWrapperContext::inherited(wrapper_set_id),
-            )],
-        })
-        .expect("test overlay allocation");
-    let context = TemplateViewContext {
-        expression_overlay: None,
-        slot_resolution: None,
-        wrapper_context: Some(wrapper_overlay_id),
-    };
-
-    (parent_template_id, context)
-}
-
-/// Builds a parent whose single child occurrence inherits one wrapper set built
-/// from `wrapper_template_ids` (stored innermost-to-outermost), activated with
-/// the supplied wrapper-context fields. The wrapper application mode comes
-/// from `wrapper_context`.
-///
-/// WHY: focused multi-wrapper handoff tests need a single inherited wrapper
-///      set holding distinct wrappers, which the single-wrapper builder above
-///      cannot express.
-fn build_parent_with_inherited_wrapper_set(
-    store: &mut TemplateIrStore,
-    wrapper_template_ids: &[TemplateIrId],
-    wrapper_context: TirWrapperContext,
-    string_table: &mut StringTable,
-) -> (TemplateIrId, TemplateViewContext) {
-    let empty_context = TemplateViewContext::default();
-    let child_template_id = text_template(store, string_table, "child");
-    let child_occurrence_id = store.next_child_template_occurrence_id();
-    let child_reference = child_reference(child_template_id, empty_context);
-    let child_node = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: child_reference,
-            occurrence_id: child_occurrence_id,
-        },
-        None,
-    ));
-    let parent_template_id = finish_text_template(store, child_node);
-
-    let wrapper_refs: Vec<TemplateWrapperReference> = wrapper_template_ids
-        .iter()
-        .map(|wrapper_template_id| {
-            TemplateWrapperReference::new(
-                *wrapper_template_id,
-                TemplateTirPhase::Finalized,
-                empty_context,
-            )
-        })
-        .collect();
-    let wrapper_set_id = store.push_or_reuse_wrapper_set(&wrapper_refs);
-
-    let wrapper_overlay_id = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                child_occurrence_id,
-                TirWrapperContext {
-                    inherited_wrapper_set: Some(wrapper_set_id),
-                    ..wrapper_context
-                },
-            )],
-        })
-        .expect("test overlay allocation");
-    let context = TemplateViewContext {
-        expression_overlay: None,
-        slot_resolution: None,
-        wrapper_context: Some(wrapper_overlay_id),
-    };
-
-    (parent_template_id, context)
 }
 
 // ---------------------------------------------------------------------------
@@ -809,14 +481,7 @@ fn owned_handoff_resolves_slot_overlay_to_a_child_template() {
         let occurrence_id = store_ref.next_slot_occurrence_id();
         let slot = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
-                    SlotKey::Default,
-                    occurrence_id,
-                    None,
-                    None,
-                    None,
-                    false,
-                ),
+                placeholder: TirSlotPlaceholder::new(SlotKey::Default, occurrence_id, None),
             },
             None,
         ));
@@ -839,7 +504,6 @@ fn owned_handoff_resolves_slot_overlay_to_a_child_template() {
         let context = TemplateViewContext {
             expression_overlay: None,
             slot_resolution: Some(slot_overlay_id),
-            wrapper_context: None,
         };
         (parent_id, context)
     };
@@ -874,14 +538,7 @@ fn owned_handoff_missing_slot_resolution_renders_slot_placeholder() {
         let occurrence_id = store_ref.next_slot_occurrence_id();
         let slot = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
-                    SlotKey::Default,
-                    occurrence_id,
-                    None,
-                    None,
-                    None,
-                    false,
-                ),
+                placeholder: TirSlotPlaceholder::new(SlotKey::Default, occurrence_id, None),
             },
             None,
         ));
@@ -927,13 +584,10 @@ fn owned_handoff_renders_unrouted_occurrence_default() {
         let occurrence_id = store_ref.next_slot_occurrence_id();
         let slot = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
+                placeholder: TirSlotPlaceholder::new(
                     SlotKey::Default,
                     occurrence_id,
                     Some(fallback),
-                    None,
-                    None,
-                    false,
                 ),
             },
             None,
@@ -973,13 +627,10 @@ fn owned_handoff_missing_resolution_suppresses_occurrence_default() {
         let occurrence_id = store_ref.next_slot_occurrence_id();
         let slot = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
+                placeholder: TirSlotPlaceholder::new(
                     SlotKey::Default,
                     occurrence_id,
                     Some(fallback),
-                    None,
-                    None,
-                    false,
                 ),
             },
             None,
@@ -1018,7 +669,6 @@ fn owned_handoff_preserves_child_boundary() {
     let parent_id = {
         let mut store_ref = store.borrow_mut();
         let child_id = text_template(&mut store_ref, &mut strings, "child");
-        let occurrence_id = store_ref.next_child_template_occurrence_id();
         let child_node = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -1026,7 +676,6 @@ fn owned_handoff_preserves_child_boundary() {
                     TemplateTirPhase::Parsed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id,
             },
             None,
         ));
@@ -1169,7 +818,6 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         let text_site = store_ref.next_expression_site_id();
         let selector_site = store_ref.next_expression_site_id();
         let slot_occurrence = store_ref.next_slot_occurrence_id();
-        let child_occurrence = store_ref.next_child_template_occurrence_id();
         let child_id = text_template(&mut store_ref, &mut strings, "child");
         let dynamic_text = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::DynamicExpression {
@@ -1190,21 +838,13 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         ));
         let slot = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
-                    SlotKey::Default,
-                    slot_occurrence,
-                    None,
-                    None,
-                    None,
-                    false,
-                ),
+                placeholder: TirSlotPlaceholder::new(SlotKey::Default, slot_occurrence, None),
             },
             None,
         ));
         let child = store_ref.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: child_reference(child_id, TemplateViewContext::default()),
-                occurrence_id: child_occurrence,
             },
             None,
         ));
@@ -1234,23 +874,11 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
         let shared_template = finish_text_template(&mut store_ref, shared_root);
 
         // The same structural root has two complete value contexts. Losing any nested
-        // dimension changes text, the branch, the slot source or the child wrapper.
+        // dimension changes text, the branch, the slot source or the structural child.
         let mut contexts = Vec::new();
-        for (text, selector, slot_text, before, after) in [
-            (
-                parent_text,
-                parent_selector,
-                "parent-slot",
-                "<parent>",
-                "</parent>",
-            ),
-            (
-                nested_text,
-                true_selector,
-                "nested-slot",
-                "<nested>",
-                "</nested>",
-            ),
+        for (text, selector, slot_text) in [
+            (parent_text, parent_selector, "parent-slot"),
+            (nested_text, true_selector, "nested-slot"),
         ] {
             let mut context = expression_overlay_context(
                 &mut store_ref,
@@ -1265,23 +893,6 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
                 )],
             )
             .slot_resolution;
-            let wrapper = build_slot_wrapper_template(&mut store_ref, &mut strings, before, after);
-            let wrapper_set =
-                store_ref.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-                    wrapper,
-                    TemplateTirPhase::Finalized,
-                    TemplateViewContext::default(),
-                )]);
-            context.wrapper_context = Some(
-                store_ref
-                    .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-                        contexts: vec![(
-                            child_occurrence,
-                            TirWrapperContext::inherited(wrapper_set),
-                        )],
-                    })
-                    .expect("wrapper context fits"),
-            );
             contexts.push(context);
         }
         let parent_context = contexts[0];
@@ -1459,15 +1070,7 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
     );
     assert_owned_text_node(body, "selected-body");
     assert_owned_text_node(&structural[2], "parent-slot");
-    let OwnedRuntimeTemplateNode::Sequence {
-        children: wrapper, ..
-    } = &structural[3]
-    else {
-        panic!("parent wrapper remains materialised");
-    };
-    assert_owned_text_node(&wrapper[0], "<parent>");
-    assert_owned_text_node(&wrapper[1], "child");
-    assert_owned_text_node(&wrapper[2], "</parent>");
+    assert_owned_text_node(&structural[3], "child");
 
     let OwnedRuntimeTemplateNode::ChildTemplate {
         template: nested, ..
@@ -1509,15 +1112,7 @@ fn prepared_handoff_preserves_structural_and_nested_value_contexts_after_tir_rel
     ));
     assert_owned_text_node(body, "selected-body");
     assert_owned_text_node(&nested[2], "nested-slot");
-    let OwnedRuntimeTemplateNode::Sequence {
-        children: wrapper, ..
-    } = &nested[3]
-    else {
-        panic!("nested wrapper remains materialised");
-    };
-    assert_owned_text_node(&wrapper[0], "<nested>");
-    assert_owned_text_node(&wrapper[1], "child");
-    assert_owned_text_node(&wrapper[2], "</nested>");
+    assert_owned_text_node(&nested[3], "child");
     let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } = &nested[4] else {
         panic!("nested runtime leaf survives alongside its own constant facts");
     };
@@ -1657,61 +1252,8 @@ fn missing_child_node_authority_propagates_as_infrastructure_failure_through_hir
 }
 
 // ---------------------------------------------------------------------------
-//  Inherited wrapper handoff
+//  Conditional selector handoff
 // ---------------------------------------------------------------------------
-
-#[test]
-fn inherited_wrapper_handoff_preserves_conditional_body() {
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let wrapper_template_id =
-            build_conditional_wrapper_template(&mut store_ref, &mut expressions, &mut const_values);
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Conditional {
-        selector,
-        body,
-        ..
-    }) = body
-    else {
-        panic!("expected conditional handoff, got {:?}", body);
-    };
-
-    assert!(matches!(
-        selector.as_ref(),
-        TemplateBranchSelector::Bool(expression)
-            if bool_literal_value(&expressions, &const_values, *expression) == Some(true)
-    ));
-    let OwnedRuntimeTemplateNode::Sequence { children, .. } = body.as_ref() else {
-        panic!("expected conditional body sequence, got {body:?}");
-    };
-    assert_eq!(children.len(), 2);
-    assert!(
-        matches!(&children[0], OwnedRuntimeTemplateNode::Slot { .. }),
-        "the leading default slot should remain unfilled"
-    );
-    assert_owned_text_node(&children[1], "child");
-}
 
 #[test]
 fn conditional_handoff_materializes_the_effective_selector_overlay() {
@@ -1761,7 +1303,7 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
         view_for(&store, template_id, TemplateViewContext::default()),
         &expressions,
         &const_values,
-        &mut strings,
+        &strings,
     )
     .expect("the authored true selector keeps its body");
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Conditional { body, .. }) =
@@ -1804,395 +1346,6 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
     assert!(
         matches!(body.as_ref(), OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty())
     );
-}
-
-#[test]
-fn inherited_wrapper_handoff_injects_through_loop_body_and_aggregate() {
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let wrapper_template_id = build_loop_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            &mut expressions,
-            &mut const_values,
-        );
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop {
-        slot_source: None,
-        body,
-        aggregate_wrapper,
-        ..
-    }) = body
-    else {
-        panic!("expected loop wrapper handoff, got {:?}", body);
-    };
-
-    assert!(matches!(*body, OwnedRuntimeTemplateNode::Slot { .. }));
-    let Some(aggregate_wrapper) = aggregate_wrapper else {
-        panic!("expected aggregate wrapper to remain present");
-    };
-    let OwnedRuntimeTemplateNode::Sequence { children, .. } = aggregate_wrapper.as_ref() else {
-        panic!(
-            "expected aggregate wrapper sequence, got {:?}",
-            aggregate_wrapper
-        );
-    };
-    assert_eq!(children.len(), 3);
-    assert_owned_text_node(&children[0], "aggregate-before");
-    assert_owned_text_node(&children[1], "child");
-    assert_owned_text_node(&children[2], "aggregate-after");
-}
-
-#[test]
-fn inherited_wrapper_handoff_injects_through_child_template() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let wrapper_template_id = build_child_wrapper_template(&mut store_ref, &mut strings);
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::ChildTemplate {
-        template, ..
-    }) = body
-    else {
-        panic!("expected child wrapper handoff, got {:?}", body);
-    };
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence { children, .. }) =
-        template.body
-    else {
-        panic!("expected nested child sequence, got {:?}", template.body);
-    };
-
-    assert_eq!(children.len(), 3);
-    assert_owned_text_node(&children[0], "nested-before");
-    assert_owned_text_node(&children[1], "child");
-    assert_owned_text_node(&children[2], "nested-after");
-}
-
-#[test]
-fn inherited_wrapper_handoff_applies_wrapper_overlay() {
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let (wrapper_template_id, expression_site_id) = build_expression_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            &mut path_fork,
-            &mut expressions,
-        );
-        let override_expression = expressions
-            .bool(&mut const_values, true, None, ValueMode::ImmutableOwned)
-            .expect("wrapper overlay literal should construct")
-            .id();
-        let wrapper_context = expression_overlay_context(
-            &mut store_ref,
-            vec![(expression_site_id, override_expression)],
-        );
-        let (parent_id, context) = build_parent_with_inherited_wrapper_and_overlay(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            wrapper_context,
-            &mut strings,
-        );
-        // Wrapper references are structural transitions and therefore use the
-        // active parent's complete expression overlay. Keep the override on
-        // that parent view rather than relying on the referenced wrapper
-        // context to import it.
-        (parent_id, context.merge(wrapper_context))
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence { children, .. }) =
-        body
-    else {
-        panic!("expected wrapper sequence, got {:?}", body);
-    };
-
-    let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } = &children[0] else {
-        panic!("expected wrapper expression, got {:?}", children[0]);
-    };
-    assert!(
-        bool_literal_value(&expressions, &const_values, *expression) == Some(true),
-        "wrapper overlay should override the wrapper expression"
-    );
-    let OwnedRuntimeTemplateNode::ChildTemplate { template, .. } = &children[1] else {
-        panic!("expected child handoff, got {:?}", children[1]);
-    };
-    let OwnedRuntimeTemplateBody::Render(child_body) = &template.body else {
-        panic!("expected rendered child handoff, got {:?}", template.body);
-    };
-    assert_owned_text_node(child_body, "child");
-}
-
-#[test]
-fn inherited_wrapper_handoff_applies_wrapper_set_innermost_to_outermost() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    // A single inherited wrapper set holding two distinct wrappers must hand off
-    // as `outer(inner(child))`. `TemplateWrapperSet::wrappers` is stored
-    // innermost-to-outermost, so forward handoff consumption applies the innermost
-    // wrapper directly around the child and the outermost wrapper last.
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let inner = build_slot_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            "inner-before",
-            "inner-after",
-        );
-        let outer = build_slot_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            "outer-before",
-            "outer-after",
-        );
-        build_parent_with_inherited_wrapper_set(
-            &mut store_ref,
-            &[inner, outer],
-            TirWrapperContext::default(),
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence { children, .. }) =
-        body
-    else {
-        panic!("expected outer wrapper sequence, got {body:?}");
-    };
-    assert_eq!(children.len(), 3);
-    assert_owned_text_node(&children[0], "outer-before");
-    assert_owned_text_node(&children[2], "outer-after");
-
-    let OwnedRuntimeTemplateNode::Sequence {
-        children: inner_children,
-        ..
-    } = &children[1]
-    else {
-        panic!("expected inner wrapper sequence, got {:?}", children[1]);
-    };
-    assert_eq!(inner_children.len(), 3);
-    assert_owned_text_node(&inner_children[0], "inner-before");
-    assert_owned_text_node(&inner_children[1], "child");
-    assert_owned_text_node(&inner_children[2], "inner-after");
-}
-
-#[test]
-fn inherited_wrapper_handoff_applies_conditional_wrapper_set_innermost_to_outermost() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    // The IfChildEmits aggregate-wrapper path must also consume the
-    // innermost-to-outermost store order forward, producing a
-    // `ConditionalWrapper` whose wrapper tree is `outer(inner(AggregateOutput))`.
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let inner = build_slot_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            "inner-before",
-            "inner-after",
-        );
-        let outer = build_slot_wrapper_template(
-            &mut store_ref,
-            &mut strings,
-            "outer-before",
-            "outer-after",
-        );
-        build_parent_with_inherited_wrapper_set(
-            &mut store_ref,
-            &[inner, outer],
-            TirWrapperContext {
-                inherited_wrapper_set: None,
-                skip_parent_child_wrappers: false,
-                application_mode: TirWrapperApplicationMode::IfChildEmits,
-            },
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::ConditionalWrapper {
-        child,
-        wrapper,
-        ..
-    }) = body
-    else {
-        panic!("expected ConditionalWrapper, got {body:?}");
-    };
-
-    // The original child is carried unwrapped beside the aggregate wrapper tree.
-    assert_owned_text_node(&child, "child");
-
-    let OwnedRuntimeTemplateNode::Sequence { children, .. } = wrapper.as_ref() else {
-        panic!("expected outer wrapper sequence, got {:?}", wrapper);
-    };
-    assert_eq!(children.len(), 3);
-    assert_owned_text_node(&children[0], "outer-before");
-    assert_owned_text_node(&children[2], "outer-after");
-
-    let OwnedRuntimeTemplateNode::Sequence {
-        children: inner_children,
-        ..
-    } = &children[1]
-    else {
-        panic!("expected inner wrapper sequence, got {:?}", children[1]);
-    };
-    assert_eq!(inner_children.len(), 3);
-    assert_owned_text_node(&inner_children[0], "inner-before");
-    assert!(
-        matches!(inner_children[1], OwnedRuntimeTemplateNode::AggregateOutput),
-        "innermost slot should be the AggregateOutput splice marker"
-    );
-    assert_owned_text_node(&inner_children[2], "inner-after");
-}
-
-#[test]
-fn inherited_slotless_wrapper_handoff_appends_child_after_wrapper_content() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let wrapper_template_id = build_slotless_wrapper_template(&mut store_ref, &mut strings);
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence { children, .. }) =
-        body
-    else {
-        panic!("expected slotless wrapper sequence, got {:?}", body);
-    };
-
-    assert_eq!(children.len(), 2);
-    assert_owned_text_node(&children[0], "slotless-wrapper");
-    assert_owned_text_node(&children[1], "child");
-}
-
-#[test]
-fn inherited_named_only_wrapper_handoff_preserves_named_slot_and_appends_child() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let wrapper_template_id = build_named_only_wrapper_template(&mut store_ref, &mut strings);
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let body = materialize_parent_handoff(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    );
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence { children, .. }) =
-        body
-    else {
-        panic!("expected named-only wrapper sequence, got {:?}", body);
-    };
-
-    assert_eq!(children.len(), 2);
-    assert!(matches!(children[0], OwnedRuntimeTemplateNode::Slot { .. }));
-    assert_owned_text_node(&children[1], "child");
 }
 
 // ---------------------------------------------------------------------------
@@ -2240,123 +1393,6 @@ fn malformed_child_view_context_propagates_view_failure() {
     );
 }
 
-#[test]
-fn missing_wrapper_tree_node_propagates_layout_error() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let slot_occurrence_id = store_ref.next_slot_occurrence_id();
-        let slot = store_ref.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Slot {
-                placeholder: TirSlotPlaceholder::with_wrapper_sets(
-                    SlotKey::Default,
-                    slot_occurrence_id,
-                    None,
-                    None,
-                    None,
-                    false,
-                ),
-            },
-            None,
-        ));
-        let wrapper_root = store_ref.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Sequence {
-                children: vec![slot, TemplateIrNodeId::new(9999)],
-            },
-            None,
-        ));
-        let wrapper_template_id = store_ref.push_template(TemplateIr::new(
-            wrapper_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::empty(),
-            None,
-        ));
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let error = materialize_parent_handoff_result(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    )
-    .expect_err("missing wrapper tree node should produce an InfrastructureFailure");
-
-    assert!(
-        error
-            .message
-            .contains("TIR slot layout requested missing node"),
-        "expected layout-owned node error, got: {}",
-        error.message
-    );
-}
-
-#[test]
-fn missing_child_in_wrapper_propagates_layout_error() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let mut strings = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let (parent_id, context) = {
-        let mut store_ref = store.borrow_mut();
-        let empty_context = TemplateViewContext::default();
-        let missing_child_reference = child_reference(TemplateIrId::new(9999), empty_context);
-        let missing_child_occurrence_id = store_ref.next_child_template_occurrence_id();
-        let missing_child_node = store_ref.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference: missing_child_reference,
-                occurrence_id: missing_child_occurrence_id,
-            },
-            None,
-        ));
-        let wrapper_template_id = store_ref.push_template(TemplateIr::new(
-            missing_child_node,
-            Style::default(),
-            TemplateType::StringFunction,
-            TemplateIrSummary::empty(),
-            None,
-        ));
-        build_parent_with_inherited_wrapper(
-            &mut store_ref,
-            wrapper_template_id,
-            empty_context,
-            &mut strings,
-        )
-    };
-
-    let error = materialize_parent_handoff_result(
-        store,
-        parent_id,
-        &expressions,
-        &const_values,
-        &mut strings,
-        context,
-    )
-    .expect_err("missing child in wrapper should produce an InfrastructureFailure");
-
-    assert!(
-        error
-            .message
-            .contains("TIR slot layout referenced missing child template"),
-        "expected layout-owned child-template error, got: {}",
-        error.message
-    );
-}
-
 fn runtime_site_template(
     store: &mut TemplateIrStore,
     plan: TemplateSlotPlanId,
@@ -2377,73 +1413,6 @@ fn runtime_site_template(
         .attach_runtime_slot_plan(template_id, plan)
         .expect("runtime slot plan should attach");
     template_id
-}
-
-#[test]
-fn runtime_slot_handoff_preserves_root_conditional_wrapper() {
-    let expressions = AstExpressionBuilder::new().unwrap();
-    let const_values = ConstValueStore::default();
-    let mut store = TemplateIrStore::new();
-    let mut strings = StringTable::new();
-    let slot_render_root = text_node_id(&mut store, &mut strings, "slot-render");
-    let slot_plan = store.push_slot_plan(TemplateSlotPlan {
-        contribution_sources: Vec::new(),
-        slot_sites: vec![TemplateSlotSitePlan {
-            output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
-            site: RuntimeSlotSiteId(0),
-            key: SlotKey::Default,
-            render_root: slot_render_root,
-            span: None,
-        }],
-    });
-    let template_id = runtime_site_template(&mut store, slot_plan, RuntimeSlotSiteId(0));
-
-    let wrapper_template_id = build_slot_wrapper_template(
-        &mut store,
-        &mut strings,
-        "conditional-before",
-        "conditional-after",
-    );
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_template_id,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    store
-        .set_conditional_child_wrapper_set(template_id, wrapper_set)
-        .expect("conditional wrapper set should attach");
-
-    let view = view_for(&store, template_id, TemplateViewContext::default());
-    let handoff = template_handoff_for_view(view, &expressions, &const_values, &strings)
-        .expect("conditional wrapper should surround the slot application");
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::ConditionalWrapper {
-        child,
-        wrapper,
-        ..
-    }) = handoff.body
-    else {
-        panic!("expected one conditional wrapper around the slot application");
-    };
-
-    let OwnedRuntimeTemplateNode::ChildTemplate { template, .. } = child.as_ref() else {
-        panic!("conditional wrapper should retain the slot application as its child");
-    };
-    let OwnedRuntimeTemplateBody::RuntimeSlotApplication(application) = &template.body else {
-        panic!("conditional wrapper child should preserve the runtime slot application");
-    };
-    assert_eq!(application.slot_sites.len(), 1);
-    assert_owned_text_node(&application.slot_sites[0].render_root, "slot-render");
-
-    let OwnedRuntimeTemplateNode::Sequence { children, .. } = wrapper.as_ref() else {
-        panic!("expected the conditional wrapper template's sequence, got {wrapper:?}");
-    };
-    assert_eq!(children.len(), 3);
-    assert_owned_text_node(&children[0], "conditional-before");
-    assert!(
-        matches!(children[1], OwnedRuntimeTemplateNode::AggregateOutput),
-        "the wrapper's default slot should be the aggregate-output splice"
-    );
-    assert_owned_text_node(&children[2], "conditional-after");
 }
 
 #[test]

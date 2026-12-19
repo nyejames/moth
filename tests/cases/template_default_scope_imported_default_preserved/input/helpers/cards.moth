@@ -1,4 +1,4 @@
-card #= [:<h1>[$slot title = "Untitled"]</h1><section>[$slot]</section>]
+card #= [:<h1>[from title = "Untitled"]</h1><section>[from]</section>]
 applied #= [card:Intro]
-image #= [:<img src="[$slot source = @helpers/assets/icon.svg]">[$slot]]
+image #= [:<img src="[from source = @helpers/assets/icon.svg]">[from]]
 applied_image #= [image:Logo]

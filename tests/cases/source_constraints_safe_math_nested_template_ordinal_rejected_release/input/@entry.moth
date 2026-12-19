@@ -1,4 +1,4 @@
-card #= [:<div>[$slot title]</div>]
+card #= [:<div>[from title]</div>]
 always_false {  -> Bool:
     return false
 }
@@ -12,7 +12,7 @@ render_if {limit I32, show Bool  -> String:
 $fast_math $safe_math
 render_slot {limit I32  -> String:
     assert(always_false())
-    return [card:[$in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]
+    return [card:[in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]
 }
 
 ~[:[render_if(2, true)]]

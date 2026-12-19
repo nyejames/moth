@@ -1,2 +1,2 @@
-card #= [:image=[$slot image = @assets/icon.svg]|alt=[$slot alt = "Asset fallback"]]
+card #= [:image=[from image = @assets/icon.svg]|alt=[from alt = "Asset fallback"]]
 ~[card:]

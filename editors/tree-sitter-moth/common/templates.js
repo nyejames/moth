@@ -20,10 +20,13 @@ function operand($) {
 function target($, ordinary = $.identifier) {
     // A reserved ASCII prefix may start a name only with a valid identifier continuation.
     return choice(
-        seq($._directive_target_start, field("target", ordinary)),
-        seq($._directive_unicode_target_start, field("target", alias(identifierWithNonAsciiContinuation, $.identifier))),
+        seq($._slot_key_start, field("target", ordinary)),
+        seq($._slot_key_unicode_start, field("target", alias(identifierWithNonAsciiContinuation, $.identifier))),
     );
 }
+
+// A read, guard or slot loop names a bare key or a positive position.
+const slotKey = $ => target($, choice($.identifier, alias(/(0_?)*[1-9](_?[0-9])*/, $.number)));
 
 function formattedHead($, rule, suffix) {
     return seq(
@@ -32,11 +35,6 @@ function formattedHead($, rule, suffix) {
         repeat(seq(",", $._head_item)),
         suffix,
     );
-}
-
-function guardHead($, rule) {
-    const format = formatter(rule);
-    return choice(seq($.supplied_directive, ",", format), seq(format, ",", $.supplied_directive));
 }
 
 // Quoting and comments do not shield brackets in literal bodies. Generate
@@ -56,9 +54,11 @@ function balancedRules(name) {
 const templateRules = {
     construction: $ => construction(optional(choice(
         field("head", choice("=", $.map_entries)),
-        field("head", alias($._slot_head, $.construction_head)),
+        field("head", alias($._slot_read_head, $.construction_head)),
         seq(field("head", $.construction_head), optional(body($.template_body))),
         seq(field("head", alias($._controlled_head, $.construction_head)), body($.template_body)),
+        seq(field("head", alias($._slot_loop_head, $.construction_head)), body($.template_body)),
+        seq(field("head", alias($._slot_loop_code_head, $.construction_head)), body($.listing_body)),
         seq(field("head", alias($._code_head, $.construction_head)), optional(body($.listing_body))),
         seq(field("head", alias($._controlled_code_head, $.construction_head)), body($.listing_body)),
         body($.template_body),
@@ -69,7 +69,7 @@ const templateRules = {
         formattedHead($, $.formatter_directive, optional(",")),
     ),
     _head_prefix: $ => repeat1(seq($._head_item, ",")),
-    _head_item: $ => choice($._value, $.insert_directive, $.before_directive, $.after_directive, $.fresh_directive),
+    _head_item: $ => choice($._value, $.slot_insert),
     _control: $ => choice($.if_header, $.loop_header),
     _controlled_head: $ => choice(
         seq(optional($._head_prefix), $._control),
@@ -77,7 +77,18 @@ const templateRules = {
     ),
     _code_head: $ => formattedHead($, $.code_directive, optional(",")),
     _controlled_code_head: $ => formattedHead($, $.code_directive, seq(",", $._control)),
-    _slot_head: $ => seq($.slot_directive, optional(",")),
+    _slot_read_head: $ => $.slot_read,
+    // A slot loop owns its head, like a read, and shares it only with a
+    // preceding formatter. A code formatter keeps the listing body mode.
+    _slot_loop_head: $ => seq(
+        optional(seq(formatter($.formatter_directive), ",")),
+        alias($._slot_loop, $.loop_header),
+    ),
+    _slot_loop_code_head: $ => seq(
+        formatter($.code_directive), ",",
+        alias($._slot_loop, $.loop_header),
+    ),
+    _slot_loop: $ => seq("loop", field("source", $.slot_source), optional(field("bindings", $.loop_bindings))),
 
     formatter_directive: $ => choice(
         "$html", "$md", "$raw", "$escape_html",
@@ -85,28 +96,28 @@ const templateRules = {
     ),
     code_directive: $ => seq("$code", optional(operand($))),
     note_directive: _ => "$note",
-    slot_directive: $ => seq("$slot", optional(choice(
-        seq($._slot_target, optional(seq(alias($.map_separator, "="), field("default", $._value)))),
-        seq(choice(alias($._bare_slot_assign, "="), alias($.map_separator, "=")), field("default", $._value)),
-    ))),
-    _slot_target: $ => target($, choice($.identifier, alias(/(0_?)*[1-9](_?[0-9])*/, $.number))),
-    insert_directive: $ => seq("$in", target($)),
-    supplied_directive: $ => seq("$supplied", optional($._slot_target)),
-    before_directive: $ => seq("$before", operand($)),
-    after_directive: $ => seq("$after", operand($)),
-    fresh_directive: _ => "$fresh",
+    // A read owns its whole head and has no body.
+    slot_read: $ => seq("from", optional(slotKey($)), optional(seq("=", field("default", $._value)))),
+    // An insert always names its destination.
+    slot_insert: $ => seq("in", target($)),
+    slot_guard: $ => seq("if", "from", optional(slotKey($))),
+    slot_source: $ => seq("from", optional(slotKey($)), field("type", $.slot_type)),
+    // The outer type is one growable collection. Its element uses the root's
+    // ordinary type syntax, so fixed and optional elements remain valid.
+    slot_type: $ => seq("[", field("element", $._type), "]"),
 
-    // Only an immediate body position permits a note or a supplied guard.
+    // Only an immediate body position permits a note or a presence guard.
     // Aliases expose the same public construction/head family as value forms.
     _body_item: $ => choice($.template_text, $.construction, alias($._special_child, $.construction)),
     _special_child: $ => construction(choice(
         seq(field("head", alias($._note_head, $.construction_head)), body($.note_body)),
-        seq(field("head", alias($._supplied_head, $.construction_head)), body($.template_body)),
-        seq(field("head", alias($._supplied_code_head, $.construction_head)), body($.listing_body)),
+        seq(field("head", alias($._guard_head, $.construction_head)), body($.template_body)),
+        seq(field("head", alias($._guard_code_head, $.construction_head)), body($.listing_body)),
     )),
     _note_head: $ => seq($.note_directive, optional(",")),
-    _supplied_head: $ => seq(choice($.supplied_directive, guardHead($, $.formatter_directive)), optional(",")),
-    _supplied_code_head: $ => seq(guardHead($, $.code_directive), optional(",")),
+    // A guard shares its head only with a preceding formatter.
+    _guard_head: $ => seq(optional(seq(formatter($.formatter_directive), ",")), $.slot_guard),
+    _guard_code_head: $ => seq(formatter($.code_directive), ",", $.slot_guard),
     template_body: $ => repeat1($._body_item),
     // Beat code extras so whitespace and -- stay in the authored text runs.
     template_text: bodyText,

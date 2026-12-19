@@ -1,0 +1,68 @@
+-- Regression: the receiver reads the named `row_style` slot in a fixed first
+-- row and inside a slot loop over its default [String] input. The enclosing
+-- application's named contribution must reach the fixed row, an ordinary
+-- contributed element, and genuinely runtime conditional and loop elements,
+-- while a false condition and a zero-iteration loop produce no row at all.
+identity {value I32  -> I32:
+    return value
+}
+
+rows #= [$html:<tr style="[from row_style]">fixed</tr>[loop from [String] |row|:<tr style="[from row_style]">[row]</tr>]]
+
+show_condition = 1
+skip_condition = 2
+loop_limit = 2
+empty_limit = 0
+
+~[rows:[in row_style:background: red;][:contributed][if identity(show_condition) < 2:[:shown]][if identity(skip_condition) < 2:[:hidden]][loop 0 to identity(loop_limit) |loop_item|:[:row-[loop_item]]][loop 0 to identity(empty_limit) |empty_item|:[:row-no-output]]]
+
+pass #String = [:[from]]
+forwarded #= [:{[pass:[from]]}]
+forwarded_folded #String = [forwarded:["v"]]
+forwarded_runtime {value String -> String: return [forwarded:[value]]}
+empty_edge #= [:x]
+~[:[empty_edge]|[forwarded_folded]|[forwarded_runtime("v")]]
+
+pos2 #String = [:[pass:[from]]]
+pos3 #String = [:[pos2:[from]]]
+named1 #String = [:[from key]]
+named2 #String = [:[named1:[in key:[from key]]]]
+named3 #String = [:[named2:[in key:[from key]]]]
+
+position1 #= [:B[pass:[from]]b]
+position2 #= [:B[pos2:[from]]b]
+position3 #= [:B[pos3:[from]]b]
+position1_typed #String = [:B[pass:[from]]b]
+position2_typed #String = [:B[pos2:[from]]b]
+position3_typed #String = [:B[pos3:[from]]b]
+
+name1 #= [:B[named1:[in key:[from key]]]b]
+name2 #= [:B[named2:[in key:[from key]]]b]
+name3 #= [:B[named3:[in key:[from key]]]b]
+name1_typed #String = [:B[named1:[in key:[from key]]]b]
+name2_typed #String = [:B[named2:[in key:[from key]]]b]
+name3_typed #String = [:B[named3:[in key:[from key]]]b]
+
+runtime_pos {value String -> String:
+    return [:[position1:[value]]/[position1_typed:[value]]|[position2:[value]]/[position2_typed:[value]]|[position3:[value]]/[position3_typed:[value]]]
+}
+runtime_named {value String -> String:
+    return [:[name1:[in key:[value]]]/[name1_typed:[in key:[value]]]|[name2:[in key:[value]]]/[name2_typed:[in key:[value]]]|[name3:[in key:[value]]]/[name3_typed:[in key:[value]]]]
+}
+text_control #= [:[if true:["B"]["x"]]["B"]["y"]]
+text_typed #String = [:[if true:["B"]["x"]]["B"]["y"]]
+raw_sibling #= [:[if true:["B"]["x"]]y]
+~[:[runtime_pos("x")]]
+~[:[runtime_named("x")]]
+~[:[text_control]|[text_typed]|[raw_sibling]]
+
+guarded #= [:[if from key:BG[from key]b]Bzb]
+guard_fold #String = [guarded:[in key:["5"]]]
+guard_run {value String -> String: return [guarded:[in key:[value]]]}
+~[:[guard_fold]|[guard_run("5")]|[cast_edge]]
+cast_edge #String = [:["A"]x]
+
+fixed_char #[3 Char] = [:B[pass:[from]]b]
+fixed_char_fold #[3 Char] = [fixed_char:['x']]
+fixed_char_run {value Char -> [3 Char]: return [fixed_char:[value]]}
+~[:[loop fixed_char_fold |c|:[c]]|[loop fixed_char_run('x') |c|:[c]]|[forwarded:[""]]|[forwarded_runtime("")]]

@@ -29,15 +29,42 @@ These exact names identify closed families. User types cannot declare
 membership. Transparent aliases keep their underlying type's membership.
 
 [table:
-    [th: [: Limit] [: Members]]
-    [td: [: `NUMERIC`] [: All members of `INTEGER`, `FLOAT` and `DEC`]]
-    [td: [: `INTEGER`] [: `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`]]
-    [td: [: `SIGNED_INTEGER`] [: `I8`, `I16`, `I32` and `I64`]]
-    [td: [: `FLOAT`] [: `F16`, `F32` and `F64`]]
-    [td: [: `DEC`] [: `Dec0` through `Dec256`, with `Dec` identical to `Dec0`]]
-    [td: [: `INT_16_PLUS`] [: `I16`, `I32`, `I64`, `U16`, `U32` and `U64`]]
-    [td: [: `INT_32_PLUS`] [: `I32`, `I64`, `U32` and `U64`]]
-    [td: [: `FLOAT_32_PLUS`] [: `F32` and `F64`]]
+    [th:
+        [: Limit]
+        [: Members]
+    ]
+    [td:
+        [: `NUMERIC`]
+        [: All members of `INTEGER`, `FLOAT` and `DEC`]
+    ]
+    [td:
+        [: `INTEGER`]
+        [: `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`]
+    ]
+    [td:
+        [: `SIGNED_INTEGER`]
+        [: `I8`, `I16`, `I32` and `I64`]
+    ]
+    [td:
+        [: `FLOAT`]
+        [: `F16`, `F32` and `F64`]
+    ]
+    [td:
+        [: `DEC`]
+        [: `Dec0` through `Dec256`, with `Dec` identical to `Dec0`]
+    ]
+    [td:
+        [: `INT_16_PLUS`]
+        [: `I16`, `I32`, `I64`, `U16`, `U32` and `U64`]
+    ]
+    [td:
+        [: `INT_32_PLUS`]
+        [: `I32`, `I64`, `U32` and `U64`]
+    ]
+    [td:
+        [: `FLOAT_32_PLUS`]
+        [: `F32` and `F64`]
+    ]
 ]
 
 `Byte`, `Char` and `Bool` belong to none of these families. A parameter

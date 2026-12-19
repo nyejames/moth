@@ -2,8 +2,8 @@ inactive_branch {  -> String, Error!:
     return! Error("inactive option body evaluated", 500)
 }
 
-card #= [:<section class="option-wrapper">[$slot]</section>]
-list #= [$before [:<li class="option-child-wrapper">], $after [:</li>]:<ul>[$slot]</ul>]
+card #= [:<section class="option-wrapper">[from]</section>]
+list #String = [:<ul>[from]</ul>]
 
 render {maybe_name String?  -> String, Error!:
     return [list:

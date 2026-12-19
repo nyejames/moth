@@ -109,7 +109,7 @@ fn assert_config_failure_identity_in_boundary(
 #[test]
 fn config_projects_text_completed_through_a_typed_helper() {
     let (compiled, strings) = compile_project_source(
-        "frame #[8 Char] = [:[$slot]]\nproject #= (name = [:[frame:typed]])\n",
+        "frame #[8 Char] = [:[from]]\nproject #= (name = [:[frame:typed]])\n",
         &Default::default(),
         &Default::default(),
     )

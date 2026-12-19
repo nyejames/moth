@@ -932,7 +932,7 @@ fn direct_root_named_insert_routes_to_registered_builder_slot() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "[$in sidebar: Sidebar]\n[: <main>Body</main>]\n[$in sidebar: Tail]\n[$in sidebar:]\n",
+            "[in sidebar: Sidebar]\n[: <main>Body</main>]\n[in sidebar: Tail]\n[in sidebar:]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -991,7 +991,7 @@ fn bodyless_builder_root_insert_keeps_its_colon_repair() {
         )
         .with_builder_root_slots(schema)
     };
-    let failure = project("[$in title]\n")
+    let failure = project("[in title]\n")
         .ast_result()
         .expect_ast_failure("the root insert needs a colon before it can route");
     assert_ast_diagnostic(
@@ -999,9 +999,9 @@ fn bodyless_builder_root_insert_keeps_its_colon_repair() {
         "MOTH-SYNTAX-0021",
         Some("invalid_template_directive.missing_directive_body"),
     );
-    assert!(ast_first_error_rendered_message(&failure).contains("`[$in title:]`"));
+    assert!(ast_first_error_rendered_message(&failure).contains("`[in title:]`"));
 
-    let ast = project("[$in title:]\n").ast();
+    let ast = project("[in title:]\n").ast();
     let [fragment] = ast.const_top_level_fragments.as_slice() else {
         panic!("expected one repaired builder contribution");
     };
@@ -1017,7 +1017,7 @@ fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
     schema.register("sidebar");
 
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "[$in title: Title]\n~[: body]\n")],
+        &[("src/@entry.moth", "[in title: Title]\n~[: body]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1045,7 +1045,7 @@ fn runtime_direct_root_builder_slot_contribution_is_not_folded() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "runtime_value {  -> String:\n    return \"runtime\"\n}\n[$in sidebar: [runtime_value()]]\n",
+            "runtime_value {  -> String:\n    return \"runtime\"\n}\n[in sidebar: [runtime_value()]]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1068,10 +1068,7 @@ fn nested_insert_in_ordinary_root_fragment_stays_an_ordinary_helper() {
     schema.register("sidebar");
 
     let mut project = FrontendProject::new(
-        &[(
-            "src/@entry.moth",
-            "[: before [$in sidebar: Nested] after]\n",
-        )],
+        &[("src/@entry.moth", "[: before [in sidebar: Nested] after]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1094,7 +1091,7 @@ fn root_builder_insert_rejects_unresolved_template_slots() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "card #= [:<h1>[$slot title]</h1>]\n[$in sidebar: [card]]\n",
+            "card #= [:<h1>[from title]</h1>]\n[in sidebar: [card]]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1115,7 +1112,7 @@ fn aliased_root_insert_is_not_a_builder_message() {
     let mut schema = BuilderRootSlotSchema::default();
     schema.register("sidebar");
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "part #= [$in sidebar: X]\n[:[part]]\n")],
+        &[("src/@entry.moth", "part #= [in sidebar: X]\n[:[part]]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )

@@ -1,12 +1,10 @@
 //! Checked overlay allocation and shared key validation.
 
 use super::TemplateIrStore;
-use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId,
-};
+use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, SlotOccurrenceId};
 use crate::compiler_frontend::ast::templates::tir::overlays::{
     TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolutionOverlay,
-    TirSlotResolutionOverlayId, TirWrapperContextOverlay, TirWrapperContextOverlayId,
+    TirSlotResolutionOverlayId,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -54,25 +52,6 @@ impl TemplateIrStore {
         Ok(id)
     }
 
-    pub(crate) fn allocate_wrapper_context_overlay(
-        &mut self,
-        overlay: TirWrapperContextOverlay,
-    ) -> Result<TirWrapperContextOverlayId, InfrastructureFailure> {
-        reject_duplicate_or_out_of_range_overlay_keys(
-            overlay
-                .contexts
-                .iter()
-                .map(|(occurrence_id, _)| *occurrence_id),
-            self.allocated_child_template_occurrence_count(),
-            ChildTemplateOccurrenceId::index,
-            "child-template-occurrence",
-        )?;
-
-        let id = TirWrapperContextOverlayId::new(self.wrapper_context_overlays.len());
-        self.wrapper_context_overlays.push(overlay);
-        Ok(id)
-    }
-
     pub(crate) fn expression_overlay(
         &self,
         id: TirExpressionOverlayId,
@@ -85,13 +64,6 @@ impl TemplateIrStore {
         id: TirSlotResolutionOverlayId,
     ) -> Option<&TirSlotResolutionOverlay> {
         self.slot_resolution_overlays.get(id.index())
-    }
-
-    pub(crate) fn wrapper_context_overlay(
-        &self,
-        id: TirWrapperContextOverlayId,
-    ) -> Option<&TirWrapperContextOverlay> {
-        self.wrapper_context_overlays.get(id.index())
     }
 }
 

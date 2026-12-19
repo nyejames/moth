@@ -7,6 +7,7 @@ Moth and MON share these lexical reservations. Source declarations separately en
 
 - **Control flow:** `if`, `else`, `case`, `when`, `then`, `loop`, `to`, `through`, `by`, `break`, `continue`, `return`, `catch`, `assert`
 - **Declarations and types:** `of`, `as`, `copy`, `cast`, `must`, `this`, `This`, `into`
+- **Template slots:** `from`, `in`
 - **Word operators:** `is`, `not`, `and`, `or`
 - **Literals:** `true`, `false`, `none`
 
@@ -42,11 +43,10 @@ project configuration.
 
 ### Core template directives
 
-- `$before`, `$after` - prefix and suffix each direct child.
-- `$fresh` - bypass the parent's child wrapper.
-- `$slot` - declare a default, named or positional slot, with an optional compile-time default of its receiving type.
-- `$in` - contribute to one named slot.
-- `$supplied` - include the guard body when the caller supplied the selected slot, even if the supplied content is empty.
+- `from` - declare a default, named or positional slot, with an optional compile-time default of its receiving type.
+- `in` - contribute to one named slot.
+- `if from` - include the guard body when the caller supplied the selected slot, even if the supplied content is empty.
+- `loop from` - repeat a body for each element of a collection supplied to a slot.
 - `$note` - discard a balanced comment template in a template body.
 - `$raw` - preserve unformatted template content.
 - `$md` - format Moth Markdown.

@@ -98,7 +98,7 @@ fn repeated_slot_sites_load_the_same_materialized_folded_row() {
 
     let fixture = PreparedHirFixture::new(concat!(
         "row #[I32] = [1]\n",
-        "wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2]]\n",
+        "wrap #[[I32]] = [:[from 1][from 1][from 2]]\n",
         "replay {n I32 -> [[I32]]: return [wrap, [row], [n]:]}\n",
     ));
     let hir = &fixture.hir;

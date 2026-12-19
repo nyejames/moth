@@ -2,80 +2,70 @@
 
 -- Basic tags
 $export
-p #String = [$html:<p style="[$slot style]">[$slot]</p>]
+p #String = [$html:<p style="[from style]">[from]</p>]
 $export
-h1 #String = [$html:<h1 style="[$slot style]">[$slot]</h1>]
+h1 #String = [$html:<h1 style="[from style]">[from]</h1>]
 $export
-h2 #String = [$html:<h2 style="[$slot style]">[$slot]</h2>]
+h2 #String = [$html:<h2 style="[from style]">[from]</h2>]
 $export
-h3 #String = [$html:<h3 style="[$slot style]">[$slot]</h3>]
+h3 #String = [$html:<h3 style="[from style]">[from]</h3>]
 $export
-h4 #String = [$html:<h4 style="[$slot style]">[$slot]</h4>]
+h4 #String = [$html:<h4 style="[from style]">[from]</h4>]
 $export
-h5 #String = [$html:<h5 style="[$slot style]">[$slot]</h5>]
+h5 #String = [$html:<h5 style="[from style]">[from]</h5>]
 $export
-h6 #String = [$html:<h6 style="[$slot style]">[$slot]</h6>]
+h6 #String = [$html:<h6 style="[from style]">[from]</h6>]
 
 $export
-small #String = [$html:<small style="[$slot style]">[$slot]</small>]
+small #String = [$html:<small style="[from style]">[from]</small>]
 $export
-large #String = [$html:<large style="[$slot style]">[$slot]</large>]
+large #String = [$html:<large style="[from style]">[from]</large>]
 
 $export
-img #String = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
+img #String = [$html:<img src="[from 1]" style="[from style]" alt="[from]">]
 
 -- Formatting helpers
 $export
-bold #String = [$html:<b style="[$slot style]">[$slot]</b>]
+bold #String = [$html:<b style="[from style]">[from]</b>]
 $export
-italic #String = [$html:<i style="[$slot style]">[$slot]</i>]
+italic #String = [$html:<i style="[from style]">[from]</i>]
 $export
-underline #String = [$html:<u style="[$slot style]">[$slot]</u>]
+underline #String = [$html:<u style="[from style]">[from]</u>]
 $export
-strikethrough #String = [$html:<s style="[$slot style]">[$slot]</s>]
+strikethrough #String = [$html:<s style="[from style]">[from]</s>]
 
 -- Structure
 $export
-div #String = [$html:<div style="[$slot style]">[$slot]</div>]
+div #String = [$html:<div style="[from style]">[from]</div>]
 $export
-span #String = [$html:<span style="[$slot style]">[$slot]</span>]
+span #String = [$html:<span style="[from style]">[from]</span>]
 
 -- Code blocks
 $export
 codeblock #= [$html:
-    <pre style="[$slot style]">[$slot]</pre>
+    <pre style="[from style]">[from]</pre>
 ]
 
 -- Basic table components
 $export
 table #String = [$html:
-    <table style="[$slot style]">
+    <table style="[from style]">
         [$note: The first row can be styled differently to the rest of the table rows.]
-        <tr style="[$slot header_style]">
-            [$slot 1]
+        <tr style="[from header_style]">
+            [from 1]
         </tr>
 
         [$note: Each remaining row can be styled differently.]
-        [$before [$html:<tr style="[$slot row_style]">], $after [$html:</tr>]:
-            [$slot]
-        ]
+        [loop from [String] |row|:<tr style="[from row_style]">[row]</tr>]
     </table>
 ]
 
 $export
-td #= [$html:
-    [$before [$html: <td style="[$slot style]">], $after [$html:</td>]:
-        [$slot]
-    ]
-]
+td #String = [$html:[loop from [String] |cell|:<td style="[from style]">[cell]</td>]]
 
 $export
-th #= [$html:
-    [$before [$html:<th scope="col" style="[$slot style]">], $after [$html:</th>]:
-        [$slot]
-    ]
-]
+th #String = [$html:[loop from [String] |cell|:<th scope="col" style="[from style]">[cell]</th>]]
 
 -- Basic Canvas component
 $export
-canvas #String = [$html:<canvas id="[$slot id]" style="[$slot style]"></canvas>]
+canvas #String = [$html:<canvas id="[from id]" style="[from style]"></canvas>]

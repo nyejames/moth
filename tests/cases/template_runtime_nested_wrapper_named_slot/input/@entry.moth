@@ -1,0 +1,14 @@
+-- Regression: `row_style` is declared by `row_wrap` and forwarded from `table`
+-- through a nested named slot argument. Both the constant composition path and a
+-- genuinely runtime named contribution must render the value in <tr>'s opening
+-- tag.
+identity {value String  -> String:
+    return value
+}
+
+row_wrap #String = [$html:<tr style="[from row_style]">[from = "row"]</tr>]
+table #String = [$html:<table>[row_wrap:[in row_style:[from row_style]]]</table>[from]]
+
+runtime_style = identity("background: blue;")
+
+~[:const=[table:[in row_style:background: red;][:body]]|runtime=[table:[in row_style:[runtime_style]][:body]]]

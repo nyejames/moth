@@ -1,10 +1,8 @@
 panel #= [:
     <section>
-        <div class="plain">[$slot item]</div>
-        [$before [:<strong>], $after [:</strong>]:
-            <div class="wrapped">[$slot item]</div>
-        ]
-        [$slot]
+        <div class="plain">[from item]</div>
+        <strong><div class="wrapped">[from item]</div></strong>
+        [from]
     </section>
 ]
 
@@ -18,15 +16,15 @@ empty_producer {calls ~[I32]  -> String:
 }
 
 rendered = [panel:
-    [$in item:
+    [in item:
         [if show:
             value [label]
         ]
     ]
-    [$in item:
+    [in item:
         [empty_producer(~empty_producer_calls)]
     ]
-    [$in item:
+    [in item:
         [if not show:
             structural-no-output
         ]

@@ -5,9 +5,9 @@
 //! payload must be discovered through that same store and its overlays.
 
 use super::super::expression_overlays::{
-    ReachableExpressionRoot, ReachableExpressionSiteCache,
-    collect_effective_tir_expression_overlay_payloads, collect_reachable_expression_sites,
-    collect_tir_expression_overlay_payloads, replace_expression_overlay_entries,
+    ReachableExpressionSiteCache, collect_effective_tir_expression_overlay_payloads,
+    collect_reachable_expression_sites, collect_tir_expression_overlay_payloads,
+    replace_expression_overlay_entries,
 };
 use super::super::expression_sites::{
     TemplatePayload, walk_tir_view_expression_payloads, walk_tir_view_failure_payloads,
@@ -18,16 +18,14 @@ use super::super::node::{
     TirSlotPlaceholder,
 };
 use super::super::overlays::{
-    TemplateViewContext, TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolutionOverlayId,
-    TirWrapperContext, TirWrapperContextOverlay, TirWrapperContextOverlayId,
+    TemplateViewContext, TirExpressionOverlay, TirExpressionOverlayId, TirSlotResolution,
+    TirSlotResolutionOverlay, TirSlotResolutionOverlayId,
 };
-use super::super::refs::{
-    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
-};
+use super::super::refs::{TemplateTirChildReference, TemplateTirReference};
 use super::super::slot_plan::{
     TemplateSlotContributionSourcePlan, TemplateSlotPlan, TemplateSlotSitePlan,
 };
-use super::super::store::{DerivedTemplateMetadata, TemplateIrStore};
+use super::super::store::TemplateIrStore;
 use super::super::summary::TemplateIrSummary;
 use super::super::view::{TemplateTirPhase, TirView};
 use super::builder::TemplateIrBuilder;
@@ -245,7 +243,6 @@ fn mutates_nested_same_store_child_expression() {
     let mut const_values = ConstValueStore::default();
     let child_root = dynamic_node(&mut store, &mut expressions, &mut const_values, 3);
     let child_template = push_template(&mut store, child_root, TemplateType::StringFunction);
-    let occurrence_id = store.next_child_template_occurrence_id();
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -253,7 +250,6 @@ fn mutates_nested_same_store_child_expression() {
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -289,9 +285,7 @@ fn structural_collection_ignores_child_expression_overlay() {
     let child_context = TemplateViewContext {
         expression_overlay: Some(child_expression_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
-    let occurrence_id = store.next_child_template_occurrence_id();
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -299,7 +293,6 @@ fn structural_collection_ignores_child_expression_overlay() {
                 TemplateTirPhase::Composed,
                 child_context,
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -337,9 +330,7 @@ fn effective_collection_reads_same_store_child_overlay() {
     let child_view_context = TemplateViewContext {
         expression_overlay: Some(child_expression_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
-    let occurrence_id = store.next_child_template_occurrence_id();
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -347,7 +338,6 @@ fn effective_collection_reads_same_store_child_overlay() {
                 TemplateTirPhase::Composed,
                 child_view_context,
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -396,10 +386,8 @@ fn effective_collection_preserves_outer_context_precedence_for_reused_site() {
     let descendant_context = TemplateViewContext {
         expression_overlay: Some(descendant_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
-    let child_occurrence = store.next_child_template_occurrence_id();
     let child_reference = TemplateTirChildReference::new(
         shared_template,
         TemplateTirPhase::Composed,
@@ -408,7 +396,6 @@ fn effective_collection_preserves_outer_context_precedence_for_reused_site() {
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: child_reference,
-            occurrence_id: child_occurrence,
         },
         None,
     ));
@@ -422,7 +409,6 @@ fn effective_collection_preserves_outer_context_precedence_for_reused_site() {
     let outer_context = TemplateViewContext {
         expression_overlay: Some(outer_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let root_view = TirView::new(
         &store,
@@ -463,10 +449,8 @@ fn effective_collection_revisits_shared_root_for_a_new_context_once() {
     let override_context = TemplateViewContext {
         expression_overlay: Some(override_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
-    let first_occurrence = store.next_child_template_occurrence_id();
     let first_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -474,11 +458,9 @@ fn effective_collection_revisits_shared_root_for_a_new_context_once() {
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id: first_occurrence,
         },
         None,
     ));
-    let second_occurrence = store.next_child_template_occurrence_id();
     let second_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -486,7 +468,6 @@ fn effective_collection_revisits_shared_root_for_a_new_context_once() {
                 TemplateTirPhase::Composed,
                 override_context,
             ),
-            occurrence_id: second_occurrence,
         },
         None,
     ));
@@ -556,7 +537,6 @@ fn view_walker_reads_expression_overlay() {
     let view_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let view = TirView::with_minimum_phase(
         &store,
@@ -610,7 +590,6 @@ fn failure_projection_enters_same_store_template_view() {
 fn missing_child_template_is_reported() {
     let mut store = TemplateIrStore::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
-    let occurrence_id = store.next_child_template_occurrence_id();
     let root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -618,7 +597,6 @@ fn missing_child_template_is_reported() {
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -836,7 +814,6 @@ fn mutates_child_template_and_nested_child_template_expression() {
     let grandchild_template =
         push_template(&mut store, grandchild_root, TemplateType::StringFunction);
 
-    let nested_child_occurrence = store.next_child_template_occurrence_id();
     let nested_child_reference = TemplateTirChildReference::new(
         grandchild_template,
         TemplateTirPhase::Parsed,
@@ -845,13 +822,11 @@ fn mutates_child_template_and_nested_child_template_expression() {
     let nested_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: nested_child_reference,
-            occurrence_id: nested_child_occurrence,
         },
         None,
     ));
     let child_template = push_template(&mut store, nested_child, TemplateType::StringFunction);
 
-    let root_occurrence = store.next_child_template_occurrence_id();
     let root_reference = TemplateTirChildReference::new(
         child_template,
         TemplateTirPhase::Parsed,
@@ -860,7 +835,6 @@ fn mutates_child_template_and_nested_child_template_expression() {
     let root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: root_reference,
-            occurrence_id: root_occurrence,
         },
         None,
     ));
@@ -912,7 +886,6 @@ fn mutates_runtime_slot_plan_wrapper_source_and_site_render_piece() {
     );
     runtime_template.runtime_slot_plan = Some(slot_plan_id);
     let runtime_template_id = store.push_template(runtime_template);
-    let occurrence_id = store.next_child_template_occurrence_id();
     let runtime_reference = TemplateTirChildReference::new(
         runtime_template_id,
         TemplateTirPhase::Parsed,
@@ -921,7 +894,6 @@ fn mutates_runtime_slot_plan_wrapper_source_and_site_render_piece() {
     let root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: runtime_reference,
-            occurrence_id,
         },
         None,
     ));
@@ -997,19 +969,11 @@ fn derived_application_discovers_its_remapped_argument_without_rescheduling_inhe
     let wrapper = push_template(&mut store, root, TemplateType::String);
     store.record_ordered_slot_fold_sources(wrapper, vec![inherited], false);
     let application = store
-        .push_structurally_derived_template(
-            wrapper,
-            root,
-            DerivedTemplateMetadata::preserve_source(),
-        )
+        .push_structurally_derived_template(wrapper, root)
         .unwrap();
     store.record_ordered_slot_fold_sources(application, vec![original], true);
     let copy = store
-        .push_structurally_derived_template(
-            application,
-            root,
-            DerivedTemplateMetadata::preserve_source(),
-        )
+        .push_structurally_derived_template(application, root)
         .unwrap();
     store.remap_ordered_slot_fold_sources(copy, &[(original, replacement)].into_iter().collect());
 
@@ -1107,192 +1071,6 @@ fn failure_walker_skips_absent_supplied_guard_body_but_payload_walker_keeps_it()
     })
     .expect("failure walk should succeed");
     assert!(failure_payloads.is_empty());
-}
-
-#[test]
-fn view_walker_appends_child_after_slotless_wrapper() {
-    let mut store = TemplateIrStore::new();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-
-    let wrapper_expression = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
-    let wrapper_template = push_template(&mut store, wrapper_expression, TemplateType::String);
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
-
-    let child_expression = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
-    let child_template = push_template(&mut store, child_expression, TemplateType::String);
-    let occurrence_id = store.next_child_template_occurrence_id();
-    let root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                child_template,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id,
-        },
-        None,
-    ));
-    let template_id = push_template(&mut store, root, TemplateType::String);
-    let wrapper_overlay = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                occurrence_id,
-                TirWrapperContext {
-                    inherited_wrapper_set: Some(wrapper_set),
-                    ..Default::default()
-                },
-            )],
-        })
-        .expect("slotless wrapper overlay should allocate");
-    let view = TirView::with_minimum_phase(
-        &store,
-        template_id,
-        TemplateTirPhase::Finalized,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext {
-            wrapper_context: Some(wrapper_overlay),
-            ..Default::default()
-        },
-    )
-    .expect("view should construct");
-
-    let payloads = collect_view(&view, &expressions).expect("view walk should succeed");
-
-    assert_eq!(payloads.len(), 2);
-    assert!(is_i32_literal(&expressions, &const_values, payloads[0], 1));
-    assert!(is_i32_literal(&expressions, &const_values, payloads[1], 2));
-}
-
-#[test]
-fn view_walker_keeps_repeated_wrapper_injections_at_their_nested_slot() {
-    let mut store = TemplateIrStore::new();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-
-    let first_child_expression = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
-    let first_child = push_template(&mut store, first_child_expression, TemplateType::String);
-    let second_child_expression = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
-    let second_child = push_template(&mut store, second_child_expression, TemplateType::String);
-
-    let fill_occurrence = store.next_slot_occurrence_id();
-    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-        SlotKey::Default,
-        fill_occurrence,
-        None,
-        None,
-        None,
-        false,
-    );
-    let fill_root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Slot { placeholder },
-        None,
-    ));
-    let fill_template = push_template(&mut store, fill_root, TemplateType::String);
-
-    let prefix = dynamic_node(&mut store, &mut expressions, &mut const_values, 3);
-    let suffix = dynamic_node(&mut store, &mut expressions, &mut const_values, 4);
-    let fill_child_occurrence = store.next_child_template_occurrence_id();
-    let fill_child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                fill_template,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id: fill_child_occurrence,
-        },
-        None,
-    ));
-    let wrapper_root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence {
-            children: vec![prefix, fill_child, suffix],
-        },
-        None,
-    ));
-    let wrapper_template = push_template(&mut store, wrapper_root, TemplateType::String);
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
-
-    let first_occurrence = store.next_child_template_occurrence_id();
-    let second_occurrence = store.next_child_template_occurrence_id();
-    let first_node = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                first_child,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id: first_occurrence,
-        },
-        None,
-    ));
-    let second_node = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                second_child,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id: second_occurrence,
-        },
-        None,
-    ));
-    let root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence {
-            children: vec![first_node, second_node],
-        },
-        None,
-    ));
-    let template_id = push_template(&mut store, root, TemplateType::String);
-    let wrapper_overlay = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![
-                (
-                    first_occurrence,
-                    TirWrapperContext {
-                        inherited_wrapper_set: Some(wrapper_set),
-                        ..Default::default()
-                    },
-                ),
-                (
-                    second_occurrence,
-                    TirWrapperContext {
-                        inherited_wrapper_set: Some(wrapper_set),
-                        ..Default::default()
-                    },
-                ),
-            ],
-        })
-        .expect("repeated wrapper overlay should allocate");
-    let view = TirView::with_minimum_phase(
-        &store,
-        template_id,
-        TemplateTirPhase::Finalized,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext {
-            wrapper_context: Some(wrapper_overlay),
-            ..Default::default()
-        },
-    )
-    .expect("view should construct");
-
-    let payloads = collect_view(&view, &expressions).expect("view walk should succeed");
-
-    assert_eq!(payloads.len(), 6);
-    for (index, expected) in [3, 1, 4, 3, 2, 4].into_iter().enumerate() {
-        assert!(
-            is_i32_literal(&expressions, &const_values, payloads[index], expected),
-            "payload {index} must be the expected wrapped-child position"
-        );
-    }
 }
 
 #[test]
@@ -1407,7 +1185,6 @@ fn replacement_preserves_other_context_dimensions_and_rejects_duplicate_sites() 
         let base = TemplateViewContext {
             expression_overlay: overlay,
             slot_resolution: Some(TirSlotResolutionOverlayId::new(3)),
-            wrapper_context: Some(TirWrapperContextOverlayId::new(4)),
         };
         assert_eq!(
             replace_expression_overlay_entries(&mut store, base, Vec::new()).unwrap(),
@@ -1420,7 +1197,6 @@ fn replacement_preserves_other_context_dimensions_and_rejects_duplicate_sites() 
         )
         .expect("unsorted replacements");
         assert_eq!(updated.slot_resolution, base.slot_resolution);
-        assert_eq!(updated.wrapper_context, base.wrapper_context);
         let result = store
             .expression_overlay(updated.expression_overlay.unwrap())
             .unwrap();
@@ -1579,7 +1355,6 @@ fn reachability_inherits_recorded_child_summary_for_enclosing_root() {
     let child_site = dynamic_site_id(&store, child_dynamic);
     let child_template = push_template(&mut store, child_dynamic, TemplateType::String);
 
-    let parent_occurrence = store.next_child_template_occurrence_id();
     let parent_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -1587,7 +1362,6 @@ fn reachability_inherits_recorded_child_summary_for_enclosing_root() {
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id: parent_occurrence,
         },
         None,
     ));
@@ -1605,7 +1379,7 @@ fn reachability_inherits_recorded_child_summary_for_enclosing_root() {
     let cache = ReachableExpressionSiteCache::default();
     let child_reach = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(child_template),
+        child_template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -1617,7 +1391,7 @@ fn reachability_inherits_recorded_child_summary_for_enclosing_root() {
     // walking the copied child tree again.
     let parent_reach = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_template),
+        parent_template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -1634,7 +1408,7 @@ fn reachability_inherits_recorded_child_summary_for_enclosing_root() {
     let uncached_cache = ReachableExpressionSiteCache::default();
     let uncached = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_template),
+        parent_template,
         TemplateViewContext::default(),
         &uncached_cache,
     )
@@ -1659,138 +1433,120 @@ fn reachability_cache_is_keyed_by_reachability_context_dimensions() {
     let leaf_site = dynamic_site_id(&store, leaf_dynamic);
     let leaf_template = push_template(&mut store, leaf_dynamic, TemplateType::String);
 
-    let leaf_occurrence = store.next_child_template_occurrence_id();
-    let child_root = store.push_node(TemplateIrNode::new(
+    let source_one_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
+    let source_one_site = dynamic_site_id(&store, source_one_dynamic);
+    let source_one_template = push_template(&mut store, source_one_dynamic, TemplateType::String);
+
+    let source_two_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 3);
+    let source_two_site = dynamic_site_id(&store, source_two_dynamic);
+    let source_two_template = push_template(&mut store, source_two_dynamic, TemplateType::String);
+
+    let slot_occurrence = store.next_slot_occurrence_id();
+    let slot_node = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Slot {
+            placeholder: TirSlotPlaceholder::new(SlotKey::Default, slot_occurrence, None),
+        },
+        None,
+    ));
+    let leaf_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
                 leaf_template,
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id: leaf_occurrence,
+        },
+        None,
+    ));
+    let child_root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence {
+            children: vec![slot_node, leaf_child],
         },
         None,
     ));
     let child_template = push_template(&mut store, child_root, TemplateType::String);
 
-    let wrapper_one_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
-    let wrapper_one_site = dynamic_site_id(&store, wrapper_one_dynamic);
-    let wrapper_one_template = push_template(&mut store, wrapper_one_dynamic, TemplateType::String);
-    let wrapper_one_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_one_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
-
-    let wrapper_two_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 3);
-    let wrapper_two_site = dynamic_site_id(&store, wrapper_two_dynamic);
-    let wrapper_two_template = push_template(&mut store, wrapper_two_dynamic, TemplateType::String);
-    let wrapper_two_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_two_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
-
-    let wrapper_overlay_one = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                leaf_occurrence,
-                TirWrapperContext {
-                    inherited_wrapper_set: Some(wrapper_one_set),
-                    ..Default::default()
-                },
+    let slot_overlay_one = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: vec![(
+                slot_occurrence,
+                TirSlotResolution::resolved(SlotKey::Default, vec![source_one_template]),
             )],
         })
-        .expect("first wrapper context overlay should allocate");
-    let wrapper_overlay_two = store
-        .allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-            contexts: vec![(
-                leaf_occurrence,
-                TirWrapperContext {
-                    inherited_wrapper_set: Some(wrapper_two_set),
-                    ..Default::default()
-                },
+        .expect("first slot resolution overlay should allocate");
+    let slot_overlay_two = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: vec![(
+                slot_occurrence,
+                TirSlotResolution::resolved(SlotKey::Default, vec![source_two_template]),
             )],
         })
-        .expect("second wrapper context overlay should allocate");
+        .expect("second slot resolution overlay should allocate");
 
-    let parent_one_occurrence = store.next_child_template_occurrence_id();
+    let context_one = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay_one),
+    };
+    let context_two = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay_two),
+    };
     let parent_one_root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
                 child_template,
                 TemplateTirPhase::Composed,
-                TemplateViewContext {
-                    expression_overlay: None,
-                    slot_resolution: None,
-                    wrapper_context: Some(wrapper_overlay_one),
-                },
+                context_one,
             ),
-            occurrence_id: parent_one_occurrence,
         },
         None,
     ));
     let parent_one = push_template(&mut store, parent_one_root, TemplateType::String);
 
-    let parent_two_occurrence = store.next_child_template_occurrence_id();
     let parent_two_root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
                 child_template,
                 TemplateTirPhase::Composed,
-                TemplateViewContext {
-                    expression_overlay: None,
-                    slot_resolution: None,
-                    wrapper_context: Some(wrapper_overlay_two),
-                },
+                context_two,
             ),
-            occurrence_id: parent_two_occurrence,
         },
         None,
     ));
     let parent_two = push_template(&mut store, parent_two_root, TemplateType::String);
 
     let cache = ReachableExpressionSiteCache::default();
-    let child_context = TemplateViewContext {
-        expression_overlay: None,
-        slot_resolution: None,
-        wrapper_context: Some(wrapper_overlay_one),
-    };
-    let child_reach = collect_reachable_expression_sites(
-        &store,
-        ReachableExpressionRoot::Template(child_template),
-        child_context,
-        &cache,
-    )
-    .expect("child reachability should collect");
+    let child_reach =
+        collect_reachable_expression_sites(&store, child_template, context_one, &cache)
+            .expect("child reachability should collect");
     assert!(child_reach.contains(&leaf_site));
-    assert!(child_reach.contains(&wrapper_one_site));
-    assert!(!child_reach.contains(&wrapper_two_site));
+    assert!(child_reach.contains(&source_one_site));
+    assert!(!child_reach.contains(&source_two_site));
 
     let parent_one_reach = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_one),
+        parent_one,
         TemplateViewContext::default(),
         &cache,
     )
     .expect("first enclosing reachability should collect");
     assert!(parent_one_reach.contains(&leaf_site));
-    assert!(parent_one_reach.contains(&wrapper_one_site));
-    assert!(!parent_one_reach.contains(&wrapper_two_site));
+    assert!(parent_one_reach.contains(&source_one_site));
+    assert!(!parent_one_reach.contains(&source_two_site));
     assert_eq!(cache.cached_lookup_hits(), 1);
 
-    // A different wrapper-context dimension is a different reachability key,
+    // A different slot-resolution dimension is a different reachability key,
     // so this walk must not inherit the first summary.
     let parent_two_reach = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_two),
+        parent_two,
         TemplateViewContext::default(),
         &cache,
     )
     .expect("second enclosing reachability should collect");
     assert!(parent_two_reach.contains(&leaf_site));
-    assert!(parent_two_reach.contains(&wrapper_two_site));
-    assert!(!parent_two_reach.contains(&wrapper_one_site));
+    assert!(parent_two_reach.contains(&source_two_site));
+    assert!(!parent_two_reach.contains(&source_one_site));
     assert_eq!(
         cache.cached_lookup_hits(),
         1,
@@ -1804,39 +1560,52 @@ fn reachability_omits_sites_owned_by_templates_published_in_the_copy_pass() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
 
-    // A shared wrapper template predates the copy, so its site identity must
-    // survive even though the copied template now reaches it.
-    let wrapper_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
-    let wrapper_site = dynamic_site_id(&store, wrapper_dynamic);
-    let wrapper_template = push_template(&mut store, wrapper_dynamic, TemplateType::String);
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
+    // A retained resolved source template predates the copy, so its site
+    // identity must survive even though the copied template now reaches it.
+    let retained_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
+    let retained_site = dynamic_site_id(&store, retained_dynamic);
+    let retained_template = push_template(&mut store, retained_dynamic, TemplateType::String);
+
+    let slot_occurrence = store.next_slot_occurrence_id();
+    let slot_node = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Slot {
+            placeholder: TirSlotPlaceholder::new(SlotKey::Default, slot_occurrence, None),
+        },
+        None,
+    ));
+    let slot_overlay = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: vec![(
+                slot_occurrence,
+                TirSlotResolution::resolved(SlotKey::Default, vec![retained_template]),
+            )],
+        })
+        .expect("slot resolution overlay should allocate");
 
     // The copied template's own site was minted by the copy pass and therefore
     // belongs to the fresh identity domain rather than the retained one.
     let copied_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
     let copied_site = dynamic_site_id(&store, copied_dynamic);
-    let copied_template = push_template(&mut store, copied_dynamic, TemplateType::String);
-    store
-        .set_conditional_child_wrapper_set(copied_template, wrapper_set)
-        .expect("test wrapper set should attach");
+    let copied_root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence {
+            children: vec![copied_dynamic, slot_node],
+        },
+        None,
+    ));
+    let copied_template = push_template(&mut store, copied_root, TemplateType::String);
 
     let cache = ReachableExpressionSiteCache::default();
     cache.register_copied_template(copied_template);
-    let reach = collect_reachable_expression_sites(
-        &store,
-        ReachableExpressionRoot::Template(copied_template),
-        TemplateViewContext::default(),
-        &cache,
-    )
-    .expect("copied-root reachability should collect");
+    let context = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay),
+    };
+    let reach = collect_reachable_expression_sites(&store, copied_template, context, &cache)
+        .expect("copied-root reachability should collect");
 
     assert!(
-        reach.contains(&wrapper_site),
-        "a shared wrapper template's retained site must stay reachable"
+        reach.contains(&retained_site),
+        "a retained resolved source template's site must stay reachable"
     );
     assert!(
         !reach.contains(&copied_site),
@@ -1850,33 +1619,48 @@ fn reachability_nested_copy_chain_inherits_retained_summaries() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
 
-    // One shared wrapper predates the copy and remains reachable from every
-    // level, so every summary must carry its site exactly once.
-    let wrapper_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
-    let wrapper_site = dynamic_site_id(&store, wrapper_dynamic);
-    let wrapper_template = push_template(&mut store, wrapper_dynamic, TemplateType::String);
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_template,
-        TemplateTirPhase::Composed,
-        TemplateViewContext::default(),
-    )]);
+    // One retained resolved source predates the copy and remains reachable
+    // from every level, so every summary must carry its site exactly once.
+    let retained_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 1);
+    let retained_site = dynamic_site_id(&store, retained_dynamic);
+    let retained_template = push_template(&mut store, retained_dynamic, TemplateType::String);
+    let slot_occurrence = store.next_slot_occurrence_id();
+    let slot_node = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Slot {
+            placeholder: TirSlotPlaceholder::new(SlotKey::Default, slot_occurrence, None),
+        },
+        None,
+    ));
+    let slot_overlay = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: vec![(
+                slot_occurrence,
+                TirSlotResolution::resolved(SlotKey::Default, vec![retained_template]),
+            )],
+        })
+        .expect("slot resolution overlay should allocate");
+    let context = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay),
+    };
 
     let inner_dynamic = dynamic_node(&mut store, &mut expressions, &mut const_values, 2);
     let inner_site = dynamic_site_id(&store, inner_dynamic);
-    let inner_template = push_template(&mut store, inner_dynamic, TemplateType::String);
-    store
-        .set_conditional_child_wrapper_set(inner_template, wrapper_set)
-        .expect("inner wrapper set should attach");
+    let inner_root = store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence {
+            children: vec![inner_dynamic, slot_node],
+        },
+        None,
+    ));
+    let inner_template = push_template(&mut store, inner_root, TemplateType::String);
 
-    let outer_occurrence = store.next_child_template_occurrence_id();
     let outer_child = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
                 inner_template,
                 TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
+                context,
             ),
-            occurrence_id: outer_occurrence,
         },
         None,
     ));
@@ -1894,33 +1678,23 @@ fn reachability_nested_copy_chain_inherits_retained_summaries() {
     cache.register_copied_template(inner_template);
     cache.register_copied_template(outer_template);
 
-    let inner_reach = collect_reachable_expression_sites(
-        &store,
-        ReachableExpressionRoot::Template(inner_template),
-        TemplateViewContext::default(),
-        &cache,
-    )
-    .expect("inner reachability should collect");
+    let inner_reach = collect_reachable_expression_sites(&store, inner_template, context, &cache)
+        .expect("inner reachability should collect");
     assert_eq!(
         inner_reach.len(),
         1,
-        "only the retained shared-wrapper site survives the inner copy"
+        "only the retained resolved source site survives the inner copy"
     );
-    assert!(inner_reach.contains(&wrapper_site));
+    assert!(inner_reach.contains(&retained_site));
 
-    let outer_reach = collect_reachable_expression_sites(
-        &store,
-        ReachableExpressionRoot::Template(outer_template),
-        TemplateViewContext::default(),
-        &cache,
-    )
-    .expect("outer reachability should collect");
+    let outer_reach = collect_reachable_expression_sites(&store, outer_template, context, &cache)
+        .expect("outer reachability should collect");
     assert_eq!(
         outer_reach.len(),
         1,
         "the enclosing copy inherits the retained summary instead of its fresh sites"
     );
-    assert!(outer_reach.contains(&wrapper_site));
+    assert!(outer_reach.contains(&retained_site));
     assert!(!outer_reach.contains(&inner_site));
     assert!(!outer_reach.contains(&outer_site));
     assert_eq!(
@@ -1938,53 +1712,83 @@ fn reachability_nested_copy_chain_shares_summaries_instead_of_flattening_sets() 
 
     const DEPTH: usize = 8;
 
-    // Every copied level retains one distinct wrapper template, so walking a
-    // level's union would cover sites `0..=level`. Flattening those unions into
-    // each cache entry would record sets of size `1..=DEPTH`.
-    let mut wrapper_sites = Vec::with_capacity(DEPTH);
-    let mut wrapper_sets = Vec::with_capacity(DEPTH);
+    // Every copied level resolves one distinct retained source template, so
+    // walking a level's union would cover sites `0..=level`. Flattening those
+    // unions into each cache entry would record sets of size `1..=DEPTH`.
+    let mut retained_sites = Vec::with_capacity(DEPTH);
+    let mut retained_templates = Vec::with_capacity(DEPTH);
+    let mut slot_occurrences = Vec::with_capacity(DEPTH);
     for level in 0..DEPTH {
-        let wrapper_dynamic = dynamic_node(
+        let retained_dynamic = dynamic_node(
             &mut store,
             &mut expressions,
             &mut const_values,
             i64::try_from(level).expect("test depth fits i64") + 1,
         );
-        wrapper_sites.push(dynamic_site_id(&store, wrapper_dynamic));
-        let wrapper_template = push_template(&mut store, wrapper_dynamic, TemplateType::String);
-        wrapper_sets.push(
-            store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-                wrapper_template,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            )]),
-        );
+        retained_sites.push(dynamic_site_id(&store, retained_dynamic));
+        retained_templates.push(push_template(
+            &mut store,
+            retained_dynamic,
+            TemplateType::String,
+        ));
+        slot_occurrences.push(store.next_slot_occurrence_id());
     }
+
+    let slot_overlay = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: slot_occurrences
+                .iter()
+                .zip(&retained_templates)
+                .map(|(occurrence, template)| {
+                    (
+                        *occurrence,
+                        TirSlotResolution::resolved(SlotKey::Default, vec![*template]),
+                    )
+                })
+                .collect(),
+        })
+        .expect("slot resolution overlay should allocate");
+    let context = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay),
+    };
+    let slot_nodes: Vec<_> = slot_occurrences
+        .iter()
+        .map(|occurrence| {
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Slot {
+                    placeholder: TirSlotPlaceholder::new(SlotKey::Default, *occurrence, None),
+                },
+                None,
+            ))
+        })
+        .collect();
 
     // Build innermost first so each enclosing template references the previous
     // copied level, and register every level as published by the copy pass.
     let mut level_templates = Vec::with_capacity(DEPTH);
     for level in 0..DEPTH {
         let root = if level == 0 {
-            dynamic_node(&mut store, &mut expressions, &mut const_values, 100)
+            slot_nodes[0]
         } else {
-            let occurrence_id = store.next_child_template_occurrence_id();
-            store.push_node(TemplateIrNode::new(
+            let child = store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: TemplateTirChildReference::new(
                         level_templates[level - 1],
                         TemplateTirPhase::Composed,
-                        TemplateViewContext::default(),
+                        context,
                     ),
-                    occurrence_id,
+                },
+                None,
+            ));
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Sequence {
+                    children: vec![slot_nodes[level], child],
                 },
                 None,
             ))
         };
         let template = push_template(&mut store, root, TemplateType::String);
-        store
-            .set_conditional_child_wrapper_set(template, wrapper_sets[level])
-            .expect("test wrapper set should attach");
         level_templates.push(template);
     }
 
@@ -1994,24 +1798,19 @@ fn reachability_nested_copy_chain_shares_summaries_instead_of_flattening_sets() 
     }
 
     for (level, template) in level_templates.iter().enumerate() {
-        let reach = collect_reachable_expression_sites(
-            &store,
-            ReachableExpressionRoot::Template(*template),
-            TemplateViewContext::default(),
-            &cache,
-        )
-        .expect("nested level reachability should collect");
+        let reach = collect_reachable_expression_sites(&store, *template, context, &cache)
+            .expect("nested level reachability should collect");
 
         assert_eq!(
             reach.len(),
             level + 1,
-            "level {level} must expose exactly its retained wrapper sites"
+            "level {level} must expose exactly its retained source sites"
         );
-        for (wrapper_level, wrapper_site) in wrapper_sites.iter().enumerate() {
+        for (source_level, source_site) in retained_sites.iter().enumerate() {
             assert_eq!(
-                reach.contains(wrapper_site),
-                wrapper_level <= level,
-                "level {level} reachability of wrapper site {wrapper_level}"
+                reach.contains(source_site),
+                source_level <= level,
+                "level {level} reachability of retained source site {source_level}"
             );
         }
     }
@@ -2044,29 +1843,29 @@ fn reachability_nested_copy_chain_shares_summaries_instead_of_flattening_sets() 
     }
     let uncached = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(level_templates[DEPTH - 1]),
-        TemplateViewContext::default(),
+        level_templates[DEPTH - 1],
+        context,
         &uncached_cache,
     )
     .expect("cold nested reachability should collect");
     assert_eq!(uncached.len(), DEPTH);
-    for wrapper_site in &wrapper_sites {
+    for retained_site in &retained_sites {
         assert!(
-            uncached.contains(wrapper_site),
-            "cold nesting must reach every retained wrapper site"
+            uncached.contains(retained_site),
+            "cold nesting must reach every retained source site"
         );
     }
 
     // The production query returns only reached candidates, so an unreachable
     // candidate must not leak into the overlay rebase's retained set.
     let queried = uncached.retained_candidates([
-        wrapper_sites[0],
-        wrapper_sites[DEPTH - 1],
+        retained_sites[0],
+        retained_sites[DEPTH - 1],
         ExpressionSiteId::new(9_999),
     ]);
     assert_eq!(queried.len(), 2);
-    assert!(queried.contains(&wrapper_sites[0]));
-    assert!(queried.contains(&wrapper_sites[DEPTH - 1]));
+    assert!(queried.contains(&retained_sites[0]));
+    assert!(queried.contains(&retained_sites[DEPTH - 1]));
     assert!(!queried.contains(&ExpressionSiteId::new(9_999)));
 }
 
@@ -2078,51 +1877,81 @@ fn retained_candidates_answers_absent_and_deep_sites_from_the_summary_index() {
 
     const DEPTH: usize = 16;
 
-    // Every copied level retains one distinct wrapper site and inherits the
-    // previous level's summary, so the outermost query covers `0..=DEPTH` sites
-    // while each summary records exactly one site of its own.
-    let mut wrapper_sites = Vec::with_capacity(DEPTH);
-    let mut wrapper_sets = Vec::with_capacity(DEPTH);
+    // Every copied level resolves one distinct retained source template and
+    // inherits the previous level's summary, so the outermost query covers
+    // `0..=DEPTH` sites while each summary records exactly one site of its own.
+    let mut retained_sites = Vec::with_capacity(DEPTH);
+    let mut retained_templates = Vec::with_capacity(DEPTH);
+    let mut slot_occurrences = Vec::with_capacity(DEPTH);
     for level in 0..DEPTH {
-        let wrapper_dynamic = dynamic_node(
+        let retained_dynamic = dynamic_node(
             &mut store,
             &mut expressions,
             &mut const_values,
-            i64::try_from(level).expect("test depth fits i64") + 1,
+            i64::try_from(level).expect("depth fits i64") + 1,
         );
-        wrapper_sites.push(dynamic_site_id(&store, wrapper_dynamic));
-        let wrapper_template = push_template(&mut store, wrapper_dynamic, TemplateType::String);
-        wrapper_sets.push(
-            store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-                wrapper_template,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            )]),
-        );
+        retained_sites.push(dynamic_site_id(&store, retained_dynamic));
+        retained_templates.push(push_template(
+            &mut store,
+            retained_dynamic,
+            TemplateType::String,
+        ));
+        slot_occurrences.push(store.next_slot_occurrence_id());
     }
+
+    let slot_overlay = store
+        .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+            resolutions: slot_occurrences
+                .iter()
+                .zip(&retained_templates)
+                .map(|(occurrence, template)| {
+                    (
+                        *occurrence,
+                        TirSlotResolution::resolved(SlotKey::Default, vec![*template]),
+                    )
+                })
+                .collect(),
+        })
+        .expect("slot resolution overlay should allocate");
+    let context = TemplateViewContext {
+        expression_overlay: None,
+        slot_resolution: Some(slot_overlay),
+    };
+    let slot_nodes: Vec<_> = slot_occurrences
+        .iter()
+        .map(|occurrence| {
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Slot {
+                    placeholder: TirSlotPlaceholder::new(SlotKey::Default, *occurrence, None),
+                },
+                None,
+            ))
+        })
+        .collect();
 
     let mut level_templates = Vec::with_capacity(DEPTH);
     for level in 0..DEPTH {
         let root = if level == 0 {
-            dynamic_node(&mut store, &mut expressions, &mut const_values, 100)
+            slot_nodes[0]
         } else {
-            let occurrence_id = store.next_child_template_occurrence_id();
-            store.push_node(TemplateIrNode::new(
+            let child = store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: TemplateTirChildReference::new(
                         level_templates[level - 1],
                         TemplateTirPhase::Composed,
-                        TemplateViewContext::default(),
+                        context,
                     ),
-                    occurrence_id,
+                },
+                None,
+            ));
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Sequence {
+                    children: vec![slot_nodes[level], child],
                 },
                 None,
             ))
         };
         let template = push_template(&mut store, root, TemplateType::String);
-        store
-            .set_conditional_child_wrapper_set(template, wrapper_sets[level])
-            .expect("test wrapper set should attach");
         level_templates.push(template);
     }
 
@@ -2134,21 +1963,12 @@ fn retained_candidates_answers_absent_and_deep_sites_from_the_summary_index() {
     // Recording every level before the outer query makes each summary inherit
     // the previous summary rather than re-walking it.
     for template in level_templates.iter().take(DEPTH - 1) {
-        collect_reachable_expression_sites(
-            &store,
-            ReachableExpressionRoot::Template(*template),
-            TemplateViewContext::default(),
-            &cache,
-        )
-        .expect("inner level reachability should collect");
+        collect_reachable_expression_sites(&store, *template, context, &cache)
+            .expect("inner level reachability should collect");
     }
-    let outer = collect_reachable_expression_sites(
-        &store,
-        ReachableExpressionRoot::Template(level_templates[DEPTH - 1]),
-        TemplateViewContext::default(),
-        &cache,
-    )
-    .expect("outer reachability should collect");
+    let outer =
+        collect_reachable_expression_sites(&store, level_templates[DEPTH - 1], context, &cache)
+            .expect("outer reachability should collect");
 
     assert_eq!(
         cache.coverage_range_count(),
@@ -2163,19 +1983,19 @@ fn retained_candidates_answers_absent_and_deep_sites_from_the_summary_index() {
 
     let absent = ExpressionSiteId::new(9_999);
     let candidate_sites = [
-        wrapper_sites[0],
-        wrapper_sites[DEPTH / 2],
-        wrapper_sites[DEPTH - 1],
+        retained_sites[0],
+        retained_sites[DEPTH / 2],
+        retained_sites[DEPTH - 1],
         absent,
     ];
     let queried = outer.retained_candidates(candidate_sites);
     assert_eq!(queried.len(), 3);
     assert!(
-        queried.contains(&wrapper_sites[0]),
+        queried.contains(&retained_sites[0]),
         "deepest site must resolve"
     );
-    assert!(queried.contains(&wrapper_sites[DEPTH / 2]));
-    assert!(queried.contains(&wrapper_sites[DEPTH - 1]));
+    assert!(queried.contains(&retained_sites[DEPTH / 2]));
+    assert!(queried.contains(&retained_sites[DEPTH - 1]));
     assert!(!queried.contains(&absent), "absent site must not leak");
     for site in candidate_sites {
         assert_eq!(
@@ -2202,7 +2022,6 @@ fn retained_candidates_respects_independent_contextual_scopes() {
     let mut parent_templates = Vec::new();
     let mut parent_sites = Vec::new();
     for value in [2, 3] {
-        let child_occurrence = store.next_child_template_occurrence_id();
         let child = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -2210,7 +2029,6 @@ fn retained_candidates_respects_independent_contextual_scopes() {
                     TemplateTirPhase::Composed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id: child_occurrence,
             },
             None,
         ));
@@ -2228,7 +2046,7 @@ fn retained_candidates_respects_independent_contextual_scopes() {
     let cache = ReachableExpressionSiteCache::default();
     let shared = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(shared_template),
+        shared_template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2237,14 +2055,14 @@ fn retained_candidates_respects_independent_contextual_scopes() {
 
     let first = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_templates[0]),
+        parent_templates[0],
         TemplateViewContext::default(),
         &cache,
     )
     .expect("first parent reachability should collect");
     let second = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(parent_templates[1]),
+        parent_templates[1],
         TemplateViewContext::default(),
         &cache,
     )
@@ -2286,7 +2104,6 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
 
     let mut parent_templates = Vec::new();
     for _ in 0..2 {
-        let occurrence_id = store.next_child_template_occurrence_id();
         let root = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -2294,7 +2111,6 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
                     TemplateTirPhase::Composed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id,
             },
             None,
         ));
@@ -2303,7 +2119,6 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
 
     // This root inherits only the first parent, so the shared site must resolve
     // through the reachable owner even though the site has two owners.
-    let enclosing_occurrence = store.next_child_template_occurrence_id();
     let enclosing_root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -2311,7 +2126,6 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id: enclosing_occurrence,
         },
         None,
     ));
@@ -2325,7 +2139,7 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
     for template in [parent_templates[0], parent_templates[1], unrelated_template] {
         let reach = collect_reachable_expression_sites(
             &store,
-            ReachableExpressionRoot::Template(template),
+            template,
             TemplateViewContext::default(),
             &cache,
         )
@@ -2339,7 +2153,7 @@ fn retained_candidates_handles_sites_recorded_by_multiple_summaries() {
 
     let enclosing = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(enclosing_template),
+        enclosing_template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2381,7 +2195,6 @@ fn retained_candidates_remains_exact_across_repeated_cyclic_summaries() {
     // The template references its own future id, so a second collection must
     // inherit the first summary instead of recursing through the cycle.
     let cycle_template_id = TemplateIrId::new(store.template_count());
-    let occurrence_id = store.next_child_template_occurrence_id();
     let cycle_reference = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -2389,7 +2202,6 @@ fn retained_candidates_remains_exact_across_repeated_cyclic_summaries() {
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -2405,7 +2217,7 @@ fn retained_candidates_remains_exact_across_repeated_cyclic_summaries() {
     let cache = ReachableExpressionSiteCache::default();
     let first = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(template),
+        template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2420,7 +2232,7 @@ fn retained_candidates_remains_exact_across_repeated_cyclic_summaries() {
 
     let second = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(template),
+        template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2449,7 +2261,6 @@ fn reachability_cyclic_child_reference_terminates_with_shared_summaries() {
     // The template references its own future id, so the reachability walk must
     // close the cycle through its visited-view guard instead of recursing.
     let cycle_template_id = TemplateIrId::new(store.template_count());
-    let occurrence_id = store.next_child_template_occurrence_id();
     let root = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -2457,7 +2268,6 @@ fn reachability_cyclic_child_reference_terminates_with_shared_summaries() {
                 TemplateTirPhase::Composed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -2467,7 +2277,7 @@ fn reachability_cyclic_child_reference_terminates_with_shared_summaries() {
     let cache = ReachableExpressionSiteCache::default();
     let reach = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(template),
+        template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2478,7 +2288,7 @@ fn reachability_cyclic_child_reference_terminates_with_shared_summaries() {
     // query recurse either.
     let again = collect_reachable_expression_sites(
         &store,
-        ReachableExpressionRoot::Template(template),
+        template,
         TemplateViewContext::default(),
         &cache,
     )
@@ -2529,7 +2339,6 @@ fn view_walker_reads_effective_conditional_selector_before_body() {
     let context = TemplateViewContext {
         expression_overlay: Some(overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     let view = TirView::with_minimum_phase(
@@ -2630,7 +2439,6 @@ fn view_walker_reads_loop_header_overlay() {
     let context = TemplateViewContext {
         expression_overlay: Some(overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     let view = TirView::with_minimum_phase(
@@ -2703,12 +2511,10 @@ fn view_walker_uses_parent_overlay_for_the_same_child_root() {
         TemplateViewContext {
             expression_overlay: Some(expression_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         }
     };
 
     let parent_template_id = {
-        let structural_occurrence_id = store.next_child_template_occurrence_id();
         let structural_child = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -2716,11 +2522,9 @@ fn view_walker_uses_parent_overlay_for_the_same_child_root() {
                     TemplateTirPhase::Finalized,
                     empty_context,
                 ),
-                occurrence_id: structural_occurrence_id,
             },
             None,
         ));
-        let overlaid_occurrence_id = store.next_child_template_occurrence_id();
         let overlaid_child = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -2728,7 +2532,6 @@ fn view_walker_uses_parent_overlay_for_the_same_child_root() {
                     TemplateTirPhase::Finalized,
                     override_context,
                 ),
-                occurrence_id: overlaid_occurrence_id,
             },
             None,
         ));
@@ -2800,7 +2603,6 @@ fn view_walker_reads_insert_contribution_effective_overlay() {
     let context = TemplateViewContext {
         expression_overlay: Some(overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     let view = TirView::with_minimum_phase(
@@ -2904,7 +2706,6 @@ fn effective_view_walk_visits_one_template_shared_by_structural_children_once() 
     let parent_template_id = {
         let mut children = Vec::new();
         for _ in 0..2 {
-            let occurrence_id = store.next_child_template_occurrence_id();
             let child_ref = TemplateTirChildReference::new(
                 child_template_id,
                 TemplateTirPhase::Finalized,
@@ -2913,7 +2714,6 @@ fn effective_view_walk_visits_one_template_shared_by_structural_children_once() 
             children.push(store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: child_ref,
-                    occurrence_id,
                 },
                 None,
             )));

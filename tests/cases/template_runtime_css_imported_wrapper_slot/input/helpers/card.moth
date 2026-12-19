@@ -1,1 +1,1 @@
-card #= [:<article style="[$slot style]">[$slot]</article>]
+card #= [:<article style="[from style]">[from]</article>]

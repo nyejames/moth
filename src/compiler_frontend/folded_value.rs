@@ -841,19 +841,8 @@ impl TemplateExport<'_, '_> {
                 })
                 .collect::<Result<_, InfrastructureFailure>>()?,
             pieces: self.pieces(&pattern.pieces)?,
-            conditional_child_wrappers: self.patterns(&pattern.conditional_child_wrappers)?,
             folded_provenance: pattern.folded_provenance.clone(),
         })
-    }
-
-    fn patterns(
-        &self,
-        patterns: &[ConstTemplatePattern<LocalLeaves>],
-    ) -> Result<Vec<PublicConstTemplate>, InfrastructureFailure> {
-        patterns
-            .iter()
-            .map(|pattern| self.pattern(pattern))
-            .collect()
     }
 
     fn pieces(
@@ -889,15 +878,8 @@ impl TemplateExport<'_, '_> {
                         })
                     })
                     .transpose()?,
-                applied_child_wrappers: self.patterns(&slot.applied_child_wrappers)?,
-                child_wrappers: self.patterns(&slot.child_wrappers)?,
-                skip_parent_child_wrappers: slot.skip_parent_child_wrappers,
             }),
-            TemplatePiece::InsertChild {
-                skip_parent_child_wrappers,
-                body,
-            } => TemplatePiece::InsertChild {
-                skip_parent_child_wrappers: *skip_parent_child_wrappers,
+            TemplatePiece::InsertChild { body } => TemplatePiece::InsertChild {
                 body: self.pieces(body)?,
             },
             TemplatePiece::SuppliedGuard { key, body } => TemplatePiece::SuppliedGuard {
@@ -914,13 +896,8 @@ impl TemplateExport<'_, '_> {
                 inline: *inline,
                 body: self.pieces(body)?,
             },
-            TemplatePiece::Group {
-                output,
-                wrappers,
-                body,
-            } => TemplatePiece::Group {
+            TemplatePiece::Group { output, body } => TemplatePiece::Group {
                 output: output.try_map(|type_id| self.type_identity(*type_id))?,
-                wrappers: self.patterns(wrappers)?,
                 body: self.pieces(body)?,
             },
             TemplatePiece::SlotLoop {

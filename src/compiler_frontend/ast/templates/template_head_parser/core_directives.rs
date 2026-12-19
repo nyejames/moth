@@ -2,13 +2,13 @@
 //!
 //! WHAT:
 //! - Handles compiler-owned core directives in template heads.
-//! - Keeps structural helper parsing separate from generic style-handler logic.
+//! - Parses the shared structural slot keys used by `[from ...]`, `[in ...]`,
+//!   `[if from ...]` and `[loop from ...]`.
 //!
 //! WHY:
 //! - Core directives encode language semantics and structural helpers, so their
 //!   control flow belongs in one dedicated module.
 
-use super::child_decorators::{ChildDecoratorEdge, parse_child_decorator_directive};
 use super::directive_args::{declaration_operand, reject_directive_operand};
 use super::head_parser::parse_directive_operand_expression_with_resources;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -28,19 +28,14 @@ use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, SlotDeclaration, SlotKey, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
-use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, TemplateConstructionContext,
-};
+use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
 };
-use crate::compiler_frontend::style_directives::{
-    AFTER_DIRECTIVE_NAME, BEFORE_DIRECTIVE_NAME, CoreStyleDirectiveKind, INSERT_DIRECTIVE_NAME,
-    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, StyleDirectiveKind,
-};
+use crate::compiler_frontend::style_directives::CoreStyleDirectiveKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
@@ -56,109 +51,9 @@ use std::sync::Arc;
 /// Typed result for the connected core-directive family.
 type CoreDirectiveResult<T> = Result<T, TemplateError>;
 
-/// Parses compiler-owned structural helpers that own their trailing tokens.
-///
-/// A successful return leaves the cursor on the separator or body boundary, so
-/// the head parser must not advance again.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "structural helper dispatch keeps the token stream, scope, mutable interner/build/string/path state, and the directive kind as separate borrows"
-)]
-pub(super) fn maybe_parse_structural_helper_directive(
-    directive_kind: &StyleDirectiveKind,
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    build_state: &mut TemplateBuildState,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    construction: &mut TemplateConstructionContext,
-    closing_position: Option<usize>,
-) -> CoreDirectiveResult<bool> {
-    if matches!(
-        directive_kind,
-        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Slot)
-    ) {
-        build_state.body_only_directive_span = Some(token_stream.current_span());
-        let slot_name = string_table.intern(SLOT_DIRECTIVE_NAME);
-        let (declaration, retained_default) = parse_slot_declaration(
-            slot_name,
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-            (
-                construction
-                    .enclosing_output
-                    .or(construction.output())
-                    .filter(|_| construction.head_declarations.is_none()),
-                closing_position,
-            ),
-        )?;
-        build_state.kind = TemplateType::SlotDefinition(declaration);
-        build_state.retained_slot_default = retained_default.map(Box::new);
-        return Ok(true);
-    }
-
-    if matches!(
-        directive_kind,
-        StyleDirectiveKind::Core(CoreStyleDirectiveKind::In)
-    ) {
-        let directive_span = token_stream.current_span();
-        let in_name = string_table.intern(INSERT_DIRECTIVE_NAME);
-        let slot_name = parse_in_target(in_name, token_stream, string_table)?;
-        build_state.kind = TemplateType::SlotInsert(SlotKey::named(slot_name));
-        build_state.slot_insert_directive_span = Some(directive_span);
-        return Ok(true);
-    }
-
-    if matches!(
-        directive_kind,
-        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Supplied)
-    ) {
-        let directive_span = token_stream.current_span();
-        let supplied_name = string_table.intern(SUPPLIED_DIRECTIVE_NAME);
-        let key = parse_supplied_declaration(supplied_name, token_stream, string_table)?;
-        build_state.kind = TemplateType::Supplied(key);
-        build_state.body_only_directive_span = Some(directive_span);
-        return Ok(true);
-    }
-
-    let decorator_edge = match directive_kind {
-        StyleDirectiveKind::Core(CoreStyleDirectiveKind::Before) => ChildDecoratorEdge::Before,
-        StyleDirectiveKind::Core(CoreStyleDirectiveKind::After) => ChildDecoratorEdge::After,
-        _ => return Ok(false),
-    };
-    let directive_name = string_table.intern(match decorator_edge {
-        ChildDecoratorEdge::Before => BEFORE_DIRECTIVE_NAME,
-        ChildDecoratorEdge::After => AFTER_DIRECTIVE_NAME,
-    });
-    parse_child_decorator_directive(
-        directive_name,
-        decorator_edge,
-        token_stream,
-        build_state,
-        construction,
-        DeferredExpressionServices {
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        },
-    )?;
-    Ok(true)
-}
-
 /// Parses a slot key and its optional compile-time default.
 ///
-/// The caller leaves the cursor on the directive token. A successful return
+/// The caller leaves the cursor on the `from` keyword token. A successful return
 /// leaves it after the declaration so the head parser continues with the
 /// separator or body boundary.
 #[allow(
@@ -176,13 +71,13 @@ pub(crate) fn parse_slot_declaration(
     path_fork: &mut PathInternerFork,
     receiving: (Option<ConstructionOutput>, Option<usize>),
 ) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedTemplateOperand>)> {
-    reject_parenthesized_slot_syntax(directive_name, token_stream)?;
+    advance_past_slot_keyword(directive_name, token_stream)?;
 
-    let key = parse_slot_target_key(
+    let key = parse_slot_key(
         directive_name,
         token_stream,
         string_table,
-        InvalidTemplateDirectiveReason::InvalidSlotTarget,
+        SlotKeyForm::Declaration,
     )?;
 
     let mut retained = None;
@@ -225,35 +120,60 @@ pub(crate) fn parse_slot_declaration(
     Ok((SlotDeclaration::new(key, default), retained))
 }
 
-/// Parses `$supplied`'s optional slot target.
+/// Which structural keyword owns one slot-key position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotKeyForm {
+    Declaration,
+    Insert,
+    Guard,
+    Loop,
+}
+
+impl SlotKeyForm {
+    fn piped_reason(self) -> InvalidTemplateDirectiveReason {
+        match self {
+            Self::Declaration => InvalidTemplateDirectiveReason::PipedSlotKey,
+            Self::Insert => InvalidTemplateDirectiveReason::PipedInsertKey,
+            Self::Guard => InvalidTemplateDirectiveReason::PipedGuardKey,
+            Self::Loop => InvalidTemplateDirectiveReason::PipedLoopSlotKey,
+        }
+    }
+
+    /// The malformed-target reason, so each keyword names its own accepted target forms.
+    fn invalid_target_reason(self) -> InvalidTemplateDirectiveReason {
+        match self {
+            Self::Guard => InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
+            Self::Insert => InvalidTemplateDirectiveReason::InvalidInsertTarget,
+            Self::Declaration | Self::Loop => InvalidTemplateDirectiveReason::InvalidSlotTarget,
+        }
+    }
+}
+
+/// Parses `[if from ...]`'s optional slot target.
 ///
-/// The caller leaves the cursor on the directive token. A successful return
-/// leaves it on a head boundary the head parser owns: the `:` body marker, a
-/// comma before another head item, the closing `]`, end of file, or a control-flow
-/// suffix. `$supplied` never opens a body here, and it accepts no default.
-///
-/// WHAT: reuses `$slot`'s target grammar through [`parse_slot_target_key`].
-/// WHY: both directives target one receiving slot key, so a second key parser
-/// would let their accepted forms drift apart.
-fn parse_supplied_declaration(
+/// The caller leaves the cursor on the `from` keyword token after consuming `if`.
+/// A successful return leaves it on a head boundary the head parser owns: the `:`
+/// body marker, a comma before another head item, the closing `]`, end of file, or
+/// a control-flow suffix. A guard never opens a body here and accepts no default.
+pub(super) fn parse_presence_guard_declaration(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
     string_table: &mut StringTable,
 ) -> CoreDirectiveResult<SlotKey> {
-    reject_parenthesized_slot_syntax(directive_name, token_stream)?;
+    advance_past_slot_keyword(directive_name, token_stream)?;
 
-    let key = parse_slot_target_key(
+    let key = parse_slot_key(
         directive_name,
         token_stream,
         string_table,
-        InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
+        SlotKeyForm::Guard,
     )?;
 
     token_stream.skip_newlines();
     match token_stream.current_tag() {
         // The head parser owns these boundaries. A missing body is reported when the
-        // head closes without reaching `:`, so a following formatter can still share
-        // the head, and a control-flow suffix keeps its own head-conflict diagnostic.
+        // head closes without reaching `:`, and a control-flow suffix keeps its own
+        // head-conflict diagnostic.
         TokenTag::START_TEMPLATE_BODY
         | TokenTag::COMMA
         | TokenTag::TEMPLATE_CLOSE
@@ -277,16 +197,46 @@ fn parse_supplied_declaration(
     }
 }
 
-/// Parses one slot target key shared by `$slot` and `$supplied`.
+/// Reports whether a pipe group after `loop from` names the loop's item bindings.
 ///
-/// The caller has advanced past the directive token and rejected the removed
-/// parenthesized forms. A successful return leaves the cursor after the key.
-fn parse_slot_target_key(
+/// WHAT: finds the closing pipe, skips following newlines and checks whether a `[` type
+///       follows the group.
+/// WHY: `[loop from |row|:...]` uses pipes for its item bindings and is missing the
+///      collection type; only a following type makes the pipe group a piped slot key.
+fn loop_bindings_pipe_group(token_stream: &AstCursor<'_>) -> bool {
+    let mut closing = token_stream.position() + 1;
+    let end = token_stream.length();
+    while closing < end
+        && token_stream.token_ref_at(closing).map(|token| token.tag())
+            != Some(TokenTag::TYPE_PARAMETER_BRACKET)
+    {
+        closing += 1;
+    }
+    if closing >= end {
+        return false;
+    }
+    let mut after = closing + 1;
+    while after < end
+        && token_stream.token_ref_at(after).map(|token| token.tag()) == Some(TokenTag::NEWLINE)
+    {
+        after += 1;
+    }
+    token_stream.token_ref_at(after).map(|token| token.tag()) != Some(TokenTag::TEMPLATE_HEAD)
+}
+
+/// Parses one slot key shared by `[from]`, `[in]`, `[if from]` and `[loop from]`.
+///
+/// The caller leaves the cursor on the first token after the structural keyword,
+/// with structural newlines already skipped. A successful return leaves the cursor
+/// after the key, or on the key boundary when the form allows a default target.
+pub(crate) fn parse_slot_key(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
     string_table: &mut StringTable,
-    invalid_target_reason: InvalidTemplateDirectiveReason,
+    form: SlotKeyForm,
 ) -> CoreDirectiveResult<SlotKey> {
+    // `[in]` always names its destination: it takes neither a position nor a default target.
+    let insert = form == SlotKeyForm::Insert;
     match token_stream.current_tag() {
         TokenTag::SYMBOL => {
             let name = token_stream
@@ -301,77 +251,89 @@ fn parse_slot_target_key(
             Ok(SlotKey::Named(name))
         }
 
-        TokenTag::NUMERIC_LITERAL => {
+        TokenTag::NUMERIC_LITERAL if !insert => {
             let position = positive_slot_position(
                 directive_name,
                 token_stream,
                 string_table,
-                invalid_target_reason,
+                form.invalid_target_reason(),
             )?;
             token_stream.advance();
             Ok(SlotKey::Positional(position))
+        }
+
+        TokenTag::TYPE_PARAMETER_BRACKET
+            if form == SlotKeyForm::Loop && loop_bindings_pipe_group(token_stream) =>
+        {
+            Ok(SlotKey::Default)
+        }
+
+        TokenTag::TYPE_PARAMETER_BRACKET => Err(templates::invalid_template_directive(
+            Some(directive_name),
+            form.piped_reason(),
+            Some(token_stream.current_span()),
+        )
+        .into()),
+
+        tag if insert && slot_declaration_ends_at(tag) => {
+            Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::MissingArgument,
+                Some(token_stream.current_span()),
+            )
+            .into())
         }
 
         TokenTag::ASSIGN
         | TokenTag::TEMPLATE_CLOSE
         | TokenTag::START_TEMPLATE_BODY
         | TokenTag::COMMA
-        | TokenTag::EOF => Ok(SlotKey::Default),
+        | TokenTag::EOF
+            if !insert =>
+        {
+            Ok(SlotKey::Default)
+        }
+
+        TokenTag::TEMPLATE_HEAD if form == SlotKeyForm::Loop => Ok(SlotKey::Default),
 
         _ => Err(templates::invalid_template_directive(
             Some(directive_name),
-            invalid_target_reason,
+            form.invalid_target_reason(),
             Some(token_stream.current_span()),
         )
         .into()),
     }
 }
 
-/// Parses the required symbol target of `$in name`.
+/// Parses the required symbol target of `[in name]`.
 ///
-/// `$in` never accepts a default or a positional target. A successful return
-/// leaves the cursor after the name.
+/// `[in]` never accepts a default or a positional target. A successful return
+/// leaves the cursor after the name and trailing newlines.
 pub(crate) fn parse_in_target(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
     string_table: &mut StringTable,
 ) -> CoreDirectiveResult<StringId> {
-    reject_parenthesized_slot_syntax(directive_name, token_stream)?;
-
-    let target = token_stream.current_tag();
-    if target != TokenTag::SYMBOL {
-        if slot_declaration_ends_at(target) {
-            return Err(templates::invalid_template_directive(
-                Some(directive_name),
-                InvalidTemplateDirectiveReason::MissingArgument,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        return Err(templates::invalid_template_directive(
-            Some(directive_name),
-            InvalidTemplateDirectiveReason::InvalidInsertTarget,
-            Some(token_stream.current_span()),
+    advance_past_slot_keyword(directive_name, token_stream)?;
+    let key = parse_slot_key(
+        directive_name,
+        token_stream,
+        string_table,
+        SlotKeyForm::Insert,
+    )?;
+    let SlotKey::Named(name) = key else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "insert slot key parser did not return a named target",
         )
         .into());
-    }
-
-    let name = token_stream
-        .current_string_id_in(string_table)?
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "slot insert target had no string payload",
-            )
-        })?;
-    token_stream.advance();
+    };
     token_stream.skip_newlines();
     Ok(name)
 }
 
-/// Advances past the directive token, rejecting the removed parenthesized forms.
-fn reject_parenthesized_slot_syntax(
+/// Advances past the directive keyword, rejecting the removed parenthesized forms.
+fn advance_past_slot_keyword(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
 ) -> CoreDirectiveResult<()> {
@@ -463,7 +425,7 @@ impl RetainedTemplateOperand {
         services: &mut DeferredExpressionServices<'_, '_>,
     ) -> CoreDirectiveResult<Option<ConstValueId>> {
         let (mut cursor, scope) = self.resume(services.context)?;
-        let directive = services.string_table.intern(SLOT_DIRECTIVE_NAME);
+        let directive = services.string_table.intern("from");
         let value = parse_slot_default(
             directive,
             output,
@@ -663,7 +625,7 @@ fn positive_slot_position(
     }
 }
 
-/// Applies the slot body-colon rule: `$slot` declarations never open a body.
+/// Applies the slot body-colon rule: `[from ...]` declarations never open a body.
 fn reject_slot_body(token_stream: &AstCursor<'_>) -> CoreDirectiveResult<()> {
     if token_stream.current_tag() == TokenTag::START_TEMPLATE_BODY {
         return Err(templates::invalid_template_structure(
@@ -704,32 +666,12 @@ pub(super) fn parse_core_style_directive(
             configure_raw_style(build_state);
         }
 
-        CoreStyleDirectiveKind::Fresh => {
-            reject_directive_operand(directive_name_id, token_stream)?;
-            // `$fresh` opts this template out of parent-applied direct-child
-            // wrappers while still allowing local directives/wrappers in the same head.
-            build_state.style.skip_parent_child_wrappers = true;
-        }
-
         CoreStyleDirectiveKind::Note => {
             let directive_span = token_stream.current_span();
             reject_directive_operand(directive_name_id, token_stream)?;
             build_state.kind = TemplateType::Comment;
             build_state.style = Style::default();
-            build_state.body_only_directive_span = Some(directive_span);
-        }
-
-        CoreStyleDirectiveKind::Slot
-        | CoreStyleDirectiveKind::Supplied
-        | CoreStyleDirectiveKind::In
-        | CoreStyleDirectiveKind::Before
-        | CoreStyleDirectiveKind::After => {
-            return Err(TemplateError::from(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "Core style directive '{directive_name}' reached generic style parsing but should have been handled by structural helper dispatch."
-                ),
-            )));
+            build_state.body_only_directive_span = Some(directive_span.into());
         }
     }
 

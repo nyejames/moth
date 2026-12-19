@@ -23,9 +23,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Custom Types"]]
-[$in description:["Declare nominal Custom Types with common fields, variants, anonymous children and receiver methods in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Custom Types"]]
+[in description:["Declare nominal Custom Types with common fields, variants, anonymous children and receiver methods in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -41,9 +41,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:custom-type-declarations]
-        [$in title:Custom Type declarations]
-        [$in advanced:[custom_type_declarations]]
+        [in key:custom-type-declarations]
+        [in title:Custom Type declarations]
+        [in advanced:[custom_type_declarations]]
 
         [custom_type_declarations_basic]
     ]
@@ -51,9 +51,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:construction-and-fields]
-        [$in title:Construction and fields]
-        [$in advanced:[construction_and_fields]]
+        [in key:construction-and-fields]
+        [in title:Construction and fields]
+        [in advanced:[construction_and_fields]]
 
         [construction_and_fields_basic]
     ]
@@ -61,9 +61,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:variants]
-        [$in title:Variants]
-        [$in advanced:[variants]]
+        [in key:variants]
+        [in title:Variants]
+        [in advanced:[variants]]
 
         [variants_basic]
     ]
@@ -71,9 +71,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:anonymous-custom-types]
-        [$in title:Anonymous Custom Types]
-        [$in advanced:[anonymous_custom_types]]
+        [in key:anonymous-custom-types]
+        [in title:Anonymous Custom Types]
+        [in advanced:[anonymous_custom_types]]
 
         [anonymous_custom_types_basic]
     ]
@@ -81,9 +81,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:payload-patterns]
-        [$in title:Payload patterns]
-        [$in advanced:[payload_patterns]]
+        [in key:payload-patterns]
+        [in title:Payload patterns]
+        [in advanced:[payload_patterns]]
 
         [payload_patterns_basic]
     ]
@@ -91,9 +91,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:equality]
-        [$in title:Equality]
-        [$in advanced:[equality]]
+        [in key:equality]
+        [in title:Equality]
+        [in advanced:[equality]]
 
         [equality_basic]
     ]
@@ -101,9 +101,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:receiver-methods]
-        [$in title:Receiver methods]
-        [$in advanced:[receiver_methods]]
+        [in key:receiver-methods]
+        [in title:Receiver methods]
+        [in advanced:[receiver_methods]]
 
         [receiver_methods_basic]
     ]
@@ -111,9 +111,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:mutable-receivers]
-        [$in title:Mutable receivers]
-        [$in advanced:[mutable_receivers]]
+        [in key:mutable-receivers]
+        [in title:Mutable receivers]
+        [in advanced:[mutable_receivers]]
 
         [mutable_receivers_basic]
     ]
@@ -121,9 +121,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../loops/]
-        [$in previous_title:Loops]
-        [$in next_path:../errors/]
-        [$in next_title:Errors, options and assertions]
+        [in previous_path:../loops/]
+        [in previous_title:Loops]
+        [in next_path:../errors/]
+        [in next_title:Errors, options and assertions]
     ]
 ]

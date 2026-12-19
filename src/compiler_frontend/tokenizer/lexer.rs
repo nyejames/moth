@@ -12,8 +12,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, DiagnosticCompoundAssignmentOperator, DiagnosticOperator,
-    MissingWhitespace, ReservedNameOwner, SourceSpanCapacityResource, SymbolicSpacingConstruct,
-    SymbolicSpacingError,
+    InvalidTemplateDirectiveReason, MissingWhitespace, ReservedNameOwner, RetiredTemplateDirective,
+    SourceSpanCapacityResource, SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::keywords::{
     attached_bang_keyword_token_tag, reserved_word_spelling, token_tag_for_source_word,
@@ -1629,6 +1629,25 @@ fn tokenize_style_directive(
     }
 
     let directive = string_table.intern(&directive_text);
+    let retired = match directive_text.as_str() {
+        "slot" => Some(RetiredTemplateDirective::Slot),
+        "supplied" => Some(RetiredTemplateDirective::Supplied),
+        "in" => Some(RetiredTemplateDirective::In),
+        "before" => Some(RetiredTemplateDirective::Before),
+        "after" => Some(RetiredTemplateDirective::After),
+        "fresh" => Some(RetiredTemplateDirective::Fresh),
+        _ => None,
+    };
+    if let Some(directive_kind) = retired {
+        return Err(templates::invalid_template_directive(
+            Some(directive),
+            InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: directive_kind,
+            },
+            Some(current_source_span(stream)?),
+        )
+        .into());
+    }
     let Some(spec) = style_directives.find(&directive_text) else {
         // Only a template head owns template directives; every other position, including a code
         // template body, is a source position.

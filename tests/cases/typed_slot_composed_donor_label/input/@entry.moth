@@ -1,4 +1,4 @@
 @facade outer
 base #= "a"
 file #= "b"
-result = [outer:[$in tone:[[base, file]]]]
+result = [outer:[in tone:[[base, file]]]]

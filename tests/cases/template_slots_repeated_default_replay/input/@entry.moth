@@ -1,4 +1,4 @@
-repeated #= [:A[$slot]B[$slot]C]
+repeated #= [:A[from]B[from]C]
 rendered #= [repeated:X]
 
 io.line([: [rendered]])

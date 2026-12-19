@@ -2,8 +2,8 @@
 @template-basics-basic content as template_basics_basic
 @template-slots content as template_slots
 @template-slots-basic content as template_slots_basic
-@child-wrappers content as child_wrappers
-@child-wrappers-basic content as child_wrappers_basic
+@slot-loops content as slot_loops
+@slot-loops-basic content as slot_loops_basic
 @template-control-flow content as template_control_flow
 @template-control-flow-basic content as template_control_flow_basic
 @markdown-formatting content as markdown_formatting
@@ -17,9 +17,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Templates"]]
-[$in description:["Build text and other collections with template bodies, slots, child wrappers and control flow."]]
-[$in head:[language_theme_head]]
+[in title:["Templates"]]
+[in description:["Build text and other collections with template bodies, slots, slot loops and control flow."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -32,15 +32,15 @@ listed = sync_navigation(sidebar_id)!
     brackets build collections of other types, and the same slot rules
     let you compose both. See @../collections (Collections and maps).
 
-    @#template-directives Find every formatter and structural directive in
+    @#template-directives Find every formatter and structural form in
     the @../template-directives (Template directives reference).
 ]
 
 [section:
     [doc_level:
-        [$in key:template-basics]
-        [$in title:Template basics]
-        [$in advanced:[template_basics]]
+        [in key:template-basics]
+        [in title:Template basics]
+        [in advanced:[template_basics]]
 
         [template_basics_basic]
     ]
@@ -48,9 +48,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:template-slots]
-        [$in title:Template slots]
-        [$in advanced:[template_slots]]
+        [in key:template-slots]
+        [in title:Template slots]
+        [in advanced:[template_slots]]
 
         [template_slots_basic]
     ]
@@ -58,19 +58,19 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:child-wrappers]
-        [$in title:Child wrappers]
-        [$in advanced:[child_wrappers]]
+        [in key:slot-loops]
+        [in title:Slot loops]
+        [in advanced:[slot_loops]]
 
-        [child_wrappers_basic]
+        [slot_loops_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:template-control-flow]
-        [$in title:Template control flow]
-        [$in advanced:[template_control_flow]]
+        [in key:template-control-flow]
+        [in title:Template control flow]
+        [in advanced:[template_control_flow]]
 
         [template_control_flow_basic]
     ]
@@ -78,9 +78,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:markdown-formatting]
-        [$in title:Markdown formatting]
-        [$in advanced:[markdown_formatting]]
+        [in key:markdown-formatting]
+        [in title:Markdown formatting]
+        [in advanced:[markdown_formatting]]
 
         [markdown_formatting_basic]
     ]
@@ -88,9 +88,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../collections/]
-        [$in previous_title:Collections and maps]
-        [$in next_path:../template-directives/]
-        [$in next_title:Template directives]
+        [in previous_path:../collections/]
+        [in previous_title:Collections and maps]
+        [in next_path:../template-directives/]
+        [in next_title:Template directives]
     ]
 ]

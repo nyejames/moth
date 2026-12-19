@@ -257,10 +257,10 @@ wrapped {  -> U8:
 #[test]
 fn nested_template_range_ordinals_have_one_authored_witness_each() {
     let source = "\
-card #= [:<div>[$slot title]</div>]
+card #= [:<div>[from title]</div>]
 $fast_math
 render {limit I32, show Bool  -> String:
-    return [: [if show: [loop 0 to limit |item, ordinal|:[ordinal]]] [card:[$in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]]
+    return [: [if show: [loop 0 to limit |item, ordinal|:[ordinal]]] [card:[in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]]
 }
 ";
     let (hir, paths, strings) = lower_source(source);

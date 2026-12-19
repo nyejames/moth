@@ -22,7 +22,7 @@ fn routed_empty_named_target_still_plans_one_presence_source() {
     let mut schema = TirSlotSchema::default();
     schema.record_key(&SlotKey::Named(name), ConstructionOutput::Text, None, true);
 
-    // `[$in title:]` records routing presence without producing a node.
+    // `[in title:]` records routing presence without producing a node.
     let mut contributions = TirSlotContributions::default();
     contributions.extend_nodes(&SlotKey::Named(name), []);
 

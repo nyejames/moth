@@ -25,8 +25,7 @@ const mothExternals = $ => [
     $._sum_operator, $._product_operator, $._order_operator, $._power_operator,
     $._negate, $._exclusive, $._site_root_url,
     $._selection_gap, $._capture_open, $._inline_gap, $._path_member_dot,
-    $._directive_operand_start, $._directive_target_start, $._directive_unicode_target_start,
-    $._bare_slot_assign,
+    $._directive_operand_start, $._slot_key_start, $._slot_key_unicode_start,
     $._source_variant_start, $._source_variant_unicode_start,
 ];
 const stringEscape = /\\["\\nrt]/;

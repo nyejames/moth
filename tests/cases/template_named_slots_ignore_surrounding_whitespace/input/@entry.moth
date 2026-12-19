@@ -1,8 +1,8 @@
-canvas #= [:<canvas id="[$slot id]" style="[$slot style]"></canvas>]
+canvas #= [:<canvas id="[from id]" style="[from style]"></canvas>]
 
 output = [canvas:
-    [$in id:canvas]
-    [$in style:
+    [in id:canvas]
+    [in style:
         position: fixed;
         inset: 0;
     ]

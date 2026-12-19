@@ -15,9 +15,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::ast::templates::tir::{
-    ControlFlowBodyKind, DerivedTemplateMetadata, RetainedControlFlowRenderUnit,
-    RetainedNumericIntakeRole, TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind,
-    TemplateTirPhase, TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
+    ControlFlowBodyKind, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase,
+    TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
     head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
 };
@@ -62,11 +62,8 @@ pub(in crate::compiler_frontend::ast::templates) fn install_formatted_tir_refere
         context,
         string_table,
     )?;
-    let formatted_template_id = store.push_structurally_derived_template(
-        reference.root,
-        formatted_root,
-        DerivedTemplateMetadata::preserve_source(),
-    )?;
+    let formatted_template_id =
+        store.push_structurally_derived_template(reference.root, formatted_root)?;
 
     *tir_reference = TemplateTirReference {
         root: formatted_template_id,
@@ -86,9 +83,8 @@ struct TirBodyRootInput<'a> {
 /// Builds a conditional body render unit from parser-emitted head-prefix nodes
 /// plus the parsed body root.
 ///
-/// WHAT: formats the body, combines it with the owning template's head prefix,
-///       applies its selected receiver. Inherited child wrappers
-///       stay on the wrapper-context overlay attached after composition.
+/// WHAT: formats the body, combines it with the owning template's head prefix
+///       and applies its selected receiver.
 /// WHY: concrete and retained conditional positions use the same TIR composition
 ///      authority without rebuilding a second template representation.
 fn compose_conditional_body_tir_root(

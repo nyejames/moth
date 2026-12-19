@@ -33,10 +33,10 @@ snapshot_alias {n I32 -> String:
 
 decorated {n I32 -> String:
     text ~= "before"
-    return [$before "<b>", wrappers.card, text, loop 0 to n |i|:[mutate(~text)]]
+    return [wrappers.card, text, loop 0 to n |i|:[mutate(~text)]]
 }
 
-frame #= [:<[$slot 1]|[$slot]|[$slot 1]>]
+frame #= [:<[from 1]|[from]|[from 1]>]
 
 head_mutates {text ~String -> String:
     ~text = "after"
@@ -79,8 +79,8 @@ prefix_collection {items [I32], step I32 -> String:
     return [:[forward],[backward];[seen]]
 }
 
-guard #String = [:[$supplied 1:Y][$slot]]
-consume #String = [:[$slot 1][$slot]]
+guard #String = [:[if from 1:Y][from]]
+consume #String = [:[from 1][from]]
 
 positional {n I32 -> String:
     seen ~= ""

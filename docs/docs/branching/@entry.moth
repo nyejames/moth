@@ -15,9 +15,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Branching"]]
-[$in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Branching"]]
+[in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -39,9 +39,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:statement-if]
-        [$in title:Statement if]
-        [$in advanced:[statement_if]]
+        [in key:statement-if]
+        [in title:Statement if]
+        [in advanced:[statement_if]]
 
         [statement_if_basic]
     ]
@@ -49,9 +49,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:value-producing-if]
-        [$in title:Value-producing if]
-        [$in advanced:[value_producing_if]]
+        [in key:value-producing-if]
+        [in title:Value-producing if]
+        [in advanced:[value_producing_if]]
 
         [value_producing_if_basic]
     ]
@@ -59,9 +59,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:pattern-matching]
-        [$in title:Pattern matching]
-        [$in advanced:[pattern_matching]]
+        [in key:pattern-matching]
+        [in title:Pattern matching]
+        [in advanced:[pattern_matching]]
 
         [pattern_matching_basic]
     ]
@@ -69,9 +69,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:patterns-and-exhaustiveness]
-        [$in title:Patterns and exhaustiveness]
-        [$in advanced:[patterns_and_exhaustiveness]]
+        [in key:patterns-and-exhaustiveness]
+        [in title:Patterns and exhaustiveness]
+        [in advanced:[patterns_and_exhaustiveness]]
 
         [patterns_and_exhaustiveness_basic]
     ]
@@ -79,9 +79,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../functions/]
-        [$in previous_title:Functions]
-        [$in next_path:../loops/]
-        [$in next_title:Loops]
+        [in previous_path:../functions/]
+        [in previous_title:Functions]
+        [in next_path:../loops/]
+        [in next_title:Loops]
     ]
 ]

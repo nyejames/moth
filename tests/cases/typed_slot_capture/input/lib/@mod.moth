@@ -1,4 +1,4 @@
-holder #[I32] = [:[0][$slot]]
+holder #[I32] = [:[0][from]]
 
 $export
 put type T {value T -> [T]: return [value]}

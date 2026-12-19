@@ -19,9 +19,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Language basics"]]
-[$in description:["Blocks, comments, naming, core values, strings and constructor syntax in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Language basics"]]
+[in description:["Blocks, comments, naming, core values, strings and constructor syntax in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -103,9 +103,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:blocks-and-statements]
-        [$in title:Blocks and statements]
-        [$in advanced:[blocks_and_statements]]
+        [in key:blocks-and-statements]
+        [in title:Blocks and statements]
+        [in advanced:[blocks_and_statements]]
 
         [blocks_and_statements_basic]
     ]
@@ -113,9 +113,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:comments-and-naming]
-        [$in title:Comments and naming]
-        [$in advanced:[comments_and_naming]]
+        [in key:comments-and-naming]
+        [in title:Comments and naming]
+        [in advanced:[comments_and_naming]]
 
         [comments_and_naming_basic]
     ]
@@ -123,9 +123,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:core-values]
-        [$in title:Core values]
-        [$in advanced:[core_values]]
+        [in key:core-values]
+        [in title:Core values]
+        [in advanced:[core_values]]
 
         [core_values_basic]
     ]
@@ -133,9 +133,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:strings-and-characters]
-        [$in title:Strings and characters]
-        [$in advanced:[strings_and_characters]]
+        [in key:strings-and-characters]
+        [in title:Strings and characters]
+        [in advanced:[strings_and_characters]]
 
         [strings_and_characters_basic]
     ]
@@ -143,9 +143,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:mon-syntax]
-        [$in title:Constructor syntax and MON]
-        [$in advanced:[mon_syntax]]
+        [in key:mon-syntax]
+        [in title:Constructor syntax and MON]
+        [in advanced:[mon_syntax]]
 
         [mon_syntax_basic]
     ]
@@ -153,9 +153,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../getting-started/]
-        [$in previous_title:Getting Started]
-        [$in next_path:../bindings/]
-        [$in next_title:Values and bindings]
+        [in previous_path:../getting-started/]
+        [in previous_title:Getting Started]
+        [in next_path:../bindings/]
+        [in next_title:Values and bindings]
     ]
 ]

@@ -29,22 +29,22 @@ fail #{  -> Bool:
 -- Each selected template site owns a fresh attempt. This work limit allows one score call.
 tens #= Counter(10)
 box #= Container(tens)
-wrapper #= [:a[tens.score()]b[box.counter.score()]c[Counter(10).score()]=[$slot]]
+wrapper #= [:a[tens.score()]b[box.counter.score()]c[Counter(10).score()]=[from]]
 captured #String = [:item[if Counter(2).present() is |item|:[item]][loop Counter(0).positive():never]]
 guard #Bool = (Counter(0).score() > 0) and fail()
 result #String = [wrapper:ok]
 argument #String = tens.echo([:v[Counter(2).score()]])
 
 -- Repeated keys retain their own defaults. Supplying an empty insert skips both.
-defaults #[I32] = [:[9][$slot key = [Counter(3).offset()]][$slot key = [Counter(5).offset()]]]
+defaults #[I32] = [:[9][from key = [Counter(3).offset()]][from key = [Counter(5).offset()]]]
 base #I32 = 1
 offset #{this Counter -> I32:
     return base + this.count
 }
 
 filled #[I32] = [defaults:]
-suppressed #[I32] = [defaults:[$in key:]]
-text #String = [:[$slot name = tens.echo("ok")]]
+suppressed #[I32] = [defaults:[in key:]]
+text #String = [:[from name = tens.echo("ok")]]
 labelled #String = [text:]
 
 ~[:[result] [captured] [guard] [argument] [loop filled |v|:[v]]/[loop suppressed |v|:[v]] [labelled]]

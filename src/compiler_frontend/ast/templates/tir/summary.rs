@@ -132,59 +132,6 @@ impl TemplateIrSummary {
     pub(crate) fn record_insert_contribution(&mut self) {
         self.insert_contribution_count += 1;
     }
-
-    /// Adds the shape facts of one fill root inserted into a template graph.
-    ///
-    /// WHAT: sums the additive counts and output estimate, admits the fill's own
-    ///       unresolved slots and records control flow. `max_depth`, `head_node_count`
-    ///       and `wrapper_count` stay out: depth depends on where the fill is
-    ///       inserted, and the other two remain source-template facts.
-    /// WHY: runtime wrapper publication versions an already summarized source
-    ///      around a locally rebuilt fill path. Folding the fill's facts into the
-    ///      source summary avoids re-walking the unchanged prefix and suffix
-    ///      edges for every child.
-    pub(crate) fn add_fill_facts(&mut self, fill: &TemplateIrSummary) {
-        self.estimated_output_bytes += fill.estimated_output_bytes;
-        self.text_node_count += fill.text_node_count;
-        self.text_byte_count += fill.text_byte_count;
-        self.dynamic_expression_count += fill.dynamic_expression_count;
-        self.child_template_count += fill.child_template_count;
-        self.slot_count += fill.slot_count;
-        self.closed_slot_count += fill.closed_slot_count;
-        self.has_nested_slots_or_guards |= fill.has_nested_slots_or_guards;
-        self.runtime_slot_site_count += fill.runtime_slot_site_count;
-        self.runtime_slot_contribution_source_count += fill.runtime_slot_contribution_source_count;
-        self.insert_contribution_count += fill.insert_contribution_count;
-        self.has_control_flow |= fill.has_control_flow;
-    }
-
-    /// Applies one fill pass's slot replacements to this source summary.
-    ///
-    /// WHAT: removes every source slot the pass replaced or resolved to empty,
-    ///       folds in the combined fill facts, and widens depth only when a fill
-    ///       reaches deeper than the source's own graph.
-    /// WHY: a prepared wrapper's unchanged edges are already validated and
-    ///      summarized. Recomputing the summary from the rebuilt root would walk
-    ///      them again for every child and make publication scale with the whole
-    ///      decorator instead of the changed fill path.
-    pub(crate) fn apply_fill_replacements(
-        &mut self,
-        removed_slots: u32,
-        removed_closed_slots: u32,
-        fill_facts: &TemplateIrSummary,
-        introduced_depth: usize,
-    ) -> Result<(), InfrastructureFailure> {
-        self.slot_count = self.slot_count.checked_sub(removed_slots).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "TIR summary replacement removed more slots than the source template summary records.",
-            )
-        })?;
-        self.closed_slot_count -= removed_closed_slots;
-        self.add_fill_facts(fill_facts);
-        self.max_depth = self.max_depth.max(introduced_depth);
-        Ok(())
-    }
 }
 
 impl Default for TemplateIrSummary {
@@ -314,7 +261,7 @@ fn accumulate_nodes(
 
             TemplateIrNodeKind::DynamicExpression { .. } => summary.record_dynamic_expression(),
 
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 validate_child_template(
                     store,
                     reference.root,
@@ -325,8 +272,6 @@ fn accumulate_nodes(
                 summary.record_child_template();
                 if let Some(child) = store.get_template(reference.root) {
                     summary.has_nested_slots_or_guards |= child.summary.has_open_slots_or_guards()
-                        || reference.context.wrapper_context.is_some()
-                        || child.conditional_child_wrapper_set.is_some()
                         || child.summary.insert_contribution_count != 0;
                 }
             }

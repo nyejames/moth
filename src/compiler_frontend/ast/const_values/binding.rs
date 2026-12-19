@@ -31,9 +31,8 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 use crate::compiler_frontend::ast::templates::tir::{
     CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, TemplateIrNodeKind,
     TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome, TemplateSite,
-    TemplateTirPhase, TemplateWrapperSetId, TirSlotPlaceholder, TirSlotSchema, TirView,
-    TirViewIdentity, collect_tir_slot_schema_with_context, fold_prepared_const_template_pattern,
-    fold_prepared_template, prepare_tir_view, prepare_tir_view_with_source_scope,
+    TemplateTirPhase, TirSlotPlaceholder, TirSlotSchema, TirView, collect_tir_slot_schema,
+    fold_prepared_const_template_pattern, fold_prepared_template, prepare_tir_view,
     prove_fixed_template_capacity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -305,7 +304,7 @@ pub(crate) fn const_template_value_from_projection(
             })
         }
 
-        // INVARIANT: `$in name: ...` helpers are composition inputs, not values. They keep their
+        // INVARIANT: `in name: ...` helpers are composition inputs, not values. They keep their
         // public projection without a folded string.
         TemplateConstValueKind::SlotInsertHelper => Ok(ConstTemplateValue::Portable {
             template: Box::new(pattern),
@@ -424,7 +423,6 @@ pub(crate) fn complete_initializer_template(
             &view,
             &mut pattern.pieces,
             &mut context,
-            &mut FxHashSet::default(),
             None,
             Some(&mut published_runs),
         )?;
@@ -634,13 +632,7 @@ fn project_prepared_const_template_with_types(
         let (limits, work) = standalone_template_budget(fold_context.const_values, root.span);
         let outer_limits = fold_context.template_output_limits.replace(limits);
         let outer_work = fold_context.template_work.replace(work);
-        let projected = project_const_template_view(
-            view.clone(),
-            prepared,
-            fold_context,
-            &mut FxHashSet::default(),
-            false,
-        );
+        let projected = project_const_template_view(view.clone(), prepared, fold_context, false);
         fold_context.template_output_limits = outer_limits;
         fold_context.template_work = outer_work;
         let projected = projected?;
@@ -696,7 +688,6 @@ fn project_prepared_const_template_with_types(
         view.clone(),
         prepared,
         fold_context,
-        &mut FxHashSet::default(),
         kind == TemplateConstValueKind::WrapperTemplate,
     )?;
     let folded = match kind {
@@ -728,28 +719,17 @@ fn project_const_template_view(
     view: TirView<'_>,
     prepared: TemplatePreparation,
     fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
     keeps_folded_string: bool,
 ) -> Result<ProjectedTemplateView, ConstValueStoreError> {
-    if !visiting.insert(view.identity()) {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "Const-template projection encountered a recursive wrapper view after preparation.",
-        )
-        .into());
-    }
-
     let mut pattern = fold_prepared_const_template_pattern(prepared, view.clone(), fold_context)?;
     let mut folded_provenance = SyntheticInterfaceProvenance::empty();
     let (template, sites) = assemble_const_template_pattern(
         &view,
         &mut pattern.pieces,
         fold_context,
-        visiting,
         keeps_folded_string.then_some(&mut folded_provenance),
         None,
     )?;
-    visiting.remove(&view.identity());
 
     Ok(ProjectedTemplateView {
         template: ConstTemplatePattern {
@@ -765,8 +745,7 @@ fn project_const_template_view(
 /// Assemble one stored pattern from the selected pieces of its exact view.
 ///
 /// WHAT: names the view's kind and output, records one receiver per authored key from its
-///       schema, and projects pieces and conditional child wrappers. Returns the declaration
-///       sites read from the same schema.
+///       schema, and projects pieces. Returns the declaration sites read from the same schema.
 /// WHY: the module-constant projection and the open-initializer path select pieces differently,
 ///      but both publish the same pattern for the same view. Diagnostics at a later application
 ///      label the sites, including in another module.
@@ -776,7 +755,6 @@ fn assemble_const_template_pattern(
     view: &TirView<'_>,
     pieces: &mut [FoldedConstTemplatePiece],
     fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
     folded_provenance: Option<&mut SyntheticInterfaceProvenance>,
     published_runs: Option<&mut Vec<ConstValueId>>,
 ) -> Result<(ConstTemplatePattern<LocalLeaves>, Box<LocalTemplateSites>), ConstValueStoreError> {
@@ -798,11 +776,7 @@ fn assemble_const_template_pattern(
         .completed_slot_schema(view.root_ref(), view.context())
     {
         Some(schema) => std::rc::Rc::clone(schema),
-        None => std::rc::Rc::new(collect_tir_slot_schema_with_context(
-            view.store(),
-            view.root_ref(),
-            view.context(),
-        )?),
+        None => std::rc::Rc::new(collect_tir_slot_schema(view.store(), view.root_ref())?),
     };
     let receivers = schema.ordered_receivers(fold_context.string_table);
     let declaration = template.declaration_site.unwrap_or(TemplateSite {
@@ -811,7 +785,7 @@ fn assemble_const_template_pattern(
     });
     let site_owners = view.store().site_owners();
     // Each receiver keeps its own owner, so composing a local declaration with an imported
-    // decorator still labels the imported slot in downstream diagnostics.
+    // wrapper still labels the imported slot in downstream diagnostics.
     let sites = Box::new(TemplateSites {
         declaration: declaration.span,
         receivers: receivers
@@ -829,12 +803,9 @@ fn assemble_const_template_pattern(
     let mut projection = PatternProjection {
         view,
         fold_context,
-        visiting,
         published_runs,
     };
     let pieces = projection.pieces(pieces, output, folded_provenance)?;
-    let conditional_child_wrappers =
-        projection.wrapper_set(template.conditional_child_wrapper_set)?;
     let pattern = ConstTemplatePattern {
         kind,
         output: output.pattern_output(),
@@ -848,7 +819,6 @@ fn assemble_const_template_pattern(
             })
             .collect(),
         pieces,
-        conditional_child_wrappers,
         folded_provenance: SyntheticInterfaceProvenance::empty(),
     };
     Ok((pattern, sites))
@@ -870,14 +840,13 @@ struct ProjectedTemplateView {
 /// Borrowed services for projecting one folded piece list into the stored pattern.
 ///
 /// WHAT: groups text and structural runs into one string value, publishes each selected ordered
-///       run, projects slot occurrences and recursively projects nested bodies and wrappers.
+///       run, projects slot occurrences and recursively projects nested bodies.
 /// WHY: a body is authored composition, not rendered text, so it keeps the piece boundaries an
 ///      application needs to resolve guards and route members again. One recursion owns the outer
-///      template, every body and every wrapper.
+///      template and every body.
 struct PatternProjection<'p, 'v, 'f, 'c> {
     view: &'p TirView<'v>,
     fold_context: &'f mut TirFoldContext<'c>,
-    visiting: &'p mut FxHashSet<TirViewIdentity>,
     /// Ordered run ids recorded in traversal order for local TIR rebuild.
     published_runs: Option<&'p mut Vec<ConstValueId>>,
 }
@@ -959,11 +928,7 @@ impl PatternProjection<'_, '_, '_, '_> {
                     };
                     projected.push(TemplatePiece::Slot(self.slot(placeholder)?));
                 }
-                Piece::InsertChild {
-                    skip_parent_child_wrappers,
-                    body,
-                } => projected.push(TemplatePiece::InsertChild {
-                    skip_parent_child_wrappers: *skip_parent_child_wrappers,
+                Piece::InsertChild { body } => projected.push(TemplatePiece::InsertChild {
                     body: self.pieces(body, output, None)?,
                 }),
                 Piece::SuppliedGuard { key, body, .. } => {
@@ -988,16 +953,10 @@ impl PatternProjection<'_, '_, '_, '_> {
                         body: self.pieces(body, output, None)?,
                     });
                 }
-                Piece::Group {
-                    output,
-                    wrappers,
-                    body,
-                    ..
-                } => {
+                Piece::Group { output, body, .. } => {
                     let output = *output;
                     projected.push(TemplatePiece::Group {
                         output: output.pattern_output(),
-                        wrappers: self.wrapper_set(*wrappers)?,
                         body: self.pieces(body, output, None)?,
                     });
                 }
@@ -1104,7 +1063,7 @@ impl PatternProjection<'_, '_, '_, '_> {
         Ok(value)
     }
 
-    /// Projects one slot occurrence and its nested wrapper contexts.
+    /// Projects the occurrence's own default with its structural provenance.
     fn slot(
         &mut self,
         placeholder: &TirSlotPlaceholder,
@@ -1135,61 +1094,6 @@ impl PatternProjection<'_, '_, '_, '_> {
         Ok(TemplateSlot {
             key: placeholder.key,
             default,
-            applied_child_wrappers: self.wrapper_set(placeholder.applied_child_wrapper_set)?,
-            child_wrappers: self.wrapper_set(placeholder.child_wrapper_set)?,
-            skip_parent_child_wrappers: placeholder.skip_parent_child_wrappers,
         })
-    }
-
-    /// Projects one wrapper-set reference list recursively through the parent's cycle guard.
-    fn wrapper_set(
-        &mut self,
-        wrapper_set_id: Option<TemplateWrapperSetId>,
-    ) -> Result<Vec<ConstTemplatePattern<LocalLeaves>>, ConstValueStoreError> {
-        let Some(wrapper_set_id) = wrapper_set_id else {
-            return Ok(Vec::new());
-        };
-        let wrapper_set = self
-            .view
-            .store()
-            .get_wrapper_set(wrapper_set_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::ConstantEvaluation,
-                    "Const-template wrapper set is missing.",
-                )
-            })?;
-        let mut wrappers = Vec::with_capacity(wrapper_set.wrappers.len());
-        for reference in &wrapper_set.wrappers {
-            let wrapper_view = self.view.wrapper(*reference)?;
-            let prepared = if let Some(scope) = self.fold_context.source_scope {
-                prepare_tir_view_with_source_scope(
-                    &wrapper_view,
-                    self.fold_context.expression_builder,
-                    self.fold_context.const_values,
-                    TemplatePreparationMode::ConstRequired,
-                    scope,
-                )?
-            } else {
-                prepare_tir_view(
-                    &wrapper_view,
-                    &*self.fold_context.expression_builder,
-                    &*self.fold_context.const_values,
-                    TemplatePreparationMode::ConstRequired,
-                    self.fold_context.external_package_registry,
-                )?
-            };
-            wrappers.push(
-                project_const_template_view(
-                    wrapper_view,
-                    prepared,
-                    self.fold_context,
-                    self.visiting,
-                    false,
-                )?
-                .template,
-            );
-        }
-        Ok(wrappers)
     }
 }

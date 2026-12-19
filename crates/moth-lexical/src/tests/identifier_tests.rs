@@ -30,7 +30,8 @@ fn identifier_shape_uses_unicode_alphabetic_and_alphanumeric_rules() {
 fn reserved_user_names_ignore_case_and_leading_underscores() {
     for reserved in [
         "_true", "FALSE", "__LoOp", "CONFIG", "_Config", "u8", "_U8", "Byte", "F64", "this",
-        "THIS", "dec", "Dec0", "Dec2", "Dec256", "dec01", "DEC257", "_Dec9", "__dEc2",
+        "THIS", "from", "FROM", "_From", "in", "IN", "__in", "dec", "Dec0", "Dec2", "Dec256",
+        "dec01", "DEC257", "_Dec9", "__dEc2",
     ] {
         assert!(
             is_reserved_user_name(reserved),

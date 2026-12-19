@@ -43,7 +43,6 @@ use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::source::SourceSpan;
 
-use super::aggregate::RuntimeTemplateAggregateAppend;
 use super::append_context::{
     RuntimeSlotSourceCapture, RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
 };
@@ -318,7 +317,7 @@ impl<'a> HirBuilder<'a> {
             OwnedRuntimeTemplateNode::ConstantText { text } => {
                 // A selected authored constant is output by identity, not by its
                 // characters. Empty and whitespace-only fallbacks still mark the
-                // parent as emitted so an output-conditioned wrapper renders.
+                // parent as emitted so an enclosing aggregate wrapper renders.
                 let Some(text_value) = text.clone().into_text() else {
                     return self.append_structural_text_node_to_accumulator(
                         text,
@@ -371,16 +370,6 @@ impl<'a> HirBuilder<'a> {
                 )?;
                 Ok(emission)
             }
-
-            OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => self
-                .append_output_conditioned_runtime_wrapper(
-                    child,
-                    wrapper,
-                    append_context,
-                    aggregate_local,
-                    span_ref,
-                ),
-
             OwnedRuntimeTemplateNode::Conditional {
                 selector,
                 body,
@@ -746,7 +735,6 @@ impl<'a> HirBuilder<'a> {
                 .is_some_and(|capture| capture.receiver.capture_source_count != 0);
         let emitter = LoopBodyEmitter {
             first_entry: needs_first_entry.then_some(&mut emit_first_entry as LoopFirstEntry<'_>),
-            entered_exit: None,
             body: |builder: &mut HirBuilder<'_>| {
                 let iteration_context = append_context
                     .for_nested_value(aggregate)
@@ -791,59 +779,50 @@ impl<'a> HirBuilder<'a> {
             replay_context.loop_aggregate = Some(&binding);
         }
         if let Some(wrapper) = replay {
-            self.with_runtime_template_output_state(
-                emitted_any_iteration,
-                true,
-                span_ref,
-                |builder| {
-                    if let Some(prefix) = prefix_capture {
-                        match destination {
-                            LoopDestination::Text(_) => {
-                                builder.append_captured_runtime_template_source(
-                                    prefix,
-                                    replay_context,
-                                    span_ref,
-                                )?;
-                            }
-                            LoopDestination::Ordered(output) => {
-                                let emitted = prefix
-                                    .emitted_output
-                                    .expect("a loop prefix tracks structural output");
-                                builder.with_runtime_template_output_state(
-                                    emitted,
-                                    true,
-                                    span_ref,
-                                    |builder| {
-                                        builder.append_ordered_capture(
-                                            prefix.accumulator,
-                                            output,
-                                            replay_context,
-                                            span_ref,
-                                        )
-                                    },
-                                )?;
-                            }
-                        }
-                    }
+            self.when_runtime_template_emitted(emitted_any_iteration, span_ref, |builder| {
+                if let Some(prefix) = prefix_capture {
                     match destination {
                         LoopDestination::Text(_) => {
-                            builder.append_owned_runtime_template_node_to_accumulator(
-                                wrapper,
+                            builder.append_captured_runtime_template_source(
+                                prefix,
                                 replay_context,
-                                Some(aggregate),
                                 span_ref,
                             )?;
-                            Ok(())
                         }
                         LoopDestination::Ordered(output) => {
-                            let mut context = replay_context;
-                            context.ordered_whole &= prefix_capture.is_none();
-                            context.ordered_aggregate = None;
-                            builder.append_ordered_template_node(wrapper, output, context)
+                            let emitted = prefix
+                                .emitted_output
+                                .expect("a loop prefix tracks structural output");
+                            builder.when_runtime_template_emitted(
+                                emitted,
+                                span_ref,
+                                |builder| {
+                                    builder.append_ordered_capture(
+                                        prefix.accumulator,
+                                        output,
+                                        replay_context,
+                                        span_ref,
+                                    )
+                                },
+                            )?;
                         }
                     }
-                },
-            )?;
+                }
+                match destination {
+                    LoopDestination::Text(_) => {
+                        builder.append_owned_runtime_template_node_to_accumulator(
+                            wrapper,
+                            replay_context,
+                            Some(aggregate),
+                            span_ref,
+                        )?;
+                        Ok(())
+                    }
+                    LoopDestination::Ordered(output) => {
+                        builder.append_ordered_template_node(wrapper, output, replay_context)
+                    }
+                }
+            })?;
         }
 
         // The loop's emitted flag is runtime data: zero-iteration collection
@@ -1009,21 +988,13 @@ impl<'a> HirBuilder<'a> {
         };
 
         if let Some(source_emitted_output) = source_locals.emitted_output {
-            self.append_runtime_template_aggregate_when_emitted(
-                RuntimeTemplateAggregateAppend {
-                    aggregate: source_locals.accumulator,
-                    emitted_output: source_emitted_output,
+            self.when_runtime_template_emitted(source_emitted_output, span_ref, |builder| {
+                builder.mark_owned_runtime_template_output_if_needed(
+                    RuntimeTemplateEmission::Output,
                     append_context,
-                },
-                span_ref,
-                |builder, append, span_ref| {
-                    builder.mark_owned_runtime_template_output_if_needed(
-                        RuntimeTemplateEmission::Output,
-                        append.append_context,
-                        span_ref,
-                    )
-                },
-            )?;
+                    span_ref,
+                )
+            })?;
         } else {
             // A source without a local tracker was proven to produce output, so
             // propagate that fact directly to the active parent tracker.
@@ -1031,57 +1002,6 @@ impl<'a> HirBuilder<'a> {
         }
 
         Ok(RuntimeTemplateEmission::NoOutput)
-    }
-
-    fn append_output_conditioned_runtime_wrapper(
-        &mut self,
-        node: &OwnedRuntimeTemplateNode,
-        wrapper_node: &OwnedRuntimeTemplateNode,
-        append_context: RuntimeTemplateAppendContext<'_>,
-        aggregate_local: Option<LocalId>,
-        span_ref: &Option<SourceSpan>,
-    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        let child_accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
-        let child_emitted = self.initialize_runtime_template_emitted_flag(span_ref)?;
-        let child_context = append_context
-            .with_target_accumulator(child_accumulator)
-            .with_emitted_output(child_emitted);
-
-        let emission = self.append_owned_runtime_template_node_to_accumulator(
-            node,
-            child_context,
-            aggregate_local,
-            span_ref,
-        )?;
-
-        // Append the owned wrapper node only when the child structurally emitted
-        // output. The wrapper node carries the same AggregateOutput marker that
-        // loop aggregate wrappers use, so passing the child accumulator as the
-        // aggregate local lets the owned-node append path splice it in.
-        self.append_runtime_template_aggregate_when_emitted(
-            RuntimeTemplateAggregateAppend {
-                aggregate: child_accumulator,
-                emitted_output: child_emitted,
-                append_context,
-            },
-            span_ref,
-            |builder, append, span_ref| {
-                builder.append_owned_runtime_template_node_to_accumulator(
-                    wrapper_node,
-                    append.append_context,
-                    Some(append.aggregate),
-                    span_ref,
-                )?;
-                Ok(())
-            },
-        )?;
-
-        if append_context.emitted_output().is_some() && emission == RuntimeTemplateEmission::Output
-        {
-            return Ok(RuntimeTemplateEmission::NoOutput);
-        }
-
-        Ok(emission)
     }
 
     pub(super) fn append_template_chunk_to_accumulator(

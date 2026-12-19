@@ -933,6 +933,8 @@ token_schema! {
     (Assert, ASSERT, 80, "`assert`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Loop, LOOP, 81, "`loop`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (By, BY, 82, "`by`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (From, FROM, 108, "`from`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (In, IN, 109, "`in`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Break, BREAK, 83, "`break`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         Continue,

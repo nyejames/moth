@@ -1,4 +1,4 @@
-//! A slot default or child decorator may need an executable during declaration.
+//! A slot default may need an executable during declaration.
 //! Only these waits own parser frames. Children push first; the caller resumes
 //! from its own cursor and consumes the innermost typed operand last.
 

@@ -9,7 +9,7 @@ The entry has built-in `Error!`. Checked numeric failure and compatible top-leve
 An empty entry file produces the builder's default page. A metadata-only entry produces a complete document too:
 
 [codeblock, $code "moth":
-    [$in title:Welcome]
+    [in title:Welcome]
 ]
 
 A nested or aliased insert remains ordinary template composition.
@@ -40,7 +40,7 @@ Direct top-level templates in `@entry.moth` become fragments:
 fragment. Its target starts on a later line, with no blank line between them.
 A nonconstant bare entry fragment is an error instead of an implicit runtime
 fragment. Runtime fragments contribute only to the body, so named builder
-`$in` destinations remain const-required.
+`in` destinations remain const-required.
 
 The builder keeps static and runtime fragments in source order. Assigned or returned templates are ordinary values. Helpers cannot create page fragments.
 

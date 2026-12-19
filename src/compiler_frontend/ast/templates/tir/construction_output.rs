@@ -23,9 +23,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::TemplateOutput;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{
-    CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateOutputRequirement,
-};
+use crate::compiler_frontend::style_directives::{StyleDirectiveSpec, TemplateOutputRequirement};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -290,7 +288,7 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) retain_inferred_output: bool,
     pub(crate) pending_member: Option<ConstructionOutput>,
     pub(crate) enclosing_output: Option<ConstructionOutput>,
-    pub(crate) head_declarations: Option<super::super::template_head_parser::HeadDeclarations>,
+    pub(crate) head_declarations: Option<super::super::pending_declarations::HeadDeclarations>,
     pub(crate) inherited_slot_output: Option<ConstructionOutput>,
     pub(crate) slot_intake: Option<super::SlotIntakeCursor>,
     pub(crate) structural_insert: Option<StructuralInsertOperand>,
@@ -553,23 +551,16 @@ fn head_items_share_receiver(
                         lookup,
                         receiver_only,
                     )?,
-                    TokenTag::STYLE_DIRECTIVE if !receiver_only => {
-                        // `$fresh` changes inheritance, not the control's output.
-                        !cursor
-                            .token_string_id_at_in(position, strings)?
-                            .is_some_and(|name| {
-                                lookup
-                                    .context
-                                    .style_directives
-                                    .find(strings.resolve(name))
-                                    .is_some_and(|spec| {
-                                        matches!(
-                                            spec.kind,
-                                            StyleDirectiveKind::Core(CoreStyleDirectiveKind::Fresh)
-                                        )
-                                    })
-                            })
+                    // Structural keyword forms shape the control's own output, but they
+                    // never open the receiver that a nested payload must resolve first.
+                    TokenTag::FROM | TokenTag::IN => !receiver_only,
+                    TokenTag::IF
+                        if next_meaningful_tag_in(cursor, position + 1, end)
+                            == Some(TokenTag::FROM) =>
+                    {
+                        !receiver_only
                     }
+                    TokenTag::STYLE_DIRECTIVE => !receiver_only,
                     _ => false,
                 };
                 if opens_receiver {
@@ -633,27 +624,18 @@ fn inline_template_opens_receiver(
         return Ok(false);
     }
     let head_end = head.body_start.unwrap_or(close);
-    if find_head_directive(
-        cursor,
-        opening + 1,
-        head_end,
-        strings,
-        lookup.context,
-        |kind| {
-            matches!(
-                kind,
-                CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
-            ) || !receiver_only && kind == CoreStyleDirectiveKind::In
-        },
-    )?
+    if find_head_structural_keyword(cursor, opening + 1, head_end, |kind| {
+        matches!(
+            kind,
+            HeadStructuralKeyword::SlotDeclaration | HeadStructuralKeyword::PresenceGuard
+        ) || !receiver_only && kind == HeadStructuralKeyword::Insert
+    })
     .is_some()
     {
         return Ok(true);
     }
     if let Some(body_start) = head.body_start {
-        return Ok(
-            body_receiver_evidence(cursor, body_start, close, strings, lookup.context)?.is_some(),
-        );
+        return Ok(body_receiver_evidence(cursor, body_start, close)?.is_some());
     }
     Ok(!head_items_share_receiver(
         cursor,
@@ -680,8 +662,6 @@ pub(crate) fn body_receiver_evidence(
     cursor: &AstCursor<'_>,
     mut position: usize,
     close: usize,
-    strings: &mut StringTable,
-    context: &ScopeContext,
 ) -> Result<Option<BodyReceiverEvidence>, InfrastructureFailure> {
     let mut conditional_closer: Option<usize> = None;
     let mut conditional = false;
@@ -693,19 +673,12 @@ pub(crate) fn body_receiver_evidence(
             position += 1;
             continue;
         };
-        if find_head_directive(
-            cursor,
-            position + 1,
-            child_close,
-            strings,
-            context,
-            |kind| {
-                matches!(
-                    kind,
-                    CoreStyleDirectiveKind::Slot | CoreStyleDirectiveKind::Supplied
-                )
-            },
-        )?
+        if find_head_structural_keyword(cursor, position + 1, child_close, |kind| {
+            matches!(
+                kind,
+                HeadStructuralKeyword::SlotDeclaration | HeadStructuralKeyword::PresenceGuard
+            )
+        })
         .is_some()
         {
             if let Some(closer) = conditional_closer {
@@ -817,9 +790,7 @@ pub(crate) fn complete_structural_insert(
             limit = Some(close);
             body_child = true;
             carrier = true;
-        } else if let Some(key) =
-            named_insert_head_target(cursor, opening, strings, lookup.context)?
-        {
+        } else if let Some(key) = named_insert_head_target(cursor, opening, strings)? {
             return Ok(Some(StructuralInsertOperand::Inline { opening, key }));
         } else if body_child && groups == 0 {
             // Only a body child bracket can group a single expression. An
@@ -864,22 +835,40 @@ fn skip_carrier_layout(
     }
 }
 
-/// Preselect the named argument before parsing head operands, even when `$in` follows one.
-/// The structural directive parser still owns syntax validation for the target.
+/// The structural template-head keyword forms that can affect output or receiver shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadStructuralKeyword {
+    SlotDeclaration,
+    Insert,
+    PresenceGuard,
+}
+
+/// Return the first meaningful token tag in `start..end`, skipping authored newlines.
+fn next_meaningful_tag_in(cursor: &AstCursor<'_>, start: usize, end: usize) -> Option<TokenTag> {
+    let mut position = start;
+    while position < end {
+        let tag = cursor.token_ref_at(position)?.tag();
+        if tag != TokenTag::NEWLINE {
+            return Some(tag);
+        }
+        position += 1;
+    }
+    None
+}
+
+/// Preselect the named argument before parsing head operands, even when `[in ...]` follows one.
+/// The structural keyword parser still owns syntax validation for the target.
 pub(crate) fn named_insert_head_target(
     cursor: &AstCursor<'_>,
     opening: usize,
     strings: &mut StringTable,
-    context: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Result<Option<super::super::template::SlotKey>, InfrastructureFailure> {
     let Some(end) = cursor.bracket_closer_position(opening) else {
         return Ok(None);
     };
-    let Some(directive) =
-        find_head_directive(cursor, opening + 1, end, strings, context, |kind| {
-            kind == CoreStyleDirectiveKind::In
-        })?
-    else {
+    let Some(directive) = find_head_structural_keyword(cursor, opening + 1, end, |kind| {
+        kind == HeadStructuralKeyword::Insert
+    }) else {
         return Ok(None);
     };
     let target = cursor.after_newlines(directive + 1);
@@ -894,15 +883,13 @@ pub(crate) fn named_insert_head_target(
         .map(super::super::template::SlotKey::named))
 }
 
-/// Match a directive on this bracket's own head, not inside its operands.
-fn find_head_directive(
+/// Match a structural keyword form on this bracket's own head, not inside its operands.
+fn find_head_structural_keyword(
     cursor: &AstCursor<'_>,
     mut position: usize,
     end: usize,
-    strings: &mut StringTable,
-    context: &crate::compiler_frontend::ast::ScopeContext,
-    matches_kind: impl Fn(CoreStyleDirectiveKind) -> bool,
-) -> Result<Option<usize>, InfrastructureFailure> {
+    matches_kind: impl Fn(HeadStructuralKeyword) -> bool,
+) -> Option<usize> {
     let mut depth = NestingDepth::default();
     while position < end {
         let Some(token) = cursor.token_ref_at(position) else {
@@ -913,14 +900,35 @@ fn find_head_directive(
             if tag == TokenTag::START_TEMPLATE_BODY {
                 break;
             }
-            if tag == TokenTag::STYLE_DIRECTIVE
-                && let Some(name) = cursor.token_string_id_at_in(position, strings)?
-                && let Some(spec) = context.style_directives.find(strings.resolve(name))
-                && let StyleDirectiveKind::Core(kind) = spec.kind
-                && spec.output_requirement == TemplateOutputRequirement::Any
-                && matches_kind(kind)
-            {
-                return Ok(Some(position));
+            let keyword = match tag {
+                TokenTag::FROM => Some((HeadStructuralKeyword::SlotDeclaration, position + 1)),
+                TokenTag::IN => Some((HeadStructuralKeyword::Insert, position + 1)),
+                TokenTag::IF => {
+                    let mut from_position = position + 1;
+                    let mut found = None;
+                    while from_position < end {
+                        let next_tag = cursor.token_ref_at(from_position).map(|token| token.tag());
+                        if next_tag == Some(TokenTag::NEWLINE) {
+                            from_position += 1;
+                            continue;
+                        }
+                        if next_tag == Some(TokenTag::FROM) {
+                            found = Some(from_position);
+                        }
+                        break;
+                    }
+                    found.map(|from_position| {
+                        (HeadStructuralKeyword::PresenceGuard, from_position + 1)
+                    })
+                }
+                _ => None,
+            };
+            if let Some((kind, keyword_end)) = keyword {
+                if matches_kind(kind) {
+                    return Some(position);
+                }
+                position = keyword_end;
+                continue;
             }
         }
         if tag == TokenTag::TEMPLATE_HEAD
@@ -932,7 +940,7 @@ fn find_head_directive(
             position += 1;
         }
     }
-    Ok(None)
+    None
 }
 
 pub(crate) fn is_layout_text(text: &str) -> bool {

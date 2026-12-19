@@ -54,7 +54,7 @@ function rangePair(range) {
 async function testStructure(open) {
     const source = await open("structure.moth", ["DISPLAY_TEXT must {", "    display |This| -> String", "}",
         "run || {", "    region {", "        message = [:-- {brace};", "            [name]", "        ]", "    }", "}", ""].join("\n"));
-    const mtf = await open("structure.mtf", "😀 [$md:\r\n  [$slot item] [name]\r\n]\r\n");
+    const mtf = await open("structure.mtf", "😀 [$md:\r\n  [from item] [name]\r\n]\r\n");
     const objects = await open("structure.mon", "first = (\n  x = 1,\n), second = (\n  y = 2,\n)\n");
     const broken = await open("broken.mon", "bad = (\n    item = [\n        1,\n    ],\n");
     const fold = async document => (await commands.executeCommand("vscode.executeFoldingRangeProvider", document.uri))
@@ -72,12 +72,12 @@ async function testStructure(open) {
     assert.equal(template.name, "$md");
     assert.deepEqual(rangePair(template.selectionRange), [0, 4, 0, 7]);
     const [name] = await commands.executeCommand("vscode.executeSelectionRangeProvider", mtf.uri, [new vscode.Position(1, 17)]);
-    assert.deepEqual(rangePair(name.range), [1, 16, 1, 20]);
-    assert.deepEqual(rangePair(name.parent.range), [1, 15, 1, 21]);
+    assert.deepEqual(rangePair(name.range), [1, 15, 1, 19]);
+    assert.deepEqual(rangePair(name.parent.range), [1, 14, 1, 20]);
     const [value] = await commands.executeCommand("vscode.executeSelectionRangeProvider", objects.uri, [new vscode.Position(3, 6)]);
     assert.deepEqual(rangePair(value.range), [3, 6, 3, 7]);
     assert.deepEqual(rangePair(value.parent.range), [3, 2, 3, 7]);
-    const separated = await open("peer-symbols.mtf", "[$md:one] [:[$slot item]]\n");
+    const separated = await open("peer-symbols.mtf", "[$md:one] [:[from item]]\n");
     assert.deepEqual(summarize(await symbols(separated)), [["$md", []], ["item", []]]);
     const multiline = await open("multiline-key.mon", 'entries = [\r\n    "north\r\nsouth" = (flag = true),\r\n]\r\n');
     const [entries] = await symbols(multiline);

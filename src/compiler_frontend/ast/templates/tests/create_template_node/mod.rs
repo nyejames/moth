@@ -670,7 +670,138 @@ fn is_default_error_span(span: Option<crate::compiler_frontend::source::SourceSp
     span.is_none()
 }
 
-mod child_decorator_tests;
+/// One composed source-level wrapper application plus the owners that inspect or fold it.
+///
+/// WHAT: pairs the parsed application template and its exact scope context with the string,
+///       expression and constant owners that produced it.
+/// WHY: folding only needs the text, but composition tests must inspect the exact composed TIR
+///      behind the same context, so one setup serves both without a second parser path.
+struct ComposedWrapperApplicationFixture {
+    template: Template,
+    context: ScopeContext,
+    string_table: StringTable,
+    expression_builder: AstExpressionBuilder,
+    const_values: ConstValueStore,
+}
+
+/// Declares `wrapper_source` as `wrapper` and parses `application_source` around it.
+///
+/// WHAT: mirrors an authored `wrapper #= [...]` declaration followed by an
+///       application `[wrapper: ...]` in one module.
+/// WHY: source-level guard resolution needs the real wrapper-composition path,
+///      not a hand-built TIR fixture.
+fn composed_wrapper_application_fixture(
+    wrapper_source: &str,
+    application_source: &str,
+) -> ComposedWrapperApplicationFixture {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut span_builder = ExtendedSpanBuilder::new();
+    let mut expression_builder = AstExpressionBuilder::new().unwrap();
+    let mut const_values = ConstValueStore::default();
+    let shared_store = Rc::new(RefCell::new(TemplateIrStore::new()));
+
+    let scope = path_fork
+        .try_intern_portable_path("main.moth/#const_template0", &mut string_table)
+        .expect("test path fits");
+    let wrapper_name = string_table.intern("wrapper");
+    let wrapper_path = path_fork
+        .try_intern_child(scope, wrapper_name)
+        .expect("test path fits");
+
+    let wrapper_file_tokens = template_tokens_from_source(
+        wrapper_source,
+        &mut string_table,
+        &mut span_builder,
+        &mut path_fork,
+    );
+    let wrapper_source_path = wrapper_file_tokens.source_path;
+    let wrapper_context = new_constant_context(wrapper_source_path, &path_fork)
+        .with_template_ir_store(Rc::clone(&shared_store));
+    let canonical_owner = wrapper_file_tokens.canonical_owner();
+    let canonical_range = canonical_owner
+        .full_range()
+        .expect("test token stream must expose canonical source range");
+    let mut wrapper_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
+        .expect("test token stream must expose an AST cursor");
+    wrapper_tokens
+        .set_position(wrapper_file_tokens.opener_index)
+        .expect("test token stream position must remain in canonical range");
+    let wrapper = Template::new(
+        &mut wrapper_tokens,
+        wrapper_source_path,
+        &wrapper_context,
+        &mut expression_builder,
+        &mut const_values,
+        &mut string_table,
+        &mut path_fork,
+    )
+    .expect("supplied wrapper declaration should parse");
+    let wrapper_value = expression_builder
+        .template(wrapper, ValueMode::ImmutableOwned)
+        .expect("wrapper template should convert to an expression")
+        .id();
+    let declaration = make_test_variable(wrapper_path, wrapper_value, &expression_builder);
+
+    let application_file_tokens = template_tokens_from_source(
+        application_source,
+        &mut string_table,
+        &mut span_builder,
+        &mut path_fork,
+    );
+    let application_source_path = application_file_tokens.source_path;
+    let application_context =
+        constant_template_context(&application_source_path, &[declaration], &path_fork)
+            .with_template_ir_store(Rc::clone(&shared_store));
+    let canonical_owner = application_file_tokens.canonical_owner();
+    let canonical_range = canonical_owner
+        .full_range()
+        .expect("test token stream must expose canonical source range");
+    let mut application_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
+        .expect("test token stream must expose an AST cursor");
+    application_tokens
+        .set_position(application_file_tokens.opener_index)
+        .expect("test token stream position must remain in canonical range");
+    let template = Template::new(
+        &mut application_tokens,
+        application_source_path,
+        &application_context,
+        &mut expression_builder,
+        &mut const_values,
+        &mut string_table,
+        &mut path_fork,
+    )
+    .expect("supplied wrapper application should parse");
+
+    ComposedWrapperApplicationFixture {
+        template,
+        context: application_context,
+        string_table,
+        expression_builder,
+        const_values,
+    }
+}
+
+/// Folds one composed wrapper application to its rendered text.
+fn folded_wrapper_application(wrapper_source: &str, application_source: &str) -> String {
+    let ComposedWrapperApplicationFixture {
+        template,
+        context,
+        mut string_table,
+        mut expression_builder,
+        mut const_values,
+    } = composed_wrapper_application_fixture(wrapper_source, application_source);
+
+    let folded = fold_template_in_context(
+        &template,
+        &context,
+        &mut string_table,
+        &mut expression_builder,
+        &mut const_values,
+    );
+    string_table.resolve(folded).to_owned()
+}
+
 mod directive_built_in_tests;
 mod directive_style_tests;
 mod head_tests;

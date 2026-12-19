@@ -6,7 +6,7 @@
 //! the fold stage decoupled from intermediate content surfaces.
 //!
 //! The reducer owns exact-view entry points, node dispatch and output assembly.
-//! Branch/loop semantics and virtual wrapper insertion live in sibling modules.
+//! Branch/loop semantics and aggregate wrapper insertion live in sibling modules.
 
 use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
@@ -38,12 +38,10 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateWrapperSetId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind;
-use crate::compiler_frontend::ast::templates::tir::overlays::{
-    TirSlotResolutionKind, TirWrapperApplicationMode,
-};
+use crate::compiler_frontend::ast::templates::tir::overlays::TirSlotResolutionKind;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
 };
@@ -76,16 +74,13 @@ use super::estimate::{
     bounded_output_estimate, record_tir_fold_output_estimate_miss, record_tir_fold_output_intern,
     reserve_tir_fold_output_buffer,
 };
-use super::wrappers::{
-    append_template_result_to_buffer, apply_wrapper_context_overlay_to_child_emission,
-    fold_conditional_child_wrappers_around_emission,
-};
-/// Rejects `$in` helper templates at the exact fold boundary where
+use super::wrappers::append_template_result_to_buffer;
+/// Rejects `in` helper templates at the exact fold boundary where
 /// they would otherwise render as ordinary string content.
 ///
 /// WHAT: every effective template source enters one of the fold-owned template
-/// entry points before its root is walked, including slot-resolution sources,
-/// wrapper-context wrappers and child-template references.
+/// entry points before its root is walked, including slot-resolution sources
+/// and child-template references.
 /// WHY: checking the selected template entry avoids scratch materialization,
 /// stale-source reads and repeated whole-descendant prepasses. Raw
 /// consumed `InsertContribution` nodes that aren't reachable from the effective
@@ -200,19 +195,18 @@ pub(crate) struct FoldedConstTemplatePattern {
 /// reconstruction. They have no portable text encoding.
 /// Text coalescing stops at resources and site roots. Public projection keeps
 /// slots, supplied guards and `InsertChild` boundaries: the receiving application
-/// still decides presence and which children inherit its decorators. The guard's
-/// span identifies the authored site if projection must refuse it.
+/// still decides presence. The guard's span identifies the authored site if
+/// projection must refuse it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FoldedConstTemplatePiece {
     /// A selected ordered run, including a selected empty splice. Replay shares
     /// the charged membership until local TIR takes ownership of the run.
     Members(Rc<FoldedOrderedMembers>),
     LocalSlot(TemplateIrNodeId),
-    /// Preserve a splice boundary when its decoration or its own fixed
-    /// capacity must survive local projection.
+    /// Preserve a splice boundary when its own fixed capacity must survive
+    /// local projection.
     Group {
         output: ConstructionOutput,
-        wrappers: Option<TemplateWrapperSetId>,
         span: Option<SourceSpan>,
         body: Vec<FoldedConstTemplatePiece>,
     },
@@ -231,10 +225,9 @@ pub(crate) enum FoldedConstTemplatePiece {
         occurrence: SlotOccurrenceId,
         selected_default: bool,
     },
-    /// A direct character insert child, after its own decoration but before
-    /// the receiving occurrence applies its edges.
+    /// A direct character insert child. It stays one contribution until the
+    /// receiving occurrence routes it.
     InsertChild {
-        skip_parent_child_wrappers: bool,
         body: Vec<FoldedConstTemplatePiece>,
     },
     SuppliedGuard {
@@ -282,17 +275,11 @@ fn charge_projection_pieces(
 pub(super) fn project_group(
     limits: Option<&TemplateOutputLimits>,
     output: ConstructionOutput,
-    wrappers: Option<TemplateWrapperSetId>,
     span: Option<SourceSpan>,
     body: Vec<FoldedConstTemplatePiece>,
 ) -> Result<Vec<FoldedConstTemplatePiece>, TemplateError> {
     charge_projection_pieces(limits, 1)?;
-    Ok(vec![FoldedConstTemplatePiece::Group {
-        output,
-        wrappers,
-        span,
-        body,
-    }])
+    Ok(vec![FoldedConstTemplatePiece::Group { output, span, body }])
 }
 
 /// Charge one executed template loop iteration to the shared const-execution meter.
@@ -967,7 +954,7 @@ impl FoldOutputState {
         Ok(())
     }
 
-    /// Append one unresolved `$supplied` guard this fold level originates.
+    /// Append one unresolved `if from` guard this fold level originates.
     ///
     /// WHAT: retains the guard key and its already-folded body pieces without contributing
     ///       output.
@@ -1075,20 +1062,11 @@ impl FoldOutputState {
 
 /// Optional virtual output inserted while one shared reducer walks a TIR tree.
 ///
-/// Normal folding has no insertion. Wrapper folding injects the already-folded child at one slot
-/// key, while aggregate-wrapper folding borrows the completed loop output at each marker.
+/// Normal folding has no insertion. Aggregate-wrapper folding borrows the completed loop
+/// output at each marker.
 #[derive(Clone, Copy)]
 pub(super) enum FoldInsertion<'a> {
     None,
-    Slot {
-        key: &'a SlotKey,
-        output: &'a ConstStringValue,
-        projection: Option<&'a [FoldedConstTemplatePiece]>,
-    },
-    OrderedSlot {
-        key: &'a SlotKey,
-        items: &'a OrderedTemplateItems,
-    },
     Aggregate {
         output: &'a ConstStringValue,
         projection: Option<&'a [FoldedConstTemplatePiece]>,
@@ -1298,8 +1276,8 @@ pub(crate) fn fold_prepared_const_template_pattern(
 ///       the exact view directly.
 /// WHY: the root and repeated structural child/source folds share one reducer
 ///      owner without preparing or classifying recursively. Parsed structural
-///      children and virtual injected-wrapper folds intentionally bypass this
-///      helper because their reduction semantics are different.
+///      children intentionally bypass this helper because their reduction
+///      semantics are different.
 fn fold_exact_view(
     fold_input: &FoldTraversalInput<'_, '_>,
     fold_context: &mut TirFoldContext<'_>,
@@ -1311,7 +1289,6 @@ fn fold_exact_view(
 
     let has_expression_overlay = view.context().expression_overlay.is_some();
     let has_slot_overlay = view.context().slot_resolution.is_some();
-    let has_wrapper_context = view.context().wrapper_context.is_some();
 
     // Attribute the overlay shape so callers can rank which overlay combinations
     // drive the view-native fold path.
@@ -1320,9 +1297,6 @@ fn fold_exact_view(
         (true, false) => increment_ast_counter(AstCounter::TirViewFoldOverlayExpressionOnly),
         (false, true) => increment_ast_counter(AstCounter::TirViewFoldOverlaySlotOnly),
         (true, true) => increment_ast_counter(AstCounter::TirViewFoldOverlayExpressionAndSlot),
-    }
-    if has_wrapper_context {
-        increment_ast_counter(AstCounter::TirViewFoldWrapperContextPresent);
     }
 
     fold_tir_template_with_view(fold_context, fold_input, None)
@@ -1333,8 +1307,8 @@ fn fold_exact_view(
 /// WHAT: the fold walker reads structural nodes from `store` but consults `view`
 ///       for effective expressions (dynamic-expression sites, branch selectors,
 ///       loop headers) and slot resolutions.
-/// WHY: view-native overlay reads let folding apply expression, slot, and
-///      wrapper-context overrides without mutating or cloning the store.
+/// WHY: view-native overlay reads let folding apply expression and slot
+///      overrides without mutating or cloning the store.
 pub(super) fn fold_tir_template_with_view(
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
@@ -1375,19 +1349,10 @@ pub(super) fn fold_tir_template_with_view(
         render_insertion.unwrap_or(FoldInsertion::None),
     )?;
 
-    let emission = build_emission_from_buffer(output_state, estimated_bytes, fold_context);
-    if emission.refusal.is_some() {
-        return Ok(emission);
+    let mut result = build_emission_from_buffer(output_state, estimated_bytes, fold_context);
+    if result.refusal.is_some() {
+        return Ok(result);
     }
-
-    let mut result = fold_conditional_child_wrappers_around_emission(
-        template.conditional_child_wrapper_set,
-        emission,
-        TirWrapperApplicationMode::IfChildEmits,
-        fold_input.projection_allowed_slot_insert_root == Some(template_id),
-        fold_context,
-        fold_input,
-    )?;
 
     let capacity_span = fold_input.receiver_span.or(template.span);
     if let ConstructionOutput::FixedText(collection_type) = ordered_output
@@ -1709,22 +1674,13 @@ pub(super) fn fold_tir_node_into_buffer(
 
         TemplateIrNodeKind::ChildTemplate {
             reference,
-            occurrence_id,
             ..
         } => {
-            let occurrence_context = fold_input
-                .view
-                .effective_wrapper_context(*occurrence_id)?
-                .cloned();
             let child = store.get_template(reference.root)
                 .ok_or_else(|| missing_template_diagnostic(reference.root))?;
             let fixed_text_render = node.ordered_role.is_none()
                 && !output_state.is_ordered()
                 && matches!(child.output, ConstructionOutput::FixedText(_));
-            let has_wrappers = child.conditional_child_wrapper_set.is_some()
-                || occurrence_context.as_ref().is_some_and(|context| {
-                    !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
-                });
             let receiver_span = fold_input.view.receiver_span(node, fold_input.receiver_span)?;
             let child_view = fold_input.view.structural_child(*reference)?;
             let child_input = &FoldTraversalInput {
@@ -1738,8 +1694,8 @@ pub(super) fn fold_tir_node_into_buffer(
                     types.collection_fixed_capacity(child.output.result_type()).is_some());
             if node.ordered_role.is_none()
                 && !fixed_receiver
-                && ((output_state.is_ordered() && !has_wrappers)
-                    || (fixed_text_render && node.is_head_receiver_application && !has_wrappers))
+                && (output_state.is_ordered()
+                    || (fixed_text_render && node.is_head_receiver_application))
             {
                 return fold_template_root_into_buffer(
                     reference.root, child.root, output_state, fold_context, child_input, insertion,
@@ -1748,11 +1704,7 @@ pub(super) fn fold_tir_node_into_buffer(
 
             let mut emission = if fixed_text_render {
                 fold_tir_template_with_view(fold_context, child_input, Some(insertion))?
-            } else if matches!(insertion, FoldInsertion::None)
-                || matches!(insertion, FoldInsertion::OrderedSlot { .. })
-                    && node.ordered_role == Some(OrderedContributionRole::StoreOne)
-            {
-                // A stored member owns its insertion, not the surrounding wrapper's.
+            } else if matches!(insertion, FoldInsertion::None) {
                 fold_child_view(fold_context, child_input)?
             } else {
                 fold_child_template_with_insertion(insertion, fold_context, child_input)?
@@ -1761,7 +1713,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 && let Some(body) = emission.projection_pieces.take()
             {
                 emission.projection_pieces = Some(project_group(
-                    output_state.limits.as_ref(), child.output, None, receiver_span.or(child.span), body,
+                    output_state.limits.as_ref(), child.output, receiver_span.or(child.span), body,
                 )?);
             }
             output_state.merge_provenance(&emission.provenance)?;
@@ -1774,50 +1726,24 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.refusal = emission.refusal;
                 return Ok(());
             }
-            let mut role = node.ordered_role;
-            let emission = if role == Some(OrderedContributionRole::StoreOne)
-                && output_state.is_ordered()
-                && occurrence_context.as_ref().is_some_and(|context| {
-                    !context.skip_parent_child_wrappers && context.inherited_wrapper_set.is_some()
-                })
-            {
-                let ordered = output_state.ordered.as_ref().ok_or_else(ordered_lane_mismatch)?;
-                let mut group = FoldOutputState::bounded(0, fold_context, fold_input);
-                group.enable_ordered_lane(ordered.collection_type, ordered.element_type, output_state.uses_live_members());
-                append_ordered_child(emission, OrderedContributionRole::StoreOne, &mut group, fold_context, node.span, child.is_receiver_application)?;
-                role = None;
-                build_emission_from_buffer(group, 0, fold_context)
-            } else {
-                emission
-            };
-
-            let mut wrapped_emission = apply_wrapper_context_overlay_to_child_emission(
-                emission,
-                fold_context,
-                fold_input,
-                occurrence_context.as_ref(),
-            )?;
-            output_state.merge_provenance(&wrapped_emission.provenance)?;
-
-            if let Some(role) = role {
-                return Ok(append_ordered_child(wrapped_emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
+            if let Some(role) = node.ordered_role {
+                return Ok(append_ordered_child(emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
             }
             // A text insert still has an unknown receiving wrapper. Its selected
             // child must not coalesce with an adjacent child or literal text.
             if fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
-                && let Some(body) = &mut wrapped_emission.projection_pieces
+                && let Some(body) = &mut emission.projection_pieces
                 && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))
-                && wrapped_emission.refusal.is_none()
-                && (wrapped_emission.emission.emitted_output() || !body.is_empty())
+                && emission.refusal.is_none()
+                && (emission.emission.emitted_output() || !body.is_empty())
             {
                 output_state.charge_piece()?;
                 let pieces = output_state.projection_pieces.as_mut().ok_or_else(FoldOutputState::missing_projection)?;
                 pieces.push(FoldedConstTemplatePiece::InsertChild {
-                    skip_parent_child_wrappers: child.style.skip_parent_child_wrappers,
                     body: std::mem::take(body),
                 });
             }
-            Ok(append_template_result_to_buffer(wrapped_emission, output_state, fold_context)?)
+            Ok(append_template_result_to_buffer(emission, output_state, fold_context)?)
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
@@ -1830,7 +1756,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 return Ok(());
             }
             let mut body_state = FoldOutputState::for_output(
-                fold_input.view.root_template()?.output, 0, fold_context, fold_input,
+                output_state.construction_output(), 0, fold_context, fold_input,
             );
             fold_tir_node_into_buffer(*body, &mut body_state, fold_context, fold_input, FoldInsertion::None)?;
             let folded_body = build_emission_from_buffer(body_state, 0, fold_context);
@@ -1850,28 +1776,6 @@ pub(super) fn fold_tir_node_into_buffer(
 
         TemplateIrNodeKind::Slot { placeholder } => {
             let occurrence_closed = placeholder.closed;
-            if !occurrence_closed {
-                if let FoldInsertion::OrderedSlot { key, items } = insertion
-                    && key == &placeholder.key
-                {
-                    return Ok(output_state.replay_ordered_items(items)?);
-                }
-                if let FoldInsertion::Slot {
-                    key,
-                    output,
-                    projection,
-                } = insertion
-                    && key == &placeholder.key
-                {
-                    if output_state.projection_pieces.is_some() {
-                        output_state.append_pieces(projection)?;
-                    }
-                    output_state.append_emission_value(output, fold_context.string_table);
-                    output_state.emitted_output = true;
-                    return Ok(());
-                }
-            }
-
             let resolution = if occurrence_closed {
                 None
             } else {
@@ -2031,7 +1935,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.emitted_output = true;
                 Ok(())
             }
-            FoldInsertion::None | FoldInsertion::Slot { .. } | FoldInsertion::OrderedSlot { .. } => Err(
+            FoldInsertion::None => Err(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction,
                     "TIR fold: AggregateOutput marker reached a fold site outside a loop aggregate wrapper.",
                 )
@@ -2083,22 +1987,12 @@ fn fold_tir_dynamic_expression(
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
     // Only an open slot loop binds projected item and index reads.
-    if fold_input.projection_enabled && fold_context.open_slot_loops != 0 {
-        if let Some(read) = projected_loop_read(expression, ordered_role, fold_context)? {
-            output_state.append_loop_read(read)?;
-            return Ok(());
-        }
-        if let Some(loop_span) =
-            projected_loop_binding_span_in_expression(expression, fold_context)?
-        {
-            let operation_span = fold_context.expression_builder.view(expression)?.span();
-            let diagnostic = templates::invalid_template_structure(
-                InvalidTemplateStructureReason::SlotLoopUnsupportedOperation,
-                operation_span,
-            )
-            .with_label(Some(loop_span), None);
-            return Err(diagnostic.into());
-        }
+    if fold_input.projection_enabled
+        && fold_context.open_slot_loops != 0
+        && let Some(read) = projected_loop_read(expression, ordered_role, fold_context)?
+    {
+        output_state.append_loop_read(read)?;
+        return Ok(());
     }
     if inline && store.is_skipped_inline_fold(expression) {
         return Ok(
@@ -2915,39 +2809,13 @@ fn projected_loop_read(
     }
 }
 
-fn projected_loop_binding_span_in_expression(
-    expression: ExprId,
-    fold_context: &TirFoldContext<'_>,
-) -> Result<Option<SourceSpan>, TemplateError> {
-    let mut pending = vec![expression];
-    while let Some(id) = pending.pop() {
-        let view = fold_context.expression_builder.view(id)?;
-        if let ExpressionOperationView::Reference(path) = view.operation() {
-            let binding = fold_context
-                .bindings
-                .iter()
-                .rev()
-                .find(|binding| binding.path == path);
-            if let Some(binding) = binding {
-                match &binding.value {
-                    TemplateBindingValue::LoopItem { loop_span, .. }
-                    | TemplateBindingValue::LoopIndex { loop_span, .. } => return Ok(*loop_span),
-                    _ => {}
-                }
-            }
-        }
-        view.visit_children(|child| pending.push(child.id()));
-    }
-    Ok(None)
-}
-
 pub(super) fn fold_slot_loop_source(
     source: TemplateIrNodeId,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<TemplateFoldResult> {
     let node = fold_input.view.effective_node(source)?;
-    let TemplateIrNodeKind::ChildTemplate { reference, .. } = &node.kind else {
+    let TemplateIrNodeKind::ChildTemplate { reference } = &node.kind else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::ConstantEvaluation,
             "TIR fold: slot-loop source was not a child template.",

@@ -11,12 +11,12 @@
 p #= [points:]
 l #= [logos:]
 e #= [empties, []:]
-g #[I32] = [gate:[$in flag:]]
+g #[I32] = [gate:[in flag:]]
 
 -- Local twins for the imported typed collection wrappers.
-numbers_local #[I32] = [:[0][$slot 1 = [7]]]
-pair_local #[I32] = [:[$slot 1][$slot 2]]
-rows_local #[[I32]] = [:[[0]][$slot]]
+numbers_local #[I32] = [:[0][from 1 = [7]]]
+pair_local #[I32] = [:[from 1][from 2]]
+rows_local #[[I32]] = [:[[0]][from]]
 
 render_values {values [I32] -> String:
     return [loop values |value|:<[value]>]

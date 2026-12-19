@@ -25,7 +25,7 @@ fn colon_templates_choose_their_receiver_before_materialising() {
             "3 items",
         ),
         (
-            "count #I32 = 3\np #= [:<p>[$slot]</p>]\nlabel #= [p:[count]]\nresult = label\n",
+            "count #I32 = 3\np #= [:<p>[from]</p>]\nlabel #= [p:[count]]\nresult = label\n",
             "<p>3</p>",
         ),
     ] {
@@ -185,7 +185,7 @@ fn ordered_heads_store_named_values_without_replaying_their_initializers() {
 fn pending_slot_keeps_a_named_generic_result_in_its_numeric_family() {
     let source = "identity type T {v T -> T: return v}\n\
                   take {v F32 -> F32: return v}\n\
-                  run {-> I32:\n    value ~= 1.5\n    other = identity(1)\n    output = [[:[value][$slot]]:[other]]\n    seen = take(value)\n    return 1\n}\n";
+                  run {-> I32:\n    value ~= 1.5\n    other = identity(1)\n    output = [[:[value][from]]:[other]]\n    seen = take(value)\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -201,7 +201,7 @@ fn pending_slot_entry_conflicts_use_the_direct_reference_in_source_order() {
         format!(
             "take {{v U64 -> U64: return v}}\nsmall {{v I32 -> I32: return v}}\n\
              run {{-> I32:\n    value ~= 4294967296\n    other ~= 3\n    {before}\
-             \n    output = [[:[value][$slot]]:[[{entries}]]]\n    {after}\n    return 1\n}}\n"
+             \n    output = [[:[value][from]]:[[{entries}]]]\n    {after}\n    return 1\n}}\n"
         )
     };
     for (source, first, second) in [
@@ -261,10 +261,10 @@ fn pending_slot_entry_conflicts_use_the_direct_reference_in_source_order() {
 #[test]
 fn empty_rows_cannot_lend_a_sibling_type_back_to_the_slot_receiver() {
     for application in [
-        "[[[[value]]:[$slot]]:[[[[]], [[wide]]]]]",
-        "[[[[value]]:[$slot]]:[[[[wide]], [[]]]]]",
-        "[[:[value][$slot]]:[[..[], wide]]]",
-        "[[:[value][$slot]]:[[wide, ..[]]]]",
+        "[[[[value]]:[from]]:[[[[]], [[wide]]]]]",
+        "[[[[value]]:[from]]:[[[[wide]], [[]]]]]",
+        "[[:[value][from]]:[[..[], wide]]]",
+        "[[:[value][from]]:[[wide, ..[]]]]",
     ] {
         let program = |constraint: &str| {
             format!(
@@ -435,8 +435,8 @@ fn shared_control_spread_conflicts_with_authored_siblings_even_when_inactive() {
 #[test]
 fn an_inactive_wrapped_control_still_checks_the_text_prefix() {
     for source in [
-        "card #= [:<p>[$slot]</p>]\nout #= [:[false, card, if false:[7]]]\n",
-        "card #= [:<p>[$slot]</p>]\ncheck {n I32 -> Bool: return false }\nf {:\n    n = 3\n    out = [:[check(n), card, if false:[7]]]\n}\n",
+        "card #= [:<p>[from]</p>]\nout #= [:[false, card, if false:[7]]]\n",
+        "card #= [:<p>[from]</p>]\ncheck {n I32 -> Bool: return false }\nf {:\n    n = 3\n    out = [:[check(n), card, if false:[7]]]\n}\n",
     ] {
         let error = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -547,7 +547,7 @@ fn both_operand_states_reject_ordered_values_in_text() {
     for (parameter, declaration) in [("n I64", ""), ("", "n = 3\n    ")] {
         for expression in ["[:value [[..[:[n]]]]]", "[card:[[..[:[n]]]]]"] {
             let source = format!(
-                "card #= [:<p>[$slot]</p>]\nf {{{parameter}:\n    {declaration}out = {expression}\n    take(n)\n}}\ntake {{n I64:}}\n"
+                "card #= [:<p>[from]</p>]\nf {{{parameter}:\n    {declaration}out = {expression}\n    take(n)\n}}\ntake {{n I64:}}\n"
             );
             let error = parse_single_file_ast_diagnostic(&source);
             assert_ast_diagnostic(

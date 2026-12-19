@@ -1075,13 +1075,13 @@ pub(super) fn fold_tir_loop(
                 if let Some(item) = &bindings.item {
                     projected_bindings.push(TemplateFoldBinding {
                         path: item.id,
-                        value: TemplateBindingValue::LoopItem { loop_span, level },
+                        value: TemplateBindingValue::LoopItem { level },
                     });
                 }
                 if let Some(index) = &bindings.index {
                     projected_bindings.push(TemplateFoldBinding {
                         path: index.id,
-                        value: TemplateBindingValue::LoopIndex { loop_span, level },
+                        value: TemplateBindingValue::LoopIndex { level },
                     });
                 }
                 let previous_bindings = fold_context.push_bindings(projected_bindings);
@@ -1366,7 +1366,7 @@ pub(super) fn fold_tir_loop(
 /// WHAT: true when the wrapper is the `AggregateOutput` marker, possibly under single-child
 ///       sequences left by receiver application.
 /// WHY: a loop without head content still owns a wrapper subtree; refusing guards through it
-///      would reject ordinary `[loop ...: [$supplied ...]]` receivers for no lost output.
+///      would reject ordinary `[loop ...: [if from ...]]` receivers for no lost output.
 fn aggregate_wrapper_is_marker_only(store: &TemplateIrStore, wrapper: TemplateIrNodeId) -> bool {
     match store.get_node(wrapper).map(|node| &node.kind) {
         Some(TemplateIrNodeKind::AggregateOutput) => true,

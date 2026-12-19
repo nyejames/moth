@@ -5,8 +5,6 @@
 //! WHY: every TIR reference is local to the AST module that owns its store, so
 //! no store qualification is needed to resolve it.
 
-use std::fmt;
-
 pub(crate) use super::ids::TemplateIrId;
 use super::overlays::TemplateViewContext;
 use super::view::TemplateTirPhase;
@@ -47,33 +45,6 @@ impl TemplateTirChildReference {
     pub(crate) fn with_context(self, context: TemplateViewContext) -> Self {
         Self { context, ..self }
     }
-}
-
-/// Effective identity for a wrapper template in a wrapper set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct TemplateWrapperReference {
-    pub(crate) root: TemplateIrId,
-    pub(crate) phase: TemplateTirPhase,
-    pub(crate) context: TemplateViewContext,
-}
-
-impl TemplateWrapperReference {
-    pub(crate) fn new(
-        root: TemplateIrId,
-        phase: TemplateTirPhase,
-        context: TemplateViewContext,
-    ) -> Self {
-        Self {
-            root,
-            phase,
-            context,
-        }
-    }
-
-    /// Converts an unchanged wrapper reference into a structural child reference.
-    pub(crate) fn into_structural_child_reference(self) -> TemplateTirChildReference {
-        TemplateTirChildReference::new(self.root, self.phase, self.context)
-    }
 
     /// Converts a completed slot application into its exact composed child reference.
     ///
@@ -81,34 +52,11 @@ impl TemplateWrapperReference {
     /// root. A parsed wrapper cannot authorise structural overlays merely because composition
     /// advances the derived root to `Composed`. Expression overlays also remain owned by the
     /// surrounding structural view rather than becoming wrapper authority.
-    pub(crate) fn into_composed_child_reference(
-        self,
-        derived_root: TemplateIrId,
-    ) -> TemplateTirChildReference {
-        let wrapper_context = self
-            .phase
-            .is_at_least(TemplateTirPhase::Composed)
-            .then_some(self.context.wrapper_context)
-            .flatten();
-
-        TemplateTirChildReference::new(
+    pub(crate) fn composed(derived_root: TemplateIrId) -> Self {
+        Self::new(
             derived_root,
             TemplateTirPhase::Composed,
-            TemplateViewContext {
-                expression_overlay: None,
-                slot_resolution: None,
-                wrapper_context,
-            },
-        )
-    }
-}
-
-impl fmt::Display for TemplateWrapperReference {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "TemplateWrapperReference({}, phase={:?}, context={:?})",
-            self.root, self.phase, self.context
+            TemplateViewContext::default(),
         )
     }
 }

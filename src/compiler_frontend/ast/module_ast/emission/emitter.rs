@@ -67,11 +67,11 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity,
     GenericSubstitutionDiagnostic, InvalidTemplateStructureReason, PreparedFailure,
 };
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet, SourceDirectiveKind,
-    SourceOperandFoldResources, constraint_directive_spans, fold_source_directive_operand,
-    source_constraints_from_annotations,
+    ConstraintDirectiveSpans, SourceConstraintSet, SourceDirectiveKind, SourceOperandFoldResources,
+    constraint_directive_spans, fold_source_directive_operand, source_constraints_from_annotations,
 };
 use std::sync::Arc;
 
@@ -1879,23 +1879,27 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         if matches!(root_kind, TemplateType::Comment) {
             let diagnostic = templates::note_outside_template_body(
                 string_table.intern("note"),
-                template.body_only_directive_span.or(template.span),
+                template
+                    .body_only_directive_span
+                    .map_or(template.span, |cover| cover.anchor),
             );
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
 
-        // A `$supplied` guard is a child of a template body. A direct source fragment is not a
+        // A `if from` guard is a child of a template body. A direct source fragment is not a
         // body, so reject it before preparation can fold the guard's selected content as an
         // ordinary root template.
         if matches!(root_kind, TemplateType::Supplied(_)) {
-            let diagnostic = templates::supplied_outside_template_body(
-                string_table.intern(SUPPLIED_DIRECTIVE_NAME),
-                template.body_only_directive_span.or(template.span),
+            let diagnostic = templates::presence_guard_outside_template_body(
+                string_table.intern(PRESENCE_GUARD_SPELLING),
+                template
+                    .body_only_directive_span
+                    .unwrap_or_else(|| template.span.into()),
             );
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
 
-        // A direct active-root `[$in name: ...]` is a builder contribution, not an escaped
+        // A direct active-root `[in name: ...]` is a builder contribution, not an escaped
         // template-composition helper. Recognise only this exact shallow shape before the
         // ordinary helper rejection below; nested and stored helpers keep their existing paths.
         if let Some(schema) = self.context.builder_root_slots {

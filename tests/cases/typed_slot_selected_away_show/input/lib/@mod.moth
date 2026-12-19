@@ -1,2 +1,2 @@
 $export
-ancestry #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]
+ancestry #[I32] = [:[if from flag:[9]][if from show:[if false:[from flag]]]]

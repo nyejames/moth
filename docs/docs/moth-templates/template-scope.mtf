@@ -75,7 +75,7 @@ The qualified expression inserts the helper's string.
 
 ### Nested templates
 
-Nested templates inside a `.mtf` body are valid. A nested template with no explicit directive defaults to `$md`. Any explicit directive (such as `$raw`, `$fresh`, `$html`, `$code`, `$css` or `$escape_html`) overrides the moth template Markdown default for that nested template.
+Nested templates inside a `.mtf` body are valid. A nested template with no explicit directive defaults to `$md`. Any explicit directive (such as `$raw`, `$html`, `$code`, `$css` or `$escape_html`) overrides the moth template Markdown default for that nested template.
 
 [codeblock, $code "text":
     [$raw: <div>Raw HTML output</div>]
@@ -103,7 +103,7 @@ Moth template bodies are const-required. There is no runtime capture. The entire
 
 ### Allowed template directives
 
-Formatting and child-selection directives available in the compile-time template environment are valid inside `.mtf`. This includes `$md`, `$raw`, `$fresh`, `$html`, `$code`, `$css` and `$escape_html`.
+Formatting directives available in the compile-time template environment are valid inside `.mtf`. This includes `$md`, `$raw`, `$html`, `$code`, `$css` and `$escape_html`.
 
 A `.mtf` file produces one fixed `content` constant. It cannot expose its own slot receiver or contribute a builder root slot.
 

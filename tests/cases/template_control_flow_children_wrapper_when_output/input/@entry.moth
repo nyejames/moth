@@ -1,9 +1,0 @@
-list #= [$before [:<li class="wrapped-child">], $after [:</li>]:
-    <ul>[$slot]</ul>
-]
-
-~[list:
-    [if true:
-        visible child
-    ]
-]

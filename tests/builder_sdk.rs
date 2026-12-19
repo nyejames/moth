@@ -1894,7 +1894,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     let ui_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         ui_dir.path().join("@package.moth"),
-        "$export\nrender type T {x String, value T  -> String:\n    return [\n        $in style: [x]\n    ]\n}\n",
+        "$export\nrender type T {x String, value T  -> String:\n    return [\n        in style: [x]\n    ]\n}\n",
     )
     .expect("should write package source");
     let builder = UiPackageBuilder {
@@ -1907,7 +1907,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     assert!(messages.contains("MOTH-SYNTAX-0022"), "{messages}");
     assert!(
         messages.contains("|@package.moth|4:9|"),
-        "the diagnostic must name the authored `$in` in the donor package: {messages}"
+        "the diagnostic must name the authored `in` in the donor package: {messages}"
     );
 }
 
@@ -1916,13 +1916,13 @@ fn registered_package_generic_late_template_diagnostics_name_donor_site() {
     for (shape, package_source, code, site) in [
         (
             "nested insert",
-            "$export\nrender type T {text String, value T  -> String:\n    return [:[$in style:[text]]]\n}\n",
+            "$export\nrender type T {text String, value T  -> String:\n    return [:[in style:[text]]]\n}\n",
             "MOTH-RULE-0052",
             "|@package.moth|3:12|",
         ),
         (
             "const return",
-            "$export\nrender type T {text String, value T  -> String:\n    return [\n        $in style: [: red]\n    ]\n}\n",
+            "$export\nrender type T {text String, value T  -> String:\n    return [\n        in style: [: red]\n    ]\n}\n",
             "MOTH-SYNTAX-0022",
             "|@package.moth|4:9|",
         ),

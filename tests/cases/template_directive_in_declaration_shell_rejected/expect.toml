@@ -1,12 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0021"]
-message_contains = ["Template directive 'slot' can only appear in a template head, not in source code."]
+diagnostic_codes = ["MOTH-SYNTAX-0030"]
+message_contains = ["`from` is only valid in a template head."]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0021"
-reason = "invalid_template_directive.wrong_context"
+code = "MOTH-SYNTAX-0030"
+reason = "invalid_statement_position.from_outside_template_head"
 path = "input/@entry.moth"
 line = 2
 column = 5

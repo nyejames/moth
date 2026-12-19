@@ -1,0 +1,7 @@
+Product = |price I32|
+format_price #{price I32 -> String: return [:[price] GBP]}
+
+probe_7 #String = [loop from [I32] |stride|:
+    [loop 0 to 4 by stride |n|:[n]]
+]
+[:[probe_7:]]

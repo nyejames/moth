@@ -243,8 +243,16 @@ peer context. Explicit cast operands resolve independently.
 `Dec` exponentiation has one separate boundary:
 
 [table:
-    [th: [: Base] [: Exponent type] [: Result]]
-    [td: [: DecN] [: I32] [: DecN]]
+    [th:
+        [: Base]
+        [: Exponent type]
+        [: Result]
+    ]
+    [td:
+        [: DecN]
+        [: I32]
+        [: DecN]
+    ]
 ]
 
 An explicit `Dec` receiver reaches the power base but not the exponent. A raw

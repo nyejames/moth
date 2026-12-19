@@ -1,4 +1,4 @@
-row #= [:<li class="per-iteration">[$slot]</li>]
+row #= [:<li class="per-iteration">[from]</li>]
 
 [:
     <ul>

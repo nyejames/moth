@@ -1,6 +1,6 @@
 //! Central TIR storage.
 //!
-//! `TemplateIrStore` owns every TIR template, node, wrapper set, overlay and
+//! `TemplateIrStore` owns every TIR template, node, overlay and
 //! slot-plan entry in contiguous private vectors. Consumers obtain cheap `Copy`
 //! IDs and use checked lookup or named mutation APIs.
 //!
@@ -33,8 +33,8 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId,
-    TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
+    ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
+    TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
@@ -45,9 +45,8 @@ use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     RetainedRangeHeaderRecord, RetainedSelectorRecord,
 };
 use crate::compiler_frontend::ast::templates::tir::overlays::{
-    TirExpressionOverlay, TirSlotResolutionOverlay, TirWrapperContextOverlay,
+    TirExpressionOverlay, TirSlotResolutionOverlay,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateTirReference,
 };
@@ -56,7 +55,6 @@ use crate::compiler_frontend::ast::templates::tir::summary::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use rustc_hash::FxHashMap;
@@ -71,18 +69,6 @@ use slot_plans::SlotPlanSlot;
 // -------------------------
 //  Side-table types
 // -------------------------
-
-/// A reusable set of child-wrapper template refs.
-///
-/// Wrapper sets store effective wrapper references (root, phase and
-/// value-carried context). A wrapper's effective identity is not only its
-/// structural root.
-#[derive(Clone, Debug)]
-pub(crate) struct TemplateWrapperSet {
-    /// Effective wrapper refs, innermost to outermost as stored on the AST
-    /// `Template`.
-    pub(crate) wrappers: Vec<TemplateWrapperReference>,
-}
 
 /// The application owns the prefix. Inherited wrapper arguments follow it
 /// for replay but do not acquire the application's scheduling obligations.
@@ -121,7 +107,6 @@ struct InlineTemplateOccurrence {
 #[derive(Debug)]
 pub(crate) struct TemplateIrStore {
     next_slot_occurrence: u32,
-    next_child_template_occurrence: u32,
     next_expression_site: u32,
     next_numeric_template_intake: u32,
 
@@ -131,11 +116,9 @@ pub(crate) struct TemplateIrStore {
         Rc<super::slot_layout::TirSlotSchema>,
     >,
     nodes: Vec<TemplateIrNode>,
-    wrapper_sets: Vec<TemplateWrapperSet>,
     slot_plans: Vec<SlotPlanSlot>,
     expression_overlays: Vec<TirExpressionOverlay>,
     slot_resolution_overlays: Vec<TirSlotResolutionOverlay>,
-    wrapper_context_overlays: Vec<TirWrapperContextOverlay>,
     pub(super) numeric_template_intakes: Vec<NumericTemplateIntakeRecord>,
     pub(super) numeric_intake_index: NumericTemplateIntakeIndex,
     /// Retained range loop headers whose operands complete at the owning body root.
@@ -167,20 +150,20 @@ pub(crate) struct TemplateIrStore {
     /// Facts tied to the authored use. A binding read or function result has
     /// its own expression identity and does not inherit an inline boundary.
     inline_template_occurrences: FxHashMap<ExprId, InlineTemplateOccurrence>,
-    /// Authored name of an `$in` contribution that came from a named constant.
+    /// Authored name of an `in` contribution that came from a named constant.
     ///
     /// WHAT: maps one `InsertContribution` node to the source-visible name the author wrote.
-    /// WHY: a contribution references the reusable `$in` helper template, so the authored
+    /// WHY: a contribution references the reusable `in` helper template, so the authored
     ///      name is not recoverable from the node or its helper. Diagnostics that reject an
     ///      escaped insert name the authored constant instead of the helper definition.
     insert_contribution_names: FxHashMap<TemplateIrNodeId, StringId>,
-    /// Authored `$in` token spans for slot insert helper templates.
+    /// Authored `in` token spans for slot insert helper templates.
     ///
     /// WHAT: maps one slot insert helper template to its authored directive site.
     /// WHY: only slot insert helpers need the site, so a sparse side table keeps the
     ///      optional span out of every `TemplateIr` row.
     slot_insert_directive_spans: FxHashMap<TemplateIrId, SourceSpan>,
-    /// Routed payloads a composed wrapper application dropped because only `$supplied`
+    /// Routed payloads a composed wrapper application dropped because only `if from`
     /// guards consume their keys.
     ///
     /// WHAT: maps one template to its range of discarded payload nodes in
@@ -221,17 +204,14 @@ impl TemplateIrStore {
     pub(crate) fn new() -> Self {
         Self {
             next_slot_occurrence: 0,
-            next_child_template_occurrence: 0,
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::new(),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
-            wrapper_sets: Vec::new(),
             slot_plans: Vec::new(),
             expression_overlays: Vec::new(),
             slot_resolution_overlays: Vec::new(),
-            wrapper_context_overlays: Vec::new(),
             numeric_template_intakes: Vec::new(),
             numeric_intake_index: NumericTemplateIntakeIndex::default(),
             retained_range_headers: Vec::new(),
@@ -260,17 +240,14 @@ impl TemplateIrStore {
 
         Self {
             next_slot_occurrence: 0,
-            next_child_template_occurrence: 0,
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             templates: Vec::with_capacity(template_capacity),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
-            wrapper_sets: Vec::with_capacity(side_capacity),
             slot_plans: Vec::with_capacity(side_capacity),
             expression_overlays: Vec::with_capacity(side_capacity),
             slot_resolution_overlays: Vec::with_capacity(side_capacity),
-            wrapper_context_overlays: Vec::with_capacity(side_capacity),
             numeric_template_intakes: Vec::new(),
             numeric_intake_index: NumericTemplateIntakeIndex::default(),
             retained_range_headers: Vec::new(),
@@ -382,15 +359,6 @@ impl TemplateIrStore {
         id
     }
 
-    pub(crate) fn next_child_template_occurrence_id(&mut self) -> ChildTemplateOccurrenceId {
-        let id = ChildTemplateOccurrenceId::new(self.next_child_template_occurrence as usize);
-        self.next_child_template_occurrence = self
-            .next_child_template_occurrence
-            .checked_add(1)
-            .expect("child-template occurrence counter overflow; this is a compiler bug");
-        id
-    }
-
     /// Issues the next dense numeric template intake site ID.
     ///
     /// WHAT: the site indexes the store's intake table, which appends records in this order.
@@ -451,10 +419,6 @@ impl TemplateIrStore {
         self.nodes.len()
     }
 
-    fn allocated_child_template_occurrence_count(&self) -> usize {
-        self.next_child_template_occurrence as usize
-    }
-
     fn allocated_expression_site_count(&self) -> usize {
         self.next_expression_site as usize
     }
@@ -470,41 +434,15 @@ impl TemplateIrStore {
     /// Versions an existing store-owned template around a new structural root.
     ///
     /// Recomputes structural summary facts from `new_root`. Style, kind,
-    /// source span, wrapper set and committed runtime-plan identity stay with the
-    /// source. Head-node and wrapper counts are preserved or replaced only
-    /// through [`DerivedTemplateMetadata`].
+    /// source span, head counts and committed runtime-plan identity stay with the source.
     pub(crate) fn push_structurally_derived_template(
         &mut self,
         source: TemplateIrId,
         new_root: TemplateIrNodeId,
-        metadata: DerivedTemplateMetadata,
     ) -> Result<TemplateIrId, InfrastructureFailure> {
         self.validate_derived_publication(source, new_root)?;
         let summary = summarize_existing_root(self, new_root)?;
-        let derived = self.derived_template(source, new_root, summary, metadata)?;
-        Ok(self.publish_derived_template(source, derived))
-    }
-
-    /// Versions an existing store-owned template around a new structural root
-    /// whose exact summary the caller already established.
-    ///
-    /// WHAT: publishes the derived template from `summary` instead of walking
-    ///       `new_root` again.
-    /// WHY: runtime wrapper fill passes version a prepared source around rebuilt
-    ///      fill paths only. The unchanged prefix and suffix edges are already
-    ///      validated and summarized by that source, so re-deriving their facts
-    ///      per child would make publication linear in the whole decorator.
-    ///      Callers must pass the summary `summarize_existing_root` would produce:
-    ///      validated source facts combined with the pass's replacements.
-    pub(crate) fn push_derived_template_with_summary(
-        &mut self,
-        source: TemplateIrId,
-        new_root: TemplateIrNodeId,
-        summary: TemplateIrSummary,
-        metadata: DerivedTemplateMetadata,
-    ) -> Result<TemplateIrId, InfrastructureFailure> {
-        self.validate_derived_publication(source, new_root)?;
-        let derived = self.derived_template(source, new_root, summary, metadata)?;
+        let derived = self.derived_template(source, new_root, summary)?;
         Ok(self.publish_derived_template(source, derived))
     }
 
@@ -518,7 +456,6 @@ impl TemplateIrStore {
         source: TemplateIrId,
         new_root: TemplateIrNodeId,
         plan: TemplateSlotPlanId,
-        metadata: DerivedTemplateMetadata,
     ) -> Result<TemplateIrId, InfrastructureFailure> {
         self.validate_derived_publication(source, new_root)?;
         if self.get_slot_plan(plan).is_none() {
@@ -531,7 +468,7 @@ impl TemplateIrStore {
         }
 
         let summary = summarize_runtime_slot_representation(self, new_root, plan)?;
-        let mut derived = self.derived_template(source, new_root, summary, metadata)?;
+        let mut derived = self.derived_template(source, new_root, summary)?;
         derived.runtime_slot_plan = None;
         let template_id = self.publish_derived_template(source, derived);
         self.attach_runtime_slot_plan(template_id, plan)?;
@@ -578,7 +515,6 @@ impl TemplateIrStore {
         source: TemplateIrId,
         new_root: TemplateIrNodeId,
         mut summary: TemplateIrSummary,
-        metadata: DerivedTemplateMetadata,
     ) -> Result<TemplateIr, InfrastructureFailure> {
         let source_template = self.get_template(source).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -586,7 +522,8 @@ impl TemplateIrStore {
                 format!("TIR store cannot derive from unknown source template {source}."),
             )
         })?;
-        apply_derived_metadata(&mut summary, source_template, metadata);
+        summary.head_node_count = source_template.summary.head_node_count;
+        summary.wrapper_count = source_template.summary.wrapper_count;
 
         Ok(TemplateIr {
             root: new_root,
@@ -596,7 +533,6 @@ impl TemplateIrStore {
             summary,
             span: source_template.span,
             declaration_site: source_template.declaration_site,
-            conditional_child_wrapper_set: source_template.conditional_child_wrapper_set,
             runtime_slot_plan: source_template.runtime_slot_plan,
             output: source_template.output,
             is_receiver_application: source_template.is_receiver_application,
@@ -660,7 +596,7 @@ impl TemplateIrStore {
         Ok(())
     }
 
-    /// Retains the authored `$in` token span for one parsed slot insert template.
+    /// Retains the authored `in` token span for one parsed slot insert template.
     pub(crate) fn set_slot_insert_directive_span(
         &mut self,
         id: TemplateIrId,
@@ -697,32 +633,13 @@ impl TemplateIrStore {
         Ok(())
     }
 
-    pub(crate) fn set_conditional_child_wrapper_set(
-        &mut self,
-        id: TemplateIrId,
-        wrapper_set: TemplateWrapperSetId,
-    ) -> Result<(), InfrastructureFailure> {
-        if self.get_wrapper_set(wrapper_set).is_none() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "TIR store cannot attach missing wrapper set {wrapper_set} to template {id}."
-                ),
-            ));
-        }
-
-        let template = self.template_mut(id)?;
-        template.conditional_child_wrapper_set = Some(wrapper_set);
-        Ok(())
-    }
-
     pub(crate) fn push_node(&mut self, node: TemplateIrNode) -> TemplateIrNodeId {
         let id = TemplateIrNodeId::new(self.nodes.len());
         self.nodes.push(node);
         id
     }
 
-    /// Pushes an `$in` contribution node and records its authored name.
+    /// Pushes an `in` contribution node and records its authored name.
     ///
     /// WHAT: appends the contribution node, then stores the source-visible name when the
     ///       contribution came from one named constant.
@@ -802,8 +719,7 @@ impl TemplateIrStore {
             return None;
         };
         let (&receiver, prefix) = children.split_last()?;
-        let TemplateIrNodeKind::ChildTemplate { reference, .. } = &self.get_node(receiver)?.kind
-        else {
+        let TemplateIrNodeKind::ChildTemplate { reference } = &self.get_node(receiver)?.kind else {
             return None;
         };
         let contract = self.loop_heads.get(&reference.root)?;
@@ -872,37 +788,11 @@ impl TemplateIrStore {
         }
     }
 
-    pub(crate) fn push_wrapper_set(
-        &mut self,
-        wrapper_set: TemplateWrapperSet,
-    ) -> TemplateWrapperSetId {
-        let id = TemplateWrapperSetId::new(self.wrapper_sets.len());
-        self.wrapper_sets.push(wrapper_set);
-        id
-    }
-
-    pub(crate) fn push_or_reuse_wrapper_set(
-        &mut self,
-        wrappers: &[TemplateWrapperReference],
-    ) -> TemplateWrapperSetId {
-        for (index, existing) in self.wrapper_sets.iter().enumerate() {
-            if existing.wrappers == wrappers {
-                increment_ast_counter(AstCounter::TirWrapperSetReuseHits);
-                return TemplateWrapperSetId::new(index);
-            }
-        }
-
-        increment_ast_counter(AstCounter::TirWrapperSetsCreated);
-        self.push_wrapper_set(TemplateWrapperSet {
-            wrappers: wrappers.to_vec(),
-        })
-    }
-
     pub(crate) fn get_template(&self, id: TemplateIrId) -> Option<&TemplateIr> {
         self.templates.get(id.index())
     }
 
-    /// Returns the authored `$in` token span retained for one slot insert template.
+    /// Returns the authored `in` token span retained for one slot insert template.
     pub(crate) fn slot_insert_directive_span(&self, id: TemplateIrId) -> Option<SourceSpan> {
         self.slot_insert_directive_spans.get(&id).copied()
     }
@@ -950,7 +840,7 @@ impl TemplateIrStore {
         template_id: TemplateIrId,
     ) -> Result<(), InfrastructureFailure> {
         let node = self.node_mut(node_id)?;
-        let TemplateIrNodeKind::ChildTemplate { reference, .. } = &mut node.kind else {
+        let TemplateIrNodeKind::ChildTemplate { reference } = &mut node.kind else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 "TIR store cannot replace a non-child-template reference.",
@@ -966,7 +856,6 @@ impl TemplateIrStore {
     ) -> TemplateIrNodeKind {
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(child.root, child.phase, child.context),
-            occurrence_id: self.next_child_template_occurrence_id(),
         }
     }
 
@@ -1059,10 +948,6 @@ impl TemplateIrStore {
         Ok(())
     }
 
-    pub(crate) fn get_wrapper_set(&self, id: TemplateWrapperSetId) -> Option<&TemplateWrapperSet> {
-        self.wrapper_sets.get(id.index())
-    }
-
     /// Looks up the unique module-local slot placeholder for an occurrence ID.
     ///
     /// Public const-template projection uses this lookup to resolve the
@@ -1084,42 +969,4 @@ impl Default for TemplateIrStore {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Non-structural facts that a derived publication may preserve or replace.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DerivedTemplateMetadata {
-    pub(crate) head_node_count: DerivedCount,
-    pub(crate) wrapper_count: DerivedCount,
-}
-
-impl DerivedTemplateMetadata {
-    pub(crate) fn preserve_source() -> Self {
-        Self {
-            head_node_count: DerivedCount::PreserveSource,
-            wrapper_count: DerivedCount::PreserveSource,
-        }
-    }
-}
-
-/// Whether a non-structural count should stay with the source or be replaced.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum DerivedCount {
-    PreserveSource,
-    Replace(u32),
-}
-
-fn apply_derived_metadata(
-    summary: &mut TemplateIrSummary,
-    source: &TemplateIr,
-    metadata: DerivedTemplateMetadata,
-) {
-    summary.head_node_count = match metadata.head_node_count {
-        DerivedCount::PreserveSource => source.summary.head_node_count,
-        DerivedCount::Replace(count) => count,
-    };
-    summary.wrapper_count = match metadata.wrapper_count {
-        DerivedCount::PreserveSource => source.summary.wrapper_count,
-        DerivedCount::Replace(count) => count,
-    };
 }

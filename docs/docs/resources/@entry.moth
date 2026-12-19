@@ -11,9 +11,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Resources and file values"]]
-[$in description:["Naming project files with file paths, and what those paths evaluate to in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Resources and file values"]]
+[in description:["Naming project files with file paths, and what those paths evaluate to in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -32,9 +32,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:file-paths]
-        [$in title:File paths]
-        [$in advanced:[file_paths]]
+        [in key:file-paths]
+        [in title:File paths]
+        [in advanced:[file_paths]]
 
         [file_paths_basic]
     ]
@@ -42,9 +42,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:file-values]
-        [$in title:File values]
-        [$in advanced:[file_values]]
+        [in key:file-values]
+        [in title:File values]
+        [in advanced:[file_values]]
 
         [file_values_basic]
     ]
@@ -52,9 +52,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../packages/]
-        [$in previous_title:Packages and dependencies]
-        [$in next_path:../moth-templates/]
-        [$in next_title:Moth template files]
+        [in previous_path:../packages/]
+        [in previous_title:Packages and dependencies]
+        [in next_path:../moth-templates/]
+        [in next_title:Moth template files]
     ]
 ]

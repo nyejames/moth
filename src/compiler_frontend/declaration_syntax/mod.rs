@@ -22,10 +22,12 @@ pub(crate) mod r#struct;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    templates, token_lexical,
+    choices_control_flow, templates, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::{
+    InvalidStatementPositionReason, InvalidTemplateDirectiveReason,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -250,6 +252,18 @@ pub(crate) fn declaration_shell_token_error(
     else {
         return Ok(token_lexical::unexpected_end_of_file(None, span));
     };
+
+    // The structural template-head keywords name a slot, never a declaration member.
+    let template_head_keyword = match found.tag() {
+        TokenTag::FROM => Some(InvalidStatementPositionReason::FromOutsideTemplateHead),
+        TokenTag::IN => Some(InvalidStatementPositionReason::InOutsideTemplateHead),
+        _ => None,
+    };
+    if let Some(reason) = template_head_keyword {
+        return Ok(choices_control_flow::invalid_statement_position(
+            reason, span,
+        ));
+    }
 
     if found.tag() == TokenTag::STYLE_DIRECTIVE {
         let name_id = found.string_id();

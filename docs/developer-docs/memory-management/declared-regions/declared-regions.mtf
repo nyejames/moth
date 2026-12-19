@@ -132,12 +132,30 @@ statement loop, statement conditional/match or readiness selection. Each directl
 body receives a separate declared region:
 
 [table:
-    [th: [: Target] [: Region activation]]
-    [td: [: Plain `{ ... }` scope] [: One activation when the scope runs]]
-    [td: [: Statement loop] [: Fresh activation for each entered iteration]]
-    [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Statement `if` with `case` arms] [: The selected arm only]]
-    [td: [: Statement `if` with `when` arms] [: The selected offer or fallback body only]]
+    [th:
+        [: Target]
+        [: Region activation]
+    ]
+    [td:
+        [: Plain `{ ... }` scope]
+        [: One activation when the scope runs]
+    ]
+    [td:
+        [: Statement loop]
+        [: Fresh activation for each entered iteration]
+    ]
+    [td:
+        [: Binary statement `if`]
+        [: The selected branch only]
+    ]
+    [td:
+        [: Statement `if` with `case` arms]
+        [: The selected arm only]
+    ]
+    [td:
+        [: Statement `if` with `when` arms]
+        [: The selected offer or fallback body only]
+    ]
 ]
 
 An annotation does not recursively label nested bodies. It does not attach to

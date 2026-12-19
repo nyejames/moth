@@ -563,7 +563,6 @@ fn staged_annotation_charges_template_pieces_but_not_interned_text() {
                         receivers: Vec::new(),
                         // Each piece repeats the interned text. Only the piece list is copied.
                         pieces: vec![TemplatePiece::Text(ConstStringValue::Text(interned)); 1024],
-                        conditional_child_wrappers: Vec::new(),
                         folded_provenance: Default::default(),
                     }),
                     authored_insert: None,
@@ -624,7 +623,6 @@ fn template_occurrence_allocation_charges_boxed_sites_and_receiver_slice() {
         output: TemplateOutput::Text,
         receivers: Vec::new(),
         pieces: Vec::new(),
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     });
     let receivers = vec![

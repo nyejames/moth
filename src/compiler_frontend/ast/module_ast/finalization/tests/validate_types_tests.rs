@@ -681,7 +681,6 @@ fn template_with_dynamic_overlay(
     let context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     Template {
         tir_reference: TemplateTirReference {
@@ -816,7 +815,6 @@ fn finalized_template_with_site_overlay(
     let context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     Template {
         tir_reference: TemplateTirReference {

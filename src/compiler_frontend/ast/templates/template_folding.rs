@@ -28,8 +28,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::tir::{
     FoldedConstTemplatePiece, TemplateIrNodeId, TemplateIrStore, TemplatePreparationMode,
-    TemplateTirPhase, TemplateWrapperReference, TirView, TirViewIdentity, WrapperSlotRouting,
-    prepare_tir_view,
+    TemplateTirPhase, TirView, TirViewIdentity, prepare_tir_view,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -44,7 +43,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -272,17 +271,6 @@ pub(crate) struct TirFoldContext<'a> {
     pub(crate) bindings: Vec<TemplateFoldBinding>,
     pub(crate) source_scope: Option<&'a ScopeContext>,
     pub(crate) external_package_registry: Option<&'a ExternalPackageRegistry>,
-    /// Slot routing prepared for wrapper edges during this fold.
-    ///
-    /// A wrapper reference's slot schema depends only on the immutable TIR store and the
-    /// reference's exact context. Every direct child that inherits the same `$before`/`$after`
-    /// composite therefore reuses one entry instead of repeating the schema walk. Entries are
-    /// keyed by the exact reference, so reuse is a hash lookup rather than a scan over every
-    /// prepared edge. The map is fold-local preparation, not a cross-compilation result cache:
-    /// no entry outlives this fold, every fold context reads one store for its whole lifetime
-    /// and templates without inherited wrappers allocate none.
-    pub(crate) prepared_wrapper_slot_routing:
-        FxHashMap<TemplateWrapperReference, WrapperSlotRouting>,
     /// Optional executor callback for selected required-call expression sites.
     pub(crate) required_call_rewriter: Option<TirCallExecution<'a>>,
     /// Slot loops currently open in projected output.
@@ -399,7 +387,6 @@ impl<'a> TirFoldContext<'a> {
             template_work: None,
             bindings: Vec::new(),
             source_scope: None,
-            prepared_wrapper_slot_routing: FxHashMap::default(),
             required_call_rewriter: None,
             open_slot_loops: 0,
         }

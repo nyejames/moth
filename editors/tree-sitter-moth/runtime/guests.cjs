@@ -50,7 +50,7 @@ function expressionClose(construction, open) {
         for (const child of head.namedChildren) {
             if (child.isExtra) continue;
             const type = child.type;
-            if (type.endsWith("_directive") || type === "if_header" || type === "loop_header") return null;
+            if (type.endsWith("_directive") || type.startsWith("slot_") || type === "if_header" || type === "loop_header") return null;
 
             // Grouping and a head-only construction can wrap another template value.
             // Calls and other expressions are opaque without type information.
@@ -90,9 +90,8 @@ function bodyLanguage(body, implicitMarkdown) {
             default: return;
         }
     }
-    // Supplied guards and fresh children change composition, not formatting.
-    if (head?.namedChildren.some(child => child.type.endsWith("_directive") &&
-        child.type !== "supplied_directive" && child.type !== "fresh_directive")) return;
+    // A presence guard changes composition, not formatting. An insert does not inherit the default.
+    if (head?.namedChildren.some(child => child.type.endsWith("_directive") || child.type === "slot_insert")) return;
     if (implicitMarkdown) return "moth-markdown";
 
     let operand = construction;

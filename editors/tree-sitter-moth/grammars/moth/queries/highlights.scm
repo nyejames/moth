@@ -83,24 +83,24 @@
 (ERROR (note_body) @comment)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
 (code_directive "$code" @keyword.directive)
-[(note_directive) (fresh_directive)] @keyword.directive
-(slot_directive "$slot" @keyword.directive)
-(insert_directive "$in" @keyword.directive)
-(supplied_directive "$supplied" @keyword.directive)
-(before_directive "$before" @keyword.directive)
-(after_directive "$after" @keyword.directive)
+(note_directive) @keyword.directive
 [
   (formatter_directive operand: (identifier) @variable)
   (code_directive operand: (identifier) @variable)
-  (before_directive operand: (identifier) @variable)
-  (after_directive operand: (identifier) @variable)
-  (slot_directive default: (identifier) @variable)
+  (slot_read default: (identifier) @variable)
 ]
+[(slot_read "from" @keyword) (slot_guard "from" @keyword) (slot_insert "in" @keyword)]
+(slot_guard "if" @keyword.conditional)
+(slot_source "from" @keyword.repeat)
 [
-  (slot_directive target: (identifier) @label)
-  (insert_directive target: (identifier) @label)
-  (supplied_directive target: (identifier) @label)
+  (slot_read target: (identifier) @label)
+  (slot_insert target: (identifier) @label)
+  (slot_guard target: (identifier) @label)
+  (slot_source target: (identifier) @label)
 ]
+; Both roots spell a slot loop's element type with the source type names.
+(builtin_type) @type.builtin
+(type_name (identifier) @type)
 (construction separator: ":" @punctuation.delimiter)
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (loop_bindings [(identifier) @variable.parameter])
@@ -143,8 +143,6 @@
 (choice_variant name: (identifier) @constant.enum)
 (field_declaration name: (identifier) @property)
 (field_declaration qualifier: "~" @operator)
-(builtin_type) @type.builtin
-(type_name (identifier) @type)
 (qualified_type (identifier) @module . ".")
 (qualified_type (identifier) @type .)
 (generic_parameters "type" @keyword.type)

@@ -40,7 +40,7 @@ use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
 };
 use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
 use crate::compiler_frontend::ast::templates::tir::refs::{
-    TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference,
+    TemplateTirChildReference, TemplateTirReference,
 };
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_root;
@@ -92,11 +92,11 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) head_receiver: Option<HeadReceiver>,
 
     pub(in crate::compiler_frontend::ast::templates) pending_declarations:
-        Option<super::super::template_head_parser::PendingDeclarations>,
+        Option<super::super::pending_declarations::PendingDeclarations>,
     /// An enclosing head's earlier edges apply only if this operand exposes
     /// a receiver. Propagate this obligation through surviving body slots.
     pub(in crate::compiler_frontend::ast::templates) head_declarations:
-        Option<super::super::template_head_parser::HeadDeclarations>,
+        Option<super::super::pending_declarations::HeadDeclarations>,
     pub(in crate::compiler_frontend::ast::templates) has_head_insert: bool,
     /// Intake evidence for an unresolved head operand. Only the completed
     /// schema decides which slots survive a nested application.
@@ -129,11 +129,8 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) inferred_element:
         Option<(TypeId, Option<SourceSpan>)>,
     pub(in crate::compiler_frontend::ast::templates) weak_numeric_family: Option<NumericFamily>,
-    // Decorators belong to the sequence that authored the interpolations, even
-    // when its evidence is merged into an enclosing construction.
-    pub(in crate::compiler_frontend::ast::templates) decorate_interpolations: bool,
-    pub(in crate::compiler_frontend::ast::templates) pending_control_bodies:
-        Vec<(TemplateIrNodeId, bool)>,
+    /// Control body roots whose sequence still waits for the selected output.
+    pub(in crate::compiler_frontend::ast::templates) pending_control_bodies: Vec<TemplateIrNodeId>,
     pub(in crate::compiler_frontend::ast::templates) inferred_structural_children:
         Vec<InferredStructuralChild>,
     pub(in crate::compiler_frontend::ast::templates) first_spread_witness: Option<SourceSpan>,
@@ -185,7 +182,6 @@ impl TemplateConstructionContext {
             contributions: Vec::new(),
             inferred_element: None,
             weak_numeric_family: None,
-            decorate_interpolations: false,
             pending_control_bodies: Vec::new(),
             inferred_structural_children: Vec::new(),
             first_spread_witness: None,
@@ -241,9 +237,8 @@ impl TemplateConstructionContext {
             },
             self.span,
         ));
-        if self.output.is_none() || self.is_ordered() && self.decorate_interpolations {
-            self.pending_control_bodies
-                .push((root, self.decorate_interpolations));
+        if self.output.is_none() {
+            self.pending_control_bodies.push(root);
         }
         root
     }
@@ -290,7 +285,7 @@ impl TemplateConstructionContext {
         Ok(())
     }
 
-    /// Keep a shared control as one child for positional routing or decoration.
+    /// Keep a shared control as one child for positional routing.
     pub(in crate::compiler_frontend::ast::templates) fn retain_inferred_control_boundary(
         &self,
         root: TemplateIrNodeId,
@@ -313,9 +308,9 @@ impl TemplateConstructionContext {
             span,
         );
         let body = store.push_node(body);
-        let mut wrapper = Self::interpolation_child(&mut store, body, output, span, style)?;
-        wrapper.inherits_slot_contract = true;
-        *store.node_mut(root)? = wrapper;
+        let mut boundary = Self::interpolation_child(&mut store, body, output, span, style)?;
+        boundary.inherits_slot_contract = true;
+        *store.node_mut(root)? = boundary;
         Ok(())
     }
 
@@ -345,10 +340,7 @@ impl TemplateConstructionContext {
         output: ConstructionOutput,
     ) -> Result<(), InfrastructureFailure> {
         let mut store = self.store.borrow_mut();
-        if self.decorate_interpolations {
-            Self::wrap_body_interpolations(&mut store, &mut self.children, output)?;
-        }
-        for (root, decorate) in std::mem::take(&mut self.pending_control_bodies) {
+        for root in std::mem::take(&mut self.pending_control_bodies) {
             let TemplateIrNodeKind::Sequence { children } = &mut store.node_mut(root)?.kind else {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -366,9 +358,6 @@ impl TemplateConstructionContext {
                         })
                     )
                 });
-            }
-            if decorate {
-                Self::wrap_body_interpolations(&mut store, &mut children, output)?;
             }
             store.node_mut(root)?.kind = TemplateIrNodeKind::Sequence { children };
         }
@@ -455,10 +444,10 @@ impl TemplateConstructionContext {
 
     pub(crate) fn child_declarations(
         &self,
-    ) -> Option<super::super::template_head_parser::HeadDeclarations> {
+    ) -> Option<super::super::pending_declarations::HeadDeclarations> {
         if self.pending_member.is_some() {
             // A descendant can expose slots, but cannot settle this draft.
-            let mut prefix = super::super::template_head_parser::HeadDeclarations::for_head(self)?;
+            let mut prefix = super::super::pending_declarations::HeadDeclarations::for_head(self)?;
             prefix.carries_slots = false;
             return Some(prefix);
         }
@@ -687,7 +676,7 @@ impl TemplateConstructionContext {
                         }
                         Ok(())
                     }
-                    TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+                    TemplateIrNodeKind::ChildTemplate { reference } => {
                         let view = TirView::new(
                             self.store,
                             reference.root,
@@ -842,21 +831,6 @@ impl TemplateConstructionContext {
         );
     }
 
-    pub(crate) fn record_head_dynamic_expression(
-        &mut self,
-        expression: ExprId,
-        span: Option<SourceSpan>,
-    ) -> TemplateIrNodeId {
-        self.record_dynamic_expression(
-            expression,
-            TemplateSegmentOrigin::Head,
-            self.is_ordered()
-                .then_some(OrderedContributionRole::StoreOne),
-            span,
-            false,
-        )
-    }
-
     pub(crate) fn record_dynamic_expression(
         &mut self,
         expression: ExprId,
@@ -951,7 +925,7 @@ impl TemplateConstructionContext {
         Ok(node_id)
     }
 
-    /// Keep an interpolation as one wrapped child, without changing its operand role.
+    /// Keep an interpolation as one child boundary, without changing its operand role.
     pub(crate) fn retain_interpolation_child(
         &mut self,
         expression: TemplateIrNodeId,
@@ -970,29 +944,6 @@ impl TemplateConstructionContext {
         debug_assert_eq!(*last, expression);
         *last = child;
         Ok(child)
-    }
-
-    /// After inference, only the completed sequence knows which children are
-    /// body interpolations. Layout and control-body moves can change indices.
-    fn wrap_body_interpolations(
-        store: &mut TemplateIrStore,
-        children: &mut [TemplateIrNodeId],
-        output: ConstructionOutput,
-    ) -> Result<(), InfrastructureFailure> {
-        use super::contribution_shape::{
-            ContributionShape, contribution_node, interpolation_shape,
-        };
-        for child in children {
-            let node = contribution_node(store, *child)?;
-            if let ContributionShape::Child {
-                skips_parent_child_wrappers: false,
-            } = interpolation_shape(store, *child, node, output.is_text())
-            {
-                let span = node.span;
-                *child = Self::push_interpolation_child(store, *child, output, span)?;
-            }
-        }
-        Ok(())
     }
 
     fn push_interpolation_child(
@@ -1016,7 +967,6 @@ impl TemplateConstructionContext {
         let mut template = TemplateIr::new(expression, style, TemplateType::String, summary, span);
         template.output = output;
         let root = store.push_template(template);
-        let occurrence_id = store.next_child_template_occurrence_id();
         Ok(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -1024,7 +974,6 @@ impl TemplateConstructionContext {
                     TemplateTirPhase::Parsed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id,
             },
             span,
         ))
@@ -1040,76 +989,6 @@ impl TemplateConstructionContext {
                 .head_declarations
                 .as_ref()
                 .is_some_and(|head| !head.carries_slots)
-    }
-
-    /// Inspect only direct occurrences. Shared controls and pending template
-    /// values reserve empty sequences before their declarations complete.
-    pub(in crate::compiler_frontend::ast::templates) fn applies_child_edges(
-        &self,
-        pending: impl Fn(TemplateIrNodeId) -> bool,
-    ) -> Result<bool, InfrastructureFailure> {
-        let store = self.store();
-        // A same-head control parses its body in a separate context; the
-        // interpolation may not have its ordered role until completion.
-        let decorate = self.decorate_interpolations
-            || self
-                .pending_control_bodies
-                .iter()
-                .any(|(_, decorate)| *decorate);
-        for &id in &self.children[self.head_node_count as usize..] {
-            if super::wrapper_sets::visit_wrapper_occurrences(
-                &store,
-                id,
-                super::wrapper_sets::WrapperWalk::Intake,
-                &mut |id, node| {
-                    let shape = match &node.kind {
-                        TemplateIrNodeKind::Sequence { .. } => {
-                            return Ok(pending(id)
-                                || self.inferred_structural_children.iter().any(|entry| {
-                                    entry.root == id
-                                        && entry
-                                            .boundary_style
-                                            .as_ref()
-                                            .is_some_and(|style| !style.skip_parent_child_wrappers)
-                                }));
-                        }
-                        TemplateIrNodeKind::Slot { placeholder } => {
-                            return Ok(placeholder.child_wrapper_set.is_some());
-                        }
-                        TemplateIrNodeKind::ChildTemplate { .. } => {
-                            super::classify_tir_contribution_node(&store, id)?
-                        }
-                        _ => super::contribution_shape::interpolation_shape(
-                            &store, id, node, decorate,
-                        ),
-                    };
-                    Ok(shape.is_child_template_contribution()
-                        && !shape.skips_parent_child_wrappers())
-                },
-            )? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub(in crate::compiler_frontend::ast::templates) fn expose_edge_reference(
-        &mut self,
-        reference: TemplateTirReference,
-    ) -> Result<(), InfrastructureFailure> {
-        if super::open_receiver_schema(&self.store(), reference)?
-            .is_some_and(|schema| !schema.named_slots.is_empty())
-        {
-            self.expose_source(
-                IntakeRoot::Wrapper(TemplateWrapperReference::new(
-                    reference.root,
-                    reference.phase,
-                    reference.context,
-                )),
-                None,
-            );
-        }
-        Ok(())
     }
 
     fn expose_slots(&mut self, node: TemplateIrNodeId, part: super::SlotContributionPart) {
@@ -1308,22 +1187,12 @@ impl TemplateConstructionContext {
     pub(crate) fn record_slot(
         &mut self,
         slot: &SlotDeclaration,
-        child_wrappers: &[TemplateWrapperReference],
-        skip_parent_child_wrappers: bool,
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
         let node_id = {
             let mut store = self.store.borrow_mut();
-            let child_wrapper_set = (!child_wrappers.is_empty())
-                .then(|| store.push_or_reuse_wrapper_set(child_wrappers));
-            let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-                slot.key,
-                store.next_slot_occurrence_id(),
-                slot.default,
-                None,
-                child_wrapper_set,
-                skip_parent_child_wrappers,
-            );
+            let placeholder =
+                TirSlotPlaceholder::new(slot.key, store.next_slot_occurrence_id(), slot.default);
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,
@@ -1336,7 +1205,7 @@ impl TemplateConstructionContext {
         node_id
     }
 
-    /// Records one `$supplied` guard authored as a direct child of this body.
+    /// Records one `if from` guard authored as a direct child of this body.
     ///
     /// WHAT: pairs the receiving slot key with a `ChildTemplate` edge to the guard's own
     ///       template, and records that node at the current root position.
@@ -1434,16 +1303,12 @@ impl TemplateConstructionContext {
                         contribution_template_id,
                         argument.is_none_or(|argument| argument.output().is_ordered()),
                     ) {
-                    let open = match store.completed_slot_schema(id, TemplateViewContext::default())
-                    {
-                        Some(schema) => schema.has_any_slots(),
-                        None => super::slot_layout::collect_tir_slot_schema_with_context(
-                            &store,
-                            id,
-                            TemplateViewContext::default(),
-                        )?
-                        .has_any_slots(),
-                    };
+                    let open =
+                        match store.completed_slot_schema(id, TemplateViewContext::default()) {
+                            Some(schema) => schema.has_any_slots(),
+                            None => super::slot_layout::collect_tir_slot_schema(&store, id)?
+                                .has_any_slots(),
+                        };
                     open.then_some(id)
                 } else {
                     None

@@ -613,7 +613,7 @@ impl MothTemplateScopeFixture {
         fs::write(
             &html_root_file,
             r#"$export
-p #String = [$html:<p style="[$slot style]">[$slot]</p>]
+p #String = [$html:<p style="[from style]">[from]</p>]
 $export
 collision #= "html"
 $export
@@ -636,7 +636,7 @@ render_html {  -> String:
         fs::write(
             &css_root_file,
             r#"$export
-center #String = [$in style:text-align: center;]
+center #String = [in style:text-align: center;]
 $export
 css_runtime {  -> String:
     return "runtime"
@@ -1525,16 +1525,6 @@ fn nested_moth_template_defaults_to_markdown_formatting() {
 #[test]
 fn explicit_nested_raw_directive_overrides_moth_template_markdown_default() {
     let (ast, string_table, path_fork) = ast_from_moth_template_source("[$raw:# Nested]");
-
-    assert_eq!(
-        folded_content_value(&ast, &string_table, &path_fork),
-        "# Nested"
-    );
-}
-
-#[test]
-fn explicit_nested_non_formatter_directive_overrides_moth_template_markdown_default() {
-    let (ast, string_table, path_fork) = ast_from_moth_template_source("[$fresh:# Nested]");
 
     assert_eq!(
         folded_content_value(&ast, &string_table, &path_fork),

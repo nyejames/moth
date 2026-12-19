@@ -62,9 +62,8 @@ use crate::compiler_frontend::ast::templates::tir::ContributionPosition;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionContribution, ConstructionOutput, ContributionEvidence, InferredStructuralChild,
     NumericTemplateIntakeSiteId, TemplateConstructionContext, TemplateIrNodeId,
-    TemplatePreparationMode, TemplateReceivingEvidence, TemplateWrapperReference,
-    complete_structural_insert, construction_establishes_text, format_tir_body_root,
-    is_layout_text,
+    TemplatePreparationMode, TemplateReceivingEvidence, complete_structural_insert,
+    construction_establishes_text, format_tir_body_root, is_layout_text,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -157,10 +156,6 @@ impl PendingChild {
             && !self.finish.construction_context.declares_receiver
     }
 
-    pub(super) fn skips_parent_wrappers(&self) -> bool {
-        self.finish.build_state.style.skip_parent_child_wrappers
-    }
-
     pub(super) fn is_insert(&self) -> bool {
         matches!(self.finish.build_state.kind, TemplateType::SlotInsert(_))
             || self.finish.construction_context.carrier_insert.is_some()
@@ -186,21 +181,6 @@ impl PendingChild {
                 path_fork: services.path_fork,
             },
         )
-    }
-
-    pub(super) fn takes_parent_edges(&self) -> bool {
-        self.finish.structural_child && !self.is_insert() && !self.skips_parent_wrappers()
-    }
-
-    pub(super) fn expose_edge_slots(
-        &mut self,
-        owner: &mut TemplateConstructionContext,
-    ) -> BodyParseResult<()> {
-        let output = self.output()?;
-        let child = &mut self.finish.construction_context;
-        child.bind_slot_output(output);
-        owner.inherit_slots(child);
-        Ok(())
     }
 
     fn into_template(
@@ -355,7 +335,6 @@ pub(crate) fn parse_template_body(
             let parse_input = BodyParseInput {
                 context,
                 build_state,
-                child_wrappers: body_wrappers(build_state, construction_context),
                 unwrapped_control: None,
             };
             parser.parse_content(parse_input, construction_context, parser.end_policy)
@@ -516,24 +495,10 @@ impl NestedTemplateParseOptions<'_> {
     }
 }
 
-// A head receiver turns the whole application into one child. Its arguments
-// must not borrow the same decorators again through a forwarded placeholder.
-fn body_wrappers<'a>(
-    build: &'a TemplateBuildState,
-    construction: &TemplateConstructionContext,
-) -> &'a [TemplateWrapperReference] {
-    if construction.receiver_site().is_some() {
-        &[]
-    } else {
-        &build.child_wrappers
-    }
-}
-
 #[derive(Clone, Copy)]
 struct BodyParseInput<'context, 'build> {
     context: &'context ScopeContext,
     build_state: &'build TemplateBuildState,
-    child_wrappers: &'build [TemplateWrapperReference],
     unwrapped_control: Option<SourceSpan>,
 }
 
@@ -579,7 +544,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         construction_context: &mut TemplateConstructionContext,
         end_policy: TemplateBodyEndPolicy,
     ) -> BodyParseResult<()> {
-        construction_context.decorate_interpolations = !input.child_wrappers.is_empty();
         let mut receiver = None;
         if let Some(saved) = input.context.directive_frame() {
             let DirectiveFrame::Body(frame) = saved else {
@@ -756,9 +720,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     }
 
     /// Parses one selected body under the conditional's binding scope.
-    ///
-    /// The body does not inherit parent wrappers directly. Composition applies those wrappers
-    /// conditionally to the complete child instead.
     fn parse_if_body(
         &mut self,
         build_state: &mut TemplateBuildState,
@@ -785,10 +746,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         });
         let parse_input = BodyParseInput {
             context: &input.then_context,
+            build_state,
             unwrapped_control: conditional_span
                 .filter(|_| body_construction_context.head_receiver.is_none()),
-            build_state,
-            child_wrappers: body_wrappers(build_state, &body_construction_context),
         };
         match self.parse_content(parse_input, &mut body_construction_context, self.end_policy) {
             Err(TemplateError::DirectiveOperand(mut wait)) => {
@@ -879,9 +839,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         });
         let parse_input = BodyParseInput {
             context: &input.body_context,
-            unwrapped_control: input.span,
             build_state,
-            child_wrappers: body_wrappers(build_state, construction_context),
+            unwrapped_control: input.span,
         };
 
         match self.parse_content(
@@ -1453,12 +1412,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             }
 
             TemplateType::SlotDefinition(slot_declaration) => {
-                let slot = construction_context.record_slot(
-                    slot_declaration,
-                    input.child_wrappers,
-                    input.build_state.style.skip_parent_child_wrappers,
-                    child_template.span,
-                );
+                let slot = construction_context.record_slot(slot_declaration, child_template.span);
                 if let Some(default) = child_construction.retained_slot_default {
                     construction_context
                         .pending_declarations
@@ -1583,7 +1537,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                             BodyParseInput {
                                 context: scope,
                                 build_state: &build_state,
-                                child_wrappers: &build_state.child_wrappers,
                                 unwrapped_control: None,
                             },
                             &mut child,
@@ -1681,9 +1634,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 guard,
                 child,
                 authored_empty,
-                (guard.is_none() && parent.head_receiver.is_some()
-                    || !parent_input.child_wrappers.is_empty())
-                .then_some(build_state.style),
+                (guard.is_none() && parent.head_receiver.is_some()).then_some(build_state.style),
             );
         }
         Ok(())
@@ -2058,12 +2009,7 @@ pub(super) fn complete_inference(
 ) -> BodyParseResult<()> {
     let output = select_inferred_output(construction, &mut services, None)?;
     if construction.waits_for_head() {
-        if let Some(queue) = construction.pending_declarations.clone() {
-            queue.inspect_edges(construction, output, &mut services)?;
-        }
-        if construction.waits_for_head() {
-            return Ok(());
-        }
+        return Ok(());
     }
     complete_declarations(construction, Some(output), &mut services)?;
     for entry in std::mem::take(&mut construction.contributions) {
@@ -2455,7 +2401,7 @@ pub(super) fn finish_inferred_structural_children(
         string_table,
         ..
     } = services;
-    if construction.decorate_interpolations || !construction.pending_control_bodies.is_empty() {
+    if !construction.pending_control_bodies.is_empty() {
         construction.finish_inferred_bodies(
             output.unbounded(type_interner.environment_mut_for_derived_types()),
         )?;

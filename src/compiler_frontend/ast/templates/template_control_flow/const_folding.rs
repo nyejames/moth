@@ -44,12 +44,10 @@ pub(crate) enum TemplateBindingValue {
     Live(TirLiveItem),
     /// A lexical item read retained by the projected slot loop open at `level`.
     LoopItem {
-        loop_span: Option<SourceSpan>,
         level: u32,
     },
     /// A lexical source-index read retained by the projected slot loop open at `level`.
     LoopIndex {
-        loop_span: Option<SourceSpan>,
         level: u32,
     },
 }

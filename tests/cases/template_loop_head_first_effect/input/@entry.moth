@@ -1,4 +1,4 @@
-card #= [:[$slot 1]|[$slot]|[$slot 1]]
+card #= [:[from 1]|[from]|[from 1]]
 
 checked_prefix {allowed Bool, n I32 -> String:
     assert(n > 0, "zero-count prefix must not run")

@@ -4,8 +4,8 @@ identity {value String  -> String:
     return value
 }
 
-card #= [:<h1>[$slot title = "Card title fallback"]</h1>[$slot]]
-named #= [:<h1>[$slot title = "Named title fallback"]</h1>[$slot]]
-composed #= [:[card:[named:[$in title:[$slot title]]]]<main>[$slot main = "Composed main fallback"]</main>]
-runtime_page #= [:[composed:[$in title:Outer][$in main:[$slot content]]]<footer>[$slot footer = "Footer fallback"]</footer>]
-~[runtime_page:[$in content:[identity("Runtime main")]][$in footer:End]]
+card #= [:<h1>[from title = "Card title fallback"]</h1>[from]]
+named #= [:<h1>[from title = "Named title fallback"]</h1>[from]]
+composed #= [:[card:[named:[in title:[from title]]]]<main>[from main = "Composed main fallback"]</main>]
+runtime_page #= [:[composed:[in title:Outer][in main:[from content]]]<footer>[from footer = "Footer fallback"]</footer>]
+~[runtime_page:[in content:[identity("Runtime main")]][in footer:End]]

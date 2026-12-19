@@ -9,7 +9,7 @@ render_literal {  -> String:
 ~[:[render_literal()]]
 
 capacity #I32 = 4
-repeater #= [:[$slot]•[$slot]]
+repeater #= [:[from]•[from]]
 BufferBox = |label [2 Char]|
 
 take_label {label [2 Char] -> I32: return label.length()}

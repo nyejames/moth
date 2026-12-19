@@ -1541,11 +1541,11 @@ fn tokenizes_standalone_underscore_as_wildcard_but_prefixed_names_as_symbols() {
 }
 
 #[test]
-fn tokenizes_in_as_symbol_after_loop_syntax_removal() {
-    let (file_tokens, string_table) = tokenize_source("in\n");
-    let token = token_at(file_tokens.tokens.as_ref(), 1);
-    assert_eq!(token.tag(), TokenTag::SYMBOL);
-    assert!(token_string_is(token, &string_table, "in"));
+fn tokenizes_from_and_in_as_structural_keywords() {
+    let (file_tokens, _) = tokenize_source("in from\n");
+    let tokens = file_tokens.tokens.as_ref();
+    assert_eq!(token_at(tokens, 1).tag(), TokenTag::IN);
+    assert_eq!(token_at(tokens, 2).tag(), TokenTag::FROM);
 }
 
 #[test]
@@ -1634,21 +1634,21 @@ fn tokenizes_none_question_mark_bang_and_catch_markers() {
 
 #[test]
 fn tokenizes_style_directives_inside_template_heads() {
-    let (file_tokens, string_table) = tokenize_source("[$md, $fresh: body]");
+    let (file_tokens, string_table) = tokenize_source("[$md, $raw: body]");
     let tokens = file_tokens.tokens.as_ref();
 
     let outer_head = find_token_index(tokens, |token| token.tag() == TokenTag::TEMPLATE_HEAD);
     let markdown = find_token_index(tokens, |token| {
         token.tag() == TokenTag::STYLE_DIRECTIVE && token_string_is(token, &string_table, "md")
     });
-    let fresh = find_token_index(tokens, |token| {
-        token.tag() == TokenTag::STYLE_DIRECTIVE && token_string_is(token, &string_table, "fresh")
+    let raw = find_token_index(tokens, |token| {
+        token.tag() == TokenTag::STYLE_DIRECTIVE && token_string_is(token, &string_table, "raw")
     });
 
     assert!(outer_head < markdown);
-    assert!(markdown < fresh);
+    assert!(markdown < raw);
     assert_eq!(token_at(tokens, markdown).tag(), TokenTag::STYLE_DIRECTIVE);
-    assert_eq!(token_at(tokens, fresh).tag(), TokenTag::STYLE_DIRECTIVE);
+    assert_eq!(token_at(tokens, raw).tag(), TokenTag::STYLE_DIRECTIVE);
 }
 
 #[test]
@@ -2039,23 +2039,20 @@ fn unknown_style_directives_fail_under_strict_registry() {
 }
 
 #[test]
-fn tokenizes_slot_and_in_directives_inside_template_heads() {
+fn tokenizes_slot_keywords_inside_template_heads() {
     let (file_tokens, string_table) =
-        tokenize_source("[wrapper: [$slot][$slot style][$in style: blue]]");
+        tokenize_source("[wrapper: [from][from style][in style: blue]]");
     let tokens = file_tokens.tokens.as_ref();
 
-    let slot_directive_count = token_refs(tokens)
-        .filter(|token| {
-            token.tag() == TokenTag::STYLE_DIRECTIVE
-                && token_string_is(*token, &string_table, "slot")
-        })
+    let from_count = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::FROM)
         .count();
-    let has_in_directive = token_refs(tokens).any(|token| {
-        token.tag() == TokenTag::STYLE_DIRECTIVE && token_string_is(token, &string_table, "in")
-    });
+    let in_count = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::IN)
+        .count();
 
-    assert_eq!(slot_directive_count, 2);
-    assert!(has_in_directive);
+    assert_eq!(from_count, 2);
+    assert_eq!(in_count, 1);
     assert!(token_refs(tokens).any(|token| {
         token.tag() == TokenTag::SYMBOL && token_string_is(token, &string_table, "style")
     }));
@@ -2146,7 +2143,7 @@ fn css_template_body_keeps_selector_brackets_as_literal_text() {
 
 #[test]
 fn balanced_child_mode_does_not_escape_its_template_frame() {
-    let (file_tokens, strings) = tokenize_source("[:[$code \"text\", $fresh:[literal]][:after]]");
+    let (file_tokens, strings) = tokenize_source("[:[$code \"text\": [literal]][:after]]");
     let tokens = file_tokens.tokens.as_ref();
     assert_eq!(
         token_refs(tokens)
@@ -2218,8 +2215,8 @@ fn html_template_body_tokenizes_attribute_brackets_using_normal_rules() {
 
 #[test]
 fn html_template_body_tokenizes_slot_templates_inside_quoted_attributes_with_normal_rules() {
-    let (file_tokens, string_table) =
-        tokenize_html_source("[$html:\n<h1 style=\"font-size: 2em;[$slot style]\">[$slot]</h1>\n]");
+    let (file_tokens, _) =
+        tokenize_html_source("[$html:\n<h1 style=\"font-size: 2em;[from style]\">[from]</h1>\n]");
     let tokens = file_tokens.tokens.as_ref();
 
     let template_heads = token_refs(tokens)
@@ -2235,13 +2232,10 @@ fn html_template_body_tokenizes_slot_templates_inside_quoted_attributes_with_nor
     );
     assert_eq!(template_closes, 3);
 
-    let slot_directives = token_refs(tokens)
-        .filter(|token| {
-            token.tag() == TokenTag::STYLE_DIRECTIVE
-                && token_string_is(*token, &string_table, "slot")
-        })
+    let slot_keywords = token_refs(tokens)
+        .filter(|token| token.tag() == TokenTag::FROM)
         .count();
-    assert_eq!(slot_directives, 2);
+    assert_eq!(slot_keywords, 2);
 }
 
 #[test]

@@ -20,7 +20,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use std::collections::HashSet;
 
-/// One escaped `$in name: ...` contribution discovered in a composed view.
+/// One escaped `in name: ...` contribution discovered in a composed view.
 ///
 /// WHAT: pairs the authored insertion site and constant name with the named slot the helper
 ///       targets.
@@ -33,7 +33,7 @@ pub(crate) struct EscapedInsertSite {
     pub(crate) insert_name: Option<StringId>,
 }
 
-/// Returns the first escaped `$in name: ...` contribution in a composed view.
+/// Returns the first escaped `in name: ...` contribution in a composed view.
 ///
 /// WHAT: walks the structural tree in authored order and returns the first contribution that no
 ///       wrapper consumed, together with its authored span and target slot name.
@@ -89,7 +89,7 @@ pub(crate) fn validate_runtime_template_control_flow_slot_artifacts(
 /// Validates every reachable runtime control-flow body in a module-store view.
 ///
 /// WHAT: walks the structural tree from `node_ref`. For each `Conditional` and
-///       `Loop` body, checks for escaped `$in name: ...` contributions. Recurses
+///       `Loop` body, checks for escaped `in name: ...` contributions. Recurses
 ///       through `Sequence`, control-flow bodies,
 ///       aggregate wrappers and nested child views. Missing effective-node
 ///       authority propagates as an internal error.
@@ -129,7 +129,7 @@ fn validate_runtime_tir_view_node(
             }
         }
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let child_view = view.structural_child(*reference)?;
             validate_runtime_view(child_view, expressions, visiting)?;
         }
@@ -184,8 +184,8 @@ fn validate_runtime_view(
 
 /// Checks a control-flow body root for escaped inserts.
 ///
-/// Receiver `$slot` markers may remain until later routing or wrapper fill
-/// injection. Escaped `$in name: ...` helpers stay invalid.
+/// Receiver `from` markers may remain until later routing or wrapper fill
+/// injection. Escaped `in name: ...` helpers stay invalid.
 fn validate_runtime_tir_view_control_flow_body(
     view: &TirView<'_>,
     body_root: TemplateIrNodeId,
@@ -212,7 +212,7 @@ fn validate_runtime_tir_view_control_flow_body(
     Ok(())
 }
 
-/// Returns the first escaped `$in name: ...` helper in the subtree rooted at `node_ref`.
+/// Returns the first escaped `in name: ...` helper in the subtree rooted at `node_ref`.
 ///
 /// WHAT: follows structural children through the effective view. Slot
 ///       placeholders remain owned by later slot routing, so their optional
@@ -275,7 +275,7 @@ fn tir_view_subtree_first_escaped_insert(
             }
         }
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let child_view = view.structural_child(*reference)?;
             runtime_child_view_first_escaped_insert(
                 child_view,

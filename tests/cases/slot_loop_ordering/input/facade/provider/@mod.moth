@@ -1,4 +1,4 @@
 $export
-facade_cells #String = [$html:[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
+facade_cells #String = [$html:[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
 $export
 stored #String = [facade_cells:[:stored][:value]]

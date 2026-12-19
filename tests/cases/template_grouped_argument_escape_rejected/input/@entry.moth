@@ -1,4 +1,4 @@
-card #String = [:[$slot = "Draft"]]
+card #String = [:[from = "Draft"]]
 echo {value String -> String:
     return value
 }

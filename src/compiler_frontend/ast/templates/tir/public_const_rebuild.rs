@@ -3,12 +3,12 @@
 //!
 //! An imported constant arrives as a pattern already materialised into the consumer's leaf
 //! identities, so rebuild never sees donor-local slot, type or constant identities.
-//! WHY: head composition, child wrappers and slot routing attach their semantics only to
+//! WHY: head composition and slot routing attach their semantics only to
 //!      `ExpressionOperationView::Template` values. A bare `Constant` reference would drop the
-//!      wrapper and insert structure, so the reference has to be a template again.
+//!      slot and insert structure, so the reference has to be a template again.
 
 use super::slot_layout::TemplateSite;
-use super::{ConstructionOutput, FoldedConstTemplatePiece, collect_tir_slot_schema_with_context};
+use super::{ConstructionOutput, FoldedConstTemplatePiece, collect_tir_slot_schema};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -19,7 +19,7 @@ use super::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotLoopSource, TirSlotPlaceholder,
 };
 use super::overlays::TemplateViewContext;
-use super::refs::{TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference};
+use super::refs::{TemplateTirChildReference, TemplateTirReference};
 use super::store::TemplateIrStore;
 use super::summary::{summarize_existing_root, summarize_with_completed_children};
 use super::view::TemplateTirPhase;
@@ -309,6 +309,8 @@ pub(crate) fn rebuild_const_template_reference(
                 const_values: &mut *const_values,
                 string_table: &mut *string_table,
                 path_fork: Some(path_fork),
+                published_insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
+                    .then_some(value),
                 span,
                 inert_occurrences: Vec::new(),
                 guard_path: Vec::new(),
@@ -342,7 +344,7 @@ pub(crate) fn rebuild_const_template_reference(
 enum LocalChild {
     Guard,
     Member { inline: bool },
-    Group(Option<super::ids::TemplateWrapperSetId>),
+    Group,
 }
 
 #[derive(Clone, Copy)]
@@ -358,6 +360,7 @@ struct Rebuild<'a> {
     const_values: &'a mut ConstValueStore,
     string_table: &'a mut StringTable,
     path_fork: Option<&'a mut PathInternerFork>,
+    published_insert: Option<ConstValueId>,
     span: Option<SourceSpan>,
     inert_occurrences: Vec<InertOccurrence>,
     guard_path: Vec<SlotKey>,
@@ -406,6 +409,7 @@ pub(crate) fn rebuild_local_pattern(
         const_values,
         string_table,
         path_fork: None,
+        published_insert: None,
         span: template.span,
         inert_occurrences,
         guard_path: Vec::new(),
@@ -424,7 +428,6 @@ pub(crate) fn rebuild_local_pattern(
     }
     ir.root = root;
     ir.summary = summarize_with_completed_children(store, ir.root, &mut completed)?;
-    ir.conditional_child_wrapper_set = None;
     Ok(TemplateTirReference {
         root: store.push_template(ir),
         phase: TemplateTirPhase::Finalized,
@@ -507,16 +510,11 @@ impl Rebuild<'_> {
                     completed,
                     published_runs,
                 )?,
-                Piece::Group {
-                    body,
-                    output,
-                    wrappers,
-                    span,
-                } => self.local_child(
+                Piece::Group { body, output, span } => self.local_child(
                     body,
                     output,
                     span.or(self.span),
-                    LocalChild::Group(wrappers),
+                    LocalChild::Group,
                     completed,
                     published_runs,
                 )?,
@@ -664,10 +662,8 @@ impl Rebuild<'_> {
         let mut child =
             TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
         child.output = output;
-        match role {
-            LocalChild::Member { inline } => child.is_receiver_application = inline,
-            LocalChild::Group(wrappers) => child.conditional_child_wrapper_set = wrappers,
-            LocalChild::Guard => {}
+        if let LocalChild::Member { inline } = role {
+            child.is_receiver_application = inline;
         }
         let child = self.store.push_template(child);
         if let Some(completed) = completed {
@@ -678,20 +674,14 @@ impl Rebuild<'_> {
             TemplateTirPhase::Finalized,
             TemplateViewContext::default(),
         );
-        let mut edge = TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id: self.store.next_child_template_occurrence_id(),
-            },
-            span,
-        );
+        let mut edge = TemplateIrNode::new(TemplateIrNodeKind::ChildTemplate { reference }, span);
         if matches!(role, LocalChild::Member { .. }) {
             edge.ordered_role = Some(OrderedContributionRole::StoreOne);
         } else {
             edge.inherits_slot_contract = true;
-            // Undecorated groups exist to retain a fixed receiver. A later
-            // fill may again need its own selected membership proof.
-            edge.is_head_receiver_application = matches!(role, LocalChild::Group(None));
+            // Groups exist to retain a fixed receiver. A later fill may again
+            // need its own selected membership proof.
+            edge.is_head_receiver_application = matches!(role, LocalChild::Group);
         }
         self.store.push_node(edge)
     }
@@ -775,7 +765,7 @@ impl Rebuild<'_> {
         Ok(root)
     }
 
-    /// Builds an authored value occurrence that never renders: `[if false:[$slot key]]`.
+    /// Builds an authored value occurrence that never renders: `[if false:[from key]]`.
     ///
     /// WHAT: a boolean `false` selector around a fresh slot occurrence of `key`.
     /// WHY: local authored TIR retains this shape when selection skips it, so slot routing,
@@ -793,13 +783,7 @@ impl Rebuild<'_> {
             ValueMode::ImmutableOwned,
         )?;
         let selector_site_id = self.store.next_expression_site_id();
-        let placeholder = self.slot(&TemplateSlot {
-            key,
-            default: None,
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
-        })?;
+        let placeholder = self.slot(&TemplateSlot { key, default: None });
         let slot_node = self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot { placeholder },
             self.span,
@@ -867,12 +851,6 @@ impl Rebuild<'_> {
             template_ir.insert_route_source = InsertRouteSource::ImportedText;
         }
 
-        let conditional_wrappers = self.wrappers(&pattern.conditional_child_wrappers)?;
-        if !conditional_wrappers.is_empty() {
-            template_ir.conditional_child_wrapper_set =
-                Some(self.store.push_or_reuse_wrapper_set(&conditional_wrappers));
-        }
-
         let declaration_owner = sites
             .and_then(|sites| sites.owner.as_ref())
             .map(|owner| self.store.site_owners().register(owner));
@@ -901,7 +879,7 @@ impl Rebuild<'_> {
         sites: Option<&LocalTemplateSites>,
     ) -> Result<(), ExpressionParseError> {
         let context = TemplateViewContext::default();
-        let mut schema = collect_tir_slot_schema_with_context(self.store, template, context)?;
+        let mut schema = collect_tir_slot_schema(self.store, template)?;
         for (index, receiver) in pattern.receivers.iter().enumerate() {
             let site = sites.and_then(|sites| sites.receivers.get(index));
             let owner = site
@@ -964,16 +942,13 @@ impl Rebuild<'_> {
                 self.span,
             ))),
             TemplatePiece::Slot(slot) => {
-                let placeholder = self.slot(slot)?;
+                let placeholder = self.slot(slot);
                 Ok(self.store.push_node(TemplateIrNode::new(
                     TemplateIrNodeKind::Slot { placeholder },
                     self.span,
                 )))
             }
-            TemplatePiece::InsertChild {
-                skip_parent_child_wrappers,
-                body,
-            } => self.child(body, output, *skip_parent_child_wrappers),
+            TemplatePiece::InsertChild { body } => self.child(body, output),
             TemplatePiece::SuppliedGuard { key, body } => {
                 self.guard_path.push(*key);
                 let path = self.guard_path.clone();
@@ -1037,25 +1012,11 @@ impl Rebuild<'_> {
                     None,
                 ))
             }
-            TemplatePiece::Group {
-                output,
-                wrappers,
-                body,
-            } => {
+            TemplatePiece::Group { output, body } => {
                 let output = ConstructionOutput::from_pattern_output(output);
                 let root = self.pieces_root(body, output)?;
                 let summary = summarize_existing_root(self.store, root)?;
-                let wrappers = self.wrappers(wrappers)?;
-                let wrappers =
-                    (!wrappers.is_empty()).then(|| self.store.push_or_reuse_wrapper_set(&wrappers));
-                Ok(self.child_edge(
-                    root,
-                    summary,
-                    output,
-                    self.span,
-                    LocalChild::Group(wrappers),
-                    None,
-                ))
+                Ok(self.child_edge(root, summary, output, self.span, LocalChild::Group, None))
             }
             TemplatePiece::SlotLoop {
                 key,
@@ -1125,20 +1086,16 @@ impl Rebuild<'_> {
         &mut self,
         pieces: &[TemplatePiece<LocalLeaves>],
         output: ConstructionOutput,
-        skip_parent_child_wrappers: bool,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         let root = self.pieces_root(pieces, output)?;
         let summary = summarize_existing_root(self.store, root)?;
-        let mut style = Style::default();
-        style.skip_parent_child_wrappers = skip_parent_child_wrappers;
         let template = self.store.push_template(TemplateIr::new(
             root,
-            style,
+            Style::default(),
             TemplateType::String,
             summary,
             self.span,
         ));
-        let occurrence_id = self.store.next_child_template_occurrence_id();
         Ok(self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -1146,7 +1103,6 @@ impl Rebuild<'_> {
                     TemplateTirPhase::Finalized,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id,
             },
             self.span,
         )))
@@ -1163,7 +1119,6 @@ impl Rebuild<'_> {
             TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
         template.output = output;
         let template_id = self.store.push_template(template);
-        let child_occurrence = self.store.next_child_template_occurrence_id();
         Ok(self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -1171,7 +1126,6 @@ impl Rebuild<'_> {
                     TemplateTirPhase::Parsed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id: child_occurrence,
             },
             span,
         )))
@@ -1333,39 +1287,13 @@ impl Rebuild<'_> {
         ))
     }
 
-    fn slot(
-        &mut self,
-        slot: &TemplateSlot<LocalLeaves>,
-    ) -> Result<TirSlotPlaceholder, ExpressionParseError> {
-        let applied = self.wrappers(&slot.applied_child_wrappers)?;
-        let child = self.wrappers(&slot.child_wrappers)?;
-        let applied_set =
-            (!applied.is_empty()).then(|| self.store.push_or_reuse_wrapper_set(&applied));
-        let child_set = (!child.is_empty()).then(|| self.store.push_or_reuse_wrapper_set(&child));
-
-        Ok(TirSlotPlaceholder::with_wrapper_sets(
+    fn slot(&mut self, slot: &TemplateSlot<LocalLeaves>) -> TirSlotPlaceholder {
+        let mut placeholder = TirSlotPlaceholder::new(
             slot.key,
             self.store.next_slot_occurrence_id(),
             slot.default.as_ref().map(|default| default.value),
-            applied_set,
-            child_set,
-            slot.skip_parent_child_wrappers,
-        ))
-    }
-
-    fn wrappers(
-        &mut self,
-        wrappers: &[ConstTemplatePattern<LocalLeaves>],
-    ) -> Result<Vec<TemplateWrapperReference>, ExpressionParseError> {
-        let mut references = Vec::with_capacity(wrappers.len());
-        for wrapper in wrappers {
-            let root = self.template(wrapper, None)?;
-            references.push(TemplateWrapperReference::new(
-                root,
-                TemplateTirPhase::Finalized,
-                TemplateViewContext::default(),
-            ));
-        }
-        Ok(references)
+        );
+        placeholder.published_insert = self.published_insert;
+        placeholder
     }
 }

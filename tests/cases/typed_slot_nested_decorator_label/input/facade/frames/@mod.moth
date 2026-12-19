@@ -1,3 +1,0 @@
-@tones deco
-$export
-exposed #String = [$before deco:[$slot task]]

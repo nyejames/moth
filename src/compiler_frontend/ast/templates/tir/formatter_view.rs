@@ -320,7 +320,7 @@ enum FormatterChildFact {
 /// traversal from a node kind, without cloning the entire node.
 fn extract_formatter_child_fact(kind: &TemplateIrNodeKind) -> FormatterChildFact {
     match kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => FormatterChildFact::ChildTemplate {
+        TemplateIrNodeKind::ChildTemplate { reference } => FormatterChildFact::ChildTemplate {
             reference: *reference,
         },
         TemplateIrNodeKind::Sequence { children } => FormatterChildFact::Sequence(children.clone()),
@@ -503,12 +503,7 @@ fn format_referenced_child_template(
     )?;
     let formatted_template_id = formatter_store
         .store
-        .push_structurally_derived_template(
-            template_ref,
-            result.root,
-            crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(
-            ),
-        )
+        .push_structurally_derived_template(template_ref, result.root)
         .map_err(TemplateError::from)?;
 
     Ok(Some(formatted_template_id))
@@ -829,7 +824,7 @@ fn opaque_kind_for_kind(
     kind: &TemplateIrNodeKind,
 ) -> Result<FormatterOpaqueKind, InfrastructureFailure> {
     match kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             if child_template_is_head_expression_insert_in_tir(formatter_store, reference)? {
                 Ok(FormatterOpaqueKind::DynamicExpression)
             } else {

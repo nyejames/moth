@@ -57,11 +57,11 @@ Runtime templates evaluate only the selected body. A false condition or non-matc
 
 A statically false selector or a loop known to run zero times skips const
 calls in its body, even when another part of the template needs runtime
-data. The compiler still checks the body and completes mandatory defaults
-and child decorator operands. When only runtime data can decide whether
+data. The compiler still checks the body and completes mandatory slot
+defaults. When only runtime data can decide whether
 the body runs, its const calls must fold during compilation.
 
-`$supplied` is not a runtime condition. It tests routed slot presence during
+`if from` is not a runtime condition. It tests routed slot presence during
 composition. If a contribution reaches a slot, a runtime condition inside
 its payload may produce no text and the slot still counts as supplied. See
 @../template-directives/#slot-directives (Slots and inserts).
@@ -98,6 +98,9 @@ Template loops repeat their body using the established template loop-header fami
     ]
 ]
 
+A wrapper iterates a collection supplied by its caller with a slot loop. See
+@#slot-loops (Slot loops).
+
 Collection and range loops may bind the current value and an optional second
 binding. A collection loop's second binding is the actual source index, while a
 range loop's second binding is the zero-based iteration ordinal. Both have type
@@ -123,18 +126,18 @@ A wrapper in the owning loop head wraps the complete aggregate once. Place a
 per-iteration wrapper inside the loop body.
 
 The loop still runs, including body effects, when the wrapper only tests the
-aggregate's slot with `$supplied`. Only the aggregate is discarded. If every
+aggregate's slot with `if from`. Only the aggregate is discarded. If every
 iteration produces structural no-output, the wrapper doesn't run. Selecting
 an empty value counts as output.
 
-If the entire loop sits inside an `$in` that only supplies a guard, the
+If the entire loop sits inside an `in` that only supplies a guard, the
 compiler validates the loop but never evaluates its header or body. The
-insert still satisfies `$supplied`, even if it's empty or the loop would
+insert still satisfies `if from`, even if it's empty or the loop would
 run zero times.
 
 A false or absent conditional, a false conditional loop and a zero-iteration
-collection or range loop produce structural no-output. Shared head wrappers and
-parent before/after wrappers are skipped in those cases. A selected body
+collection or range loop produce structural no-output. Shared head wrappers
+are skipped in those cases. A selected body
 with no content is still selected, so its own head wrapper may render an empty
 wrapper. An expression that produces an empty collection still produces output.
 

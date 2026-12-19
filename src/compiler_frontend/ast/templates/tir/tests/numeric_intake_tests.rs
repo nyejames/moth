@@ -1542,7 +1542,7 @@ fn copied_pending_text_operand_keeps_markdown_inline_code_boundaries() {
             TemplateIrNodeKind::Text { text, .. } => {
                 html.push_str(body.string_table.resolve(*text))
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 assert_ne!(
                     reference.root, child,
                     "the anchor must be an independent copy"

@@ -1194,7 +1194,6 @@ fn visit_concrete_template_text(
 ) -> Option<()> {
     if !matches!(template.kind, PublicConstTemplateKind::Wrapper)
         || !matches!(template.output, TemplateOutput::Text)
-        || !template.conditional_child_wrappers.is_empty()
     {
         return None;
     }

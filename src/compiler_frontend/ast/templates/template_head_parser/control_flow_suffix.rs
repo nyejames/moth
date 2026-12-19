@@ -5,6 +5,7 @@
 //! WHY: the head parser must recognize control flow before body parsing, but
 //! body construction belongs to the body parser under the selected binding scope.
 
+use super::core_directives::{SlotKeyForm, parse_slot_key};
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -51,7 +52,6 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
-use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
 
 /// Template head control flow joins ordinary expression parsing with template construction. It
 /// preserves both authored diagnostics and retained-data infrastructure failures until the
@@ -250,6 +250,19 @@ pub(crate) fn parse_loop_suffix(
     }
 
     let start_index = token_stream.position();
+    // `from` always commits the suffix to a slot loop, so a bare `[loop from]` reports the
+    // missing `[T]` collection type at `from` rather than the generic missing-body error.
+    if let Some(from_span) = bare_slot_loop_from_span(token_stream, start_index) {
+        return Err(with_token_span(
+            token_stream,
+            from_span.local(),
+            templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SlotLoopMissingCollectionType,
+                Some(from_span),
+            ),
+        )
+        .into());
+    }
     let body_start_index = find_template_body_start(token_stream)?;
     let mut window = token_stream
         .subcursor_window(start_index, body_start_index)
@@ -546,41 +559,31 @@ fn inline_token_range_span(
     Some(SourceSpan::new(start.source(), local))
 }
 
-fn positive_slot_key_at(
-    token_stream: &mut AstCursor<'_>,
-    index: usize,
-    string_table: &mut StringTable,
-) -> ControlFlowSuffixResult<Option<usize>> {
-    token_stream
-        .set_position(index)
-        .map_err(TemplateError::from)?;
-    let Some(literal) = token_stream
-        .current_numeric_literal_in(string_table)
-        .map_err(TemplateError::from)?
-    else {
-        return Ok(None);
-    };
-    let is_positive_whole_number = literal.sign == NumericLiteralSign::Positive
-        && literal.kind == NumericLiteralKind::WholeNumber
-        && literal.fractional_digit_count == 0
-        && literal.exponent_digit_count == 0;
-    Ok(is_positive_whole_number
-        .then(|| {
-            string_table
-                .resolve(literal.normalized_text)
-                .parse::<usize>()
-                .ok()
-        })
-        .flatten()
-        .filter(|position| *position > 0))
+/// Span of a slot-loop `from` that nothing but newlines separates from the head boundary.
+///
+/// WHAT: matches `[loop from]` and `[loop from:...]`, whose `from` has no key or type.
+fn bare_slot_loop_from_span(token_stream: &AstCursor<'_>, start: usize) -> Option<SourceSpan> {
+    let end = token_stream.length();
+    let from = first_near_token(token_stream, start, end)?;
+    if token_tag_in_window(token_stream, from) != Some(TokenTag::FROM) {
+        return None;
+    }
+    let boundary = first_near_token(token_stream, from + 1, end);
+    let boundary_tag = boundary.and_then(|index| token_tag_in_window(token_stream, index));
+    match boundary_tag {
+        Some(TokenTag::TEMPLATE_CLOSE | TokenTag::START_TEMPLATE_BODY) => {
+            token_stream.span_at(from)
+        }
+        _ => None,
+    }
 }
 
 /// Detect the slot-loop spelling immediately after `loop`: `from [T]`,
 /// `from key [T]` or `from <positive integer> [T]`.
 ///
-/// `from` followed by a key and anything other than `[` is also a slot source, one missing its
-/// `[T]`, because `from key` is never an ordinary iterable expression. Until `from` is reserved,
-/// a bare `from` stays an ordinary iterable name.
+/// The `from` keyword always introduces a slot-loop source, so the shared key parser
+/// validates its optional key and rejects piped or malformed targets through the same
+/// diagnostics as `[from]`, `[in]` and `[if from]`.
 fn detect_slot_loop_source(
     token_stream: &mut AstCursor<'_>,
     header_start: usize,
@@ -590,55 +593,49 @@ fn detect_slot_loop_source(
     let Some(first) = first_near_token(token_stream, header_start, header_end) else {
         return Ok(None);
     };
-    if token_tag_in_window(token_stream, first) != Some(TokenTag::SYMBOL) {
-        return Ok(None);
-    }
-    let Some(from_name) = token_stream
-        .token_string_id_at_in(first, string_table)
-        .map_err(TemplateError::from)?
-    else {
-        return Ok(None);
-    };
-    if string_table.resolve(from_name) != "from" {
+    if token_tag_in_window(token_stream, first) != Some(TokenTag::FROM) {
         return Ok(None);
     }
     let Some(after_from) = first_near_token(token_stream, first + 1, header_end) else {
-        return Ok(None);
+        return Ok(Some(SlotLoopSourceSyntax {
+            key: SlotKey::Default,
+            key_span: None,
+            type_syntax: Err(token_stream.span_at(first)),
+        }));
     };
-    let (key, key_index) = match token_tag_in_window(token_stream, after_from) {
-        Some(TokenTag::TEMPLATE_HEAD) => {
-            return Ok(Some(SlotLoopSourceSyntax {
-                key: SlotKey::Default,
-                key_span: None,
-                type_syntax: Ok(after_from),
-            }));
-        }
-        Some(TokenTag::SYMBOL) => {
-            let Some(key_name) = token_stream
-                .token_string_id_at_in(after_from, string_table)
-                .map_err(TemplateError::from)?
-            else {
-                return Ok(None);
-            };
-            (SlotKey::Named(key_name), after_from)
-        }
-        Some(TokenTag::NUMERIC_LITERAL) => {
-            let Some(position) = positive_slot_key_at(token_stream, after_from, string_table)?
-            else {
-                return Ok(None);
-            };
-            (SlotKey::Positional(position), after_from)
-        }
-        _ => return Ok(None),
+    token_stream
+        .set_position(after_from)
+        .map_err(TemplateError::from)?;
+    let directive_name = string_table.intern("loop from");
+    let key = parse_slot_key(
+        directive_name,
+        token_stream,
+        string_table,
+        SlotKeyForm::Loop,
+    )?;
+    let after_key = token_stream.position();
+    let key_is_default = matches!(key, SlotKey::Default);
+    let key_span = if key_is_default {
+        None
+    } else {
+        token_stream.span_at(after_from)
     };
-    let key_span = token_stream.span_at(key_index);
-    let type_syntax = match first_near_token(token_stream, key_index + 1, header_end) {
-        Some(after_key)
-            if token_tag_in_window(token_stream, after_key) == Some(TokenTag::TEMPLATE_HEAD) =>
-        {
-            Ok(after_key)
+    let type_syntax = if after_key == after_from {
+        if token_tag_in_window(token_stream, after_from) == Some(TokenTag::TEMPLATE_HEAD) {
+            Ok(after_from)
+        } else {
+            Err(inline_token_range_span(token_stream, first, after_from).or(key_span))
         }
-        _ => Err(inline_token_range_span(token_stream, first, key_index).or(key_span)),
+    } else {
+        match first_near_token(token_stream, after_key, header_end) {
+            Some(after_key)
+                if token_tag_in_window(token_stream, after_key)
+                    == Some(TokenTag::TEMPLATE_HEAD) =>
+            {
+                Ok(after_key)
+            }
+            _ => Err(inline_token_range_span(token_stream, first, after_from).or(key_span)),
+        }
     };
     Ok(Some(SlotLoopSourceSyntax {
         key,
@@ -867,8 +864,7 @@ fn parse_slot_loop_header(
     let source = {
         let mut store = context.template_ir_store.borrow_mut();
         let occurrence_id = store.next_slot_occurrence_id();
-        let placeholder =
-            TirSlotPlaceholder::with_wrapper_sets(key, occurrence_id, None, None, None, false);
+        let placeholder = TirSlotPlaceholder::new(key, occurrence_id, None);
         // The collection type is the receiving contract that diagnostics name.
         let slot_span = type_span.or(key_span).or(Some(loop_span));
         let slot_node = store.push_node(TemplateIrNode::new(
@@ -891,7 +887,6 @@ fn parse_slot_loop_header(
         );
         template.output = output;
         let template_id = store.push_template(template);
-        let child_occurrence_id = store.next_child_template_occurrence_id();
         store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -899,7 +894,6 @@ fn parse_slot_loop_header(
                     TemplateTirPhase::Parsed,
                     TemplateViewContext::default(),
                 ),
-                occurrence_id: child_occurrence_id,
             },
             Some(loop_span),
         ))

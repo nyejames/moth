@@ -663,7 +663,6 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_bare_symbo
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
-        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -690,7 +689,6 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_dot_member
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
-        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -719,7 +717,6 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_call() {
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
-        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -743,13 +740,66 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_choice_nam
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
-        &string_table,
     );
 
     assert_eq!(references.len(), 1);
     assert_eq!(string_table.resolve(references[0].name), "Status");
     assert!(!references[0].followed_by_call);
     assert!(references[0].followed_by_choice_namespace);
+}
+
+#[test]
+fn scanned_references_skip_multiline_structural_keys_but_keep_defaults_and_capacities() {
+    // `[from\n title = fallback][in\n target: [shown]][loop from\n rows\n [cap Item]:]`
+    let mut string_table = StringTable::new();
+    let symbol = |name: &str, strings: &mut StringTable| FixturePart::Symbol(strings.intern(name));
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::FROM),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("title", &mut string_table),
+            FixturePart::Static(TokenTag::ASSIGN),
+            symbol("fallback", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::IN),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("target", &mut string_table),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            symbol("shown", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::LOOP),
+            FixturePart::Static(TokenTag::FROM),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("rows", &mut string_table),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            symbol("cap", &mut string_table),
+            symbol("Item", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let references = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        SourceId::COMPILATION_ROOT,
+    );
+
+    // Slot keys and the slot-loop collection type name slots and types, so they are not
+    // dependencies. The default value, the body reference and the capacity constant are.
+    let names: Vec<_> = references
+        .iter()
+        .map(|reference| string_table.resolve(reference.name))
+        .collect();
+    assert_eq!(names, ["fallback", "shown", "cap"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1337,11 +1387,8 @@ fn initializer_references_carry_the_scanned_token_span() {
         .finish()
         .expect("canonical span fixture should satisfy source-token invariants");
 
-    let references = collect_scanned_symbol_references(
-        TokenFactView::from_source(&owner),
-        source_id,
-        &string_table,
-    );
+    let references =
+        collect_scanned_symbol_references(TokenFactView::from_source(&owner), source_id);
 
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].name, name);

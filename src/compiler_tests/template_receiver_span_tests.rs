@@ -52,7 +52,7 @@ fn second_head_receiver_covers_both_authored_operands() {
         fs::write(root.join("@entry.moth"), source).expect("write receiver application");
         fs::write(
             root.join("data.moth"),
-            "outer #= [:<p>[$slot]</p>]\ninner #= [:<i>[$slot]</i>]\nrecord #= (inner = [:<b>[$slot]</b>])\n",
+            "outer #= [:<p>[from]</p>]\ninner #= [:<i>[from]</i>]\nrecord #= (inner = [:<b>[from]</b>])\n",
         )
         .expect("write wrapper source");
         let mut stops = DiagnosticDiscoveryStops::NONE;
@@ -116,11 +116,11 @@ fn typed_named_and_guarded_helpers_export_like_any_template() {
     fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
     fs::create_dir(root.join("typed")).expect("create provider directory");
     for (helper, reason) in [
-        ("$export\nhelper #[I32] = [:[$slot named]]\n", None),
-        ("$export\nhelper #[I32] = [:[$supplied named:[1]]]\n", None),
-        ("$export\nhelper #= (part = [$in named:[1]])\n", None),
+        ("$export\nhelper #[I32] = [:[from named]]\n", None),
+        ("$export\nhelper #[I32] = [:[if from named:[1]]]\n", None),
+        ("$export\nhelper #= (part = [in named:[1]])\n", None),
         (
-            "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
+            "$export\nhelper #String = [in parent:[([:[in child:C]])]]\n",
             Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         ),
     ] {
@@ -166,12 +166,12 @@ fn a_reused_imported_insert_labels_only_the_rejecting_application() {
     fs::create_dir(root.join("provider")).expect("create provider");
     fs::write(
         root.join("provider/@mod.moth"),
-        "$export\nfill #= [$in key:X]\n",
+        "$export\nfill #= [in key:X]\n",
     )
     .expect("write exported insert");
     fs::write(
         root.join("@entry.moth"),
-        "@provider fill\nmatching #String = [:[$slot key]]\nother #String = [:[$slot other]]\n\
+        "@provider fill\nmatching #String = [:[from key]]\nother #String = [:[from other]]\n\
          earlier #String = [matching:[fill]]\nwrong #String = [other:[fill]]\n",
     )
     .expect("write receiving applications");
@@ -222,55 +222,43 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
     )
     .expect("write re-export");
     for (annotation, head, body, receiving, slot) in [
-        ("#=", "key", r#"[""]"#, "[I32]", "[$supplied key:[7]]"),
+        ("#=", "key", r#"[""]"#, "[I32]", "[if from key:[7]]"),
+        ("#=", "key", "[if from live:]", "[I32]", "[if from key:[7]]"),
         (
             "#=",
             "key",
-            "[$supplied live:]",
-            "[I32]",
-            "[$supplied key:[7]]",
-        ),
-        (
-            "#=",
-            "key",
-            "[$supplied live:\n    ]",
+            "[if from live:\n    ]",
             "[String]",
-            r#"[$supplied key:["G"]]"#,
+            r#"[if from key:["G"]]"#,
         ),
         (
             "#=",
             "key",
             r#"[if false:["bad"]]"#,
             "[I32]",
-            "[$supplied key:[7]]",
+            "[if from key:[7]]",
         ),
         (
             "#=",
             "key",
             r#"[loop 0 to 0 |i|:["bad"]]"#,
             "[I32]",
-            "[$supplied key:[7]]",
+            "[if from key:[7]]",
         ),
         (
             "#=",
             "key, $raw",
             "[$note:ignored]",
             "[String]",
-            r#"[$supplied key:["G"]]"#,
+            r#"[if from key:["G"]]"#,
         ),
-        (
-            "#=",
-            "key, $html",
-            "[$note:ignored]",
-            "[I32]",
-            "[$slot key]",
-        ),
-        ("#String =", "key", "[1]", "[3 I32]", "[$slot key]"),
-        ("#=", "key", "", "[String]", "[$slot key]"),
+        ("#=", "key, $html", "[$note:ignored]", "[I32]", "[from key]"),
+        ("#String =", "key", "[1]", "[3 I32]", "[from key]"),
+        ("#=", "key", "", "[String]", "[from key]"),
     ] {
         fs::write(
             root.join("facade/provider/@mod.moth"),
-            format!("$export\nfill {annotation} [$in {head}:{body}]\n"),
+            format!("$export\nfill {annotation} [in {head}:{body}]\n"),
         )
         .expect("write exported insert");
         for (import, application) in [

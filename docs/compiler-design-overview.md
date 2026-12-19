@@ -166,7 +166,7 @@ Separate four consumer lanes:
 
 The local lanes share a publication lifetime. Other modules consume the public interface rather than donor-local semantic state. Linkers and lowerers may consume the validated executable and link lanes through explicit handoffs. Retained compact identities remain paired with their lookup context.
 
-Compile-time entry fragments never live in HIR. A bare direct entry `[...]` is const-required, while a preceding parameterless source `$runtime` directive explicitly marks one following direct template as a runtime body fragment, even if its content can fold. Frontend preparation checks folded fragments and entry-root activity, and validates direct bare `[$in name: ...]` destinations against the builder schema before publication. The ordered fragment handoff retains runtime insertion indexes. HIR validates only explicit runtime fragment operations. Documentation annotations belong to non-HIR metadata, not to the fragment list.
+Compile-time entry fragments never live in HIR. A bare direct entry `[...]` is const-required, while a preceding parameterless source `$runtime` directive explicitly marks one following direct template as a runtime body fragment, even if its content can fold. Frontend preparation checks folded fragments and entry-root activity, and validates direct bare `[in name: ...]` destinations against the builder schema before publication. The ordered fragment handoff retains runtime insertion indexes. HIR validates only explicit runtime fragment operations. Documentation annotations belong to non-HIR metadata, not to the fragment list.
 
 ### Module root semantic roles
 
@@ -488,7 +488,7 @@ Preparation neither checks executable bodies nor folds expressions. It attaches 
 
 Runs targeting executable entry work stay with the retained dormant body. The source-directive owner retains `$region`'s required bare label and its span as a declaration-name operand, not an expression to fold or a dependency reference. AST applies that attachment to the eligible statement's existing body scopes. It does not search descendants for a suitable target or inherit a region label through numeric-constraint flags.
 
-At an executable entry-root statement boundary, a bare `TEMPLATE_HEAD` starts a const-required synthetic fragment declaration. A parameterless `$runtime` directive on a preceding line marks one direct body fragment for runtime evaluation. Resolve attachment before partitioning fragments, retain the target span and reject `$runtime` on a named builder `$in`. The ordinary source-directive parser handles stacking, duplicates and attachment. Unmarked fragments must fold.
+At an executable entry-root statement boundary, a bare `TEMPLATE_HEAD` starts a const-required synthetic fragment declaration. A parameterless `$runtime` directive on a preceding line marks one direct body fragment for runtime evaluation. Resolve attachment before partitioning fragments, retain the target span and reject `$runtime` on a named builder `in`. The ordinary source-directive parser handles stacking, duplicates and attachment. Unmarked fragments must fold.
 
 Both fragment forms leave the cursor after the closing bracket. The next token must end the line or file. Diagnose a semicolon as an invalid closer. Other trailing code on the same line reports MOTH-SYNTAX-0030 at its first token. In other file roles, identify the unsupported fragment before checking layout. Retain directive operands and template ranges for the AST expression and TIR owners. File classification reads retained tokens and dense path rows without inspecting surrounding expressions.
 
@@ -653,22 +653,20 @@ unrelated invalid constant. Fixing the first error must expose the second.
 
 Stage 4 distinguishes local construction shape from declaration completion.
 The head or body can establish a receiver before its nested declarations
-finish. Use that receiver to complete earlier decorator operands in source
-order, then resume nested declarations. An edge cannot supply evidence for
-its own receiver. Only an open head operand shares that boundary; an already
-applied value contributes its result instead. Keep lexical visibility at the
+finish. Use that receiver to complete earlier receiver-dependent operands,
+such as typed slot defaults, in source order, then resume nested declarations.
+Only an open head operand shares that boundary. An already applied value
+contributes its result instead. Keep lexical visibility at the
 authored operand and reuse numeric completion, slot intake and the declaration
 scheduler. This local readiness is neither signature readiness nor publication.
 
-Typed slot defaults and child decorator operands are mandatory declaration
-prerequisites, not selected arguments. Complete each once before composition,
+Typed slot defaults are mandatory declaration prerequisites, not selected
+arguments. Complete each once before composition,
 capacity proof or evaluation of the enclosing expression's arguments. If an
 earlier argument would fail when
 executed and a later argument declares an invalid slot default, diagnose the
 default first. Neither a supplied fill nor an inactive payload removes this
-check. A decorator operand completes even when no child emits; selected
-children reuse its value. This also applies to ordinary expressions, including
-runtime calls, returns and mixed runtime templates. Retain typed work until
+check. This also applies to ordinary expressions, including runtime calls, returns and mixed runtime templates. Retain typed work until
 the enclosing expression's mandatory operands are complete. Then select and
 evaluate required arguments once in authored order without requiring runtime
 siblings to be constant, independently of the declaration schedule. A loop
@@ -677,9 +675,8 @@ those written earlier. Capture value-consuming arguments once before the
 first body execution, not on first output. Zero trips skip capture. A
 presence-only argument is validated but never evaluated.
 
-Inside a const function, explicit local `#` bindings, slot defaults and child
-decorator operands must finish while the body is being prepared. Until body
-preparation can suspend for executable prerequisites, reject source const
+Inside a const function, explicit local `#` bindings and slot defaults must
+finish while the body is being prepared. Until body preparation can suspend for executable prerequisites, reject source const
 calls in these declarations at the call site, including methods and calls
 inside nested templates. Never consult a partially populated registry to
 decide acceptance. Literal and completed constant operands remain valid.
@@ -883,7 +880,7 @@ A call whose declared contract is Never is valid only as a standalone statement.
 
 AST validates `~` on existing-place writes and on existing mutable places passed to mutable parameters, including named argument values. Each existing multi-bind target carries its own marker, and all incoming results are evaluated before updates. Mutable receivers separately require `~` on an existing mutable place. Fresh values, including `copy place`, enter ordinary mutable parameters unmarked. A mutable alias declaration uses `writer ~= source` without marking the source. These forms express access, not inferred transfer or type identity.
 
-Handler directives take at most one bare compile-time operand, reject escaping or mutable evaluation and reject the call spelling `$name(...)`. Core template directives keep their own head syntax: `$slot` declarations with an optional completed compile-time default of the slot type, `$in` named targets, and one bare `$before`/`$after` operand. Directives are compiler-defined; no builder or source file can extend the parser.
+Handler directives take at most one bare compile-time operand, reject escaping or mutable evaluation and reject the call spelling `$name(...)`. Core structural template forms keep their own head syntax: `from` declarations with an optional completed compile-time default of the slot type, `in` named targets, `if from` presence guards and `loop from` slot loops with a mandatory collection type. The retired `$slot`, `$supplied`, `$in`, `$before`, `$after` and `$fresh` directives receive targeted diagnostics. Directives are compiler-defined; no builder or source file can extend the parser.
 
 `assert` is a reserved statement intrinsic with the compiler-owned parameters `condition Bool` and `message String? = none`.
 
@@ -983,7 +980,7 @@ AST owns all template semantics. Template IR (TIR) retains template structure wh
 
 TIR handles structural work such as slot routing, wrappers and lazy control flow. A head applies at most one receiving wrapper and requires a colon to apply it. Route each whole argument to its immediate key before composing it under that slot's body rules. Reject direct argument spread. An ordinary prefix can spread and a nested construction can spread internally. Each key has one receiving type. Report conflicts at the declaration. A guard-only key uses the enclosing construction type.
 
-`[card:]` leaves the default slot absent. A supplied empty value suppresses its fallback. Repeated slot occurrences reuse the routed source under its existing evaluation rules. Group each direct child before child wrapping or expansion. The phase and view contracts below describe structural text. Typed construction also hands off completed sequences or ordinary runtime collection operations. Open wrappers remain statically known declarations. Const calls return completed values. Generic materialisation preserves contribution roles and exported wrapper contracts.
+`[card:]` leaves the default slot absent. A supplied empty value suppresses its fallback. Repeated slot occurrences reuse the routed source under its existing evaluation rules. Preserve each direct child's grouping through routing and expansion. The phase and view contracts below describe structural text. Typed construction also hands off completed sequences or ordinary runtime collection operations. Open wrappers remain statically known declarations. Const calls return completed values. Generic materialisation preserves contribution roles and exported wrapper contracts.
 
 One module AST build owns one `TemplateIrStore`. Parser emission writes text, expressions, child templates, slots, inserts, wrappers and control-flow roots directly into that store. All TIR IDs are module-local typed IDs.
 
@@ -997,13 +994,13 @@ Parsed -> Composed -> Formatted -> Finalized
 
 Folding requires `Composed` or later. AST-to-HIR handoff requires `Finalized`.
 
-An exact `TirView` is the structural read authority after parser emission. Its `TirViewIdentity` contains the module-local root, phase and complete value context. The context contains only the optional expression, slot-resolution and wrapper-context overlay IDs, whose payloads remain owned by the module store. This identity determines effective reads, preparation and cycle detection. Consumers do not carry parallel authority tokens, store identities, context tables or overlay stacks outside the view.
+An exact `TirView` is the structural read authority after parser emission. Its `TirViewIdentity` contains the module-local root, phase and complete value context. The context contains only the optional expression and slot-resolution overlay IDs, whose payloads remain owned by the module store. This identity determines effective reads, preparation and cycle detection. Consumers do not carry parallel authority tokens, store identities, context tables or overlay stacks outside the view.
 
 Each consumer folds its borrowed prepared view directly. There is no fold cache. Reuse of identical views is too low to justify copying inputs or normalising overlay chains for keys. A cache would need evidence of a net benefit and a complete lifetime and invalidation contract.
 
 Recursive consumers use two explicit view transitions:
 
-- Structural child and wrapper transitions preserve the current complete expression overlay. Parsed references ignore their referenced slot-resolution and wrapper-context overlays. Composed or later references supply those two structural dimensions. Resolved slot sources and structural helpers retain the complete current context.
+- Structural child and wrapper transitions preserve the current complete expression overlay. Parsed references inherit the current slot resolution. Composed or later references supply their own slot resolution. Resolved slot sources and structural helpers retain the complete current context.
 - Nested-value transitions enter an independently owned nested `Template` through that value's complete context rather than inheriting the containing structural root's expression overlay.
 
 A conditional TIR node retains one selector and one body. A loop node retains its header and body. A composed or finalised root overlay contains effective overrides for every structurally reachable descendant, including child templates, wrappers, resolved slot sources, conditional selectors and bodies, loop headers and bodies and helper roots. Exact-view traversal reads those effective values through the complete overlay, with structural fallback when no override exists.
@@ -1014,8 +1011,8 @@ One semantic preparation owner:
 - follows structural and nested-value transitions
 - detects cycles by exact view identity
 - classifies the value as foldable, runtime or helper
-- gives a const-evaluable standalone `$in` root the `SlotInsertHelper` kind so a constant binding can store it for later composition
-- keeps a runtime-dependent standalone `$in` root `NonConst` for const gates while value preparation retains its helper outcome
+- gives a const-evaluable standalone `in` root the `SlotInsertHelper` kind so a constant binding can store it for later composition
+- keeps a runtime-dependent standalone `in` root `NonConst` for const gates while value preparation retains its helper outcome
 - preserves lazy runtime semantics
 - treats missing authority as a compiler bug
 
@@ -1048,23 +1045,23 @@ AST finalisation:
 - folds fully constant ordinary template expressions into strings
 - preserves runtime conditional and loop bodies for lazy lowering
 - prepares runtime slot source and site plans
-- removes helper-only artefacts and rejects a standalone `$in` helper in a runtime value before the HIR handoff
+- removes helper-only artefacts and rejects a standalone `in` helper in a runtime value before the HIR handoff
 - emits folded top-level fragment metadata
 - replaces runtime templates with neutral owned handoff payloads
 
 The TIR store is dropped before the completed AST leaves the stage.
 
-A stored `$in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and explicit runtime `~[...]` fragments. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
+A stored `in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and explicit runtime `~[...]` fragments. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
 
-For a character insert, the folded text projection keeps each direct child separate from surrounding text and sibling children. The child carries the selected contents after the insert's own decoration and whether to skip the receiver's wrapper. Rebuild that boundary without rerunning the initializer or guessing groups from bytes. The insert key is present even if no child emits. This does not publish a typed slot contract.
+For a character insert, the folded text projection keeps each direct child separate from surrounding text and sibling children. The child carries its selected contents. Rebuild that boundary without rerunning the initializer or guessing groups from bytes. The insert key is present even if no child emits. This does not publish a typed slot contract.
 
 Folded projection retains synthetic-interface dependencies at each contribution. The companion folded `String` carries the dependencies selected for its output, including selected empty output. Reusable slots and guards retain their own dependencies for later applications. HIR records an ordinary folded string read against the block that materialises it.
 
-Root-local bare `[$in name: ...]` builder contributions fold through this AST/TIR path into `ModuleCompilerMetadata`, retaining their destination, authored span and structural value. Declaration-attached `$doc` operands also fold through ordinary const expression/template evaluation. Their compiled documentation text retains the declaration's stable identity and authored span in non-HIR metadata, not a detached entry fragment. `$todo` is validated and discarded. Both `$doc` and `$todo` remain source directives, not template comments.
+Root-local bare `[in name: ...]` builder contributions fold through this AST/TIR path into `ModuleCompilerMetadata`, retaining their destination, authored span and structural value. Declaration-attached `$doc` operands also fold through ordinary const expression/template evaluation. Their compiled documentation text retains the declaration's stable identity and authored span in non-HIR metadata, not a detached entry fragment. `$todo` is validated and discarded. Both `$doc` and `$todo` remain source directives, not template comments.
 
 `$note` is valid only as a child template inside a template body. It discards its balanced body during tokenization and emits nothing, while the enclosing template keeps its ordinary value. A `.mtf` file is the body of an implicit parent template, so a note that is a direct child of that body is valid. Expression values and operands, template-head values and operands, statement-position templates, direct `[$note: ...]` fragments in an entry file and direct `[$note: ...]` fragments annotated with source `$runtime` report MOTH-SYNTAX-0021 at the `$note` token with guidance to use `--` for comments in Moth code. Statement dispatch parses a template before rejecting it as a standalone statement, so the note error wins there as the template's own diagnostic. Three earlier owners keep their own diagnostics because they reject the position before any template is parsed. A note after a root fragment on the same line reports the root line rule MOTH-SYNTAX-0030. A note passed as an extra operand after a directive's single operand reports that directive's extra-operand error. A direct template in a non-entry module reports the existing top-level template restriction. No `$doc` or `$todo` template-head form or special runtime-fragment extraction survives. TIR does not cross this boundary and HIR does not recover metadata by scanning constant names.
 
-`$supplied` is a dedicated structural child directive. Parsing records its key and body, and the slot schema walk registers the key and walks the body so a guard-only target participates in ordinary routing. A TIR-local `SuppliedGuard` node resolves during slot composition against the routed-presence fact for the receiving application, then the selected body replaces the node or an empty sequence removes it. A resolved guard never reaches HIR, and an unresolved one folds and hands off as no output. Exported constant projections retain an open guard and its body, and refuse a guard that would cross an output-conditioned wrapper. `TirSlotSchema` owns the per-key value-consumer facts that drop a payload whose only consumers are guards before the runtime or constant decision, without skipping required semantic validation. Guards classify as output-conditional for wrapper selection.
+`if from` is a dedicated structural child form. Parsing records its key and body, and the slot schema walk registers the key and walks the body so a guard-only target participates in ordinary routing. A TIR-local `SuppliedGuard` node resolves during slot composition against the routed-presence fact for the receiving application, then the selected body replaces the node or an empty sequence removes it. A resolved guard never reaches HIR, and an unresolved one folds and hands off as no output. Exported constant projections retain an open guard and its body, and refuse a guard that would cross an output-conditioned wrapper. `TirSlotSchema` owns the per-key value-consumer facts that drop a payload whose only consumers are guards before the runtime or constant decision, without skipping required semantic validation. Guards classify as output-conditional for wrapper selection.
 
 No TIR store, ID, view, overlay, preparation type or registry crosses into a completed module, public interface, HIR or backend.
 

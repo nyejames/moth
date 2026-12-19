@@ -495,7 +495,7 @@ fn synthetic_single_file_registered_html_package_matches_directory_build() {
              @wrappers draw\n\
              [p, center: source-package-wrapper]\n\
              [canvas:\n\
-                 [$in id:game_canvas]\n\
+                 [in id:game_canvas]\n\
              ]\n\
              result = draw(\"game_canvas\")!\n\
              ~[:[result]]\n",
@@ -1663,7 +1663,7 @@ fn synthetic_start_api_support_and_package_facade_have_no_start() {
         ),
         (
             "src/triple/@entry.moth",
-            "[$in title: \"triple metadata\"]\n",
+            "[in title: \"triple metadata\"]\n",
         ),
     ] {
         fs::write(fixture.directory.path().join(path), source).expect("should write API root");

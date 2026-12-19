@@ -274,16 +274,16 @@ fn source_config_contracts_reject_comma_termination() {
 }
 
 #[test]
-fn malformed_decorator_wrapper_constant_initializer_reports_eof_delimiter_error() {
+fn malformed_template_constant_initializer_reports_eof_delimiter_error() {
     let result = parse_single_file_headers_with_entry(
-        "broken #= [$before [:<li>]:\n<ul>[$slot]</ul>\n",
+        "broken #= [:\n<ul>[from]</ul>\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
 
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "unterminated decorator wrapper templates should fail instead of hanging"
+        "unterminated templates should fail instead of hanging"
     );
     let errors = expect_header_error(result, "expected parse errors");
 

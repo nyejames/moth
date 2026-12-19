@@ -1,1 +1,1 @@
-record #= (card = [:<b>[$slot]</b>])
+record #= (card = [:<b>[from]</b>])

@@ -75,8 +75,6 @@ use std::path::Path;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
-
 fn build_test_fold_context<'a>(
     string_table: &'a mut StringTable,
     expressions: &'a mut AstExpressionBuilder,
@@ -93,7 +91,6 @@ fn build_test_fold_context<'a>(
         bindings: vec![],
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
         open_slot_loops: 0,
         eager_ordered_types: None,
@@ -849,7 +846,6 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             &mut const_values
         )?,
         vec![FoldedConstTemplatePiece::InsertChild {
-            skip_parent_child_wrappers: false,
             body: vec![
                 FoldedConstTemplatePiece::Text("before".to_owned()),
                 FoldedConstTemplatePiece::Slot {
@@ -975,85 +971,6 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
                 occurrence,
                 selected_default: false
             },
-        ]
-    );
-
-    Ok(())
-}
-
-#[test]
-fn const_template_projection_preserves_slot_in_child_wrapper() -> Result<(), TemplateError> {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut store = TemplateIrStore::new();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let location = None;
-    let named_key = SlotKey::Named(string_table.intern("named"));
-
-    let (parent_template_id, wrapper_occurrence) = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let wrapper_slot = builder.push_slot_node(named_key, location);
-        let wrapper_root = builder.push_sequence_node(vec![wrapper_slot], location);
-        let wrapper_template_id = builder.finish_template(
-            wrapper_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::empty(),
-            location,
-        );
-        let wrapper_occurrence = match &builder
-            .store
-            .get_node(wrapper_slot)
-            .expect("wrapper slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected wrapper slot, got {other:?}"),
-        };
-        let child_text = string_table.intern("child");
-        let child_node = builder.push_text_node(
-            child_text,
-            "child".len(),
-            TemplateSegmentOrigin::Body,
-            location,
-        );
-        let child_root = builder.push_sequence_node(vec![child_node], location);
-        let parent_template_id = builder.finish_template(
-            child_root,
-            Style::default(),
-            TemplateType::SlotInsert(SlotKey::Default),
-            TemplateIrSummary::empty(),
-            location,
-        );
-        let wrapper_set = builder.store.push_or_reuse_wrapper_set(&[
-            crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference::new(
-                wrapper_template_id,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-        ]);
-        builder
-            .store
-            .set_conditional_child_wrapper_set(parent_template_id, wrapper_set)
-            .expect("wrapper set should attach to parent");
-        (parent_template_id, wrapper_occurrence)
-    };
-
-    assert_eq!(
-        project_pattern_for_template(
-            &store,
-            parent_template_id,
-            &mut string_table,
-            &mut expressions,
-            &mut const_values
-        )?,
-        vec![
-            FoldedConstTemplatePiece::Slot {
-                occurrence: wrapper_occurrence,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Text("child".to_owned()),
         ]
     );
 
@@ -2712,11 +2629,7 @@ fn build_formatted_markdown_fixture(string_table: &mut StringTable) -> FinalView
     let formatted_template_id = {
         let mut store_borrow = store.borrow_mut();
         store_borrow
-            .push_structurally_derived_template(
-                template_id,
-                formatted_root,
-                crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-            )
+            .push_structurally_derived_template(template_id, formatted_root)
             .expect("formatted root should publish with a matching summary")
     };
 

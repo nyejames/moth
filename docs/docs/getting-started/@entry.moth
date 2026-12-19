@@ -10,9 +10,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Getting Started with moth"]]
-[$in description:["How to use the Moth compiler CLI, create a project, run the dev server, and read compiler diagnostics."]]
-[$in head:[language_theme_head]]
+[in title:["Getting Started with moth"]]
+[in description:["How to use the Moth compiler CLI, create a project, run the dev server, and read compiler diagnostics."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -35,7 +35,7 @@ listed = sync_navigation(sidebar_id)!
     ## Commands
 
     [styled_table:
-        [header: [: Command] [: Use] [: Notes] ]
+        [header:[: Command][: Use][: Notes]]
 
         [data:
             [$md: `help` ]
@@ -85,7 +85,7 @@ listed = sync_navigation(sidebar_id)!
     ## Flags
 
     [styled_table:
-        [header: [: Flag] [: Applies to] [: Effect] ]
+        [header:[: Flag][: Applies to][: Effect]]
 
         [data:
             [$md:`--release`]
@@ -144,7 +144,7 @@ listed = sync_navigation(sidebar_id)!
     metadata-only entry still produces a page:
 
     [codeblock, $code "moth":
-        [$in title:Welcome]
+        [in title:Welcome]
     ]
 
     A directory with `@entry.moth` is entry-eligible, including when the file is empty.
@@ -368,7 +368,7 @@ listed = sync_navigation(sidebar_id)!
     ## Error kinds
 
     [styled_table:
-        [header: [: Kind] [: Meaning] [: Usual fix] ]
+        [header:[: Kind][: Meaning][: Usual fix]]
 
         [data:
             [: Syntax Error]
@@ -428,7 +428,7 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager_next:
-        [$in next_path:../language-overview/]
-        [$in next_title:Language basics]
+        [in next_path:../language-overview/]
+        [in next_title:Language basics]
     ]
 ]

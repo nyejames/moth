@@ -1,0 +1,45 @@
+A slot loop header has this shape:
+
+[codeblock, $code "text":
+    [loop from [key] [Type] |item, index|: body]
+]
+
+The key is optional. Leave it out for the default slot, write a bare name for
+a named slot or a positive whole number for a position. Quoted keys and zero
+are invalid. The bracketed collection type is required at every slot loop,
+even when another occurrence of the key already establishes its type. A
+missing type is reported at the source with an example. The bindings follow
+the type in pipes, never the key. The item binding is required and the `I32`
+index binding is optional.
+
+The type must name a growable ordered collection. A map, fixed-capacity or
+character source is rejected. A slot loop
+source takes no `= default` fallback and no `by` step. An absent fill gives
+an empty collection.
+
+[codeblock, $code "moth":
+    cells #String = [$html:[loop from [String] |cell|:<td>[cell]</td>]]
+    rows #String = [$html:[loop from rows [String] |row, index|:<tr>[index] [row]</tr>]]
+    labels #String = [loop from 1 [String] |label|:[label];]
+]
+
+A slot loop occupies its own bracket. Its head can hold a formatter but not
+values, spreads or a receiver. The body follows the ordinary template body
+rules, with these limits:
+
+- the item and index can be placed directly and repeated
+- literal text, completed constants, other slots, `if from` guards, nested
+  markup and wrapper applications are allowed
+- a nested slot loop can read another slot, using its own binding names
+- field reads, indexing, arithmetic, calls, item-dependent conditions and other
+  new work on a binding are rejected
+
+The diagnostic for an unsupported operation marks the operation, labels the
+slot loop and suggests preparing the values with an ordinary loop. These rules
+also apply to wrappers imported through a facade or re-exported by a package.
+See @../templates/#slot-loops (Slot loops) for element routing, composition
+and evaluation order.
+
+`$before`, `$after` and `$fresh` are retired. Each now reports a diagnostic.
+Use a slot loop for repeated markup and write exceptional children
+explicitly.

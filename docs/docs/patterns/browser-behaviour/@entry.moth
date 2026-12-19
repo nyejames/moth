@@ -2,9 +2,9 @@
 @browser-behaviour content as browser_advanced
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager, sidebar, sync_navigation, sidebar_id
 
-[$in title:Browser behaviour]
-[$in description:Separate static HTML from runtime DOM operations and typed event delivery.]
-[$in head:[language_theme_head]]
+[in title:Browser behaviour]
+[in description:Separate static HTML from runtime DOM operations and typed event delivery.]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -21,9 +21,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:browser-behaviour]
-        [$in title:Adding browser behaviour]
-        [$in advanced:[browser_advanced]]
+        [in key:browser-behaviour]
+        [in title:Adding browser behaviour]
+        [in advanced:[browser_advanced]]
 
         [browser_basic]
     ]
@@ -31,9 +31,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../components/]
-        [$in previous_title:HTML components]
-        [$in next_path:../../project-structure/]
-        [$in next_title:Project structure]
+        [in previous_path:../components/]
+        [in previous_title:HTML components]
+        [in next_path:../../project-structure/]
+        [in next_title:Project structure]
     ]
 ]

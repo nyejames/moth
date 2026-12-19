@@ -1,38 +1,36 @@
-deco #[8 Char] = [:<[$slot tone = "q"]>]
-frame #[8 Char] = [:<[$slot]>]
-internal #String = [$before deco:[$slot]]
+deco #[8 Char] = [:<[from tone = "q"]>]
+frame #[8 Char] = [:<[from]>]
+internal #String = [:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]
 
 $export
-decorated #String = [$before deco:[$slot]]
+decorated #String = [:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]
 $export
-nested #String = [:[if true:[ $before deco:[$slot]]]]
+nested #String = [:[if true:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]]
 $export
-relay #String = [:[internal:[$slot]]]
+relay #String = [:[internal:[from]]]
 $export
-contribution #String = [$in named:[frame:[$slot tone = "q"]]]
+contribution #String = [in named:[frame:[from tone = "q"]]]
 $export
-numbers #[I32] = [:[0][$slot 1 = [7]]]
+numbers #[I32] = [:[0][from 1 = [7]]]
 $export
-fill #[I32] = [$in key:[7]]
+fill #[I32] = [in key:[7]]
 $export
-twice #[I32] = [:[$slot 1][$slot 1]]
+twice #[I32] = [:[from 1][from 1]]
 $export
-guarded #[I32] = [:[0][$supplied flag:[1]]]
+guarded #[I32] = [:[0][if from flag:[1]]]
 $export
-rows #[I32] = [:[$slot]]
+rows #[I32] = [:[from]]
 $export
-img #= [:<img src="[$slot 1]" alt="[$slot]">]
+img #= [:<img src="[from 1]" alt="[from]">]
 $export
-sentinel #[I32] = [:[$slot 1][$slot 2 = [9]]]
+sentinel #[I32] = [:[from 1][from 2 = [9]]]
 $export
-img_fallback #= [:<img src="[$slot 1 = "fallback.png"]" alt="[$slot alt]">]
+img_fallback #= [:<img src="[from 1 = "fallback.png"]" alt="[from alt]">]
 $export
-hidden #[I32] = [:[0][$supplied show:[$slot 1]]]
+hidden #[I32] = [:[0][if from show:[from 1]]]
 $export
-w #String = [:[$supplied flag:Y][if false:[$slot flag]]]
+w #String = [:[if from flag:Y][if false:[from flag]]]
 $export
-outer #String = [$before deco:[$slot task]]
+ancestry #[I32] = [:[if from flag:[9]][if from show:[if false:[from flag]]]]
 $export
-ancestry #[I32] = [:[$supplied flag:[9]][$supplied show:[if false:[$slot flag]]]]
-$export
-ancestry_rev #[I32] = [:[$supplied show:[if false:[$slot flag]]][$supplied flag:[9]]]
+ancestry_rev #[I32] = [:[if from show:[if false:[from flag]]][if from flag:[9]]]

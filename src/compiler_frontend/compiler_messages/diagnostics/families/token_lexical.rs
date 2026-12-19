@@ -376,6 +376,8 @@ unit_code! {
         MisplacedSpread = 8,
         SpreadTypo = 9,
         MissingSpreadOperand = 10,
+        FromOutsideTemplateHead = 11,
+        InOutsideTemplateHead = 12,
     }
 }
 

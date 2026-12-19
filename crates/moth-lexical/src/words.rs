@@ -119,6 +119,8 @@ define_source_words! {
     Assert => ("assert", Keyword, None);
     Async => ("async", Keyword, None);
     Loop => ("loop", Keyword, None);
+    From => ("from", Keyword, None);
+    In => ("in", Keyword, None);
     To => ("to", Keyword, None);
     By => ("by", Keyword, None);
     Is => ("is", WordOperator, None);

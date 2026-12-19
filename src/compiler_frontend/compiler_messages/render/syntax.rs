@@ -880,6 +880,12 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
         InvalidStatementPositionReason::ContentAfterRootFragment => {
             "A top-level template must end its line. Move the code after it to the next line.".to_string()
         }
+        InvalidStatementPositionReason::FromOutsideTemplateHead => {
+            "`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop.".to_string()
+        }
+        InvalidStatementPositionReason::InOutsideTemplateHead => {
+            "`in` is only valid in a template head. Use `[in key: ...]` to fill a named slot.".to_string()
+        }
     }
 }
 

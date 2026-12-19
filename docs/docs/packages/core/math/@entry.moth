@@ -9,9 +9,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Core math"]]
-[$in description:["F64 math constants and helper functions."]]
-[$in head:[language_theme_head]]
+[in title:["Core math"]]
+[in description:["F64 math constants and helper functions."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -27,9 +27,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:math-helpers]
-        [$in title:Math helpers]
-        [$in advanced:[math_advanced]]
+        [in key:math-helpers]
+        [in title:Math helpers]
+        [in advanced:[math_advanced]]
 
         [math_basic]
     ]
@@ -37,9 +37,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../collections/]
-        [$in previous_title:Core collections]
-        [$in next_path:../text/]
-        [$in next_title:Core text]
+        [in previous_path:../collections/]
+        [in previous_title:Core collections]
+        [in next_path:../text/]
+        [in next_title:Core text]
     ]
 ]

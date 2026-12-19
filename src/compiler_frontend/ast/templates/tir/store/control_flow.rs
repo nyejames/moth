@@ -64,7 +64,7 @@ impl TemplateIrStore {
             }
 
             // A guard's output is conditional on routed presence, so a containing child
-            // template must take output-conditioned wrappers like a conditional child.
+            // template must treat it as conditional control flow like a conditional child.
             TemplateIrNodeKind::SuppliedGuard { .. } => Ok(Some(node_id)),
 
             // A retained control-flow position owns the control-flow tree before body-root
@@ -109,7 +109,7 @@ impl TemplateIrStore {
                     ));
                 };
 
-                let TemplateIrNodeKind::ChildTemplate { reference, .. } = &child_node.kind else {
+                let TemplateIrNodeKind::ChildTemplate { reference } = &child_node.kind else {
                     return Ok(None);
                 };
 

@@ -1,0 +1,2 @@
+cells #String = [in style, loop from [String] |item|:[item]]
+~[:[cells:]]

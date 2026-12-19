@@ -6,7 +6,7 @@ should_continue {counter ~I32  -> Bool:
 render_loop {  -> String:
     counter ~I32 = 0
     return [:
-        [[$raw:[loop should_continue(~counter):[$slot]]]:]
+        [[$raw:[loop should_continue(~counter):[from]]]:]
         final count [counter]
     ]
 }

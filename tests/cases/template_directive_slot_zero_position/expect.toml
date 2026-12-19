@@ -4,7 +4,14 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0021"]
-message_contains = ["slot"]
+message_contains = ["`from` accepts no target, a name or a positive whole-number position."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+reason = "invalid_template_directive.invalid_slot_target"
+path = "input/@entry.moth"
+line = 1
+column = 8
 
 [backends.html_wasm]
 mode = "failure"

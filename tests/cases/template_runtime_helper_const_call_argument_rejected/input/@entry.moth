@@ -3,7 +3,7 @@ truth #{value String  -> Bool:
 }
 
 render {x String  -> Bool:
-    return false and truth([$in style: [x]])
+    return false and truth([in style: [x]])
 }
 
 ~[:static body]

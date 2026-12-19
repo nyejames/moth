@@ -1023,16 +1023,16 @@ fn prepare_source_contract_syntax(source: &str) -> Result<PreparedHeaderSyntax, 
 }
 
 #[test]
-fn malformed_nested_decorator_wrapper_constant_initializer_reports_eof_delimiter_error() {
+fn malformed_nested_template_constant_initializer_reports_eof_delimiter_error() {
     let result = parse_single_file_headers_with_entry(
-        "broken #= [$before [:<tr>]:\n<table>\n    [$before [:<td>]:[$slot]]\n</table>\n",
+        "broken #= [:\n<table>\n    [:<tr>[:<td>[from]]]\n</table>\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
 
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "nested unterminated decorator wrapper templates should fail instead of hanging"
+        "nested unterminated templates should fail instead of hanging"
     );
     let errors = expect_header_error(result, "expected parse errors");
 

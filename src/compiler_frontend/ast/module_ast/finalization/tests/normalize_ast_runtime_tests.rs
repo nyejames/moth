@@ -924,10 +924,6 @@ fn find_runtime_handoff_in_node(
                 find_runtime_handoff_in_node(expressions, wrapper, found);
             }
         }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_handoff_in_node(expressions, child, found);
-            find_runtime_handoff_in_node(expressions, wrapper, found);
-        }
         _ => {}
     }
 }
@@ -1010,7 +1006,7 @@ fn nested_const_template_folds_through_final_view() {
     );
 }
 
-/// Normalizes one standalone `$in` root whose body is built by `build_body`.
+/// Normalizes one standalone `in` root whose body is built by `build_body`.
 ///
 /// The store, template expression and finalization context are fixed so both artifact tests spell
 /// only their distinct body shape.
@@ -1071,7 +1067,7 @@ fn normalize_slot_insert_root(
     normalize_expression_templates(&mut expression, &mut context)
 }
 
-/// Asserts one normalization run rejected a standalone `$in` helper and returns its primary site.
+/// Asserts one normalization run rejected a standalone `in` helper and returns its primary site.
 fn helper_rejection_primary_span(
     result: Result<(), TemplateNormalizationError>,
 ) -> Option<SourceSpan> {
@@ -1133,7 +1129,7 @@ fn helper_artifact_rejected_after_final_view_traversal() {
     );
 }
 
-/// Proves that a root `$in` helper stays a structural helper when its own
+/// Proves that a root `in` helper stays a structural helper when its own
 /// content is runtime-dependent.
 ///
 /// WHAT: the TIR root is a `SlotInsert` whose body is one dynamic expression.
@@ -1188,7 +1184,7 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
     assert_eq!(
         helper_rejection_primary_span(result),
         Some(directive_span),
-        "helper diagnostic must name the authored `$in` token, not the template opener"
+        "helper diagnostic must name the authored `in` token, not the template opener"
     );
 }
 
@@ -1283,7 +1279,6 @@ fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTabl
                         output: TemplateOutput::Text,
                         receivers: Vec::new(),
                         pieces: Vec::new(),
-                        conditional_child_wrappers: Vec::new(),
                         folded_provenance: SyntheticInterfaceProvenance::empty(),
                     }),
                     authored_insert: None,

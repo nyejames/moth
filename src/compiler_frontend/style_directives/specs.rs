@@ -20,38 +20,6 @@ pub(crate) const DOC_DIRECTIVE_NAME: &str = "doc";
 /// diagnostic wording cannot drift apart.
 pub(crate) const TODO_DIRECTIVE_NAME: &str = "todo";
 
-/// The core `$slot` directive name.
-///
-/// The symbol immediately after it names a slot in the receiving template's schema, not a
-/// lexical value. Header-stage initializer scans read the name from here so they do not
-/// record slot targets as constant references.
-pub(crate) const SLOT_DIRECTIVE_NAME: &str = "slot";
-
-/// The core `$supplied` directive name.
-///
-/// Its optional target names the same receiving slot key that `$slot` accepts. The directive
-/// selects its body from that key's routed presence, so the target is a slot identity rather
-/// than a lexical value. Header-stage initializer scans read the name from here so they do not
-/// record guard targets as constant references.
-pub(crate) const SUPPLIED_DIRECTIVE_NAME: &str = "supplied";
-
-/// The core `$in` directive name.
-///
-/// Its required symbol target is a slot identity, not a lexical value. Header-stage
-/// initializer scans read the name from here so they do not record insert targets as
-/// constant references.
-pub(crate) const INSERT_DIRECTIVE_NAME: &str = "in";
-
-/// The core `$before` directive name.
-///
-/// Its assigned value wraps every direct child template on the prefix edge.
-pub(crate) const BEFORE_DIRECTIVE_NAME: &str = "before";
-
-/// The core `$after` directive name.
-///
-/// Its assigned value wraps every direct child template on the suffix edge.
-pub(crate) const AFTER_DIRECTIVE_NAME: &str = "after";
-
 /// The `$export` directive name.
 ///
 /// It is a source modifier, so the header walk reads the name from here to keep recognition and
@@ -262,12 +230,6 @@ pub enum SourceModifierOperand {
 /// Core language directive behavior handled directly by compiler-owned template parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreStyleDirectiveKind {
-    Before,
-    After,
-    Fresh,
-    Slot,
-    Supplied,
-    In,
     Note,
     Raw,
 }

@@ -175,24 +175,54 @@ test("native HTML and CSS retain their exact scopes around Moth children and sib
     assertToken(footer, 16, "keep", "variable.other.moth", "meta.embedded.inline.moth");
 });
 
-test("HTML wrapper slots interpolate inside an enclosing Moth head, but head strings stay literal", async () => {
+test("HTML wrapper slot reads and slot loops keep Moth scopes, but head strings stay literal", async () => {
     const filename = path.resolve(root,
-        "../../tests/cases/template_children_named_slot_wrapper_application/input/row_helpers.moth");
-    const wrapper = fs.readFileSync(filename, "utf8").trimEnd();
+        "../../tests/cases/template_slot_loop_named_slot_per_element/input/row_helpers.moth");
+    const rows = fs.readFileSync(filename, "utf8").trimEnd();
+    const row = 'row #String = [$html:<tr style="[from row_style]">[from]</tr>]';
     for (const [scope, offset] of [["source.moth", 0], ["source.mtf", 8]]) {
-        const [nested, opaque] = await tokenize(scope, [
-            wrapper.slice(offset), '[$html:<p>[$before "[literal]":...]</p>]',
+        const [wrapper, loop, opaque] = await tokenize(scope, [
+            row.slice(offset), rows.slice(offset), '[$html:<p>[card, "[literal]":...]</p>]',
         ]);
-        assertToken(nested, 25 - offset, "tr", "entity.name.tag.html", "meta.template.head.moth");
-        assertToken(nested, 28 - offset, "style", "entity.other.attribute-name.html", "meta.attribute.style.html");
-        assertToken(nested, 35 - offset, "[", "punctuation.definition.slot.begin.moth");
-        assertToken(nested, 42 - offset, "row_style", "variable.parameter.template.slot.moth", "meta.embedded.inline.moth");
-        assertToken(nested, 51 - offset, "]", "punctuation.definition.slot.end.moth");
-        assertToken(nested, 57 - offset, "$after", "keyword.control.directive.template.moth", "meta.template.head.moth");
-        assertToken(nested, 73 - offset, "tr", "entity.name.tag.html", "meta.tag.structure.tr.end.html");
-        assertToken(nested, 85 - offset, "]", "punctuation.section.template.end.moth");
-        assertToken(opaque, 20, "[literal]", "string.quoted.double.moth");
-        assertToken(opaque, 30, ":", "punctuation.separator.template.head-body.moth");
+        assertToken(wrapper, 22 - offset, "tr", "entity.name.tag.html", "meta.tag.structure.tr.start.html");
+        assertToken(wrapper, 25 - offset, "style", "entity.other.attribute-name.html", "meta.attribute.style.html");
+        assertToken(wrapper, 32 - offset, "[", "punctuation.definition.slot.begin.moth");
+        assertToken(wrapper, 33 - offset, "from", "keyword.other.template.slot.moth", "meta.embedded.inline.moth");
+        assertToken(wrapper, 38 - offset, "row_style", "variable.parameter.template.slot.moth", "meta.embedded.inline.moth");
+        assertToken(wrapper, 47 - offset, "]", "punctuation.definition.slot.end.moth");
+        assertToken(wrapper, 51 - offset, "from", "keyword.other.template.slot.moth", "meta.template.slot.marker.moth");
+        assertToken(wrapper, 58 - offset, "tr", "entity.name.tag.html", "meta.tag.structure.tr.end.html");
+        assertToken(wrapper, 61 - offset, "]", "punctuation.section.template.end.moth");
+        assertToken(loop, 23 - offset, "loop", "keyword.control.flow.template.moth", "meta.template.head.moth");
+        assertToken(loop, 28 - offset, "from", "keyword.other.template.slot.moth", "meta.template.head.moth");
+        assertToken(loop, 33 - offset, "[", "punctuation.brackets.square.moth", "meta.template.head.moth");
+        assertToken(loop, 34 - offset, "String", "support.type.primitive.moth", "meta.template.head.moth");
+        assertToken(loop, 40 - offset, "]", "punctuation.brackets.square.moth", "meta.template.head.moth");
+        assertToken(loop, 47 - offset, ":", "punctuation.separator.template.head-body.moth");
+        assertToken(loop, 65 - offset, "row_style", "variable.parameter.template.slot.moth", "meta.template.slot.marker.moth");
+        assertToken(opaque, 18, "[literal]", "string.quoted.double.moth");
+        assertToken(opaque, 28, ":", "punctuation.separator.template.head-body.moth");
+    }
+});
+
+test("insert and presence guard keys keep their slot roles in template heads", async () => {
+    for (const scope of ["source.moth", "source.mtf"]) {
+        const [line] = await tokenize(scope, ["[card:[in title, $md:Guide][if from title:x][in 1:x][from 0]]"]);
+        assertToken(line, 7, "in", "keyword.other.template.slot.fill.moth", "meta.template.head.moth");
+        assertToken(line, 10, "title", "variable.parameter.template.slot.target.moth");
+        assertToken(line, 17, "$md", "keyword.control.directive.template.moth");
+        assertToken(line, 28, "if", "keyword.control.flow.template.moth");
+        assertToken(line, 31, "from", "keyword.other.template.slot.moth");
+        assertToken(line, 36, "title", "variable.parameter.template.slot.target.moth");
+        assertToken(line, 48, "1", "invalid.illegal.template.slot.target.moth");
+        assertToken(line, 58, "0", "invalid.illegal.template.slot.position.moth");
+    }
+});
+
+test("retired template directives are unknown in heads", async () => {
+    const [line] = await tokenize("source.moth", ["[:[$slot title][$supplied title:x][$fresh:x]]"]);
+    for (const [start, text] of [[3, "$slot"], [16, "$supplied"], [35, "$fresh"]]) {
+        assertToken(line, start, text, "invalid.illegal.directive.unknown.moth");
     }
 });
 

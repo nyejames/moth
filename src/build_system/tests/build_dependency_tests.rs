@@ -1673,8 +1673,8 @@ fn build_html_project_unused_html_canvas_markup_does_not_emit_runtime_artifacts(
         src.join("@entry.moth"),
         r#"@core/html canvas
 [canvas:
-  [$in id:unused_canvas]
-  [$in style:
+  [in id:unused_canvas]
+  [in style:
     width: 320px;
     height: 180px;
   ]

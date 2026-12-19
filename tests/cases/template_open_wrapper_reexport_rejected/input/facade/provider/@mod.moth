@@ -1,4 +1,4 @@
 $export
-card #= [:<p>[$slot = "Draft"]</p>]
+card #= [:<p>[from = "Draft"]</p>]
 $export
 holder #= (open = card)

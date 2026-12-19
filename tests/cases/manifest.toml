@@ -139,13 +139,6 @@ contract = "language.results.struct_collection_interop_executes"
 role = "adversarial"
 
 [[case]]
-id = "adversarial_template_children_fresh_chain"
-path = "adversarial_template_children_fresh_chain"
-tags = ["adversarial", "bug-hunt"]
-contract = "language.templates.children_fresh_chain_preserves_order"
-role = "adversarial"
-
-[[case]]
 id = "adversarial_template_runtime_const_slot_mix"
 path = "adversarial_template_runtime_const_slot_mix"
 tags = ["adversarial", "bug-hunt"]
@@ -7071,66 +7064,66 @@ contract = "language.templates.copying_behavior_acceptance"
 role = "primary"
 
 [[case]]
-id = "template_control_flow_children_wrapper_skipped_when_no_output"
-path = "template_control_flow_children_wrapper_skipped_when_no_output"
+id = "template_control_flow_slot_loop_skipped_when_no_output"
+path = "template_control_flow_slot_loop_skipped_when_no_output"
 tags = ["integration","templates"]
-contract = "language.templates.children_wrapper_skipped_when_no_output"
+contract = "language.templates.slot_loop_skipped_when_no_output"
 role = "primary"
 
 [[case]]
-id = "template_control_flow_children_wrapper_when_output"
-path = "template_control_flow_children_wrapper_when_output"
+id = "template_control_flow_slot_loop_when_output"
+path = "template_control_flow_slot_loop_when_output"
 tags = ["integration","templates"]
-contract = "language.templates.children_wrapper_when_output"
+contract = "language.templates.slot_loop_when_output"
 role = "primary"
 
 [[case]]
-id = "template_runtime_children_wrapper_applied_once"
-path = "template_runtime_children_wrapper_applied_once"
+id = "template_runtime_slot_wrapper_applied_once"
+path = "template_runtime_slot_wrapper_applied_once"
 tags = ["integration","templates"]
-contract = "language.templates.children_wrapper_applied_once_on_runtime_if"
+contract = "language.templates.runtime_slot_wrapper_applied_once_on_if"
 role = "primary"
 
 [[case]]
-id = "template_children_named_slot_wrapper_application"
-path = "template_children_named_slot_wrapper_application"
+id = "template_slot_loop_named_slot_per_element"
+path = "template_slot_loop_named_slot_per_element"
 tags = ["integration","templates","slots"]
-contract = "language.templates.children_named_slot_wrapper_application"
+contract = "language.templates.slot_loop_named_slot_per_element"
 role = "primary"
 
 [[case]]
-id = "template_children_named_slot_wrapper_fixed_child"
-path = "template_children_named_slot_wrapper_fixed_child"
+id = "template_slot_loop_named_slot_fixed_head"
+path = "template_slot_loop_named_slot_fixed_head"
 tags = ["integration","templates","slots"]
-contract = "language.templates.children_named_slot_wrapper_fixed_direct_child"
+contract = "language.templates.slot_loop_named_slot_fixed_head"
 role = "primary"
 
 [[case]]
-id = "template_children_named_slot_wrapper_nested_fixed_child"
-path = "template_children_named_slot_wrapper_nested_fixed_child"
+id = "template_slot_loop_named_slot_fixed_prefix"
+path = "template_slot_loop_named_slot_fixed_prefix"
 tags = ["integration","templates","slots"]
-contract = "language.templates.children_named_slot_nested_wrapper_fixed_direct_child"
+contract = "language.templates.slot_loop_named_slot_fixed_prefix"
 role = "primary"
 
 [[case]]
-id = "template_children_named_slot_wrapper_nested_decorator_only"
-path = "template_children_named_slot_wrapper_nested_decorator_only"
+id = "template_slot_loop_named_slot_fixed_markup"
+path = "template_slot_loop_named_slot_fixed_markup"
 tags = ["integration","templates","slots"]
-contract = "language.templates.children_named_slot_from_nested_decorator_context_only"
+contract = "language.templates.slot_loop_named_slot_fixed_markup"
 role = "primary"
 
 [[case]]
-id = "template_children_wrapper_on_control_flow_body"
-path = "template_children_wrapper_on_control_flow_body"
+id = "template_slot_loop_wrapper_on_control_flow_body"
+path = "template_slot_loop_wrapper_on_control_flow_body"
 tags = ["integration","templates"]
-contract = "language.templates.children_wrapper_on_control_flow_body"
+contract = "language.templates.slot_loop_wrapper_on_control_flow_body"
 role = "primary"
 
 [[case]]
-id = "template_control_flow_body_leading_decorated_child"
-path = "template_control_flow_body_leading_decorated_child"
+id = "template_control_flow_body_leading_slot_loop"
+path = "template_control_flow_body_leading_slot_loop"
 tags = ["integration","templates","slots"]
-contract = "language.templates.control_flow_body_leading_decorated_child"
+contract = "language.templates.control_flow_body_leading_slot_loop"
 role = "primary"
 
 [[case]]
@@ -7145,13 +7138,6 @@ id = "template_runtime_false_wrapper_skip"
 path = "template_runtime_false_wrapper_skip"
 tags = ["integration","templates"]
 contract = "language.templates.runtime_false_wrapper_skip"
-role = "primary"
-
-[[case]]
-id = "template_control_flow_fresh_skips_parent_children_wrapper"
-path = "template_control_flow_fresh_skips_parent_children_wrapper"
-tags = ["integration","templates"]
-contract = "language.templates.fresh_skips_parent_children_wrapper"
 role = "primary"
 
 [[case]]
@@ -7232,10 +7218,10 @@ contract = "language.templates.loop_zero_iterations_skips_wrapper"
 role = "boundary"
 
 [[case]]
-id = "template_runtime_loop_children_wrapper_regression"
-path = "template_runtime_loop_children_wrapper_regression"
+id = "template_runtime_loop_wrapper_regression"
+path = "template_runtime_loop_wrapper_regression"
 tags = ["integration","templates"]
-contract = "language.templates.runtime_loop_children_wrapper"
+contract = "language.templates.runtime_loop_wrapper"
 role = "primary"
 
 [[case]]
@@ -7918,17 +7904,10 @@ contract = "language.templates.runtime_const_range_loop"
 role = "primary"
 
 [[case]]
-id = "template_runtime_nested_child_edge_named_slot"
-path = "template_runtime_nested_child_edge_named_slot"
+id = "template_runtime_nested_wrapper_named_slot"
+path = "template_runtime_nested_wrapper_named_slot"
 tags = ["integration","templates","slots"]
-contract = "language.templates.runtime_named_slot_from_nested_child_edge_decorator"
-role = "primary"
-
-[[case]]
-id = "template_runtime_slot_children_fresh_control_flow"
-path = "template_runtime_slot_children_fresh_control_flow"
-tags = ["integration","templates"]
-contract = "language.templates.runtime_slot_children_fresh_control_flow"
+contract = "language.templates.runtime_named_slot_through_nested_wrapper"
 role = "primary"
 
 [[case]]
@@ -7988,17 +7967,10 @@ contract = "language.templates.runtime_slot_site_nested_wrapper"
 role = "primary"
 
 [[case]]
-id = "template_runtime_slot_site_fresh"
-path = "template_runtime_slot_site_fresh"
+id = "template_runtime_slot_loop_children_per_element"
+path = "template_runtime_slot_loop_children_per_element"
 tags = ["integration","templates"]
-contract = "language.templates.runtime_slot_site_fresh"
-role = "primary"
-
-[[case]]
-id = "template_runtime_slot_site_children_per_child"
-path = "template_runtime_slot_site_children_per_child"
-tags = ["integration","templates"]
-contract = "language.templates.runtime_slot_site_children_per_child"
+contract = "language.templates.runtime_slot_loop_children_per_element"
 role = "primary"
 
 [[case]]
@@ -8205,27 +8177,6 @@ contract = "language.templates.ordered_named_slot_replay"
 role = "primary"
 
 [[case]]
-id = "ordered_child_decorator_grouping"
-path = "ordered_child_decorator_grouping"
-tags = ["integration", "templates", "slots", "runtime", "control-flow"]
-contract = "language.templates.ordered_named_slot_replay"
-role = "boundary"
-
-[[case]]
-id = "ordered_child_decorator_routing"
-path = "ordered_child_decorator_routing"
-tags = ["integration", "templates", "slots", "runtime"]
-contract = "language.templates.ordered_named_slot_replay"
-role = "boundary"
-
-[[case]]
-id = "ordered_child_decorator_runtime_store_chain"
-path = "ordered_child_decorator_runtime_store_chain"
-tags = ["integration", "templates", "slots", "runtime", "control-flow"]
-contract = "language.templates.ordered_named_slot_replay"
-role = "boundary"
-
-[[case]]
 id = "typed_slot_grouped_applications"
 path = "typed_slot_grouped_applications"
 tags = ["integration", "templates", "slots", "runtime", "control-flow"]
@@ -8394,6 +8345,20 @@ contract = "language.templates.typed_slot_publication"
 role = "boundary"
 
 [[case]]
+id = "slot_loop_operations_rejected"
+path = "slot_loop_operations_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_runtime_wasm_rejected"
+path = "slot_loop_runtime_wasm_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
 id = "slot_loop_local"
 path = "slot_loop_local"
 tags = ["integration", "templates", "slots", "const"]
@@ -8450,22 +8415,22 @@ contract = "language.templates.typed_slot_publication"
 role = "boundary"
 
 [[case]]
+id = "typed_slot_nested_label"
+path = "typed_slot_nested_label"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "typed_slot_nested_primary"
+path = "typed_slot_nested_primary"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
 id = "typed_slot_composed_donor_label"
 path = "typed_slot_composed_donor_label"
-tags = ["integration", "templates", "slots", "imports", "diagnostics"]
-contract = "language.templates.typed_slot_publication"
-role = "boundary"
-
-[[case]]
-id = "typed_slot_nested_decorator_primary"
-path = "typed_slot_nested_decorator_primary"
-tags = ["integration", "templates", "slots", "imports", "diagnostics"]
-contract = "language.templates.typed_slot_publication"
-role = "boundary"
-
-[[case]]
-id = "typed_slot_nested_decorator_label"
-path = "typed_slot_nested_decorator_label"
 tags = ["integration", "templates", "slots", "imports", "diagnostics"]
 contract = "language.templates.typed_slot_publication"
 role = "boundary"
@@ -8919,6 +8884,83 @@ contract = "language.templates.supplied_directive_rejected"
 role = "primary"
 
 [[case]]
+id = "template_presence_guard_preceding_formatter"
+path = "template_presence_guard_preceding_formatter"
+tags = ["integration", "templates", "slots", "supplied", "runtime"]
+contract = "language.templates.presence_guard_preceding_formatter_formats_body"
+role = "primary"
+
+[[case]]
+id = "template_slot_keywords_retired_slot_rejected"
+path = "template_slot_keywords_retired_slot_rejected"
+tags = ["integration", "templates", "slots", "directives", "diagnostics"]
+contract = "language.templates.retired_slot_directive_rejected"
+role = "primary"
+
+[[case]]
+id = "template_slot_keywords_retired_supplied_rejected"
+path = "template_slot_keywords_retired_supplied_rejected"
+tags = ["integration", "templates", "slots", "supplied", "directives", "diagnostics"]
+contract = "language.templates.retired_supplied_directive_rejected"
+role = "primary"
+
+[[case]]
+id = "template_slot_keywords_retired_in_rejected"
+path = "template_slot_keywords_retired_in_rejected"
+tags = ["integration", "templates", "slots", "directives", "diagnostics"]
+contract = "language.templates.retired_in_directive_rejected"
+role = "primary"
+
+[[case]]
+id = "template_retired_before"
+path = "template_retired_before"
+tags = ["integration", "templates", "slots", "directives", "diagnostics"]
+contract = "language.templates.retired_child_decorators"
+role = "primary"
+
+[[case]]
+id = "template_retired_after"
+path = "template_retired_after"
+tags = ["integration", "templates", "slots", "directives", "diagnostics"]
+contract = "language.templates.retired_child_decorators"
+role = "boundary"
+
+[[case]]
+id = "template_retired_fresh"
+path = "template_retired_fresh"
+tags = ["integration", "templates", "slots", "directives", "diagnostics"]
+contract = "language.templates.retired_child_decorators"
+role = "boundary"
+
+[[case]]
+id = "template_slot_keywords_piped_keys_rejected"
+path = "template_slot_keywords_piped_keys_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.slot_keys_reject_pipes"
+role = "primary"
+
+[[case]]
+id = "template_slot_keywords_outside_template_head_rejected"
+path = "template_slot_keywords_outside_template_head_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.slot_keywords_outside_template_head_rejected"
+role = "primary"
+
+[[case]]
+id = "template_slot_keywords_reserved_from_rejected"
+path = "template_slot_keywords_reserved_from_rejected"
+tags = ["integration", "diagnostics", "reserved-names"]
+contract = "language.syntax.capitalized_from_keyword_reserved"
+role = "boundary"
+
+[[case]]
+id = "template_slot_keywords_reserved_in_rejected"
+path = "template_slot_keywords_reserved_in_rejected"
+tags = ["integration", "diagnostics", "reserved-names"]
+contract = "language.syntax.underscored_in_keyword_reserved"
+role = "boundary"
+
+[[case]]
 id = "template_supplied_nested_composition"
 path = "template_supplied_nested_composition"
 tags = ["integration", "templates", "slots", "supplied"]
@@ -8930,13 +8972,6 @@ id = "template_supplied_unknown_insert_rejected"
 path = "template_supplied_unknown_insert_rejected"
 tags = ["integration", "templates", "slots", "supplied", "diagnostics"]
 contract = "language.templates.supplied_unknown_insert_rejected"
-role = "primary"
-
-[[case]]
-id = "template_supplied_wrapper_selection"
-path = "template_supplied_wrapper_selection"
-tags = ["integration", "templates", "slots", "supplied"]
-contract = "language.templates.supplied_wrapper_selection"
 role = "primary"
 
 [[case]]
@@ -20999,31 +21034,31 @@ contract = "language.diagnostics.ordinary_body_recovery_explicit_none_limits"
 role = "primary"
 
 [[case]]
-id = "template_stored_decorator_reexport"
-path = "template_stored_decorator_reexport"
+id = "template_stored_wrapper_reexport"
+path = "template_stored_wrapper_reexport"
 tags = ["integration", "templates", "imports", "resources"]
-contract = "language.templates.stored_decorator_reexport"
+contract = "language.templates.stored_wrapper_reexport"
 role = "primary"
 
 [[case]]
-id = "template_stored_decorator_template_string"
-path = "template_stored_decorator_template_string"
+id = "template_stored_template_constant_composition"
+path = "template_stored_template_constant_composition"
 tags = ["integration", "templates", "resources"]
-contract = "language.templates.stored_decorator_template_string"
+contract = "language.templates.stored_template_constant_composition"
 role = "primary"
 
 [[case]]
-id = "template_stored_decorator_projected_wrapper"
-path = "template_stored_decorator_projected_wrapper"
+id = "template_stored_projected_wrapper"
+path = "template_stored_projected_wrapper"
 tags = ["integration", "templates", "slots", "resources"]
-contract = "language.templates.stored_decorator_projected_wrapper"
+contract = "language.templates.stored_projected_wrapper"
 role = "primary"
 
 [[case]]
-id = "template_stored_decorator_projected_wrapper_constant"
-path = "template_stored_decorator_projected_wrapper_constant"
+id = "template_stored_projected_wrapper_constant"
+path = "template_stored_projected_wrapper_constant"
 tags = ["integration", "templates", "slots", "resources"]
-contract = "language.templates.stored_decorator_projected_wrapper_constant"
+contract = "language.templates.stored_projected_wrapper_constant"
 role = "primary"
 
 [[case]]

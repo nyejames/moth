@@ -287,7 +287,7 @@ fn moth_highlighter_wraps_literals_and_keeps_non_keywords_plain() {
 
     assert_eq!(
         highlighted,
-        "<span class='moth-code-literal'>true</span> <span class='moth-code-literal'>false</span> <span class='moth-code-literal'>none</span> in fn group region where"
+        "<span class='moth-code-literal'>true</span> <span class='moth-code-literal'>false</span> <span class='moth-code-literal'>none</span> <span class='moth-code-keyword'>in</span> fn group region where"
     );
 }
 
@@ -648,17 +648,22 @@ fn moth_highlighter_keeps_all_caps_constants_non_contract() {
 #[test]
 fn moth_highlighter_marks_directives_and_import_paths() {
     let directives = highlight_code_html(
-        "$md $code $slot $in $before $after $html $css",
+        "$md $code from in $note $raw $html $css",
         CodeLanguage::Moth,
     );
-    for directive in [
-        "$md", "$code", "$slot", "$in", "$before", "$after", "$html", "$css",
-    ] {
+    for directive in ["$md", "$code", "$note", "$raw", "$html", "$css"] {
         assert!(
             directives.contains(&format!(
                 "<span class='moth-code-directive'>{directive}</span>"
             )),
             "expected directive span for {directive:?} in: {directives}"
+        );
+    }
+    // The structural slot forms are keywords, not registered directives.
+    for keyword in ["from", "in"] {
+        assert!(
+            directives.contains(&format!("<span class='moth-code-keyword'>{keyword}</span>")),
+            "expected keyword span for {keyword:?} in: {directives}"
         );
     }
 
@@ -914,7 +919,7 @@ fn highlighted_output_preserves_every_source_byte_exactly_once() {
         "héllo π_value 名前",
         "-- comment <&>",
         "\"quoted <&>\" and 'single'",
-        "$md($slot)",
+        "$md(from)",
         "@core/io print, line",
         "a //= b += c .. d :: e -> f => g",
         "return! cast! value",

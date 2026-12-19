@@ -1,5 +1,5 @@
 box #= [:
-    <div>[$slot]</div>
+    <div>[from]</div>
 ]
 
 show = true

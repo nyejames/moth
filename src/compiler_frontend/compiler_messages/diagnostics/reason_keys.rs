@@ -455,19 +455,26 @@ define_stable_reason_keys! {
         &InvalidTemplateDirectiveCode::InvalidSuppliedTarget => "invalid_template_directive.invalid_supplied_target",
         &InvalidTemplateDirectiveCode::InvalidSuppliedDefault => "invalid_template_directive.invalid_supplied_default",
         &InvalidTemplateDirectiveCode::MissingSuppliedBody => "invalid_template_directive.missing_supplied_body",
-        &InvalidTemplateDirectiveCode::MissingDirectiveBody
-        | &InvalidTemplateDirectiveCode::MissingDecoratorBodyContent => "invalid_template_directive.missing_directive_body",
+        &InvalidTemplateDirectiveCode::MissingDirectiveBody => "invalid_template_directive.missing_directive_body",
         &InvalidTemplateDirectiveCode::MissingFormatterBody
         | &InvalidTemplateDirectiveCode::MissingEntryFormatterBody => "invalid_template_directive.missing_formatter_body",
         &InvalidTemplateDirectiveCode::InvalidInsertTarget => "invalid_template_directive.invalid_insert_target",
-        &InvalidTemplateDirectiveCode::InvalidChildDecoratorValue
-        | &InvalidTemplateDirectiveCode::InvalidOrderedChildDecoratorValue => "invalid_template_directive.invalid_child_decorator_value",
         &InvalidTemplateDirectiveCode::WrongContext => "invalid_template_directive.wrong_context",
         &InvalidTemplateDirectiveCode::DuplicateModifier => "invalid_template_directive.duplicate_modifier",
         &InvalidTemplateDirectiveCode::DanglingModifier => "invalid_template_directive.dangling_modifier",
         &InvalidTemplateDirectiveCode::WrongTarget => "invalid_template_directive.wrong_target",
         &InvalidTemplateDirectiveCode::CompileTimeFunctionTarget => "invalid_template_directive.compile_time_function_target",
         &InvalidTemplateDirectiveCode::MissingSeparator => "invalid_template_directive.missing_separator",
+        &InvalidTemplateDirectiveCode::RetiredSlotDirective => "invalid_template_directive.retired_slot_directive",
+        &InvalidTemplateDirectiveCode::RetiredSuppliedDirective => "invalid_template_directive.retired_supplied_directive",
+        &InvalidTemplateDirectiveCode::RetiredInDirective => "invalid_template_directive.retired_in_directive",
+        &InvalidTemplateDirectiveCode::RetiredBeforeDirective => "invalid_template_directive.retired_before_directive",
+        &InvalidTemplateDirectiveCode::RetiredAfterDirective => "invalid_template_directive.retired_after_directive",
+        &InvalidTemplateDirectiveCode::RetiredFreshDirective => "invalid_template_directive.retired_fresh_directive",
+        &InvalidTemplateDirectiveCode::PipedSlotKey => "invalid_template_directive.piped_slot_key",
+        &InvalidTemplateDirectiveCode::PipedInsertKey => "invalid_template_directive.piped_insert_key",
+        &InvalidTemplateDirectiveCode::PipedGuardKey => "invalid_template_directive.piped_guard_key",
+        &InvalidTemplateDirectiveCode::PipedLoopSlotKey => "invalid_template_directive.piped_loop_slot_key",
     },
     CssTemplateWarning => {
         @delegate(reason => CssTemplateWarningCode::of(reason).stable_reason_key());
@@ -947,9 +954,6 @@ define_stable_reason_keys! {
     &InvalidTemplateSlotReason::ConflictingReceivingTypes => "invalid_template_slot.conflicting_receiving_types",
     &InvalidTemplateSlotReason::ImportedInsertNonTextOperand => "invalid_template_slot.imported_insert_non_text_operand",
     &InvalidTemplateSlotReason::ReceiverOutputMismatch => "invalid_template_slot.receiver_output_mismatch",
-    &InvalidTemplateSlotReason::DefaultSlotInChildDecorator => "invalid_template_slot.default_slot_in_child_decorator",
-    &InvalidTemplateSlotReason::PositionalSlotInChildDecorator => "invalid_template_slot.positional_slot_in_child_decorator",
-    &InvalidTemplateSlotReason::UnnamedSuppliedInChildDecorator => "invalid_template_slot.unnamed_supplied_in_child_decorator",
     },
 
     CompileTimeEvaluationErrorReason => {
@@ -1074,6 +1078,8 @@ define_stable_reason_keys! {
     &InvalidExpressionReason::MisplacedSpread => "invalid_expression.misplaced_spread",
     &InvalidExpressionReason::SpreadTypo => "invalid_expression.spread_typo",
     &InvalidExpressionReason::MissingSpreadOperand => "invalid_expression.missing_spread_operand",
+    &InvalidExpressionReason::FromOutsideTemplateHead => "invalid_expression.from_outside_template_head",
+    &InvalidExpressionReason::InOutsideTemplateHead => "invalid_expression.in_outside_template_head",
     },
 
     InvalidStandaloneStatementReason => {
@@ -1141,6 +1147,8 @@ define_stable_reason_keys! {
     &InvalidStatementPositionReason::UnexpectedScopeCloseInTemplate => "invalid_statement_position.unexpected_scope_close_in_template",
     &InvalidStatementPositionReason::UnexpectedScopeCloseAtTopLevel => "invalid_statement_position.unexpected_scope_close_at_top_level",
     &InvalidStatementPositionReason::ContentAfterRootFragment => "invalid_statement_position.content_after_root_fragment",
+    &InvalidStatementPositionReason::FromOutsideTemplateHead => "invalid_statement_position.from_outside_template_head",
+    &InvalidStatementPositionReason::InOutsideTemplateHead => "invalid_statement_position.in_outside_template_head",
     },
 
     CommonSyntaxMistakeReason => {

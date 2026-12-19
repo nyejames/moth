@@ -2,7 +2,7 @@
 
 Box = |direct [I32], nested [[I32]]|
 Single = |data [I32]|
-card #= [:P[$slot]Q]
+card #= [:P[from]Q]
 
 observe #{pairs [[I32]] -> I32:
     owned ~= copy pairs

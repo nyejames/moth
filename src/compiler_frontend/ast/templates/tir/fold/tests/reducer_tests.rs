@@ -13,7 +13,6 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
 };
-use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -43,7 +42,6 @@ fn template_iterations_consume_the_shared_work_meter() {
         bindings: vec![],
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
         open_slot_loops: 0,
         eager_ordered_types: None,
@@ -264,25 +262,24 @@ fn child_projection_joins_text_but_keeps_slot_boundaries() {
 }
 
 #[test]
-fn decorator_groups_pay_once_before_transfer_and_again_on_replay() {
+fn projected_groups_pay_once_before_transfer_and_again_on_replay() {
     let mut state = projected_output_state(32, 1);
-    let decorate = |limits: &TemplateOutputLimits| {
+    let group = |limits: &TemplateOutputLimits| {
         project_group(
             Some(limits),
             ConstructionOutput::Ordered {
                 collection_type: builtin_type_ids::STRING,
                 element_type: builtin_type_ids::CHAR,
             },
-            Some(TemplateWrapperSetId::new(0)),
             None,
             vec![],
         )
     };
     let limits = state.limits.clone().unwrap();
-    let body = decorate(&limits).unwrap();
+    let body = group(&limits).unwrap();
     state.append_owned_pieces(Some(body)).unwrap();
     assert_eq!(retained_pieces(&state), 1);
-    assert!(matches!(decorate(&limits), Err(TemplateError::Budget(_))));
+    assert!(matches!(group(&limits), Err(TemplateError::Budget(_))));
     let stored = state.projection_pieces.unwrap();
     let mut replay = projected_output_state(32, 0);
     assert!(matches!(

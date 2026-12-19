@@ -80,7 +80,6 @@ fn contribution_source_marker_recompute_records_the_source_count() {
         &mut store,
         plan,
         RuntimeSlotContributionSourceId(0),
-        super::super::ContributionShape::Other,
         false,
         None,
     );
@@ -109,7 +108,6 @@ fn control_flow_contribution_marker_recompute_records_control_flow() {
         &mut store,
         plan,
         RuntimeSlotContributionSourceId(0),
-        super::super::ContributionShape::Other,
         true,
         None,
     );
@@ -187,12 +185,8 @@ fn summarize_existing_root_rejects_a_template_cycle() {
         TemplateTirPhase::Parsed,
         TemplateViewContext::default(),
     );
-    let occurrence_id = store.next_child_template_occurrence_id();
     let cycle_node = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        },
+        TemplateIrNodeKind::ChildTemplate { reference },
         None,
     ));
     MalformedTirStore::new(&mut store).set_template_root(first, cycle_node);
@@ -254,7 +248,6 @@ fn summarize_existing_root_rejects_a_missing_root_node() {
 #[test]
 fn summarize_existing_root_rejects_a_missing_child_template() {
     let mut store = TemplateIrStore::new();
-    let occurrence_id = store.next_child_template_occurrence_id();
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -262,7 +255,6 @@ fn summarize_existing_root_rejects_a_missing_child_template() {
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -287,7 +279,6 @@ fn summarize_existing_root_rejects_a_child_template_with_a_missing_root() {
         TemplateIrSummary::empty(),
         None,
     ));
-    let occurrence_id = store.next_child_template_occurrence_id();
     let parent_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: TemplateTirChildReference::new(
@@ -295,7 +286,6 @@ fn summarize_existing_root_rejects_a_child_template_with_a_missing_root() {
                 TemplateTirPhase::Parsed,
                 TemplateViewContext::default(),
             ),
-            occurrence_id,
         },
         None,
     ));
@@ -313,7 +303,6 @@ fn summarize_existing_root_rejects_a_child_template_with_a_missing_root() {
 fn formatted_markdown_root_summary_matches_recompute() {
     use super::builder::TemplateIrBuilder;
     use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
-    use crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata;
     use crate::compiler_frontend::ast::templates::tir::format_tir_template;
 
     let mut string_table = StringTable::new();
@@ -355,11 +344,7 @@ fn formatted_markdown_root_summary_matches_recompute() {
     .expect("markdown formatter should succeed")
     .root;
     let published = store
-        .push_structurally_derived_template(
-            template_id,
-            formatted_root,
-            DerivedTemplateMetadata::preserve_source(),
-        )
+        .push_structurally_derived_template(template_id, formatted_root)
         .expect("formatted root should publish");
     let stored = store
         .get_template(published)
@@ -435,7 +420,7 @@ fn nested_child_formatter_publishes_derived_version_and_updates_reference() {
         .expect("parent child node exists")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+        TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
         other => panic!("expected a child-template root, got {other:?}"),
     };
     assert_ne!(

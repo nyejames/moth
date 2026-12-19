@@ -384,8 +384,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                             .into(),
                         )
                     })?;
-                const_body_references =
-                    collect_scanned_symbol_references(view, source_id, string_table);
+                const_body_references = collect_scanned_symbol_references(view, source_id);
                 // Parameter and local names belong to the callable's body scope. The shallow
                 // token scan cannot resolve them, so exclude them here before they can create an
                 // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
@@ -408,7 +407,6 @@ pub(crate) fn add_constant_initializer_dependencies(
                             let references = collect_const_parameter_default_references(
                                 default,
                                 owner.tokens_ref(),
-                                string_table,
                             )
                             .map_err(|error| {
                                 HeaderPreparationFailure::Infrastructure(error.into())
@@ -683,7 +681,6 @@ pub(crate) fn add_constant_initializer_dependencies(
 fn collect_const_parameter_default_references(
     default: SignatureDefaultTokens,
     tokens: &SourceTokens,
-    strings: &StringTable,
 ) -> Result<Vec<InitializerReference>, InfrastructureFailure> {
     let source_id = tokens.source();
     Ok(match default.view(tokens)? {
@@ -696,7 +693,7 @@ fn collect_const_parameter_default_references(
                     ),
                 )
             })?;
-            collect_cursor_symbol_references(cursor, source_id, strings)
+            collect_cursor_symbol_references(cursor, source_id)
         }
         SignatureDefaultView::Range(range) => {
             let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
@@ -707,7 +704,7 @@ fn collect_const_parameter_default_references(
                     ),
                 )
             })?;
-            collect_scanned_symbol_references(view, source_id, strings)
+            collect_scanned_symbol_references(view, source_id)
         }
     })
 }

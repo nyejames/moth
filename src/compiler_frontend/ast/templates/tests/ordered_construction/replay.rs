@@ -11,7 +11,7 @@ fn typed_wrapper_schema_is_shared_by_binding_and_receiver_intake() {
     let _guard = lock_counter_test();
     reset_ast_counters();
     parse_single_file_ast(concat!(
-        "wrap #[I32] = [:[0][$slot 1]]\n",
+        "wrap #[I32] = [:[0][from 1]]\n",
         "first #= [wrap, 1:]\n",
         "second #= [wrap, 2:]\n",
     ));
@@ -19,7 +19,7 @@ fn typed_wrapper_schema_is_shared_by_binding_and_receiver_intake() {
 
     reset_ast_counters();
     parse_single_file_ast(concat!(
-        "wrap #String = [:[$slot = \"a\"]]\n",
+        "wrap #String = [:[from = \"a\"]]\n",
         "result #[8 Char] = [wrap:]\n",
         "value = result\n",
     ));
@@ -29,7 +29,7 @@ fn typed_wrapper_schema_is_shared_by_binding_and_receiver_intake() {
 #[test]
 fn typed_ordered_slots_splice_members_in_wrapper_order() {
     let source = concat!(
-        "surround #[I32] = [:[0][$slot 1][99]]\n",
+        "surround #[I32] = [:[0][from 1][99]]\n",
         "numbers #[I32] = [1, 2, 3]\n",
         "result = [surround, numbers:]\n",
     );
@@ -45,7 +45,7 @@ fn typed_ordered_slots_splice_members_in_wrapper_order() {
 fn fixed_character_slot_replays_into_the_receiving_construction() {
     for (application, expected) in [("[frame:]", "<b>"), ("[frame, \"ok\":]", "<ok>")] {
         let source =
-            format!("frame #[8 Char] = [:<[$slot 1 = \"b\"]>]\nresult [8 Char] = {application}\n",);
+            format!("frame #[8 Char] = [:<[from 1 = \"b\"]>]\nresult [8 Char] = {application}\n",);
         let (ast, _, _) = parse_single_file_ast(&source);
         let members = folded_collection(&ast, &source);
         let characters: String = members
@@ -68,36 +68,26 @@ fn character_slots_execute_in_source_order_and_replay_only_the_result() {
                  overflow #{{n I32 -> I32: return 2147483647 + n}}\n"
             );
             for (slots, application, expected, calls) in [
-                ("[$slot 1]", "[frame, divide(2):]", "3", 1),
-                ("X[$supplied show:[$slot 1]]", "[frame, divide(2):]", "X", 1),
-                ("[$slot 1][$slot 1]", "[frame, divide(2):]", "33", 1),
+                ("[from 1]", "[frame, divide(2):]", "3", 1),
+                ("X[if from show:[from 1]]", "[frame, divide(2):]", "X", 1),
+                ("[from 1][from 1]", "[frame, divide(2):]", "33", 1),
                 (
-                    "[$slot 2][$slot 1]",
+                    "[from 2][from 1]",
                     "[frame, divide(2), divide(3):]",
                     "23",
                     2,
                 ),
-                ("[$slot a][$slot a]", "[frame:[$in a:[divide(2)]]]", "33", 1),
+                ("[from a][from a]", "[frame:[in a:[divide(2)]]]", "33", 1),
+                ("[from a][from a]", "[frame:[in a:[:[divide(2)]]]]", "33", 1),
+                ("[from 1][from 1]", "[frame, divide(2), if true:]", "33", 1),
                 (
-                    "[$slot a][$slot a]",
-                    "[frame:[$in a:[:[divide(2)]]]]",
-                    "33",
-                    1,
-                ),
-                (
-                    "[$slot 1][$slot 1]",
-                    "[frame, divide(2), if true:]",
-                    "33",
-                    1,
-                ),
-                (
-                    "[$supplied a:Y]",
-                    "[frame:[$in a:[loop 0 to 1:[divide(0)]]]]",
+                    "[if from a:Y]",
+                    "[frame:[in a:[loop 0 to 1:[divide(0)]]]]",
                     "Y",
                     0,
                 ),
-                ("[$supplied:Y]", "[frame, loop 0 to 1:[divide(2)]]", "Y", 1),
-                ("[$supplied:Y]", "[frame, loop 0 to 0:X]", "", 0),
+                ("[if from:Y]", "[frame, loop 0 to 1:[divide(2)]]", "Y", 1),
+                ("[if from:Y]", "[frame, loop 0 to 0:X]", "", 0),
             ] {
                 let source = format!(
                     "{declarations}frame #{output} = [:{slots}]\n\
@@ -116,19 +106,19 @@ fn character_slots_execute_in_source_order_and_replay_only_the_result() {
                 );
             }
             for (slots, application) in [
-                ("[$slot 2][$slot 1]", "[frame, divide(0), overflow(1):]"),
-                ("X[$supplied show:[$slot a]]", "[frame:[$in a:[divide(0)]]]"),
+                ("[from 2][from 1]", "[frame, divide(0), overflow(1):]"),
+                ("X[if from show:[from a]]", "[frame:[in a:[divide(0)]]]"),
                 (
-                    "[$slot b][$slot a]",
-                    "[frame:[$in a:[divide(0)]][$in b:[overflow(1)]]]",
+                    "[from b][from a]",
+                    "[frame:[in a:[divide(0)]][in b:[overflow(1)]]]",
                 ),
                 (
-                    "[$slot 2][$slot 1]",
+                    "[from 2][from 1]",
                     "[frame:[if true:[divide(0)]][overflow(1)]]",
                 ),
                 (
-                    "[$slot 1][$slot a]",
-                    "[frame, [$in a:[divide(0)]], overflow(1):]",
+                    "[from 1][from a]",
+                    "[frame, [in a:[divide(0)]], overflow(1):]",
                 ),
             ] {
                 let failure = parse_single_file_ast_diagnostic(&format!(
@@ -149,7 +139,7 @@ fn retained_character_replay_is_local_to_each_loop_iteration() {
     let source = concat!(
         "Record = |value I32|\n",
         "number #{this Record -> I32: return this.value}\n",
-        "frame #String = [:[$slot 1][$slot 1]]\n",
+        "frame #String = [:[from 1][from 1]]\n",
         "out #String = [loop 0 to 2:[frame, Record(3).number():]]\n",
         "result = out\n",
     );
@@ -162,34 +152,27 @@ fn retained_character_replay_is_local_to_each_loop_iteration() {
 }
 
 #[test]
-fn retained_character_children_replay_inside_each_occurrence_decoration() {
+fn retained_character_children_replay_at_each_slot_occurrence() {
     for (application, expected) in [
-        ("[frame:[$in a:[:[Record(3).number()]]]]", "<3><3>"),
-        (
-            "[outer:[$in x:[inner:[$in a:[:[Record(3).number()]]]]]]",
-            "<3><3>",
-        ),
-        ("[frame:[$in a:[$fresh:[Record(3).number()]]]]", "33"),
-        (
-            "[frame:[$in a:[if Record(3).number() is 3:[\"\"]]]]",
-            "<><>",
-        ),
-        ("[frame:[$in a:[if Record(3).number() is 1:[\"\"]]]]", ""),
+        ("[frame:[:[Record(3).number()]]]", "<3><3>"),
+        ("[outer:[inner:[:[Record(3).number()]]]]", "<3><3>"),
+        ("[frame:[if Record(3).number() is 3:[\"\"]]]", "<><>"),
+        ("[frame:[if Record(3).number() is 1:[\"\"]]]", ""),
         ("[hidden, Record(3).number():]", "X"),
     ] {
         let source = format!(
             "Record = |value I32|\n\
-             frame #String = [$before \"<\", $after \">\":[$slot a][$slot a]]\n\
-             inner #String = [$before \"<\", $after \">\":[$slot a]]\n\
-             outer #String = [:[$slot x][$slot x]]\n\
-             hidden #String = [:X[$supplied show:[$slot 1]]]\n\
+             frame #String = [:[loop from [String] |item|:<[item]>][loop from [String] |item|:<[item]>]]\n\
+             inner #String = [:[loop from [String] |item|:<[item]>]]\n\
+             outer #String = [:[from][from]]\n\
+             hidden #String = [:X[if from show:[from 1]]]\n\
              out #String = {application}\n\
              number #{{this Record -> I32: return this.value}}\n\
              result = out\n"
         );
         let (ast, _, strings) = parse_single_file_ast(&source);
         let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
-            panic!("expected decorated text for {application}");
+            panic!("expected replayed text for {application}");
         };
         assert_eq!(strings.resolve(*text), expected, "{application}");
         assert_eq!(
@@ -203,8 +186,8 @@ fn retained_character_children_replay_inside_each_occurrence_decoration() {
 #[test]
 fn staged_slot_arguments_remain_closed_and_run_once_before_replay() {
     for (slots, application) in [
-        ("[$slot 1][$slot 1]", "[frame, divide(2):]"),
-        ("[$slot a][$slot a]", "[frame:[$in a:[divide(2)]]]"),
+        ("[from 1][from 1]", "[frame, divide(2):]"),
+        ("[from a][from a]", "[frame:[in a:[divide(2)]]]"),
     ] {
         for (output, result) in [
             ("String", "I32: return 6 // n"),
@@ -261,8 +244,8 @@ fn staged_slot_arguments_remain_closed_and_run_once_before_replay() {
 fn ordinary_hidden_and_reordered_slots_capture_in_source_order() {
     let calls =
         "divide #{n I32 -> I32: return 6 // n}\noverflow #{n I32 -> I32: return 2147483647 + n}\n";
-    let hidden = "frame #String = [:X[$supplied show:[$slot a]]]\n";
-    let valid = format!("{calls}{hidden}result = [frame:[$in a:[divide(2)]]]\n");
+    let hidden = "frame #String = [:X[if from show:[from a]]]\n";
+    let valid = format!("{calls}{hidden}result = [frame:[in a:[divide(2)]]]\n");
     let (ast, _, strings) = parse_single_file_ast(&valid);
     let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
         panic!("expected visible part of the wrapper");
@@ -270,10 +253,10 @@ fn ordinary_hidden_and_reordered_slots_capture_in_source_order() {
     assert_eq!(strings.resolve(*text), "X");
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
     for (body, reason, marker) in [
-        (format!("{hidden}result = [frame:[$in a:[divide(0)]]]"), "divide_by_zero", "//"),
-        (format!("{hidden}read {{n I32 -> String: return [frame:[$in a:[n][divide(0)]]]}}"), "divide_by_zero", "//"),
-        ("frame #String = [:X[$slot b][$slot a]]\nresult = [frame:[$in a:[divide(0)]][$in b:[overflow(1)]]]".to_owned(), "divide_by_zero", "//"),
-        ("frame #String = [:X[$slot b][$slot a]]\nresult = [frame:[$in b:[overflow(1)]][$in a:[divide(0)]]]".to_owned(), "integer_overflow", "+"),
+        (format!("{hidden}result = [frame:[in a:[divide(0)]]]"), "divide_by_zero", "//"),
+        (format!("{hidden}read {{n I32 -> String: return [frame:[in a:[n][divide(0)]]]}}"), "divide_by_zero", "//"),
+        ("frame #String = [:X[from b][from a]]\nresult = [frame:[in a:[divide(0)]][in b:[overflow(1)]]]".to_owned(), "divide_by_zero", "//"),
+        ("frame #String = [:X[from b][from a]]\nresult = [frame:[in b:[overflow(1)]][in a:[divide(0)]]]".to_owned(), "integer_overflow", "+"),
     ] {
         let source = format!("{calls}{body}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -283,14 +266,14 @@ fn ordinary_hidden_and_reordered_slots_capture_in_source_order() {
 }
 
 #[test]
-fn grouped_ordered_arguments_distinguish_skipped_and_selected_empty() {
+fn conditional_ordered_applications_distinguish_skipped_and_selected_empty() {
     for (child, expected) in [
         ("if off():[1]", &[7, 2][..]),
         ("if not off():[empty]", &[7, 7, 2][..]),
     ] {
         let source = format!(
-            "off #{{-> Bool: return false}}\nframe #[I32] = [:[$slot]]\nempty #[I32] = []\n\
-            echo #{{v [I32] -> [I32]: return v}}\nresult = echo([$before 7:[([frame:[{child}]])][2]])\n"
+            "off #{{-> Bool: return false}}\nempty #[I32] = []\nmark #[I32] = [:[7][from]]\n\
+            echo #{{v [I32] -> [I32]: return v}}\nresult = echo([:[mark, {child}][mark:[2]]])\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_i32_items(
@@ -327,8 +310,8 @@ fn ordinary_presence_only_applications_publish_their_ordered_value() {
     for payload in ["", "[1]", "[divide(0)]", "[loop 0 to divide(0):[1]]"] {
         let source = format!(
             "divide #{{n I32 -> I32: return 6 // n}}\n\
-             named #[I32] = [:[$supplied ready:[6]]]\n\
-             result [I32] = [named:[$in ready:{payload}]]\n"
+             named #[I32] = [:[if from ready:[6]]]\n\
+             result [I32] = [named:[in ready:{payload}]]\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[6]);
@@ -339,9 +322,9 @@ fn ordinary_presence_only_applications_publish_their_ordered_value() {
 #[test]
 fn conditional_loop_in_a_staged_slot_stays_eligible_until_selection() {
     let source = "off #{-> Bool: return false}\n\
-        frame #String = [:A[$slot key]]\n\
+        frame #String = [:A[from key]]\n\
         echo #{text String -> String: return text}\n\
-        result = echo([frame:[$in key:[loop off():X]]])\n";
+        result = echo([frame:[in key:[loop off():X]]])\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
     let invalid = parse_single_file_ast_diagnostic(&source.replace("false", "true"));
@@ -356,7 +339,7 @@ fn conditional_loop_in_a_staged_slot_stays_eligible_until_selection() {
 fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
     let header = "divide #{n I32 -> I32: return 6 // n}\n\
         overflow #{n I32 -> I32: return 2147483647 + n}\n\
-        frame #String = [:[$slot 1]X[$slot]]\n";
+        frame #String = [:[from 1]X[from]]\n";
     for (limit, reason) in [("n", "divide_by_zero"), ("overflow(1)", "integer_overflow")] {
         let source = format!(
             "{header}read {{n I32 -> String: return [frame, divide(0), loop 0 to {limit}:[overflow(1)]]}}\n"
@@ -377,8 +360,7 @@ fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
         "[frame, divide(0), loop 0 to 1:[if false:x]]",
         "[guard, loop 0 to 1:[divide(0)]]",
     ] {
-        let source =
-            format!("{header}guard #String = [:X[$supplied:Y]]\nresult = {construction}\n");
+        let source = format!("{header}guard #String = [:X[if from:Y]]\nresult = {construction}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -388,10 +370,10 @@ fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
         assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "//", 2);
     }
     for (slots, construction) in [
-        ("[$supplied:Y]", "[guard, loop 0 to 0:[divide(0)]]"),
+        ("[if from:Y]", "[guard, loop 0 to 0:[divide(0)]]"),
         (
-            "[$supplied key:Y]",
-            "[guard:[$in key:[loop 0 to 1:[divide(0)]]]]",
+            "[if from key:Y]",
+            "[guard:[in key:[loop 0 to 1:[divide(0)]]]]",
         ),
     ] {
         let source = format!("{header}guard #String = [:X{slots}]\nresult = {construction}\n");
@@ -408,10 +390,10 @@ fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
 fn projected_slot_replay_keeps_the_contributions_own_guard() {
     let source = "Record = |value I32|\n\
         number #{this Record -> I32: return this.value}\n\
-        panel #[I32] = [:[$slot data][$slot data]]\n\
-        author #[I32] = [:[panel:[$in data:[$supplied quiet:[Record(7).number()]]]][$slot tail]]\n\
-        a #[I32] = [author:[$in quiet:]]\n\
-        b #[I32] = [author:[$in tail:[9]]]\n\
+        panel #[I32] = [:[from data][from data]]\n\
+        author #[I32] = [:[panel:[in data:[if from quiet:[Record(7).number()]]]][from tail]]\n\
+        a #[I32] = [author:[in quiet:]]\n\
+        b #[I32] = [author:[in tail:[9]]]\n\
         both #[I32] = [:[a][b]]\nresult = both\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(
@@ -427,7 +409,7 @@ fn projected_record_leaves_keep_the_selected_iterations_members() {
     let source = "Record = |value I32|\n\
         number #{this Record -> I32: return this.value}\n\
         yes #{-> Bool: return true}\nRow = |data [I32]|\n\
-        frame #[Row] = [:[if yes():[loop 1 to 3 |i|:[Row([:[i]])]]][$slot]]\n\
+        frame #[Row] = [:[if yes():[loop 1 to 3 |i|:[Row([:[i]])]]][from]]\n\
         out #[Row] = [frame:]\nresult = out\n";
     let (ast, _, _) = parse_single_file_ast(source);
     let rows = folded_collection(&ast, source);
@@ -448,8 +430,8 @@ fn projected_record_leaves_keep_the_selected_iterations_members() {
 fn projected_inline_rows_distinguish_absence_from_empty_members() {
     let source = "Record = |value I32|\n\
         number #{this Record -> I32: return this.value}\n\
-        inner #[I32] = [:[$slot]]\n\
-        frame #[[I32]] = [:[inner:[$slot]][[Record(3).number()]]]\n\
+        inner #[I32] = [:[from]]\n\
+        frame #[[I32]] = [:[inner:[from]][[Record(3).number()]]]\n\
         a #[[I32]] = [frame:]\nb #[[I32]] = [frame:[([])]]\n\
         both #[[I32]] = [:[a][b]]\nresult = both\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -470,18 +452,18 @@ fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
         let declarations = format!(
             "Record = |value I32|\n\
              overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
-             frame #{output} = [:[7][$supplied show:[$slot 1][$slot 1]]]\n"
+             frame #{output} = [:[7][if from show:[from 1][from 1]]]\n"
         );
         let method = "number #{this Record -> I32: return 6 // this.value}";
         for (application, expected, calls) in [
             ("[frame, Record(2).number():]", &[7][..], 1),
             (
-                "[frame, Record(2).number():[$in show:[Record(0).number()]]]",
+                "[frame, Record(2).number():[in show:[Record(0).number()]]]",
                 &[7, 3, 3][..],
                 1,
             ),
-            ("[frame, Record(2).number():[$in show:]]", &[7, 3, 3][..], 1),
-            ("[frame:[$in show:[Record(0).number()]]]", &[7][..], 0),
+            ("[frame, Record(2).number():[in show:]]", &[7, 3, 3][..], 1),
+            ("[frame:[in show:[Record(0).number()]]]", &[7][..], 0),
         ] {
             let source =
                 format!("{declarations}out #{output} = {application}\n{method}\nresult = out\n");
@@ -499,11 +481,11 @@ fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
         }
         for (slots, application) in [
             (
-                "[$supplied show:[$slot a]]",
-                "[hidden:[$in a:[Record(0).number()]]]",
+                "[if from show:[from a]]",
+                "[hidden:[in a:[Record(0).number()]]]",
             ),
             (
-                "[$slot 2][$supplied show:[$slot 1]]",
+                "[from 2][if from show:[from 1]]",
                 "[hidden, Record(0).number(), overflow(1):]",
             ),
         ] {
@@ -524,10 +506,10 @@ fn retained_calls_follow_slot_types_inside_an_ordered_text_collection() {
     let declarations = concat!(
         "Record = |value I32|\n",
         "overflow #{n I32 -> String: return [:[2147483647 + n]]}\n",
-        "frame #[String] = [:[ :X[$supplied show:[$slot 1][$slot 1]]][$slot 2]]\n",
+        "frame #[String] = [:[ :X[if from show:[from 1][from 1]]][from 2]]\n",
     );
     let method = "number #{this Record -> I32: return 6 // this.value}";
-    for (fill, expected) in [("", "X"), ("[$in show:]", "X33")] {
+    for (fill, expected) in [("", "X"), ("[in show:]", "X33")] {
         let source = format!(
             "{declarations}out #[String] = [frame, Record(2).number(), \"ok\":{fill}]\n{method}\nresult = out\n"
         );
@@ -562,7 +544,7 @@ fn retained_calls_follow_slot_types_inside_an_ordered_text_collection() {
 #[test]
 fn ordered_string_child_completes_default_only_wrapper() {
     let source =
-        "card #= [:<[$slot = \"default\"]>]\nwords #[String] = [:[card:]]\nresult = words\n";
+        "card #= [:<[from = \"default\"]>]\nwords #[String] = [:[card:]]\nresult = words\n";
     let (ast, _, strings) = parse_single_file_ast(source);
     let [member] = folded_collection(&ast, source) else {
         panic!("expected one string")
@@ -578,12 +560,12 @@ fn ordered_string_child_completes_default_only_wrapper() {
 
 #[test]
 fn inferred_guard_bodies_share_the_output_without_using_the_routed_payload() {
-    let source = "wrap #= [:[1][$supplied active:][$supplied active:[2]]]\nitems #= [wrap:[$in active:[3]]]\nresult = items\n";
+    let source = "wrap #= [:[1][if from active:][if from active:[2]]]\nitems #= [wrap:[in active:[3]]]\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 2]);
 
     let source =
-        "wrap #= [:[$supplied active:[2]]]\nitems #= [wrap:[$in active:[3]]]\nresult = items\n";
+        "wrap #= [:[if from active:[2]]]\nitems #= [wrap:[in active:[3]]]\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
 }
@@ -602,8 +584,8 @@ fn assert_head_overflow(source: &str) {
 #[test]
 fn const_head_effects_begin_on_entry_even_without_emission() {
     for head in [
-        "2147483647 + n, [:[8][$slot]]",
-        "[:[8][$slot 1][$slot]], 2147483647 + n",
+        "2147483647 + n, [:[8][from]]",
+        "[:[8][from 1][from]], 2147483647 + n",
     ] {
         let source = format!(
             "run #{{n I32 -> [I32]: return [{head}, loop 0 to n:[if false:[n]]] }}\nitems #= run(1)\nresult = items\n"
@@ -619,7 +601,7 @@ fn const_head_effects_begin_on_entry_even_without_emission() {
 
 #[test]
 fn const_character_head_argument_runs_on_entry_not_emission() {
-    let source = "run #{n I32 -> [32 Char]: return [[:A[$slot 1][$slot]], 2147483647 + n, loop 0 to 1:[if false:x]]}\nitems #= run(1)\nresult = items\n";
+    let source = "run #{n I32 -> [32 Char]: return [[:A[from 1][from]], 2147483647 + n, loop 0 to 1:[if false:x]]}\nitems #= run(1)\nresult = items\n";
     assert_head_overflow(source);
     let skipped = source.replace("loop 0 to 1", "loop 0 to 0");
     let (ast, _, _) = parse_single_file_ast(&skipped);
@@ -628,9 +610,9 @@ fn const_character_head_argument_runs_on_entry_not_emission() {
 
 #[test]
 fn const_guard_only_insert_discards_the_loop_but_owning_guard_runs_it() {
-    let source = "run #{n I32 -> [I32]: return [[:[6][$supplied ready:[7]]]:[$in ready:[loop 0 to (2147483647 + n):[n]]]]}\nitems #= run(1)\nresult = items\n";
+    let source = "run #{n I32 -> [I32]: return [[:[6][if from ready:[7]]]:[in ready:[loop 0 to (2147483647 + n):[n]]]]}\nitems #= run(1)\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[6, 7]);
-    let owning = "run #{n I32 -> [I32]: return [[:[6][$supplied:[7]]], loop 0 to n:[2147483647 + n]]}\nitems #= run(1)\n";
+    let owning = "run #{n I32 -> [I32]: return [[:[6][if from:[7]]], loop 0 to n:[2147483647 + n]]}\nitems #= run(1)\n";
     assert_head_overflow(owning);
 }

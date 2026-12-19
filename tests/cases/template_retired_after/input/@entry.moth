@@ -1,0 +1,2 @@
+after_case #String = [$after "</b>":text]
+[:[after_case]]

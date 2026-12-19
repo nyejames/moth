@@ -1,7 +1,3 @@
-The accepted template migration will replace structural directives with
-`from`, `if from`, `in` and typed slot loops. The examples here use the
-current compiler. See @../progress/ (Progress Matrix).
-
 The compiler defines the template directives and their meanings for every
 builder. A directive applies to the construction whose head contains it. Use
 commas between expressions, directives and a trailing `if` or `loop`. An
@@ -10,25 +6,27 @@ without parentheses or an equals sign.
 
 Each directive name may appear once per head. A head accepts one formatter.
 A slot declaration and a note each need the whole head. A presence guard may
-share its head only with one formatter. An insert may share its head with
-other compatible items and names exactly one destination.
+share its head only with one formatter written before it, as in
+`$md, if from note`. A slot loop may share its head only with a formatter. An
+insert may share its head with other compatible items and names exactly one
+destination.
 
 [codeblock, $code "moth":
-    card #= [$html:<aside>[$slot summary]</aside><p>[$slot]</p>]
-    example = [card:[$in summary, $md:Build **passed**]Ready to ship.]
+    card #= [$html:<aside>[from summary]</aside><p>[from]</p>]
+    example = [card:[in summary, $md:Build **passed**]Ready to ship.]
 ]
 
-Here `$in summary` chooses the destination and `$md` formats the content sent
-there. A second formatter or a second `$in` in the same head would be an
+Here `in summary` chooses the destination and `$md` formats the content sent
+there. A second formatter or a second `in` in the same head would be an
 error. To fill another slot, write another insert.
 
 ### Construction requirements
 
 The text formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and
-`$raw` establish a character collection as the output. `$slot`,
-`$in`, `$supplied`, `$before`, `$after` and `$fresh` work with collections
-of any supported element type. They cannot choose the element type on their own. A conflicting receiving type is an error. Maps
-accept neither template bodies nor structural template directives.
+`$raw` establish a character collection as the output. `from`,
+`in`, `if from` and slot loops work with collections of any supported element
+type. They cannot choose the element type on their own. A conflicting receiving type is an error. Maps
+accept neither template bodies nor structural template forms.
 
 Construction requirements do not replace operand or placement rules. A source
 directive can require a particular kind of declaration or statement rather

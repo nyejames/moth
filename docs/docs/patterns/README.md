@@ -34,9 +34,12 @@ page, docs index, sidebar, pager and this map together.
 - Use normal nominal types, values, const functions, functions, collections,
   choices and templates. HTML composition uses the same expression language
   as the rest of Moth.
-- Use local `$slot` / `$in` for immediate template composition. Ordinary
+- Use local `from` / `in` for immediate template composition. Ordinary
   slots do not search ancestor templates and their contribution routing does
   not escape bindings or function results.
+- Repeat markup over caller-supplied values with a slot loop such as
+  `[loop from [String] |item|:...]`. Prepare computed values with an ordinary
+  loop first and compose exceptional markup explicitly.
 - Use const functions to construct reusable values and whole pages. One
   ordinary component-result record such as `HtmlPart` can carry body HTML
   and explicit resource dependencies. An `html_page()`-style const function
@@ -54,7 +57,7 @@ page, docs index, sidebar, pager and this map together.
 ### Builders own output sinks
 
 - Only an active `@entry.moth` can supply direct top-level builder slots.
-  Its direct `[$in title:...]`, `[$in stylesheets:...]` and other
+  Its direct `[in title:...]`, `[in stylesheets:...]` and other
   registered destinations are explicit output contributions, not ordinary
   ancestor slot lookups.
 - Component authors declare the resources their result needs. The page
@@ -158,7 +161,7 @@ Prefer complete, idiomatic examples. Give each block one clear purpose and
 show the simplest way to achieve it.
 
 Show literal fragment syntax in prose as a quoted string, such as
-`["[...]"]` or `["[$in title:...]"]`. Backticks don't protect square brackets
+`["[...]"]` or `["[in title:...]"]`. Backticks don't protect square brackets
 from the template parser, so a bare fragment in prose runs as a nested template
 instead of reading as an example.
 

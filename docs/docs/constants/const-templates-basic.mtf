@@ -12,12 +12,12 @@ A bare direct [$html:<code>&#91;...&#93;</code>] in `@entry.moth` must fold at c
 `$runtime` on the preceding line instead makes that fragment run at startup,
 even if its content could fold. The directive takes no operand and applies
 only to the following direct body fragment. The entry file's presence
-selects the page. A direct const root `$in` insert supplies builder
+selects the page. A direct const root `in` insert supplies builder
 metadata, while an ordinary const fragment renders into the body.
 
 [codeblock, $code "moth":
-    [$in title:About]
-    [$in stylesheets:[@assets/site.css]]
+    [in title:About]
+    [in stylesheets:[@assets/site.css]]
 
     [$md:
         # Compile-time heading

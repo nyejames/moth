@@ -814,9 +814,6 @@ fn find_runtime_range_loop(
             children.iter().find_map(find_runtime_range_loop)
         }
         OwnedRuntimeTemplateNode::Conditional { body, .. } => find_runtime_range_loop(body),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_range_loop(child).or_else(|| find_runtime_range_loop(wrapper))
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
             OwnedRuntimeTemplateBody::Render(body) => find_runtime_range_loop(body),
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => None,
@@ -1551,9 +1548,6 @@ fn find_runtime_collection_loop(
             children.iter().find_map(find_runtime_collection_loop)
         }
         OwnedRuntimeTemplateNode::Conditional { body, .. } => find_runtime_collection_loop(body),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_collection_loop(child).or_else(|| find_runtime_collection_loop(wrapper))
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
             OwnedRuntimeTemplateBody::Render(body) => find_runtime_collection_loop(body),
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => None,

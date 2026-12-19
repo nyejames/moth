@@ -336,16 +336,16 @@ fn moth_template_bodies_are_plain_text_around_highlighted_interpolations() {
     // Heads keep code roles, including nested templates inside head arguments,
     // while body markup and quotes stay plain.
     let highlighted = highlight_code_html(
-        "[$before [:<li>[$slot style]]: <ul class=\"x\">[$slot]</ul>]",
+        "[$md [:<li>[from style]]: <ul class=\"x\">[from]</ul>]",
         CodeLanguage::Moth,
     );
     assert_eq!(
         highlighted
-            .matches("<span class='moth-code-directive'>$slot</span>")
+            .matches("<span class='moth-code-keyword'>from</span>")
             .count(),
         2
     );
-    assert!(highlighted.contains("<span class='moth-code-directive'>$before</span>"));
+    assert!(highlighted.contains("<span class='moth-code-directive'>$md</span>"));
     assert!(highlighted.contains(
         "<span class='moth-code-delimiter'>:</span> &lt;ul class=&quot;x&quot;&gt;<span class='moth-code-delimiter'>[</span>"
     ));

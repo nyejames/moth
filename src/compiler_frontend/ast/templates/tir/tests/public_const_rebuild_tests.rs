@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::super::FoldedConstTemplatePiece;
 use super::super::TemplateIrBuilder;
-use super::super::collect_tir_slot_schema_with_context;
+use super::super::collect_tir_slot_schema;
 use super::super::construction_output::ConstructionOutput;
 use super::super::ids::TemplateIrId;
 use super::super::node::{TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
@@ -17,12 +17,9 @@ use super::super::overlays::TemplateViewContext;
 use super::super::public_const_rebuild::{
     LocalPatternRebuild, rebuild_const_template_reference, rebuild_local_pattern,
 };
-use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
+use super::super::refs::TemplateTirChildReference;
 use super::super::slot_composition::TirSlotContributions;
-use super::super::slot_composition::schema::{
-    attach_conditional_wrapper_set, expand_tir_slot_placeholders_into,
-};
-use super::super::slot_layout::collect_tir_slot_layout;
+use super::super::slot_composition::schema::expand_tir_slot_placeholders_into;
 use super::super::store::TemplateIrStore;
 use super::super::summary::TemplateIrSummary;
 use super::super::view::TemplateTirPhase;
@@ -65,7 +62,7 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_template::{
     ConstTemplatePattern, LocalLeaves, SlotDefault, SlotReceiver, TemplateOutput,
-    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
+    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
 };
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, OwnedFoldedString,
@@ -119,11 +116,7 @@ fn public_slot_default_with_provenance(
                 value: PublicFoldedValue::String(text),
                 provenance,
             }),
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
         })],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     }
 }
@@ -287,12 +280,8 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
             body: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
                 key: PublicTemplateSlotKey::Positional(1),
                 default: None,
-                applied_child_wrappers: Vec::new(),
-                child_wrappers: Vec::new(),
-                skip_parent_child_wrappers: false,
             })],
         }],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let value = ImportFixture::new().import(template, &mut const_values, &mut string_table);
@@ -334,7 +323,7 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
         edge.inherits_slot_contract,
         "a rebuilt guard body must inherit its enclosing slot contract"
     );
-    let TemplateIrNodeKind::ChildTemplate { reference, .. } = &edge.kind else {
+    let TemplateIrNodeKind::ChildTemplate { reference } = &edge.kind else {
         panic!("guard body must be a child-template edge");
     };
     let body_template = store
@@ -346,12 +335,8 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
         body_template.output
     );
     assert_eq!(body_template.output, root_template.output);
-    let schema = collect_tir_slot_schema_with_context(
-        &store,
-        rebuilt.tir_reference.root,
-        TemplateViewContext::default(),
-    )
-    .expect("rebuilt guard wrapper schema collects");
+    let schema = collect_tir_slot_schema(&store, rebuilt.tir_reference.root)
+        .expect("rebuilt guard wrapper schema collects");
     let receiver = schema
         .receiving_type(&SlotKey::Positional(1))
         .expect("the guard body slot keeps its receiver");
@@ -392,7 +377,6 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
             key: flag,
             body: vec![TemplatePiece::Text(body)],
         }],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let sites = TemplateSites {
@@ -473,7 +457,6 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
             replay_condition: None,
         }],
         pieces: Vec::new(),
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let sites = TemplateSites {
@@ -723,7 +706,6 @@ fn rebuilt_supplied_guard_resolves_on_application() {
             },
             PublicConstTemplatePiece::Text(OwnedFoldedString::Text("after".to_owned())),
         ],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let value = ImportFixture::new().import(template, &mut const_values, &mut string_table);
@@ -760,7 +742,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         .expect("guard body edge exists")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => *reference,
+        TemplateIrNodeKind::ChildTemplate { reference } => *reference,
         other => panic!("guard body must be a child-template edge, found {other:?}"),
     };
     let body_root = store
@@ -789,11 +771,8 @@ fn rebuilt_supplied_guard_resolves_on_application() {
 
     let (absent, _) = expand_tir_slot_placeholders_into(
         &mut store,
-        &expression_builder,
-        &const_values,
         rebuilt.tir_reference.root,
         &TirSlotContributions::default().replay_buckets(),
-        &string_table,
     )
     .expect("an unrouted application should expand the rebuilt wrapper");
     let absent_children = match &store.get_node(absent).expect("expanded root exists").kind {
@@ -810,11 +789,8 @@ fn rebuilt_supplied_guard_resolves_on_application() {
     routed.extend_nodes(&SlotKey::Named(disabled), []);
     let (present, _) = expand_tir_slot_placeholders_into(
         &mut store,
-        &expression_builder,
-        &const_values,
         rebuilt.tir_reference.root,
         &routed.replay_buckets(),
-        &string_table,
     )
     .expect("a routed application should expand the rebuilt wrapper");
     let present_children = match &store.get_node(present).expect("expanded root exists").kind {
@@ -831,7 +807,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         .expect("selected guard body exists")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => *reference,
+        TemplateIrNodeKind::ChildTemplate { reference } => *reference,
         other => panic!("selected guard body must be a child-template edge, found {other:?}"),
     };
     assert_eq!(
@@ -1014,7 +990,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
             .expect("guard body edge exists")
             .kind
         {
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => *reference,
+            TemplateIrNodeKind::ChildTemplate { reference } => *reference,
             other => panic!("guard body must be a child-template edge, found {other:?}"),
         };
         let body_root = store
@@ -1179,114 +1155,10 @@ fn synthetic_guard_span(start: u32, length: u32) -> SourceSpan {
     )
 }
 
-/// Builds a wrapper whose conditional child owns an `IfChildEmits` wrapper set and holds only
-/// an unresolved guard.
-///
-/// WHAT: the exported wrapper is `[ [if true: <guarded child>] ]`, and the child template carries
-///       a conditional child-wrapper set that renders `<i>` around anything it emits.
-/// WHY: the guard renders nothing at compile time, so the conditional child wrappers are skipped;
-///      the public projection must refuse to promote the guard out of that skipped wrapper.
-fn conditioned_child_guard_projection_fixture(
-    store: &mut TemplateIrStore,
-    string_table: &mut StringTable,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-) -> (TemplateIrId, SourceSpan) {
-    let flag = string_table.intern("flag");
-    let open_bracket = string_table.intern("[");
-    let close_bracket = string_table.intern("]");
-    let open_tag = string_table.intern("<i>");
-    let close_tag = string_table.intern("</i>");
-    let x = string_table.intern("X");
-    let guard_span = synthetic_guard_span(10, 6);
-
-    let mut builder = TemplateIrBuilder::new(store);
-
-    // The wrapper set that would apply around the child whenever it emits output.
-    let wrapper_slot = builder.push_slot_node(SlotKey::Default, None);
-    let wrapper_open = builder.push_text_node(open_tag, 3, TemplateSegmentOrigin::Body, None);
-    let wrapper_close = builder.push_text_node(close_tag, 4, TemplateSegmentOrigin::Body, None);
-    let wrapper_root =
-        builder.push_sequence_node(vec![wrapper_open, wrapper_slot, wrapper_close], None);
-    let wrapper_template = builder.finish_template(
-        wrapper_root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    );
-    let wrapper_set = builder
-        .store
-        .push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-            wrapper_template,
-            TemplateTirPhase::Composed,
-            TemplateViewContext::default(),
-        )]);
-
-    // The guarded child renders nothing unless `flag` is supplied; its body is `X`.
-    let x_node = builder.push_text_node(x, 1, TemplateSegmentOrigin::Body, None);
-    let guard_body = builder.finish_template(
-        x_node,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    );
-    let guard_body_edge = builder.push_child_template_node_with_reference(
-        TemplateTirChildReference::new(
-            guard_body,
-            TemplateTirPhase::Composed,
-            TemplateViewContext::default(),
-        ),
-        None,
-    );
-    let guard =
-        builder.push_supplied_guard_node(SlotKey::Named(flag), guard_body_edge, Some(guard_span));
-    let guard_template = builder.finish_template(
-        guard,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    );
-    let guard_child = builder.push_child_template_node_with_reference(
-        TemplateTirChildReference::new(
-            guard_template,
-            TemplateTirPhase::Composed,
-            TemplateViewContext::default(),
-        ),
-        None,
-    );
-    let conditioned_child = attach_conditional_wrapper_set(builder.store, guard_child, wrapper_set)
-        .expect("the guard child accepts a conditional wrapper set");
-
-    let condition = expression_builder
-        .bool(const_values, true, None, ValueMode::ImmutableOwned)
-        .expect("the test condition constructs")
-        .id();
-    let conditional = builder.push_conditional_node(
-        TemplateBranchSelector::Bool(condition),
-        conditioned_child,
-        None,
-    );
-
-    let open_node = builder.push_text_node(open_bracket, 1, TemplateSegmentOrigin::Body, None);
-    let close_node = builder.push_text_node(close_bracket, 1, TemplateSegmentOrigin::Body, None);
-    let root = builder.push_sequence_node(vec![open_node, conditional, close_node], None);
-    let wrapper = builder.finish_template(
-        root,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    );
-    (wrapper, guard_span)
-}
-
 /// Builds a wrapper whose loop body is only an unresolved guard and whose aggregate wrapper
 /// carries the head prefix.
 ///
-/// WHAT: models `["prefix", loop 0 to 1 |i|: [$supplied flag: X]]`: the loop emits nothing at
+/// WHAT: models `["prefix", loop 0 to 1 |i|: [if from flag: X]]`: the loop emits nothing at
 ///       compile time, so its aggregate wrapper (`prefix` + aggregate output) is skipped.
 /// WHY: the guard still reaches the projection, and the public pieces cannot carry the skipped
 ///      aggregate wrapper.
@@ -1428,28 +1300,6 @@ fn assert_guard_projection_refusal(
 }
 
 #[test]
-fn suppressed_child_wrapper_guard_projection_is_rejected() {
-    let mut store = TemplateIrStore::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let mut string_table = StringTable::new();
-    let (wrapper, guard_span) = conditioned_child_guard_projection_fixture(
-        &mut store,
-        &mut string_table,
-        &mut expression_builder,
-        &mut const_values,
-    );
-    let result = project_fixture(
-        wrapper,
-        &store,
-        &mut expression_builder,
-        &mut const_values,
-        &mut string_table,
-    );
-    assert_guard_projection_refusal(result, guard_span, "conditional child wrapper");
-}
-
-#[test]
 fn skipped_loop_aggregate_guard_projection_is_rejected() {
     let mut store = TemplateIrStore::new();
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
@@ -1472,137 +1322,13 @@ fn skipped_loop_aggregate_guard_projection_is_rejected() {
 }
 
 #[test]
-fn root_conditional_wrapper_guard_projection_keeps_published_wrappers() {
-    // The projection root republishes its own conditional wrapper set, so a guard it would have
-    // wrapped may still project: rebuild restores the wrapper set and the application applies it
-    // around whatever the guard emits. Only wrappers that exist inside the fold are refused.
-    let mut store = TemplateIrStore::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let mut string_table = StringTable::new();
-    let flag = string_table.intern("flag");
-    let open_tag = string_table.intern("<i>");
-    let close_tag = string_table.intern("</i>");
-    let x = string_table.intern("X");
-
-    let wrapper = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let slot = builder.push_slot_node(SlotKey::Default, None);
-        let open = builder.push_text_node(open_tag, 3, TemplateSegmentOrigin::Body, None);
-        let close = builder.push_text_node(close_tag, 4, TemplateSegmentOrigin::Body, None);
-        let wrapper_root = builder.push_sequence_node(vec![open, slot, close], None);
-        let wrapper_template = builder.finish_template(
-            wrapper_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        );
-        let wrapper_set =
-            builder
-                .store
-                .push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-                    wrapper_template,
-                    TemplateTirPhase::Composed,
-                    TemplateViewContext::default(),
-                )]);
-
-        let x_node = builder.push_text_node(x, 1, TemplateSegmentOrigin::Body, None);
-        let guard_body = builder.finish_template(
-            x_node,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        );
-        let guard_body_edge = builder.push_child_template_node_with_reference(
-            TemplateTirChildReference::new(
-                guard_body,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-            None,
-        );
-        let guard = builder.push_supplied_guard_node(SlotKey::Named(flag), guard_body_edge, None);
-        // The guard is the root's only content, so the root emits no output and its
-        // conditional wrapper set is skipped by the fold.
-        let root = builder.push_sequence_node(vec![guard], None);
-        let wrapper = builder.finish_template(
-            root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        );
-        builder
-            .store
-            .set_conditional_child_wrapper_set(wrapper, wrapper_set)
-            .expect("the projection root accepts a conditional wrapper set");
-        wrapper
-    };
-
-    let projected = project_fixture(
-        wrapper,
-        &store,
-        &mut expression_builder,
-        &mut const_values,
-        &mut string_table,
-    )
-    .expect("a root-level conditional wrapper does not lose structure");
-    let pattern = projected
-        .pattern
-        .expect("the wrapper should publish a pattern");
-    assert_eq!(
-        pattern.pieces,
-        vec![TemplatePiece::SuppliedGuard {
-            key: SlotKey::Named(flag),
-            body: vec![text_piece(&mut string_table, "X")],
-        }],
-        "the guard keeps its authored position at the projection root"
-    );
-    assert_eq!(
-        pattern.conditional_child_wrappers.len(),
-        1,
-        "the root's skipped conditional wrapper set must stay in the published pattern"
-    );
-
-    let value = store_projected(&mut const_values, pattern, projected.folded);
-    let rebuilt = rebuild_const_template_reference(
-        value,
-        &mut store,
-        &mut expression_builder,
-        &mut const_values,
-        &mut string_table,
-        &mut PathInternerFork::empty(),
-        None,
-    )
-    .expect("template payload rebuilds")
-    .expect("template payload produces a template expression");
-    let rebuilt_template = store
-        .get_template(rebuilt.tir_reference.root)
-        .expect("rebuilt template exists");
-    let rebuilt_wrapper_set = rebuilt_template
-        .conditional_child_wrapper_set
-        .expect("rebuild restores the published conditional wrapper set");
-    assert_eq!(
-        store
-            .get_wrapper_set(rebuilt_wrapper_set)
-            .expect("the rebuilt wrapper set exists")
-            .wrappers
-            .len(),
-        1,
-        "the rebuilt template keeps exactly the authored conditional wrapper"
-    );
-}
-
-#[test]
 fn local_open_initializer_publishes_its_ordered_run_once() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
     let source = "Record = |value I32|\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n\
-        frame #[I32] = [:[divide(2)][$slot key]]\n\
-        out #[I32] = [frame:[$in key:[divide(1)]]]\n\
+        frame #[I32] = [:[divide(2)][from key]]\n\
+        out #[I32] = [frame:[in key:[divide(1)]]]\n\
         result = out\n";
     let (ast, _, _) = parse_single_file_ast(source);
     let mut published_members = None;
@@ -1663,290 +1389,6 @@ impl NominalOriginResolver for NoNominalOrigins {
 }
 
 #[test]
-fn published_nested_decorator_keeps_donor_site_through_export_import_and_rebuild() {
-    let mut string_table = StringTable::new();
-    let task = SlotKey::Named(string_table.intern("task"));
-    let tone = SlotKey::Named(string_table.intern("tone"));
-    let declaration_span = synthetic_guard_span(0, 4);
-    let task_span = synthetic_guard_span(10, 4);
-    let tone_span = synthetic_guard_span(20, 4);
-    let donor_package = StablePackageIdentity::project_local("tones");
-    let donor_handle = FrozenIdentityHandle::for_domain(donor_package.clone());
-
-    let mut fixture = ImportFixture::new();
-    let fixed_type = fixture
-        .intern_canonical_type(
-            &CanonicalTypeIdentity::Collection {
-                element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)),
-                fixed_capacity: Some(8),
-            },
-            &mut string_table,
-        )
-        .expect("fixture fixed type interns");
-    let decorator_pattern = ConstTemplatePattern::<LocalLeaves> {
-        kind: TemplatePatternKind::Wrapper,
-        output: TemplateOutput::Text,
-        receivers: vec![SlotReceiver {
-            key: tone,
-            output: TemplateOutput::FixedText(fixed_type),
-            consumes_value: true,
-            replay_condition: None,
-        }],
-        pieces: vec![TemplatePiece::Slot(TemplateSlot {
-            key: tone,
-            default: None,
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: Vec::new(),
-            skip_parent_child_wrappers: false,
-        })],
-        conditional_child_wrappers: Vec::new(),
-        folded_provenance: Default::default(),
-    };
-    let outer_pattern = ConstTemplatePattern::<LocalLeaves> {
-        kind: TemplatePatternKind::Wrapper,
-        output: TemplateOutput::Text,
-        receivers: vec![
-            SlotReceiver {
-                key: task,
-                output: TemplateOutput::Text,
-                consumes_value: true,
-                replay_condition: None,
-            },
-            SlotReceiver {
-                key: tone,
-                output: TemplateOutput::FixedText(fixed_type),
-                consumes_value: true,
-                replay_condition: None,
-            },
-        ],
-        pieces: vec![TemplatePiece::Slot(TemplateSlot {
-            key: task,
-            default: None,
-            applied_child_wrappers: Vec::new(),
-            child_wrappers: vec![decorator_pattern],
-            skip_parent_child_wrappers: false,
-        })],
-        conditional_child_wrappers: Vec::new(),
-        folded_provenance: Default::default(),
-    };
-    let donor_sites = TemplateSites {
-        declaration: Some(declaration_span),
-        receivers: vec![
-            TemplateReceiverSite {
-                span: Some(task_span),
-                owner: Some(donor_handle.clone()),
-            },
-            TemplateReceiverSite {
-                span: Some(tone_span),
-                owner: Some(donor_handle.clone()),
-            },
-        ]
-        .into_boxed_slice(),
-        owner: Some(donor_handle.clone()),
-    };
-    let mut donor_values = ConstValueStore::default();
-    let donor_value = donor_values
-        .insert_resolved(
-            builtin_type_ids::STRING,
-            ConstValuePayload::Template {
-                template: StoredConstTemplate::Portable {
-                    pattern: Box::new(outer_pattern.clone()),
-                    authored_insert: None,
-                    sites: Some(Box::new(donor_sites)),
-                },
-                folded: None,
-            },
-            None,
-        )
-        .expect("donor template payload inserts");
-    let external_registry = ExternalPackageRegistry::new();
-    let nominal_origins = NoNominalOrigins;
-    let projection = CanonicalTypeProjectionContext::new(
-        &nominal_origins,
-        &FoldedValueGenericParameterResolver,
-        &external_registry,
-    );
-    let export_context = FoldedValueProjectionContext {
-        type_environment: &fixture.types,
-        string_table: &string_table,
-        projection_context: &projection,
-        resources: None,
-        path_fork: &fixture.paths,
-    };
-    let (public_value, _, published_sites) =
-        convert_const_value_to_folded_value_with_sites(&donor_values, donor_value, &export_context)
-            .expect("donor template exports");
-    assert_eq!(
-        published_sites.len(),
-        1,
-        "one template value publishes its sites once"
-    );
-    let published_sites = published_sites
-        .into_iter()
-        .next()
-        .expect("the template value published sites");
-    assert_eq!(published_sites.declaration, Some(declaration_span));
-    let receiver_spans = published_sites
-        .receivers
-        .iter()
-        .map(|site| site.span)
-        .collect::<Vec<_>>();
-    assert_eq!(receiver_spans, vec![Some(task_span), Some(tone_span)]);
-    assert!(
-        published_sites
-            .receivers
-            .iter()
-            .all(|site| site.owner.as_ref() == Some(&donor_package)),
-        "published receiver sites keep their donor package"
-    );
-    let PublicFoldedValue::ConstTemplate {
-        template: public_template,
-        folded,
-    } = public_value
-    else {
-        panic!("expected the exported set to hold one const template");
-    };
-    let imported_site_owner = published_sites
-        .owner
-        .as_ref()
-        .map(|package| FrozenIdentityHandle::for_domain(package.clone()));
-    let imported_sites = TemplateSites {
-        declaration: published_sites.declaration,
-        receivers: published_sites
-            .receivers
-            .iter()
-            .map(|site| TemplateReceiverSite {
-                span: site.span,
-                owner: site
-                    .owner
-                    .as_ref()
-                    .map(|package| FrozenIdentityHandle::for_domain(package.clone())),
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-        owner: imported_site_owner,
-    };
-    let mut const_values = ConstValueStore::default();
-    let (_, payload) = materialize_owned_const_template(
-        &mut fixture,
-        &public_template,
-        Some(Box::new(imported_sites)),
-        folded.as_ref(),
-        &mut const_values,
-        &mut string_table,
-        None,
-    )
-    .expect("exported template materialises into the consumer store");
-    let imported_value = const_values
-        .insert_resolved(builtin_type_ids::STRING, payload, None)
-        .expect("materialised template payload inserts");
-    let mut store = TemplateIrStore::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let rebuilt = rebuild_const_template_reference(
-        imported_value,
-        &mut store,
-        &mut expression_builder,
-        &mut const_values,
-        &mut string_table,
-        &mut PathInternerFork::empty(),
-        None,
-    )
-    .expect("imported template rebuilds")
-    .expect("imported template produces a template expression");
-
-    let outer = store
-        .get_template(rebuilt.tir_reference.root)
-        .expect("rebuilt outer template exists");
-    let TemplateIrNodeKind::Sequence { children } = &store
-        .get_node(outer.root)
-        .expect("rebuilt outer root exists")
-        .kind
-    else {
-        panic!("rebuilt outer template root should be a sequence");
-    };
-    let inner_set = children
-        .iter()
-        .find_map(
-            |child| match &store.get_node(*child).expect("child node exists").kind {
-                TemplateIrNodeKind::Slot { placeholder } => placeholder.child_wrapper_set,
-                _ => None,
-            },
-        )
-        .expect("the rebuilt task occurrence keeps its decorator wrapper set");
-    let inner_root = store
-        .get_wrapper_set(inner_set)
-        .expect("the decorator wrapper set exists")
-        .wrappers
-        .first()
-        .expect("the decorator wrapper set holds one wrapper")
-        .root;
-    let inner_completed = store
-        .completed_slot_schema(inner_root, TemplateViewContext::default())
-        .expect("the rebuilt decorator keeps its completed schema");
-    assert!(
-        inner_completed
-            .receiving_type(&tone)
-            .expect("the decorator declares its named tone slot")
-            .site()
-            .span
-            .is_none(),
-        "the nested wrapper pattern is rebuilt without its own receiver sites"
-    );
-
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        rebuilt.tir_reference.root,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-        SlotKey::Default,
-        store.next_slot_occurrence_id(),
-        None,
-        None,
-        Some(wrapper_set),
-        false,
-    );
-    let consumer_root = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        builder.push_tir_slot_placeholder_node(placeholder, None)
-    };
-    let consumer = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        builder.finish_template(
-            consumer_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        )
-    };
-    let schema = collect_tir_slot_layout(&store, consumer)
-        .expect("consumer schema collects")
-        .schema;
-    assert!(schema.conflict().is_none());
-    let harvested_tone = schema
-        .receiving_type(&tone)
-        .expect("the nested decorator's named slot is harvested");
-    assert_eq!(
-        harvested_tone.output,
-        ConstructionOutput::FixedText(fixed_type)
-    );
-    assert_eq!(
-        harvested_tone.site().span,
-        Some(tone_span),
-        "the nested site falls back to the enclosing published receiver site"
-    );
-    let owner = harvested_tone
-        .site()
-        .owner
-        .expect("the nested receiver keeps its donor owner");
-    assert_eq!(
-        store.site_owners().handle(owner).domain(),
-        Some(&donor_package)
-    );
-}
-
-#[test]
 fn published_guard_ancestry_round_trips_through_export_and_import() {
     let mut string_table = StringTable::new();
     let flag = SlotKey::Named(string_table.intern("flag"));
@@ -1964,7 +1406,6 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
             key: show,
             body: Vec::new(),
         }],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let mut donor_values = ConstValueStore::default();
@@ -2041,7 +1482,7 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
 }
 
 #[test]
-fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_harvest_replay() {
+fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_replay() {
     let mut string_table = StringTable::new();
     let flag = SlotKey::Named(string_table.intern("flag"));
     let show = SlotKey::Named(string_table.intern("show"));
@@ -2061,7 +1502,6 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_harvest_replay() {
             key: show,
             body: Vec::new(),
         }],
-        conditional_child_wrappers: Vec::new(),
         folded_provenance: Default::default(),
     };
     let value = store_projected(&mut const_values, pattern, None);
@@ -2114,7 +1554,7 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_harvest_replay() {
     };
     assert_eq!(*key, show);
     let body_node = store.get_node(*body).expect("guard body exists");
-    let TemplateIrNodeKind::ChildTemplate { reference, .. } = &body_node.kind else {
+    let TemplateIrNodeKind::ChildTemplate { reference } = &body_node.kind else {
         panic!("guard body is a child template edge");
     };
     let guard_template = store
@@ -2155,46 +1595,6 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_harvest_replay() {
         const_values.payload(constant),
         Some(ConstValuePayload::Bool(false))
     ));
-
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        rebuilt.tir_reference.root,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-        SlotKey::Default,
-        store.next_slot_occurrence_id(),
-        None,
-        None,
-        Some(wrapper_set),
-        false,
-    );
-    let consumer_root = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        builder.push_tir_slot_placeholder_node(placeholder, None)
-    };
-    let consumer = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        builder.finish_template(
-            consumer_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::default(),
-            None,
-        )
-    };
-    let harvested = collect_tir_slot_layout(&store, consumer)
-        .expect("consumer schema collects")
-        .schema;
-    assert!(harvested.has_guarded_consumers());
-    assert!(
-        harvested.replays_slot(flag, |key| key == show),
-        "harvesting the rebuilt wrapper keeps replay with the guard present"
-    );
-    assert!(
-        !harvested.replays_slot(flag, |_| false),
-        "harvesting the rebuilt wrapper keeps replay absent when the guard is absent"
-    );
 }
 
 #[test]
@@ -2252,8 +1652,7 @@ fn local_rebuild_keeps_a_selected_away_guarded_occurrence_inert() {
     )
     .expect("local pattern rebuilds");
     let schema =
-        collect_tir_slot_schema_with_context(&store, rebuilt.root, TemplateViewContext::default())
-            .expect("rebuilt local schema collects");
+        collect_tir_slot_schema(&store, rebuilt.root).expect("rebuilt local schema collects");
     assert!(schema.has_guarded_consumers());
     assert!(schema.replays_slot(flag, |key| key == show));
     assert!(!schema.replays_slot(flag, |_| false));

@@ -19,12 +19,8 @@ use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateI
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind,
 };
-use crate::compiler_frontend::ast::templates::tir::overlays::{
-    TemplateViewContext, TirExpressionOverlayId,
-};
-use crate::compiler_frontend::ast::templates::tir::refs::{
-    TemplateTirChildReference, TemplateTirReference,
-};
+use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
+use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::render_unit::{
     build_aggregate_wrapper_candidate_root_from_tir_nodes,
     build_conditional_body_candidate_root_from_tir_nodes,
@@ -32,7 +28,6 @@ use crate::compiler_frontend::ast::templates::tir::render_unit::{
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
-use crate::compiler_frontend::ast::templates::tir::wrapper_sets::wrapper_reference_for_template;
 use crate::compiler_frontend::compiler_errors::{
     InfrastructureDetail, InfrastructureErrors, InfrastructureFailure,
 };
@@ -71,85 +66,6 @@ fn push_template_entry(
 }
 
 #[test]
-fn same_store_wrapper_reference_is_normalized_without_materialization() {
-    let mut store = TemplateIrStore::new();
-    let root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence { children: vec![] },
-        None,
-    ));
-    let template_id = push_template_entry(&mut store, root, TemplateType::String);
-    let context = TemplateViewContext::default();
-
-    let template = crate::compiler_frontend::ast::templates::template::Template {
-        tir_reference: TemplateTirReference {
-            root: template_id,
-            phase: TemplateTirPhase::Parsed,
-            context,
-        },
-        span: None,
-        body_only_directive_span: None,
-    };
-
-    let reference = wrapper_reference_for_template(&template, &store)
-        .expect("same-store wrapper should normalize");
-
-    assert_eq!(reference.root, template_id);
-    assert_eq!(reference.phase, TemplateTirPhase::Parsed);
-    assert_eq!(reference.context, context);
-}
-
-#[test]
-fn wrapper_reference_rejects_missing_view_context_and_missing_template() {
-    // A reference whose expression overlay does not exist in the store is rejected.
-    let mut store = TemplateIrStore::new();
-    let root = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence { children: vec![] },
-        None,
-    ));
-    let template_id = push_template_entry(&mut store, root, TemplateType::String);
-    let missing_context_template = crate::compiler_frontend::ast::templates::template::Template {
-        tir_reference: TemplateTirReference {
-            root: template_id,
-            phase: TemplateTirPhase::Parsed,
-            context: TemplateViewContext {
-                expression_overlay: Some(TirExpressionOverlayId::new(999)),
-                ..TemplateViewContext::default()
-            },
-        },
-        span: None,
-        body_only_directive_span: None,
-    };
-    let missing_context_error = wrapper_reference_for_template(&missing_context_template, &store)
-        .expect_err("missing view context should be rejected");
-    assert!(
-        missing_context_error.message.contains("expression overlay")
-            && missing_context_error.message.contains("does not exist"),
-        "expected a missing-view-context error, got: {}",
-        missing_context_error.message
-    );
-
-    // A reference whose template root does not exist in the store is rejected.
-    let empty_store = TemplateIrStore::new();
-    let missing_template = crate::compiler_frontend::ast::templates::template::Template {
-        tir_reference: TemplateTirReference {
-            root: TemplateIrId::new(99),
-            phase: TemplateTirPhase::Parsed,
-            context: TemplateViewContext::default(),
-        },
-        span: None,
-        body_only_directive_span: None,
-    };
-    let missing_template_error = wrapper_reference_for_template(&missing_template, &empty_store)
-        .expect_err("missing template should be rejected");
-    assert!(
-        missing_template_error.message.contains("template")
-            && missing_template_error.message.contains("was missing"),
-        "expected a missing-template error, got: {}",
-        missing_template_error.message
-    );
-}
-
-#[test]
 fn wrapper_candidates_reuse_parser_structural_child_template() {
     let mut string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
@@ -162,11 +78,9 @@ fn wrapper_candidates_reuse_parser_structural_child_template() {
     let child_template_id = push_template_entry(&mut store, child_root, TemplateType::String);
     let parser_reference =
         TemplateTirChildReference::new(child_template_id, TemplateTirPhase::Finalized, context);
-    let parser_occurrence_id = store.next_child_template_occurrence_id();
     let parser_child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: parser_reference,
-            occurrence_id: parser_occurrence_id,
         },
         None,
     ));
@@ -181,10 +95,7 @@ fn wrapper_candidates_reuse_parser_structural_child_template() {
     assert_eq!(aggregate_children[0], parser_child_node);
     assert!(matches!(
         store.get_node(aggregate_children[0]).expect("aggregate child should exist").kind,
-        TemplateIrNodeKind::ChildTemplate {
-            reference,
-            occurrence_id,
-        } if reference == parser_reference && occurrence_id == parser_occurrence_id
+        TemplateIrNodeKind::ChildTemplate { reference } if reference == parser_reference
     ));
     assert!(matches!(
         store

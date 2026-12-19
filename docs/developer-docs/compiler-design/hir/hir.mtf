@@ -79,31 +79,31 @@ HIR stores no dependency aliases as semantic authority and no backend runtime na
 Those facts are the linking authority later stages consume.
 
 [@diagrams diagram:
-    [$in label: Link facts sit beside HIR, never inside it]
-    [$in caption: Later stages read the facts on the right without touching the control flow on the left. Analysis writes side tables; it never rewrites the IR to taste.]
+    [in label: Link facts sit beside HIR, never inside it]
+    [in caption: Later stages read the facts on the right without touching the control flow on the left. Analysis writes side tables; it never rewrites the IR to taste.]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ./]
-            [$in eyebrow: Validated]
-            [$in title: HIR control flow]
+            [in href: ./]
+            [in eyebrow: Validated]
+            [in title: HIR control flow]
             Blocks, statements, terminators and locals. Fixed once validation passes.
         ]
 
-        [$in details:
+        [in details:
             [@diagrams branch:
-                [$in label: Recorded alongside, per function]
+                [in label: Recorded alongside, per function]
                 [@diagrams lane:
                 [@diagrams detail:
-                    [$in href: ../linking-entries-and-reachability/]
+                    [in href: ../linking-entries-and-reachability/]
                     Call edges to explicit identities
                 ]
                 [@diagrams detail:
-                    [$in href: ../target-planning-and-validation/]
+                    [in href: ../target-planning-and-validation/]
                     Helper and capability needs
                 ]
                 [@diagrams detail:
-                    [$in href: ../html-assembly-and-output/]
+                    [in href: ../html-assembly-and-output/]
                     Resource uses
                 ]
                 ]

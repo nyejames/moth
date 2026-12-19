@@ -85,7 +85,8 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidImportPathReason, InvalidLoopOperandReason, InvalidMapLiteralReason,
     InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidTemplateDirectiveReason,
     LoopOperandKind, MalformedTemplateReason, NameNamespace, NamespaceTypeValueMisuseKind,
-    PathKind, SourceSpanCapacityResource, UnsupportedBackendFeatureReason,
+    PathKind, RetiredTemplateDirective, SourceSpanCapacityResource,
+    UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticToken, TokenDescriptorPayload};
 use crate::compiler_frontend::datatypes::display::{
@@ -451,6 +452,38 @@ pub(crate) fn invalid_template_directive_message(
             }
             _ => format!("Template directive '{name}' is missing a required argument."),
         },
+        InvalidTemplateDirectiveReason::RetiredDirective { directive } => match directive {
+            RetiredTemplateDirective::Slot => {
+                "Retired directive `$slot`. Write `[from]`, `[from title]`, `[from 1]` or `[from title = default]` instead.".to_owned()
+            }
+            RetiredTemplateDirective::Supplied => {
+                "Retired directive `$supplied`. Write `[if from title: ...]` instead.".to_owned()
+            }
+            RetiredTemplateDirective::In => {
+                "Retired directive `$in`. Write `[in title: ...]` instead.".to_owned()
+            }
+            RetiredTemplateDirective::Before => {
+                "Retired directive `$before`. Child decorators were removed. Write the markup in the wrapper body, or loop over the supplied items with `[loop from [String] |item|:...]`.".to_owned()
+            }
+            RetiredTemplateDirective::After => {
+                "Retired directive `$after`. Child decorators were removed. Write the markup in the wrapper body, or loop over the supplied items with `[loop from [String] |item|:...]`.".to_owned()
+            }
+            RetiredTemplateDirective::Fresh => {
+                "Retired directive `$fresh`. Child decorators were removed, so there is nothing to suppress. Delete it.".to_owned()
+            }
+        },
+        InvalidTemplateDirectiveReason::PipedSlotKey => {
+            "Slot keys are bare names. Write `[from title]` without pipes.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::PipedInsertKey => {
+            "Slot keys are bare names. Write `[in title: ...]` without pipes.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::PipedGuardKey => {
+            "Slot keys are bare names. Write `[if from title: ...]` without pipes.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::PipedLoopSlotKey => {
+            "Slot keys are bare names. Write `[loop from rows [String] ...]` without pipes.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidArgument { detail } => {
             let message = match name {
                 "doc" | "todo" => {
@@ -484,20 +517,14 @@ pub(crate) fn invalid_template_directive_message(
                     "`${name}` takes one bare operand. Remove parentheses or the extra value."
                 )
             }
-            "slot" => {
-                "`$slot` takes one name or position and at most one compile-time default.\n                 Use `$slot`, `$slot title`, `$slot title = \"Untitled\"`, or `$slot 1`; remove parentheses or a second value.".to_owned()
+            "from" => {
+                "`from` takes one optional slot name or position and at most one compile-time default.\n                 Use `[from]`, `[from title]`, `[from title = \"Untitled\"]` or `[from 1]`. Remove parentheses or a second value.".to_owned()
             }
             "in" => {
-                "`$in` takes one bare slot name and no other value.\n                 Use `$in title: ...`; remove parentheses or an extra value.".to_owned()
+                "`in` takes one bare slot name and no other value.\n                 Use `[in title: ...]`. Remove parentheses or an extra value.".to_owned()
             }
-            "supplied" => {
-                "`$supplied` takes one optional slot target followed by a `:` body.\n                 Use `$supplied: ...`, `$supplied title: ...`, or `$supplied 1: ...`; remove parentheses or the extra value.".to_owned()
-            }
-            "before" => {
-                "`$before` takes exactly one bare compile-time operand.\n                 Write `$before [: <tr> ]`; remove parentheses or a second value.".to_owned()
-            }
-            "after" => {
-                "`$after` takes exactly one bare compile-time operand.\n                 Write `$after [: </tr> ]`; remove parentheses or a second value.".to_owned()
+            "if from" => {
+                "`if from` takes one optional slot target followed by a `:` body.\n                 Use `[if from: ...]`, `[if from title: ...]` or `[if from 1: ...]`. Remove parentheses or the extra value.".to_owned()
             }
             "code" => {
                 "`$code` takes at most one bare language operand.\n                 Write `$code \"rust\": ...`, never `$code(\"rust\")` or a second value.".to_owned()
@@ -530,30 +557,27 @@ pub(crate) fn invalid_template_directive_message(
             }
         },
         InvalidTemplateDirectiveReason::InvalidSlotTarget => {
-            "`$slot` accepts no target, a name, or a positive whole-number position.\n                 Use `$slot`, `$slot title`, or `$slot 1`.".to_owned()
+            "`from` accepts no target, a name or a positive whole-number position.\n                 Use `[from]`, `[from title]` or `[from 1]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidSlotDefault => {
-            "A `$slot` default must be a compile-time `String` value.\n                 Use `$slot title = \"Untitled\"`.".to_owned()
+            "A `from` default must be a compile-time `String` value.\n                 Use `[from title = \"Untitled\"]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
-            "A `$slot` default must be a completed compile-time value of the slot's receiving type.".to_owned()
+            "A `from` default must be a completed compile-time value of the slot's receiving type.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
-            "`$supplied` accepts no target, a name, or a positive whole-number position.\n                 Use `$supplied: ...`, `$supplied title: ...`, or `$supplied 1: ...`.".to_owned()
+            "`if from` accepts no target, a name or a positive whole-number position.\n                 Use `[if from: ...]`, `[if from title: ...]` or `[if from 1: ...]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidSuppliedDefault => {
-            "`$supplied` does not accept a slot default. Remove the `= ...` assignment; the guard's body is selected by routed presence.".to_owned()
+            "`if from` does not accept a slot default. Remove the `= ...` assignment. The guard's body is selected by routed presence.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingSuppliedBody => {
-            "`$supplied` requires a `:` body. Add `:` before `]`, as in `[$supplied title:]`.".to_owned()
+            "`if from` requires a `:` body. Add `:` before `]`, as in `[if from title:]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingDirectiveBody => match name {
-            "in" => "`$in` requires a `:` body. Add `:` before `]`, as in `[$in title:]`.".to_owned(),
+            "in" => "`in` requires a `:` body. Add `:` before `]`, as in `[in title:]`.".to_owned(),
             _ => format!("`${name}` requires a `:` body. Add `:` before `]`, as in `[${name} x:]`."),
         },
-        InvalidTemplateDirectiveReason::MissingDecoratorBodyContent => {
-            format!("`${name}` needs a `:` body. Add `:` and supply body content.")
-        }
         InvalidTemplateDirectiveReason::MissingFormatterBody => {
             format!("`${name}` requires a `:` body. Use `\"\"` for empty text.")
         }
@@ -561,21 +585,7 @@ pub(crate) fn invalid_template_directive_message(
             format!("`${name}` requires a `:` body. Use `[:[\"\"]]` for an empty entry fragment.")
         }
         InvalidTemplateDirectiveReason::InvalidInsertTarget => {
-            "`$in` requires a slot name.\n                 Use `$in title: ...`.".to_owned()
-        }
-        InvalidTemplateDirectiveReason::InvalidChildDecoratorValue => match name {
-            "before" => {
-                "`$before` requires one bare compile-time `String` or constant template wrapper.\n                 Example: `$before [: <tr> ]`.".to_owned()
-            }
-            "after" => {
-                "`$after` requires one bare compile-time `String` or constant template wrapper.\n                 Example: `$after [: </tr> ]`.".to_owned()
-            }
-            _ => format!(
-                "`${name}` requires one bare compile-time `String` or constant template wrapper."
-            ),
-        },
-        InvalidTemplateDirectiveReason::InvalidOrderedChildDecoratorValue => {
-            format!("`${name}` requires one compatible compile-time element or collection.")
+            "`in` requires a slot name.\n                 Use `[in title: ...]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::WrongContext => match name {
             "config" => {
@@ -594,10 +604,10 @@ pub(crate) fn invalid_template_directive_message(
                 "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
             }
             "in" => {
-                "Move `[$in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
+                "Move `[in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
             }
-            "supplied" => {
-                "`$supplied` is only allowed as a child template in a template body. Write `[$supplied title: ...]` inside the template body.".to_owned()
+            "if from" => {
+                "`if from` is only allowed as a child template in a template body. Write `[if from title: ...]` inside the template body.".to_owned()
             }
             _ => format!(
                 "Template directive '{name}' can only appear in a template head, not in source code."
@@ -660,7 +670,7 @@ pub(crate) fn render_invalid_template_directive(
     let reason = facts.reason.to_reason(facts.detail);
     let guidance = if facts.reason == InvalidTemplateDirectiveCode::UnknownDirective {
         vec![
-            "Known directives include `$md`, `$raw`, `$before`, `$after`, `$slot`, `$supplied`, `$in`, `$fresh`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, the `$export` and `$config` source modifiers, and the `$fast_math`, `$safe_math` and `$infallible` source constraints.".to_owned(),
+            "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, the `$export` and `$config` source modifiers, and the `$fast_math`, `$safe_math` and `$infallible` source constraints.".to_owned(),
         ]
     } else {
         Vec::new()
@@ -1355,6 +1365,12 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         }
         InvalidExpressionReason::MissingSpreadOperand => {
             "Spread `..` must be followed by the collection or text to spread.".to_owned()
+        }
+        InvalidExpressionReason::FromOutsideTemplateHead => {
+            "`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop.".to_owned()
+        }
+        InvalidExpressionReason::InOutsideTemplateHead => {
+            "`in` is only valid in a template head. Use `[in key: ...]` to fill a named slot.".to_owned()
         }
     }
 }

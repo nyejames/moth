@@ -62,6 +62,7 @@
             (unless (treesit-node-check child 'extra)
               (let ((type (treesit-node-type child)) (value child))
                 (when (or (string-suffix-p "_directive" type)
+                          (string-prefix-p "slot_" type)
                           (member type '("if_header" "loop_header")))
                   (throw 'opaque nil))
                 ;; Only grouping and head-only constructions can transparently
@@ -109,12 +110,13 @@
               ("$html" 'moth-guest-html)
               ("$css" 'moth-guest-css)
               ("$md" 'moth-guest-moth-markdown)))
-           ;; Supplied guards and fresh children change composition, not formatting.
+           ;; A presence guard changes composition, not formatting. An insert
+           ;; does not inherit the default.
            ((and (not (and head
                            (cl-some (lambda (child)
                                       (let ((type (treesit-node-type child)))
-                                        (and (string-suffix-p "_directive" type)
-                                             (not (member type '("supplied_directive" "fresh_directive"))))))
+                                        (or (string-suffix-p "_directive" type)
+                                            (equal type "slot_insert"))))
                                     (treesit-node-children head t))))
                  (or implicit-markdown (moth-ts--plain-doc-operand-p construction)))
             'moth-guest-moth-markdown)))))))

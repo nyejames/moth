@@ -1,0 +1,23 @@
+bold #String = [:[loop from [String] |item|:<b>[item]</b>]]
+italic #String = [:[loop from [String] |item|:<i>[item]</i>]]
+strike #String = [:[loop from [String] |item|:<s>[item]</s>]]
+
+~[:template_slot_loop_wrapper_on_control_flow_body
+    [:if:]
+    [bold:[if true:
+        [:A]
+        [:B]
+    ]]
+    [:loop:]
+    [italic:[loop 0 to 2 |n|:
+        [:[n]]
+    ]]
+    [:fresh:]
+    [if true:
+        [:Y]
+    ]
+    [:skip:]
+    [strike:[if true:
+        [if false:[:Z]]
+    ]]
+]

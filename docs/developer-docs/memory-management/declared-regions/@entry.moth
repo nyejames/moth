@@ -1,9 +1,9 @@
 @declared-regions content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Declared regions"]]
-[$in description:["Declared-region syntax, placement and hard destination lifetimes."]]
-[$in head:[theme_head]]
+[in title:["Declared regions"]]
+[in description:["Declared-region syntax, placement and hard destination lifetimes."]]
+[in head:[theme_head]]
 
 [:[navbar]]
 [:[sidebar]]

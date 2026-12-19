@@ -714,13 +714,8 @@ fn crlf_multiline_note_expression_is_rejected_at_the_directive() {
 }
 
 #[test]
-fn wrapper_head_operand_note_is_rejected_in_source() {
-    assert_note_rejected_at_directive("[$before [$note: hi]: body]\n");
-}
-
-#[test]
 fn note_as_a_slot_default_operand_is_rejected() {
-    assert_note_rejected_at_directive("content String = [:[$slot title = [$note: hi]]]\n");
+    assert_note_rejected_at_directive("content String = [:[from title = [$note: hi]]]\n");
 }
 
 // ----------------------------------

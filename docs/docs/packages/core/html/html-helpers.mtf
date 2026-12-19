@@ -29,16 +29,52 @@ A qualified selection introduces no local binding, so it never collides with a p
 
 The package declares its HTML helpers at compile time. A wrapper such as `h1` keeps its slots open until you apply it. An application whose inputs are known can fold to a string. A runtime fill can produce that string when the page runs.
 
+A bracket applies one receiving wrapper. Style inserts from `@core/css` are not receivers, so several can sit flat in the same head and fill the receiver's `style` slot in order.
+
 [codeblock, $code "moth":
-    @core/html h1, bold
-    @core/css center, larger
+    @core/html h1, span, bold
+    @core/css center, larger, smaller
 
     simple = [h1, center, larger:Build status]
-    heading_style #= [$in style, $css "inline": text-align: center; font-size: larger;]
-    heading = [h1, heading_style:[bold:Build status]]
 ]
 
-The outer bracket applies one heading wrapper. In `simple`, the two style inserts supply its style slot in order. In `heading`, a reusable named insert supplies the same style. The inner bracket wraps the text in bold. Put a receiving element in its own bracket when another wrapper needs to contain it. See @../../../patterns/components/ (HTML components) for reusable style inserts and runtime fills.
+A recurring group of utilities can be a reusable named insert. Collect the utilities through a small text wrapper and send the result to `style`. An inline `$css` insert works the same way.
+
+[codeblock, $code "moth":
+    style_text #String = [:[from style]]
+    banner #= [in style:[style_text, center, larger:]]
+    banner_css #= [in style, $css "inline": text-align: center; font-size: larger;]
+
+    heading = [h1, banner:Build status]
+]
+
+`heading` renders the same element as `simple`. Nest another receiving element explicitly, inside the body of the element that contains it. This also styles only part of the content.
+
+[codeblock, $code "moth":
+    detail = [h1, center:Build [span, smaller:experimental]]
+    strong = [h1, center:[bold:Build status]]
+
+    -- Invalid. Both names are receiving wrappers.
+    invalid = [h1, bold:Build status]
+]
+
+See @../../../patterns/components/ (HTML components) for reusable style inserts and runtime fills.
+
+#### Tables
+
+`table` takes its header row as the first loose contribution and one string for each remaining row. `th` and `td` make one cell for each string they receive, so separate children give separate cells and a list of strings gives one cell per member.
+
+[codeblock, $code "moth":
+    @core/html table, th, td
+
+    people = [table:
+        [th:[:Name][:Age]]
+        [td:[:Priya][:24]]
+        [td:[:Rob][:31]]
+    ]
+]
+
+Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single cell. To format values from records, prepare the strings with an ordinary loop and pass the list to `td`.
 
 #### HTML tags
 
@@ -133,17 +169,17 @@ The outer bracket applies one heading wrapper. In `simple`, the two style insert
 
     [td:
         [: `table`]
-        [: styled `<table>` with header and row slots]
+        [: styled `<table>` with a header row in position 1 and one row for each further string]
     ]
 
     [td:
         [: `th`]
-        [: `<th scope="col">` header cell]
+        [: one `<th scope="col">` header cell for each string]
     ]
 
     [td:
         [: `td`]
-        [: `<td>` data cell]
+        [: one `<td>` data cell for each string]
     ]
 ]
 

@@ -1,4 +1,4 @@
-frame #[8 Char] = [:[$slot]]
+frame #[8 Char] = [:[from]]
 html #= (
     dev_output = "../outside",
     html_lang = frame,

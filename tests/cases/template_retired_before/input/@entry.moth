@@ -1,0 +1,2 @@
+before_case #String = [$before "<b>":text]
+[:[before_case]]

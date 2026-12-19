@@ -1,2 +1,2 @@
 @typed named
-result = [named:[$in tone:"wrong"]]
+result = [named:[in tone:"wrong"]]

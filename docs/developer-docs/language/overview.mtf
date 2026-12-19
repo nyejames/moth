@@ -18,11 +18,10 @@ observable semantics for their topics.
 - `docs/docs/progress/@entry.moth` owns current implementation and backend
   support.
 
-For the accepted structural template cutover, read sections 10-12 and 22 of
-`docs/unified-bracket-construction-design.md`. These sections own the
-`from` and `in` grammar, slot loops and their cross-module contracts. Keep
-the focused template references and running examples on the existing syntax
-until the implementation migrates them together.
+Sections 10-12 and 22 of `docs/unified-bracket-construction-design.md` record
+the structural template design behind the `from` and `in` grammar, slot loops
+and their cross-module contracts. The focused template and template directive
+references below own that grammar as current syntax.
 
 The accepted post-cutover changes in
 `docs/constraint-and-structured-comments-design.md` supersede the affected
@@ -130,7 +129,7 @@ materialisation.
 
 - `docs/docs/templates/template-basics.mtf`
 - `docs/docs/templates/template-slots.mtf`
-- `docs/docs/templates/child-wrappers.mtf`
+- `docs/docs/templates/slot-loops.mtf`
 - `docs/docs/templates/template-control-flow.mtf`
 - `docs/docs/templates/markdown-formatting.mtf`
 
@@ -138,7 +137,7 @@ materialisation.
 
 - `docs/docs/template-directives/template-directives.mtf`
 - `docs/docs/template-directives/slots.mtf`
-- `docs/docs/template-directives/child-wrapping.mtf`
+- `docs/docs/template-directives/slot-loops.mtf`
 - `docs/docs/template-directives/formatters.mtf`
 
 ### Directives

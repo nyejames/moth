@@ -63,6 +63,7 @@ enum SlotPresence {
 
 impl TirSlotContributions {
     /// Append one explicit fill, including empty presence.
+    #[cfg(test)]
     pub(crate) fn extend_nodes(
         &mut self,
         target: &SlotKey,
@@ -259,7 +260,7 @@ impl RoutedPayloadTyping<'_> {
         let has_open_occurrences = match &self.node(id)?.kind {
             TemplateIrNodeKind::SuppliedGuard { .. } => true,
             TemplateIrNodeKind::Slot { placeholder } => !placeholder.closed,
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let child = self
                     .store
                     .get_template(reference.root)
@@ -310,11 +311,8 @@ impl RoutedPayloadTyping<'_> {
                     self.replace_kind(id, TemplateIrNodeKind::SuppliedGuard { key, body: typed })
                 };
             }
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id,
-            } if node.inherits_slot_contract => {
-                let (reference, occurrence_id) = (*reference, *occurrence_id);
+            TemplateIrNodeKind::ChildTemplate { reference } if node.inherits_slot_contract => {
+                let reference = *reference;
                 let template = self.store.get_template(reference.root).ok_or_else(|| {
                     internal_infrastructure_failure("A routed control body was absent.")
                 })?;
@@ -346,11 +344,9 @@ impl RoutedPayloadTyping<'_> {
                 if typed == body && old_output == scratch {
                     return Ok(id);
                 }
-                let derived = self.store.push_structurally_derived_template(
-                    reference.root,
-                    typed,
-                    super::super::store::DerivedTemplateMetadata::preserve_source(),
-                )?;
+                let derived = self
+                    .store
+                    .push_structurally_derived_template(reference.root, typed)?;
                 if old_output != scratch {
                     let template = self.store.template_mut(derived)?;
                     template.output = scratch;
@@ -360,7 +356,6 @@ impl RoutedPayloadTyping<'_> {
                     id,
                     TemplateIrNodeKind::ChildTemplate {
                         reference: reference.with_root(derived),
-                        occurrence_id,
                     },
                 );
             }
@@ -394,7 +389,7 @@ impl RoutedPayloadTyping<'_> {
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                 self.expressions.view(*expression)?.value_type_id()?
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
+            TemplateIrNodeKind::ChildTemplate { reference } => self
                 .store
                 .get_template(reference.root)
                 .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
@@ -543,7 +538,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // so this marker keeps the boundary available until the run is classified.
     let mut loose_run_start_after_insert: Option<usize> = None;
 
-    // Walk authored fill content exactly once. Explicit `$in` helpers
+    // Walk authored fill content exactly once. Explicit `in` helpers
     // (either as `InsertContribution` nodes or as `ChildTemplate` references to
     // a `SlotInsert` helper) are bucketed by target key; everything else becomes
     // loose content that flows into positional or default slots.
@@ -557,10 +552,10 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         // Resolve an explicit slot-insert helper to its target key and body
         // template. Both `InsertContribution` nodes and `ChildTemplate`
         // references to a `SlotInsert` helper represent the same authored
-        // named `$in` construct at different TIR construction stages.
+        // named `in` construct at different TIR construction stages.
         let insert_info = match &child_node.kind {
             TemplateIrNodeKind::InsertContribution { template } => Some(*template),
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let template = store.get_template(reference.root).ok_or_else(|| {
                     internal_infrastructure_failure(
                         "TIR slot routing: child template ID was not present in the store.",
@@ -581,7 +576,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             has_explicit_inserts = true;
             // An explicit insert ends any pending formatting-whitespace run.
             // Leaving the run pending would merge it with the content after the
-            // insert, so `[$in note:] Go` would render both the formatting space
+            // insert, so `[in note:] Go` would render both the formatting space
             // and the authored space.
             discard_trailing_body_whitespace(
                 &mut loose_nodes,

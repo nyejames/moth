@@ -1,6 +1,6 @@
 //! Lowers the finalised AST slot application into text or ordered accumulators.
 //! The handoff owns routing and source order, so HIR can stage each source once
-//! without retaining TIR IDs or interpreting `$slot` and `$in` again.
+//! without retaining TIR IDs or interpreting `from` and `in` again.
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -30,7 +30,7 @@ use super::append_context::{
     RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceCapture,
     RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
 };
-use super::ordered::{is_ordered_render, sole_ordered_contribution};
+use super::ordered::sole_ordered_contribution;
 use super::render_append::RuntimeTemplateEmission;
 
 impl<'a> HirBuilder<'a> {
@@ -501,10 +501,6 @@ fn ordered_source_has_no_effects(
                 .is_ok_and(ordered_operand_has_no_effects)
                 && ordered_source_has_no_effects(body, anchor)
         }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            ordered_source_has_no_effects(child, anchor)
-                && ordered_source_has_no_effects(wrapper, anchor)
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
             matches!(&template.body, OwnedRuntimeTemplateBody::Render(node) if ordered_source_has_no_effects(node, anchor))
         }
@@ -558,10 +554,6 @@ fn unconditional_source_occurrences(
                 .is_ok_and(ordered_operand_has_no_effects)
             && count(body)? == 0)
             .then_some(0),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            (count(wrapper)? == 0).then_some(())?;
-            count(child)
-        }
         OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
             count(&sites.get(site.0)?.render_root)
         }
@@ -645,24 +637,6 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
             )
         }
 
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. }
-            if is_ordered_render(child) =>
-        {
-            owned_runtime_template_node_guarantees_output(
-                child,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            ) && owned_runtime_template_node_guarantees_output(
-                wrapper,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            )
-        }
-
         // Runtime template control flow can structurally produce no output
         // after HIR evaluates its condition or iterable. Even when the body
         // shape is otherwise const-renderable, the slot wrapper must stay
@@ -672,14 +646,13 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
         | OwnedRuntimeTemplateNode::Loop { .. }
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
-        | OwnedRuntimeTemplateNode::FixedText { .. }
-        | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
+        | OwnedRuntimeTemplateNode::FixedText { .. } => false,
 
         // A slot site answers for its resolved render root, not for the slot
         // mechanism. An occurrence that still carries its own constant default
         // guarantees that fallback output even when every routed contribution is
         // conditional and currently empty. A site whose root is a contribution
-        // marker or conditional wrapper keeps the no-output guarantee false.
+        // marker keeps the no-output guarantee false.
         OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => slot_sites
             .and_then(|sites| sites.get(site.0))
             .filter(|stored| stored.site == *site)

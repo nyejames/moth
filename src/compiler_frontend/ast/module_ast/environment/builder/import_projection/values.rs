@@ -449,19 +449,8 @@ impl<M: FoldedValueMaterialiser> TemplateImport<'_, M> {
                 })
                 .collect::<Result<_, ConstValueStoreError>>()?,
             pieces: self.pieces(&pattern.pieces, &pattern.output)?,
-            conditional_child_wrappers: self.patterns(&pattern.conditional_child_wrappers)?,
             folded_provenance: pattern.folded_provenance.clone(),
         })
-    }
-
-    fn patterns(
-        &mut self,
-        patterns: &[PublicConstTemplate],
-    ) -> Result<Vec<ConstTemplatePattern<LocalLeaves>>, ConstValueStoreError> {
-        patterns
-            .iter()
-            .map(|pattern| self.pattern(pattern))
-            .collect()
     }
 
     fn pieces(
@@ -506,15 +495,8 @@ impl<M: FoldedValueMaterialiser> TemplateImport<'_, M> {
                     }
                     None => None,
                 },
-                applied_child_wrappers: self.patterns(&slot.applied_child_wrappers)?,
-                child_wrappers: self.patterns(&slot.child_wrappers)?,
-                skip_parent_child_wrappers: slot.skip_parent_child_wrappers,
             }),
-            TemplatePiece::InsertChild {
-                skip_parent_child_wrappers,
-                body,
-            } => TemplatePiece::InsertChild {
-                skip_parent_child_wrappers: *skip_parent_child_wrappers,
+            TemplatePiece::InsertChild { body } => TemplatePiece::InsertChild {
                 body: self.pieces(body, output)?,
             },
             TemplatePiece::SuppliedGuard { key, body } => TemplatePiece::SuppliedGuard {
@@ -539,13 +521,8 @@ impl<M: FoldedValueMaterialiser> TemplateImport<'_, M> {
                 inline: *inline,
                 body: self.pieces(body, output)?,
             },
-            TemplatePiece::Group {
-                output,
-                wrappers,
-                body,
-            } => TemplatePiece::Group {
+            TemplatePiece::Group { output, body } => TemplatePiece::Group {
                 output: self.output(output)?,
-                wrappers: self.patterns(wrappers)?,
                 body: self.pieces(body, output)?,
             },
             TemplatePiece::SlotLoop {

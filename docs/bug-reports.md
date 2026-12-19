@@ -77,6 +77,10 @@ Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by 
 
 With `pair #[I32] = [5, 6]`, the declaration `two #String = [loop pair |v|:<[v]>]` reports `MOTH-SYNTAX-0022` at 2:21: the collection-loop source must fold to a collection. The same loop succeeds with an `#[I32]` result and as a direct entry fragment. Inside an open slot-loop wrapper, an ordinary loop over a named constant collection fails the same way. Template preparation keeps the boundary of a general named collection source, so text folding never sees its members.
 
+### A completed const call in a slot loop body reaches runtime lowering
+
+With `wrap #{s String -> String: return [:<b>[s]</b>]}` and `p #String = [loop from [String] |w|:[wrap("k")]]`, applying the wrapper with `~[:[p:]]` reports `MOTH-INFRA-0001`: a required const call reached runtime HIR lowering. The call does not read the item, so V1 admits it. A release CLI built before `9dcc0cff7` fails the same way. Unverified suspicion: the slot loop body keeps the call node after its value is complete. Check how slot loop bodies publish completed const calls before HIR lowering.
+
 ### Read-only iteration can reject rows from repeated splices
 
 - With `wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2 = [[6]]]]` and `get {flag Bool, row [I32] -> [[I32]]: return [wrap:[if flag:[row]]]}`, add `~[:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]` to `@entry.moth`. The checker reports `MOTH-BORROW-0007` against a generated temporary. Neither loop requests mutable access.
@@ -110,6 +114,9 @@ f0 {:
 | Runtime late-width nesting, 3 / 6 / 12 levels | 0.030 / 0.031 / 0.032 s | 0.033 / 0.074 / >1 s |
 
 The base renders the receiverless probes as text. Those rows compare the same source, not the same result type. Check how nested collection materialisation grows the borrow validator's input on the explicitly typed probe.
+
+- Repeated catches inside collection loops grow faster still. Found during the 8B slot loop work and reproduced on `9dcc0cff7`. Debug `moth check --terse` on a function `probe {matrix [[I32]] -> String:` holding two, four or six distinct copies of `first [I32] = [loop matrix |row|:[row.get(0) catch then 0]]` took 0.05 s, 0.83 s and 35.6 s. The same count of plain mapping loops stayed near 0.1 s at four copies. Profile which validation stage owns the growth before changing it.
+- Runtime slot-loop applications compound the same growth. One function that built three `[String]` values with ordinary loops and returned `[:[cells:[a]]|[cells:[b]]|[cells:[c]]]`, where `cells` is a stored `[loop from [String] |cell, index|:...]` wrapper, took about 20 s to check. Each loop and application in its own function took 0.75 s in total. `slot_loop_local` keeps the split form.
 
 ### Type names receive generic diagnostics in signatures and optional patterns
 
@@ -425,13 +432,12 @@ result #= probe(pair)
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
 
-### Raw template whitespace selects decorators only during const folding
+### Raw template whitespace selects aggregate wrappers only during const folding
 
-- Reproduction: define `box #= [$before "<b>", $after "</b>":[$slot]]` and `card #= [:[$supplied flag:[if true: ]][$slot]]`. Fold `[box:[card:[$in flag:]]]` as a const. Then return `[box:[card:[$in flag:][if show:extra]]]` from a runtime function with a `Bool` parameter and pass `false`.
-- Observed: const folding renders `"<b> </b>"`. Runtime rendering produces `""`. The optional `extra` text only forces the runtime path.
-- Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
-- Nested variant: publish `nested #= [:[box:[if true: ]][$slot]]` from another module. With a runtime sibling `[if show:extra]` and `show = false`, rendering a local copy produces `""`, but rendering the import produces `"<b> </b>"`. Const publication flattens the nested decorator with its already-selected body. The nested runtime mismatch reproduces unchanged on base `d546a67e2`.
-- Next: agree on one rule for both lanes, then verify both direct and nested decorators across imports.
+- Reproduction after the 8B decorator removal: define `box #String = [:<b>[from]</b>]` and `card #String = [:[if from flag:[if true: ]][from]]`. Fold `[box, loop 0 to 1:[card:[in flag:]]]` as a constant. Then return `[box, loop 0 to 1:[card:[in flag:]][if show:extra]]` from a runtime function with a `Bool` parameter and pass `false`.
+- Observed: const folding renders `"<b> </b>"`. Runtime rendering produces `""`. The optional `extra` text only forces the runtime path. Child decorators showed the same split before their removal, including a local versus imported mismatch for nested applications.
+- Where: the const fold in `tir/fold/reducer.rs` treats raw body whitespace as emission. The runtime handoff in `tir/handoff_materialization.rs` forwards the whitespace bytes. HIR in `hir/hir_expression/templates/aggregate.rs` and `render_append.rs` excludes whitespace-only text from output selection and skips the output-conditioned wrapper.
+- Next: agree on one rule for both lanes, then verify direct and imported aggregate wrappers.
 
 ### A Markdown inline code span splits across an empty printed slot
 

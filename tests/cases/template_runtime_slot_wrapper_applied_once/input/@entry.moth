@@ -1,0 +1,11 @@
+list #String = [:<span class="once">[from]</span>]
+
+show = true
+
+~[:template_runtime_slot_wrapper_applied_once
+    [list:
+        [if show:
+            child
+        ]
+    ]
+]

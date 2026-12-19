@@ -12,10 +12,10 @@
 @widgets widget_cells
 
 -- Local twins for every imported wrapper used below.
-cells_local #String = [$html:[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
-guarded_cells_local #String = [$html:[$supplied show:[loop from [String] |cell|:<i>[cell]</i>]]]
-guarded_tone_local #String = [$html:[$supplied show:[loop from [String] |cell|:<i style="[$slot tone]">[cell]</i>]]]
-default_cells_local #String = [$html:<section style="[$slot style = "base;"]">[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]</section>]
+cells_local #String = [$html:[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
+guarded_cells_local #String = [$html:[if from show:[loop from [String] |cell|:<i>[cell]</i>]]]
+guarded_tone_local #String = [$html:[if from show:[loop from [String] |cell|:<i style="[from tone]">[cell]</i>]]]
+default_cells_local #String = [$html:<section style="[from style = "base;"]">[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]</section>]
 resource_local #String = [$html:[loop from [String] |cell|:<li>[@logo.svg]=[cell]</li>]]
 stored_local #String = [cells_local:[:stored][:value]]
 make_captured_local type T {unused T -> String: return [cells_local:[:cap][:tured]]}
@@ -59,10 +59,10 @@ resource_line #String = [:[resource_cells:[:a][:b]]|[resource_local:[:a][:b]]]
 order_probe {-> String:
     imported_log ~= ""
     local_log ~= ""
-    imported = [cells:[note(~imported_log, "a")][center][$in style:[note(~imported_log, "s")]][smaller][note(~imported_log, "b")]]
-    local = [cells_local:[note(~local_log, "a")][center][$in style:[note(~local_log, "s")]][smaller][note(~local_log, "b")]]
-    reversed_imported = [cells:[$in style:[note(~imported_log, "S")]][center][smaller][note(~imported_log, "A")][note(~imported_log, "B")]]
-    reversed_local = [cells_local:[$in style:[note(~local_log, "S")]][center][smaller][note(~local_log, "A")][note(~local_log, "B")]]
+    imported = [cells:[note(~imported_log, "a")][center][in style:[note(~imported_log, "s")]][smaller][note(~imported_log, "b")]]
+    local = [cells_local:[note(~local_log, "a")][center][in style:[note(~local_log, "s")]][smaller][note(~local_log, "b")]]
+    reversed_imported = [cells:[in style:[note(~imported_log, "S")]][center][smaller][note(~imported_log, "A")][note(~imported_log, "B")]]
+    reversed_local = [cells_local:[in style:[note(~local_log, "S")]][center][smaller][note(~local_log, "A")][note(~local_log, "B")]]
     return [:[imported]|[local]|[reversed_imported]|[reversed_local]|[imported_log]/[local_log]]
 }
 
@@ -70,10 +70,10 @@ order_probe {-> String:
 zero_trip_probe {-> String:
     imported_log ~= ""
     local_log ~= ""
-    before_imported = [cells:[$in style:[note(~imported_log, "s")]][empty_source(~imported_log)]]
-    before_local = [cells_local:[$in style:[note(~local_log, "s")]][empty_source(~local_log)]]
-    after_imported = [cells:[empty_source(~imported_log)][$in style:[note(~imported_log, "S")]]]
-    after_local = [cells_local:[empty_source(~local_log)][$in style:[note(~local_log, "S")]]]
+    before_imported = [cells:[in style:[note(~imported_log, "s")]][empty_source(~imported_log)]]
+    before_local = [cells_local:[in style:[note(~local_log, "s")]][empty_source(~local_log)]]
+    after_imported = [cells:[empty_source(~imported_log)][in style:[note(~imported_log, "S")]]]
+    after_local = [cells_local:[empty_source(~local_log)][in style:[note(~local_log, "S")]]]
     return [:[before_imported]|[before_local]|[after_imported]|[after_local]|[imported_log]/[local_log]]
 }
 
@@ -83,8 +83,8 @@ absent_guard_probe {-> String:
     local_log ~= ""
     guarded_imported = [guarded_cells:[note(~imported_log, "g")]]
     guarded_local = [guarded_cells_local:[note(~local_log, "g")]]
-    tone_imported = [:[guarded_tone:[$in tone:[note(~imported_log, "t")]][:a]]]
-    tone_local = [:[guarded_tone_local:[$in tone:[note(~local_log, "t")]][:a]]]
+    tone_imported = [:[guarded_tone:[in tone:[note(~imported_log, "t")]][:a]]]
+    tone_local = [:[guarded_tone_local:[in tone:[note(~local_log, "t")]][:a]]]
     return [:[guarded_imported]|[guarded_local]|[tone_imported]|[tone_local]|[imported_log]/[local_log]]
 }
 
@@ -92,23 +92,23 @@ absent_guard_probe {-> String:
 guard_payload_probe {-> String:
     imported_log ~= ""
     local_log ~= ""
-    imported = [:[guarded_cells:[$in show:[fail_arg("guard")]][note(~imported_log, "c")]]]
-    local = [:[guarded_cells_local:[$in show:[fail_arg("guard")]][note(~local_log, "c")]]]
+    imported = [:[guarded_cells:[in show:[fail_arg("guard")]][note(~imported_log, "c")]]]
+    local = [:[guarded_cells_local:[in show:[fail_arg("guard")]][note(~local_log, "c")]]]
     return [:[imported]|[local]|[imported_log]/[local_log]]
 }
 
 -- First failure follows authored argument order.
 failure_probe {-> String:
-    first = [cells:[fail_arg("cell")][$in style:[fail_arg("style")]]] catch |err|:
+    first = [cells:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err|:
         then [:[err.message]]
     ;
-    second = [cells:[$in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
+    second = [cells:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
         then [:[err.message]]
     ;
-    first_local = [cells_local:[fail_arg("cell")][$in style:[fail_arg("style")]]] catch |err|:
+    first_local = [cells_local:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err|:
         then [:[err.message]]
     ;
-    second_local = [cells_local:[$in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
+    second_local = [cells_local:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
         then [:[err.message]]
     ;
     return [:[first]|[second]|[first_local]|[second_local]]

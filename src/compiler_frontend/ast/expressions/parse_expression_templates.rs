@@ -35,8 +35,8 @@ use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -252,15 +252,19 @@ pub(super) fn parse_template_expression(
         // A `$note` is a discarded child of a template body, never a value or a skip marker.
         TemplateType::Comment => Err(templates::note_outside_template_body(
             string_table.intern("note"),
-            template.body_only_directive_span.or(template_span),
+            template
+                .body_only_directive_span
+                .map_or(template_span, |cover| cover.anchor),
         )
         .into()),
 
-        // A `$supplied` guard is a body child, never a value: its presence belongs to the
+        // An `[if from ...]` guard is a body child, never a value: its presence belongs to the
         // receiving application, which an expression position never provides.
-        TemplateType::Supplied(_) => Err(templates::supplied_outside_template_body(
-            string_table.intern(SUPPLIED_DIRECTIVE_NAME),
-            template.body_only_directive_span.or(template_span),
+        TemplateType::Supplied(_) => Err(templates::presence_guard_outside_template_body(
+            string_table.intern(PRESENCE_GUARD_SPELLING),
+            template
+                .body_only_directive_span
+                .unwrap_or_else(|| template_span.into()),
         )
         .into()),
 
@@ -342,7 +346,6 @@ pub(crate) fn try_fold_template_expression(
 
     let root = view.root_template()?;
     let output = root.output;
-    let fresh = root.style.skip_parent_child_wrappers;
     let application = root.is_receiver_application;
     ast_log!("Template is foldable now. Folding...");
 
@@ -408,13 +411,11 @@ pub(crate) fn try_fold_template_expression(
         expression_builder.constant(value, type_id, template_span, value_mode)?;
     let folded_expression = expression_builder
         .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
-    if skipped || fresh {
+    if skipped {
         drop(store);
         let mut store = context.template_ir_store.borrow_mut();
-        if skipped {
-            store.record_skipped_inline_fold(folded_expression.id());
-        }
-        if fresh || application {
+        store.record_skipped_inline_fold(folded_expression.id());
+        if application {
             store.record_inline_template_root(folded_expression.id(), reference.root);
         }
     }
@@ -437,9 +438,9 @@ pub(crate) fn retain_template_expression(
             &store,
             &*builder,
         )?;
-        let retain_root = store.get_template(root).is_some_and(|template| {
-            template.style.skip_parent_child_wrappers || template.is_receiver_application
-        });
+        let retain_root = store
+            .get_template(root)
+            .is_some_and(|template| template.is_receiver_application);
         (facts, retain_root)
     };
     let expression = if facts == Default::default() {

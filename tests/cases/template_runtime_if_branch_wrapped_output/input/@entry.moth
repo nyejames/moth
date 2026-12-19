@@ -1,11 +1,11 @@
-list #= [$before [:<li class="branch-item">], $after [:</li>]:
-    <ul class="branch-list">[$slot]</ul>
+list #String = [:
+    <ul class="branch-list">[loop from [String] |item|:<li class="branch-item">[item]</li>]</ul>
 ]
 
 render {pick_first Bool  -> String:
     return [list:
-        [.."branch-head", if pick_first:
-            first branch
+        [if pick_first:
+            [:branch-head first branch]
         ]
     ]
 }

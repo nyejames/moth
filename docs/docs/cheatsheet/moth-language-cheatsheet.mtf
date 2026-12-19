@@ -293,12 +293,12 @@ A text body can format numbers and Booleans. A wrapper routes each argument
 to a slot. The slot composes it just as a body would.
 
 [codeblock, $code "moth":
-    img #= [$html:<img src="[$slot 1]" alt="[$slot]">]
+    img #= [$html:<img src="[from 1]" alt="[from]">]
     [img, @assets/logo.svg:Moth logo]
 
-    card #= [$html:<h2>[$slot title = "Draft"]</h2>[$slot = "Body"]]
+    card #= [$html:<h2>[from title = "Draft"]</h2>[from = "Body"]]
     [card:]                      -- both defaults
-    [card:[$in title:]]          -- empty title, default body
+    [card:[in title:]]          -- empty title, default body
     [card:[""]]                  -- default title, empty body text
 ]
 
@@ -307,6 +307,17 @@ The image path fills one position. To assemble a path from two texts, write
 never on a slot argument. A bare `["[:]"]` is invalid even with a known
 type. An empty colon body needs a structural purpose such as `["[card:]"]`.
 Apply one wrapper per head and nest additional wrappers explicitly.
+
+A slot loop repeats markup for each element supplied to a slot. Its body
+places each item directly. Prepare calculated values with an ordinary loop
+first.
+
+[codeblock, $code "moth":
+    list #= [$html:<ul>[loop from [String] |item|:<li>[item]</li>]</ul>]
+    [list:[:Build][:Test]]       -- two list items
+    [list:[:[:Build][:Test]]]    -- one list item
+]
+
 See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
@@ -439,11 +450,11 @@ to publish it. `@config.moth` holds project settings and exact external
 package dependencies. `$config` marks a typed constant as a build input.
 
 `@entry.moth` owns top-level work. An HTML page combines static and
-runtime fragments in source order. A direct `$in` supplies static metadata.
+runtime fragments in source order. A direct `in` supplies static metadata.
 Use `$runtime` on the preceding line for a fragment that runs at startup.
 
 [codeblock, $code "moth":
-    [$in title:Guide]
+    [in title:Guide]
     page #= [:<h1>Moth</h1>]
     [..page]
 

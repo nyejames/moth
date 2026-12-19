@@ -22,9 +22,6 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_bindi
 use crate::compiler_frontend::declaration_syntax::type_syntax::token_can_start_type_atom;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::style_directives::{
-    INSERT_DIRECTIVE_NAME, SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME,
-};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::{
     c_family_operator, spread_typo_token_span, tokens_are_adjacent,
@@ -144,18 +141,16 @@ pub(crate) fn scanned_symbol_is_qualified_selection(
 /// Scan short-lived scanned facts for symbol-shaped references.
 ///
 /// WHAT: produces `InitializerReference` hints for every bare symbol that is not a
-/// dot/namespace accessor, an assignment target, preceded by a dot/double-colon, a direct
-/// `$slot`/`$in` target, or the selected symbol of a preceding qualified path.
+/// dot/namespace accessor, an assignment target, preceded by a dot/double-colon, a slot
+/// target after `from`/`in`, or the selected symbol of a preceding qualified path.
 /// WHY: both contiguous and segmented callers use the same forward scan without copying a window.
 pub(crate) fn collect_scanned_symbol_references(
     tokens: TokenFactView<'_>,
     source_id: SourceId,
-    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     collect_symbol_references(
         (0..tokens.len()).filter_map(|index| tokens.shape_and_span(index)),
         source_id,
-        string_table,
     )
 }
 
@@ -163,28 +158,24 @@ pub(crate) fn collect_scanned_symbol_references(
 pub(crate) fn collect_cursor_symbol_references(
     mut cursor: TokenCursor<'_>,
     source_id: SourceId,
-    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     collect_symbol_references(
         std::iter::from_fn(|| cursor.advance().map(|token| (token.shape(), token.span()))),
         source_id,
-        string_table,
     )
 }
 
 /// Position inside a slot-loop source `loop from key [T]`.
 ///
-/// The `from` marker, its slot key and its collection type name a slot and a type, never a
+/// The `from` keyword, its slot key and its collection type name a slot and a type, never a
 /// value, so none of them is a dependency of the enclosing constant. A capacity constant inside
-/// the type stays a dependency. As in the template and type parsers, newlines are skipped,
-/// `from` starts a slot source only before `[`, a key or a position, and a symbol opening a
-/// collection type is a capacity only before a type. Until the next token decides, a held
-/// `from` or capacity reference waits. A non-positive position is not checked here because the
-/// parser rejects that loop whichever way `from` is read.
+/// the type stays a dependency. As in the template and type parsers, newlines are skipped and a
+/// symbol opening a collection type is a capacity only before a type. A non-positive position is
+/// not checked here because the parser rejects that loop whichever way `from` is read.
 #[derive(Clone, Copy)]
 enum SlotLoopSourceScan {
     Outside,
-    PendingFrom,
+    AwaitingKey,
     AfterKey,
     InType { depth: usize },
 }
@@ -192,7 +183,6 @@ enum SlotLoopSourceScan {
 fn collect_symbol_references(
     tokens: impl Iterator<Item = (TokenShape, LocalSpan)>,
     source_id: SourceId,
-    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     let mut references = Vec::new();
 
@@ -201,14 +191,13 @@ fn collect_symbol_references(
     let mut previous = None;
     let mut static_slot_target = false;
     let mut slot_loop_source = SlotLoopSourceScan::Outside;
-    let mut pending_from = None;
     let mut pending_capacity = None;
     let mut last_meaningful = None;
     while let Some((shape, span)) = next {
         next = tokens.next();
         let token = ScannedToken::from_shape(shape, span);
         let preceding = previous.replace(token);
-        let mut holds_from = false;
+        let skip_as_slot_target = static_slot_target;
         let mut holds_capacity = false;
         if token.tag != TokenTag::NEWLINE {
             let before = last_meaningful.replace(token.tag);
@@ -219,29 +208,16 @@ fn collect_symbol_references(
             }
             slot_loop_source = match slot_loop_source {
                 SlotLoopSourceScan::Outside => {
-                    holds_from = before == Some(TokenTag::LOOP)
-                        && token
-                            .symbol
-                            .is_some_and(|name| string_table.resolve(name) == "from");
-                    if holds_from {
-                        SlotLoopSourceScan::PendingFrom
+                    if before == Some(TokenTag::LOOP) && token.tag == TokenTag::FROM {
+                        SlotLoopSourceScan::AwaitingKey
                     } else {
                         SlotLoopSourceScan::Outside
                     }
                 }
-                SlotLoopSourceScan::PendingFrom => match token.tag {
-                    TokenTag::TEMPLATE_HEAD => {
-                        pending_from = None;
-                        SlotLoopSourceScan::InType { depth: 1 }
-                    }
-                    TokenTag::SYMBOL | TokenTag::NUMERIC_LITERAL => {
-                        pending_from = None;
-                        SlotLoopSourceScan::AfterKey
-                    }
-                    _ => {
-                        references.extend(pending_from.take());
-                        SlotLoopSourceScan::Outside
-                    }
+                SlotLoopSourceScan::AwaitingKey => match token.tag {
+                    TokenTag::TEMPLATE_HEAD => SlotLoopSourceScan::InType { depth: 1 },
+                    TokenTag::SYMBOL | TokenTag::NUMERIC_LITERAL => SlotLoopSourceScan::AfterKey,
+                    _ => SlotLoopSourceScan::Outside,
                 },
                 SlotLoopSourceScan::AfterKey if token.tag == TokenTag::TEMPLATE_HEAD => {
                     SlotLoopSourceScan::InType { depth: 1 }
@@ -254,26 +230,20 @@ fn collect_symbol_references(
                     _ => slot_loop_source,
                 },
             };
+            // The `from` and `in` keywords introduce one static slot key when they are not
+            // the slot-loop marker. Authored newlines between the keyword and key keep the
+            // pending target, matching the head parsers.
+            static_slot_target = match token.tag {
+                TokenTag::FROM if before != Some(TokenTag::LOOP) => true,
+                TokenTag::IN => true,
+                _ => false,
+            };
             holds_capacity = matches!(slot_loop_source, SlotLoopSourceScan::InType { .. })
                 && token.tag == TokenTag::SYMBOL
                 && before == Some(TokenTag::TEMPLATE_HEAD);
-            if !holds_from
-                && !holds_capacity
-                && !matches!(slot_loop_source, SlotLoopSourceScan::Outside)
-            {
+            if !holds_capacity && !matches!(slot_loop_source, SlotLoopSourceScan::Outside) {
                 continue;
             }
-        }
-        let skip_as_slot_target = static_slot_target;
-        // Template slot-name parsers skip authored newlines before a static target.
-        if token.tag != TokenTag::NEWLINE {
-            static_slot_target = token.tag == TokenTag::STYLE_DIRECTIVE
-                && shape.string_id().is_some_and(|id| {
-                    matches!(
-                        string_table.resolve(id),
-                        SLOT_DIRECTIVE_NAME | SUPPLIED_DIRECTIVE_NAME | INSERT_DIRECTIVE_NAME
-                    )
-                });
         }
 
         let Some(name) = token.symbol else {
@@ -317,15 +287,12 @@ fn collect_symbol_references(
             followed_by_call: next == Some(TokenTag::OPEN_PARENTHESIS),
             followed_by_choice_namespace: next == Some(TokenTag::DOUBLE_COLON),
         };
-        if holds_from {
-            pending_from = Some(reference);
-        } else if holds_capacity {
+        if holds_capacity {
             pending_capacity = Some(reference);
         } else {
             references.push(reference);
         }
     }
-    references.extend(pending_from);
 
     references
 }
@@ -788,7 +755,6 @@ pub(crate) fn template_body_directive_form(
         .map_or_else(|| strings.try_resolve(id), |source| source.try_resolve(id))?;
     match name {
         "note" => Some(TemplateBodyChildForm::Note),
-        SUPPLIED_DIRECTIVE_NAME => Some(TemplateBodyChildForm::Supplied),
         _ => None,
     }
 }
@@ -920,13 +886,32 @@ fn scan_bracket_head<'a>(
                 head.body_child_form = form;
             }
             if item_start {
-                let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
-                if control {
-                    first_control.get_or_insert(index - 1);
+                let starts_from_guard = tag == TokenTag::IF && {
+                    let mut lookahead = index;
+                    loop {
+                        match token_at(lookahead).map(|token| token.tag()) {
+                            Some(TokenTag::NEWLINE) => lookahead += 1,
+                            Some(next) => break next == TokenTag::FROM,
+                            None => break false,
+                        }
+                    }
+                };
+                if starts_from_guard {
+                    head.body_child_form = TemplateBodyChildForm::Supplied;
+                    ordinary_item = false;
+                    head.structural_item = true;
+                    item_start = false;
+                } else {
+                    let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
+                    if control {
+                        first_control.get_or_insert(index - 1);
+                    }
+                    let structural_keyword = matches!(tag, TokenTag::FROM | TokenTag::IN);
+                    ordinary_item =
+                        tag != TokenTag::STYLE_DIRECTIVE && !control && !structural_keyword;
+                    head.structural_item |= !ordinary_item;
+                    item_start = false;
                 }
-                ordinary_item = tag != TokenTag::STYLE_DIRECTIVE && !control;
-                head.structural_item |= !ordinary_item;
-                item_start = false;
             }
             if ordinary_item && tag == TokenTag::ASSIGN {
                 let assign = index - 1;
@@ -1690,10 +1675,7 @@ pub(crate) fn collect_declaration_initializer_range(
                         format!("declaration initializer reference view was invalid: {error:?}",),
                     ))
                 })?;
-            return Ok((
-                range,
-                collect_scanned_symbol_references(facts, source_id, string_table),
-            ));
+            return Ok((range, collect_scanned_symbol_references(facts, source_id)));
         }
 
         if current_tag == TokenTag::EOF && (!at_top_level || inside_record_region) {
@@ -1938,10 +1920,7 @@ pub(crate) fn collect_declaration_initializer_range(
             format!("declaration initializer reference view was invalid at stream end: {error:?}",),
         ))
     })?;
-    Ok((
-        range,
-        collect_scanned_symbol_references(facts, source_id, string_table),
-    ))
+    Ok((range, collect_scanned_symbol_references(facts, source_id)))
 }
 
 fn classify_canonical_pipe(

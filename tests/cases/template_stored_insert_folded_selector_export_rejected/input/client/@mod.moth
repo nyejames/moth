@@ -1,4 +1,4 @@
 @project name
 
 $export
-heading #= [$in title:[if name is "never":hidden]]
+heading #= [in title:[if name is "never":hidden]]

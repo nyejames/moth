@@ -2,9 +2,9 @@
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
 
-[$in title:["06. Declarations, dependencies and ordering"]]
-[$in description:["How retained syntax becomes bound visibility and ordered declarations."]]
-[$in head:<style>[theme_css] [diagrams_css]</style>]
+[in title:["06. Declarations, dependencies and ordering"]]
+[in description:["How retained syntax becomes bound visibility and ordered declarations."]]
+[in head:<style>[theme_css] [diagrams_css]</style>]
 
 [:[navbar]]
 [:[sidebar]]

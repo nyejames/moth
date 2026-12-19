@@ -1,4 +1,4 @@
-card #= [:<p>[$slot]</p>]
+card #= [:<p>[from]</p>]
 wide #I64 = 7
 choose {n I64 -> Char: return 'a' }
 stringify {n I64 -> String: return "a" }
@@ -67,7 +67,7 @@ catch_late { -> String:
     return [:[grouped]/[direct]]
 }
 
-slots #= [:<i>[$slot 1]</i>|[$slot]]
+slots #= [:<i>[from 1]</i>|[from]]
 fixed {n I64 -> [4 Char]: return ['a'] }
 on {n I64 -> Bool: return n is 3 }
 head_ready {n I64 -> String:
@@ -140,12 +140,12 @@ grouped_prefix_late {flag Bool -> String:
     return out
 }
 fresh_prefix_ready {flag Bool, n I32 -> String:
-    out = [:[:[n]][$fresh, if flag:word]]
+    out = [:[:[n]][if flag:word]]
     return out
 }
 fresh_prefix_late {flag Bool -> String:
     n = 3
-    out = [:[:[n]][$fresh, if flag:word]]
+    out = [:[:[n]][if flag:word]]
     need_i32(n)
     return out
 }

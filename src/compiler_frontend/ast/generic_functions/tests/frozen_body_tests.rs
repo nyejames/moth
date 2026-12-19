@@ -1676,7 +1676,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
         "$fast_math\n",
-        "draw type T {name T, fallback String = [[:donor-default[$slot]]:]  -> String:\n",
+        "draw type T {name T, fallback String = [[:donor-default[from]]:]  -> String:\n",
         "    return suffix\n",
         "}\n",
     );
@@ -2010,7 +2010,7 @@ fn resource_default_materialisation_fixture(
     const_template_default: bool,
 ) -> ResourceDefaultMaterialisationFixture {
     let source = if const_template_default {
-        "draw type T {name T, suffix String = [[:donor-prefix[$slot]]:]  -> String:\n    return suffix\n}\n"
+        "draw type T {name T, suffix String = [[:donor-prefix[from]]:]  -> String:\n    return suffix\n}\n"
     } else {
         "draw type T {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
     };
@@ -4172,7 +4172,7 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
 fn nested_template_retains_helper_only_constant_after_declaring_capture_release() {
     let (build_result, paths, strings) = parse_single_file_ast_build_result(concat!(
         "hidden #String = \"inner-only\"\n",
-        "inner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
+        "inner type T {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
         "outer type T {value T  -> String:\n    return inner(value)\n}\n",
     ))
     .expect("nested generic source should build");
@@ -4308,7 +4308,7 @@ fn nested_template_retains_distinct_source_dependency_visibility() {
         ),
         (
             "inner.moth",
-            "@secret hidden\ninner type T {value T, suffix String = [[:[hidden][$slot]]:]  -> String:\n    return hidden\n}\n",
+            "@secret hidden\ninner type T {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
         ),
         ("secret.moth", "hidden #String = \"inner-only\"\n"),
     ]);

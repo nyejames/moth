@@ -5,8 +5,8 @@ use super::*;
 #[test]
 fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
     let source = "divide #{n I32 -> I32: return 6 // n}\n\
-        guard #[I32] = [:[$supplied ready:[7]]]\n\
-        out #[I32] = [guard:[$in ready:[$slot inner = [divide(0)]]]]\n";
+        guard #[I32] = [:[if from ready:[7]]]\n\
+        out #[I32] = [guard:[in ready:[from inner = [divide(0)]]]]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -19,7 +19,7 @@ fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
 fn typed_slot_defaults_complete_once_before_application() {
     for method_first in [false, true] {
         let method = "number #{this Record -> I32: return this.value}\n";
-        let frame = "frame #[I32] = [:[9][$slot key = [Record(3).number()]][$slot key = [Record(5).number()]]]\n";
+        let frame = "frame #[I32] = [:[9][from key = [Record(3).number()]][from key = [Record(5).number()]]]\n";
         let (first, second) = if method_first {
             (method, frame)
         } else {
@@ -27,7 +27,7 @@ fn typed_slot_defaults_complete_once_before_application() {
         };
         let source = format!(
             "Record = |value I32|\n{first}{second}\
-            a #[I32] = [frame:]\nb #[I32] = [frame:[$in key:]]\n\
+            a #[I32] = [frame:]\nb #[I32] = [frame:[in key:]]\n\
             both #[I32] = [:[a][b][a]]\nresult = both\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
@@ -45,8 +45,8 @@ fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
     let source = "Record = |value I32|\n\
         echo #{n I32 -> I32: return n}\n\
         take #{a I32, b [I32], c I32 -> I32: return a + b.length() + c}\n\
-        read #{v [I32] = [[:[2][$slot k = [Record(4).number()]]]:] -> I32: return v.length()}\n\
-        answer #I32 = take(c = echo(5), b = [[:[1][$slot k = [Record(7).number()]]]:[$in k:]], a = read())\n\
+        read #{v [I32] = [[:[2][from k = [Record(4).number()]]]:] -> I32: return v.length()}\n\
+        answer #I32 = take(c = echo(5), b = [[:[1][from k = [Record(7).number()]]]:[in k:]], a = read())\n\
         number #{this Record -> I32: return this.value}\n\
         values #[I32] = [answer]\nresult = values\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -57,7 +57,7 @@ fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
 #[test]
 fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
     let source = "Record = |value I32|\n\
-        frame #[I32] = [:[1][$slot key = [Record(3).number()]]]\n\
+        frame #[I32] = [:[1][from key = [Record(3).number()]]]\n\
         base #I32 = 7\n\
         number #{this Record -> I32: return base}\n\
         out #[I32] = [frame:]\nresult = out\n";
@@ -66,7 +66,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
     for key in ["key", "other"] {
         let source = format!(
             "Record = |value I32|\n\
-            out #[I32] = [[:[1][$slot key = [Record(0).number()]]]:[$in {key}:]]\n\
+            out #[I32] = [[:[1][from key = [Record(0).number()]]]:[in {key}:]]\n\
             number #{{this Record -> I32: return 6 // this.value}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -77,7 +77,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
         );
     }
     let source = "Record = |value I32|\n\
-        frame #[I32] = [:[$slot key = [Record(3).number()]]]\n\
+        frame #[I32] = [:[from key = [Record(3).number()]]]\n\
         number #{this Record -> I32: return [frame:].length()}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
@@ -90,7 +90,7 @@ fn nested_default_resumes_after_a_completed_method_receiver() {
             "Record = |value I32|\n\
             score #{{this Record, items [I32] -> I32: return this.value + items.length()}}\n\
             next #{{this Record -> Record: return Record(this.value + 1)}}\n\
-            answer #I32 = {base}.score([[:[3][$slot x = [Record(2).number()]]]:])\n\
+            answer #I32 = {base}.score([[:[3][from x = [Record(2).number()]]]:])\n\
             number #{{this Record -> I32: return 6 // this.value}}\n\
             values #[I32] = [answer]\nresult = values\n"
         );
@@ -107,7 +107,7 @@ fn nested_default_resumes_after_a_completed_method_receiver() {
 fn nested_default_completes_before_selected_arguments_in_both_schedules() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         for (value, cause) in [(0, "divide_by_zero"), (1, "integer_overflow")] {
-            let slot = format!("[[:[2][$slot k = [divide({value})]]]:[$in k:]]");
+            let slot = format!("[[:[2][from k = [divide({value})]]]:[in k:]]");
             for consumer in [
                 format!("out #I32 = take(overflow(1), {slot})"),
                 format!("out I32 = take(overflow(1), {slot})"),
@@ -115,7 +115,6 @@ fn nested_default_completes_before_selected_arguments_in_both_schedules() {
                 format!("read {{n I32 -> I32: return use_items(n + overflow(1), {slot})}}"),
                 format!("out = Pair(overflow(1), {slot})"),
                 format!("out [I32] = [:[overflow(1)]{slot}]"),
-                format!("out I32 = take(overflow(1), [$before divide({value}):[2]])"),
                 format!("read {{flag Bool -> [I32]: return [:[if flag:[overflow(1)]]{slot}]}}"),
             ] {
                 let source = format!(
@@ -138,7 +137,7 @@ fn nested_default_completes_before_selected_arguments_in_both_schedules() {
 
 #[test]
 fn nested_default_resumes_range_bounds_and_collection_steps() {
-    let size = "size([[:[1][$slot k = [Record(3).number()]]]:])";
+    let size = "size([[:[1][from k = [Record(3).number()]]]:])";
     for (header, expected, calls) in [
         (format!("0 to {size} |i|:[i]"), &[0, 1][..], 2),
         (format!("0 to 5 by {size} |i|:[i]"), &[0, 2, 4][..], 2),
@@ -173,7 +172,7 @@ fn nested_default_resumes_range_bounds_and_collection_steps() {
 fn nested_default_in_non_collection_loop_reports_adjacent_identifier() {
     let source = "Record = |value I32|\n\
         size #{v [I32] -> I32: return v.length()}\n\
-        out #[I32] = [loop size([[:[1][$slot k = [Record(2).number()]]]:]) stride:[9]]\n\
+        out #[I32] = [loop size([[:[1][from k = [Record(2).number()]]]:]) stride:[9]]\n\
         number #{this Record -> I32: return this.value}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
@@ -186,53 +185,21 @@ fn nested_default_in_non_collection_loop_reports_adjacent_identifier() {
 
 #[test]
 fn pending_guard_cannot_become_a_head_receiver() {
-    let source = "source #I32 = 65\n\
-        out #= [$before [cast source], [[$supplied ready:x[$slot k = \"q\"]]:[$in k:[$slot inner]]]:[$in inner:y]]\n";
+    let source = "out #String = [[if from ready:x[from k = \"q\"]]:[in k:[from inner]]]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0021",
         Some("invalid_template_directive.wrong_context"),
     );
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "$supplied", 9);
-}
-
-#[test]
-fn suspended_control_edges_expose_names_without_running_defaults_twice() {
-    for methods in DECLARATION_SCHEDULE_PREFIXES {
-        for (control, body, expected) in [
-            ("if true", "[:y][$slot k]", "Ayzq"),
-            ("if true", "[\"y\"]", "Ayzq"),
-            ("if false", "[\"y\"]", ""),
-            ("loop 0 to 2 |i|", "[:y][$slot k]", "Ayzqyzq"),
-            ("loop 0 to 2 |i|", "[\"y\"]", "Ayzqyzq"),
-            ("loop 0 to 0 |i|", "[\"y\"]", ""),
-        ] {
-            let source = format!(
-                "{methods}source #I32 = 65\n\
-                label #{{n I32 -> String: return [:[6 // n]]}}\n\
-                out #= [$before [cast source], [[$after [:z[$slot named = label(2)]], {control}:{body}]:[$in named:[$slot inner]]]:[$in inner:q]]\nresult = out\n"
-            );
-            let (ast, _, strings) = parse_single_file_ast(&source);
-            let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
-            else {
-                panic!("expected decorated text for {source}");
-            };
-            assert_eq!(strings.resolve(*text), expected, "{source}");
-            assert_eq!(
-                ast.const_values.execution_meter().borrow().entered_calls,
-                1,
-                "{source}"
-            );
-        }
-    }
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "if from", 7);
 }
 
 #[test]
 fn nested_default_resumes_each_parameter_once() {
     let source = "Record = |value I32|\n\
-        read #{a [I32] = [[:[1][$slot k = [Record(4).number()]]]:], \
-        b [I32] = [[:[2][$slot k = [Record(5).number()]]]:] -> [I32]: return [:[a][b]]}\n\
+        read #{a [I32] = [[:[1][from k = [Record(4).number()]]]:], \
+        b [I32] = [[:[2][from k = [Record(5).number()]]]:] -> [I32]: return [:[a][b]]}\n\
         answer #[I32] = read()\n\
         number #{this Record -> I32: return this.value}\nresult = answer\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -245,21 +212,8 @@ fn nested_default_resumes_each_parameter_once() {
 }
 
 #[test]
-fn declaration_operands_complete_before_wrapping_and_fixed_membership() {
+fn declaration_operands_complete_before_fixed_membership() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
-        for (body, expected) in [("[:a][:b]", "éaéb"), ("[if false:[:a]]", "")] {
-            let source = format!(
-                "{methods}label #{{-> String: return \"é\"}}\n\
-                out #String = [$before label():{body}]\nresult = out\n"
-            );
-            let (ast, _, strings) = parse_single_file_ast(&source);
-            let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
-            else {
-                panic!("expected decorated text");
-            };
-            assert_eq!(strings.resolve(*text), expected);
-            assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
-        }
         let source = format!(
             "{methods}label #{{-> String: return \"é\"}}\n\
             out #[1 Char] = [:[label()]]\nresult = out\n"
@@ -347,29 +301,29 @@ fn open_declaration_reuses_selected_calls_across_applications() {
         let declarations = format!("{methods}divide #{{n I32 -> I32: return 6 // n}}\n");
         for (body, expected, calls) in [
             (
-                "[if true:[divide(2)]][$slot key][if false:[divide(0)]]",
+                "[if true:[divide(2)]][from key][if false:[divide(0)]]",
                 &[3, 8, 3][..],
                 1,
             ),
             (
-                "[loop 1 to 4 |i|:[divide(i)][$slot key]]",
+                "[loop 1 to 4 |i|:[divide(i)][from key]]",
                 &[6, 8, 3, 8, 2, 8, 6, 3, 2],
                 3,
             ),
             (
-                "[loop 1 to 3 |i|:[$supplied key:[divide(i)][$slot key]]]",
+                "[loop 1 to 3 |i|:[if from key:[divide(i)][from key]]]",
                 &[6, 8, 3, 8],
                 2,
             ),
             (
-                "[loop 0 to 0 |i|:[divide(0)]][$slot key = [7]][divide(1)]",
+                "[loop 0 to 0 |i|:[divide(0)]][from key = [7]][divide(1)]",
                 &[8, 6, 7, 6],
                 1,
             ),
         ] {
             let source = format!(
                 "{declarations}frame #[I32] = [:{body}]\n\
-             left #[I32] = [frame:[$in key:[8]]]\n\
+             left #[I32] = [frame:[in key:[8]]]\n\
              right #[I32] = [frame:]\n\
              both #[I32] = [:[left][right]]\nresult = both\n"
             );
@@ -387,7 +341,7 @@ fn open_declaration_reuses_selected_calls_across_applications() {
         }
 
         let failure = parse_single_file_ast_diagnostic(&format!(
-            "{declarations}frame #[I32] = [:[if true:[divide(0)]][$slot]]\n"
+            "{declarations}frame #[I32] = [:[if true:[divide(0)]][from]]\n"
         ));
         assert_ast_diagnostic(
             &failure,
@@ -403,9 +357,9 @@ fn forwarded_sibling_preserves_hidden_calls_and_its_own_defaults() {
         for output in ["String", "[8 Char]"] {
             let source = format!(
                 "{methods}divide #{{n I32 -> I32: return 6 // n}}\n\
-                frame #{output} = [:X[$supplied show:[$slot a]][$slot b][$slot b]]\n\
-                relay #{output} = [frame:[$in b:[$slot other = \"y\"]][$in a:[divide(2)]]]\n\
-                first #{output} = [relay:]\nsecond #{output} = [relay:[$in other:z]]\n\
+                frame #{output} = [:X[if from show:[from a]][from b][from b]]\n\
+                relay #{output} = [frame:[in b:[from other = \"y\"]][in a:[divide(2)]]]\n\
+                first #{output} = [relay:]\nsecond #{output} = [relay:[in other:z]]\n\
                 text #String = [:[first]/[second]]\nresult = text\n"
             );
             let (ast, _, strings) = parse_single_file_ast(&source);
@@ -428,9 +382,8 @@ fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
     let declarations = "Record = |value I32|\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n\
-        frame #[I32] = [:[divide(2)][if false:[$slot key]]]\n";
-    let source =
-        format!("{declarations}out #[I32] = [frame:[$in key:[divide(1)]]]\nresult = out\n");
+        frame #[I32] = [:[divide(2)][if false:[from key]]]\n";
+    let source = format!("{declarations}out #[I32] = [frame:[in key:[divide(1)]]]\nresult = out\n");
     let (ast, _, _) = parse_single_file_ast(&source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[3]);
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
@@ -443,7 +396,7 @@ fn selected_declaration_keeps_text_slot_boundaries() {
         divide #{n I32 -> I32: return 6 // n}\n";
     for output in ["String", "[64 Char]"] {
         let source = format!(
-            "{declarations}frame #{output} = [:[if false:[divide(0)]][divide(2)][$slot 1 = \"x\"]]\n\
+            "{declarations}frame #{output} = [:[if false:[divide(0)]][divide(2)][from 1 = \"x\"]]\n\
              a #{output} = [frame:]\nb #{output} = [frame, \"!\":]\n\
              both #String = [:[a][b]]\nresult = both\n"
         );
@@ -459,8 +412,8 @@ fn selected_declaration_keeps_text_slot_boundaries() {
         );
     }
     let source = format!(
-        "{declarations}frame #[String] = [:[ :X[divide(2)][$supplied show:[$slot 1]]][$slot 2]]\n\
-         a #[String] = [frame, \"a\", \"b\":[$in show:]]\nb #[String] = [frame, \"c\", \"d\":]\n\
+        "{declarations}frame #[String] = [:[ :X[divide(2)][if from show:[from 1]]][from 2]]\n\
+         a #[String] = [frame, \"a\", \"b\":[in show:]]\nb #[String] = [frame, \"c\", \"d\":]\n\
          both #[String] = [:[a][b]]\nresult = both\n"
     );
     let (ast, _, strings) = parse_single_file_ast(&source);

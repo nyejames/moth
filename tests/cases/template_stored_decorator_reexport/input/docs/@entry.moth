@@ -1,4 +1,0 @@
-@row_facade prefix
-
-stored #String = [$before prefix, $after [$html:</tr>]:[$slot]]
-~[stored:[$in row_style:background: blue;][:nested]]

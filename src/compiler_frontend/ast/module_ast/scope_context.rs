@@ -690,8 +690,6 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     /// Copied into child scopes and retained numeric rows. Resumption
     /// temporarily restores the authored policy on the body root.
     pub(crate) numeric_policy: Cell<NumericPolicy>,
-    // Compile-time operands inline authored constants without changing lexical scope kind.
-    inline_authored_constants: Cell<bool>,
     required_calls: RequiredCalls,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
@@ -819,7 +817,6 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
             numeric_construction,
             numeric_body_root: self.numeric_body_root,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
@@ -1133,23 +1130,6 @@ impl ScopeContext {
         self.shared.const_body
     }
 
-    pub(crate) fn inlines_authored_constants(&self) -> bool {
-        self.inline_authored_constants.get()
-    }
-
-    pub(crate) fn with_inlined_authored_constants<T>(
-        &self,
-        enable: bool,
-        parse: impl FnOnce() -> T,
-    ) -> T {
-        if !enable || self.inline_authored_constants.replace(true) {
-            return parse();
-        }
-        let result = parse();
-        self.inline_authored_constants.set(false);
-        result
-    }
-
     /// The const declaration that owns the currently validated body, when one exists.
     pub(crate) fn const_declaration_span(&self) -> Option<SourceSpan> {
         self.shared.const_declaration_span
@@ -1300,7 +1280,6 @@ impl ScopeContext {
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
             numeric_policy: Cell::default(),
-            inline_authored_constants: Cell::new(false),
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
             loop_depth: 0,
@@ -1385,7 +1364,6 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth,
@@ -1426,7 +1404,6 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
@@ -1499,7 +1476,6 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
@@ -1549,7 +1525,6 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&parent.numeric_construction),
             numeric_body_root: false,
             numeric_policy: parent.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
             required_calls: parent.required_calls,
             const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,

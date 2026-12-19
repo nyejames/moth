@@ -1,4 +1,4 @@
-card #= [:[$slot 1]|[$slot]|[$slot 1]]
+card #= [:[from 1]|[from]|[from 1]]
 
 mutate {text ~String -> String:
     ~text = "after"

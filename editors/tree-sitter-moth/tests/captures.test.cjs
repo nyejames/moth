@@ -214,7 +214,8 @@ test("template references have exact UTF-8 ranges without displacing specific ro
         "[if présence: x] [if possibilité is |capture|: x]",
         "[loop début to fin by pas: x] [loop série: x]",
         "[réf: body] [left, suivant: body] [$html, contenu_html: body]",
-        "[$css couleurs: body] [$code langage: listing] [$before avant] [$after après] [$slot emplacement = défaut]",
+        "[$css couleurs: body] [$code langage: listing] [in entrée: body] [from emplacement = défaut]",
+        "[if from gardien: body] [loop from lignes [String] |élément|: body]",
     ].join("\r\n");
     const source = Buffer.from(text);
     const roles = new Set(["variable", "variable.member", "variable.parameter", "function.call", "property", "module.builtin", "label"]);
@@ -253,9 +254,13 @@ test("template references have exact UTF-8 ranges without displacing specific ro
         ...["contenu", "clef", "donnée", "présence", "possibilité"].map(name => ["variable", name]),
         ["variable.parameter", "capture"],
         ...["début", "fin", "pas", "série"].map(name => ["variable", name]),
-        ...["réf", "left", "suivant", "contenu_html", "couleurs", "langage", "avant", "après"].map(name => ["variable", name]),
+        ...["réf", "left", "suivant", "contenu_html", "couleurs", "langage"].map(name => ["variable", name]),
+        ["label", "entrée"],
         ["label", "emplacement"],
         ["variable", "défaut"],
+        ["label", "gardien"],
+        ["label", "lignes"],
+        ["variable.parameter", "élément"],
     ];
     assert.deepEqual(captureRanges(parserFixture(t, "mtf"), text).filter(([role]) => roles.has(role)),
         expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context ?? spelling))));
@@ -654,9 +659,9 @@ test("head-local operands, targets and balanced modes have independent ranges", 
     const listing = ' let letters = "[é]"; -- [literal]\r\n';
     const note = " old [command] ";
     const text = "cartão = [:[=][]" +
-        `[codeblock, $in resumo, $code language:${listing}][$note:${note}]` +
-        '[$supplied present, $html:<b>[$slot label = "Default"]</b>]' +
-        '[$before "<li>", $after "</li>":[$fresh:child]]]';
+        `[codeblock, in resumo, $code language:${listing}][$note:${note}]` +
+        '[$html, if from present:<b>[from label = "Default"]</b>]' +
+        '[loop from linhas [String] |item|:[item]]]';
     const bytes = Buffer.from(text);
     const fixture = parserFixture(t, "moth");
     const query = `${fixture.sourcePath}.scm`;
@@ -665,8 +670,8 @@ test("head-local operands, targets and balanced modes have independent ranges", 
 (construction body: (listing_body) @listing)
 (construction body: (note_body) @note)
 (construction_head formatter: (code_directive operand: (_) @language))
-(slot_directive default: (_) @default)
-[(before_directive operand: (_) @operand) (after_directive operand: (_) @operand)]
+(slot_read default: (_) @default)
+(slot_source type: (_) @source_type)
 `);
     assert.deepEqual(captureRanges(fixture, text, 0, query), [
         namedRange(bytes, "empty_map", "=", bytes.indexOf("[=]")),
@@ -674,25 +679,76 @@ test("head-local operands, targets and balanced modes have independent ranges", 
         namedRange(bytes, "listing", listing),
         namedRange(bytes, "note", note),
         namedRange(bytes, "default", '"Default"'),
-        namedRange(bytes, "operand", '"<li>"'),
-        namedRange(bytes, "operand", '"</li>"'),
+        namedRange(bytes, "source_type", "[String]"),
     ]);
-    const roles = new Set(["keyword.directive", "label", "comment"]);
+    const roles = new Set([
+        "keyword", "keyword.conditional", "keyword.directive", "keyword.repeat", "label", "comment", "type.builtin",
+    ]);
     assert.deepEqual(captureRanges(fixture, text).filter(([role]) => roles.has(role)), [
-        namedRange(bytes, "keyword.directive", "$in"),
+        namedRange(bytes, "keyword", "in", bytes.indexOf("in resumo")),
         namedRange(bytes, "label", "resumo"),
         namedRange(bytes, "keyword.directive", "$code"),
         namedRange(bytes, "keyword.directive", "$note"),
         namedRange(bytes, "comment", note),
-        namedRange(bytes, "keyword.directive", "$supplied"),
-        namedRange(bytes, "label", "present"),
         namedRange(bytes, "keyword.directive", "$html"),
-        namedRange(bytes, "keyword.directive", "$slot"),
-        namedRange(bytes, "label", "label"),
-        namedRange(bytes, "keyword.directive", "$before"),
-        namedRange(bytes, "keyword.directive", "$after"),
-        namedRange(bytes, "keyword.directive", "$fresh"),
+        namedRange(bytes, "keyword.conditional", "if", bytes.indexOf("if from")),
+        namedRange(bytes, "keyword", "from", bytes.indexOf("from present")),
+        namedRange(bytes, "label", "present"),
+        namedRange(bytes, "keyword", "from", bytes.indexOf("from label")),
+        namedRange(bytes, "label", "label", bytes.indexOf("label =")),
+        namedRange(bytes, "keyword.repeat", "loop"),
+        namedRange(bytes, "keyword.repeat", "from", bytes.indexOf("from linhas")),
+        namedRange(bytes, "label", "linhas"),
+        namedRange(bytes, "type.builtin", "String"),
     ]);
+});
+
+test("formatted slot loops keep formatter, body and ordinary element type captures in both roots", (t) => {
+    const text = [
+        '[$html, loop from rows [String] |cell|:<td>[cell]</td>]',
+        '[$code "moth", loop from [[4 I32]] |row|:42]',
+        '[loop from [I32?] |value|:[value]]',
+    ].join("\n");
+    const bytes = Buffer.from(text);
+    const roles = new Set([
+        "keyword.directive", "keyword.repeat", "label", "variable.parameter", "type.builtin",
+    ]);
+    for (const language of ["moth", "mtf"]) {
+        const fixture = parserFixture(t, language);
+        assert.deepEqual(captureRanges(fixture, text).filter(([role]) => roles.has(role)), [
+            namedRange(bytes, "keyword.directive", "$html"),
+            namedRange(bytes, "keyword.repeat", "loop"),
+            namedRange(bytes, "keyword.repeat", "from"),
+            namedRange(bytes, "label", "rows"),
+            namedRange(bytes, "type.builtin", "String"),
+            namedRange(bytes, "variable.parameter", "cell"),
+            namedRange(bytes, "keyword.directive", "$code"),
+            namedRange(bytes, "keyword.repeat", "loop", bytes.indexOf("$code")),
+            namedRange(bytes, "keyword.repeat", "from", bytes.indexOf("$code")),
+            namedRange(bytes, "type.builtin", "I32", bytes.indexOf("[[4 I32]]")),
+            namedRange(bytes, "variable.parameter", "row", bytes.indexOf("|row|")),
+            namedRange(bytes, "keyword.repeat", "loop", bytes.indexOf("[loop from [I32?]")),
+            namedRange(bytes, "keyword.repeat", "from", bytes.indexOf("[loop from [I32?]")),
+            namedRange(bytes, "type.builtin", "I32", bytes.indexOf("[I32?]")),
+            namedRange(bytes, "variable.parameter", "value"),
+        ], language);
+
+        const query = `${fixture.sourcePath}.scm`;
+        writeFileSync(query, `
+(construction body: (listing_body) @listing)
+(construction_head formatter: (code_directive operand: (_) @language))
+(construction_head formatter: (formatter_directive) @formatter)
+(slot_source type: (_) @source_type)
+`);
+        assert.deepEqual(captureRanges(fixture, text, 0, query), [
+            namedRange(bytes, "formatter", "$html"),
+            namedRange(bytes, "source_type", "[String]"),
+            namedRange(bytes, "language", '"moth"'),
+            namedRange(bytes, "source_type", "[[4 I32]]"),
+            namedRange(bytes, "listing", "42"),
+            namedRange(bytes, "source_type", "[I32?]"),
+        ], language);
+    }
 });
 
 test("documentation exposes its whole operand, explicit formatter and body separately", (t) => {

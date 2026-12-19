@@ -180,7 +180,7 @@ fn const_required_template_head_folds_const_record_instance_field() {
 fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
     let error = parse_control_flow_template_after_composition_error(
         "[$html, if true:
-            [$in style: color: red;]
+            [in style: color: red;]
         ]",
     );
 
@@ -194,7 +194,7 @@ fn runtime_template_if_rejects_insert_leaking_from_conditional_body() {
 fn runtime_template_loop_rejects_insert_leaking_from_body() {
     let error = parse_control_flow_template_after_composition_error(
         "[$html, loop 0 to 2 |i|:
-            [$in row: [i]]
+            [in row: [i]]
         ]",
     );
 
@@ -210,7 +210,7 @@ fn runtime_template_if_allows_unresolved_slot_receiver() {
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_runtime_template_without_validation(
         "[if true:
-            [$slot]
+            [from]
         ]",
         &mut expression_builder,
         &mut const_values,
@@ -218,14 +218,14 @@ fn runtime_template_if_allows_unresolved_slot_receiver() {
 
     let store = context.template_ir_store.borrow();
     validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
-        .expect("receiver $slot markers may remain inside runtime control flow");
+        .expect("receiver from markers may remain inside runtime control flow");
 }
 
 #[test]
 fn runtime_template_if_rejects_unresolved_insert() {
     let diagnostic = parse_template_error(
         "[$html, if true:
-            [$in style: color: red;]
+            [in style: color: red;]
         ]",
     );
 
@@ -241,7 +241,7 @@ fn const_required_template_if_allows_unresolved_slot_wrapper() {
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_const_required_template(
         "[$raw, if true:
-            [$slot]
+            [from]
         ]",
         &mut expression_builder,
         &mut const_values,
@@ -414,7 +414,7 @@ fn const_required_template_if_false_without_else_skips_shared_head_output() {
         .expect("test path fits");
 
     let card_file_tokens = template_tokens_from_source(
-        "[:<card>[$slot]</card>]",
+        "[:<card>[from]</card>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -846,7 +846,7 @@ fn const_required_template_zero_iteration_loop_skips_shared_head_output() {
         .expect("test path fits");
 
     let card_file_tokens = template_tokens_from_source(
-        "[:<card>[$slot]</card>]",
+        "[:<card>[from]</card>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -943,7 +943,7 @@ fn const_required_template_loop_wraps_aggregate_once() {
         .expect("test path fits");
 
     let card_file_tokens = template_tokens_from_source(
-        "[:<card>[$slot]</card>]",
+        "[:<card>[from]</card>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2020,7 +2020,6 @@ fn const_required_validation_ignores_referenced_child_expression_overlay() {
         TemplateViewContext {
             expression_overlay: Some(overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         }
     };
 
@@ -2096,14 +2095,14 @@ fn runtime_template_if_allows_unresolved_slot_through_tir_view() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_runtime_template_without_validation(
-        "[if true:\n            [$slot]\n        ]",
+        "[if true:\n            [from]\n        ]",
         &mut expression_builder,
         &mut const_values,
     );
 
     let store = context.template_ir_store.borrow();
     validate_runtime_template_control_flow_slot_artifacts(&template, &store, &expression_builder)
-        .expect("receiver $slot markers may remain inside runtime control flow");
+        .expect("receiver from markers may remain inside runtime control flow");
 }
 
 #[test]
@@ -2111,7 +2110,7 @@ fn runtime_template_if_rejects_unresolved_insert_through_tir_view() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, _string_table) = parse_runtime_template_without_validation(
-        "[if true:\n            [$in style: color: red;]\n        ]",
+        "[if true:\n            [in style: color: red;]\n        ]",
         &mut expression_builder,
         &mut const_values,
     );
@@ -2146,7 +2145,7 @@ fn runtime_template_if_allows_resolved_slot_through_tir_view_overlay() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (mut template, context, _string_table) = parse_runtime_template_without_validation(
-        "[if true:\n            [$slot]\n        ]",
+        "[if true:\n            [from]\n        ]",
         &mut expression_builder,
         &mut const_values,
     );
@@ -2173,7 +2172,7 @@ fn runtime_validation_uses_nested_child_overlay_identity() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (mut child_template, context, _string_table) = parse_runtime_template_without_validation(
-        "[if true:\n            [$slot]\n        ]",
+        "[if true:\n            [from]\n        ]",
         &mut expression_builder,
         &mut const_values,
     );

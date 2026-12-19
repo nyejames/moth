@@ -237,7 +237,6 @@ fn finalization_merges_expression_overrides_without_duplicate_sites() {
     let initial_context = TemplateViewContext {
         expression_overlay: Some(existing_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let mut template = template_with_reference(
         TemplateTirReference {
@@ -416,7 +415,6 @@ fn finalization_uses_durable_phase_for_pre_finalized_descendant_overlay_collecti
             .expect("child expression overlay should allocate");
 
         let child_node = {
-            let occurrence_id = store.next_child_template_occurrence_id();
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: TemplateTirChildReference::new(
@@ -425,10 +423,8 @@ fn finalization_uses_durable_phase_for_pre_finalized_descendant_overlay_collecti
                         TemplateViewContext {
                             expression_overlay: Some(child_expression_overlay),
                             slot_resolution: None,
-                            wrapper_context: None,
                         },
                     ),
-                    occurrence_id,
                 },
                 None,
             ))
@@ -779,7 +775,6 @@ fn finalization_fold_uses_finalized_expression_overlay_view() {
     let overlay_text = string_table.intern("finalized expression overlay");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let empty_context = TemplateViewContext::default();
 
     let (template_id, dynamic_node) = {
         let structural = expressions
@@ -837,9 +832,8 @@ fn finalization_fold_uses_finalized_expression_overlay_view() {
     let expression_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
-    let context = empty_context.merge(expression_context);
+    let context = expression_context;
 
     let template = template_with_reference(
         TemplateTirReference {
@@ -1061,7 +1055,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
     let root_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     let template = template_with_reference(
@@ -1206,7 +1199,6 @@ fn finalization_ignores_parsed_child_overlay_before_later_composed_descendant() 
     let root_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let template = template_with_reference(
         TemplateTirReference {
@@ -1237,40 +1229,6 @@ fn finalization_ignores_parsed_child_overlay_before_later_composed_descendant() 
     assert_eq!(
         folded, override_text,
         "the finalized root expression overlay must reach the later composed descendant"
-    );
-}
-
-#[test]
-fn finalization_rejects_nested_runtime_wrapper_in_exact_wrapper_overlay() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let (template, template_ir_store) = nested_wrapper_finalization_fixture(
-        &mut string_table,
-        &mut expressions,
-        &mut constants,
-        true,
-    );
-
-    let result = finalize_template_value(
-        &template,
-        TemplateValueFinalizationInputs {
-            string_table: &mut string_table,
-            template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-            template_ir_store: &template_ir_store,
-            external_package_registry: None,
-            types: &TypeEnvironment::new(),
-            expression_builder: &mut expressions,
-            const_values: &mut constants,
-        },
-        TemplatePreparationMode::Value,
-    )
-    .expect("runtime nested wrapper should be a valid non-foldable shape");
-
-    assert!(
-        matches!(result, FinalizedTemplateValue::Runtime(_)),
-        "the production safety gate must not fold through a runtime nested wrapper hidden in the exact wrapper overlay"
     );
 }
 
@@ -1541,43 +1499,6 @@ fn module_constant_normalization_rejects_runtime_slot_plan_with_structured_diagn
 }
 
 #[test]
-fn finalization_accepts_supported_nested_wrapper_exact_view() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let (template, template_ir_store) = nested_wrapper_finalization_fixture(
-        &mut string_table,
-        &mut expressions,
-        &mut constants,
-        false,
-    );
-
-    let folded = finalized_folded(
-        finalize_template_value(
-            &template,
-            TemplateValueFinalizationInputs {
-                string_table: &mut string_table,
-                template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-                template_ir_store: &template_ir_store,
-                external_package_registry: None,
-                types: &TypeEnvironment::new(),
-                expression_builder: &mut expressions,
-                const_values: &mut constants,
-            },
-            TemplatePreparationMode::Value,
-        )
-        .expect("supported nested wrapper should fold through the exact views"),
-    );
-
-    assert_eq!(
-        string_table.resolve(folded),
-        "outer-structuralinner-beforenestedinner-afterparentouter-after",
-        "supported exact-view wrapper traversal must preserve structural expression authority and wrapper order"
-    );
-}
-
-#[test]
 fn finalization_fold_uses_resolved_slot_view_context() {
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
@@ -1651,7 +1572,6 @@ fn finalization_fold_uses_resolved_slot_view_context() {
         let context = TemplateViewContext {
             expression_overlay: None,
             slot_resolution: Some(slot_overlay_id),
-            wrapper_context: None,
         };
         assert!(
             context.slot_resolution.is_some(),

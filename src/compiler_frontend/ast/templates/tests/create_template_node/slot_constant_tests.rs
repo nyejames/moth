@@ -103,7 +103,7 @@ fn slot_wrappers_remain_compile_time_templates_until_filled() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[: before [$slot] after]",
+        "[: before [from] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -181,7 +181,7 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[:<link rel=\"icon\" href=\"[$slot favicon]\"><style>[$slot css]</style>]",
+        "[:<link rel=\"icon\" href=\"[from favicon]\"><style>[from css]</style>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -261,7 +261,7 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
     assert!(rendered.contains("rel=\"icon\""));
     assert!(rendered.contains("href=\"\""));
     assert!(rendered.contains("<style></style>"));
-    assert!(!rendered.contains("$slot"));
+    assert!(!rendered.contains("from"));
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn wrapper_templates_with_runtime_references_are_not_compile_time_constants() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[..value: before [$slot] after]",
+        "[..value: before [from] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -579,10 +579,10 @@ fn assert_slot_is_tir_only_and_const(source: &str, slot_name: &str) {
 
 #[test]
 fn default_slot_is_recorded_in_tir_and_const() {
-    assert_slot_is_tir_only_and_const("[: before [$slot] after]", "default");
+    assert_slot_is_tir_only_and_const("[: before [from] after]", "default");
 }
 
 #[test]
 fn named_slot_is_recorded_in_tir_and_const() {
-    assert_slot_is_tir_only_and_const("[: before [$slot name] after]", "named");
+    assert_slot_is_tir_only_and_const("[: before [from name] after]", "named");
 }

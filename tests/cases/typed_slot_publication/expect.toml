@@ -16,7 +16,4 @@ rendered_output_exact = '''<q>a<q>b/<q>a<q>b|<q>a<q>b/<q>a<q>b|<q>a<q>b/<q>a<q>b
 22/0/0|YY/1/1|YaYa/1/1
 356/356|1/1
 24/24|7/7
-xa/xa
-a/a
-2/2|2/2
 1/1/1/1|1/1'''

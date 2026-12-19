@@ -1,5 +1,5 @@
 make { -> [I32]:
     pending = 1
-    return [:[$slot title = [pending]]]
+    return [:[from title = [pending]]]
 }
 [:ok]

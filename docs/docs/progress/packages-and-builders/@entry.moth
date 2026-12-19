@@ -2,9 +2,9 @@
 @core/css center
 @docs_styles navbar, title, section, styled_table, header, data, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Packages and Builders Progress Matrix"]]
-[$in description:["Current implementation status, coverage and accepted follow-ups for Moth packages and project builders."]]
-[$in head:[theme_head]]
+[in title:["Packages and Builders Progress Matrix"]]
+[in description:["Current implementation status, coverage and accepted follow-ups for Moth packages and project builders."]]
+[in head:[theme_head]]
 
 red #= [$css "inline": background-color: rgb(239, 112, 112); color: black;]
 pink #= [$css "inline": background-color: rgb(231, 133, 218); color: black;]
@@ -49,7 +49,7 @@ listed = sync_navigation(sidebar_id)!
     ## Status legend
 
     [styled_table:
-        [header: [: Status] [: Meaning] ]
+        [header:[: Status][: Meaning]]
 
         [data:
             [: Supported]
@@ -75,7 +75,7 @@ listed = sync_navigation(sidebar_id)!
     ## Coverage legend
 
     [styled_table:
-        [header: [: Coverage] [: Meaning] ]
+        [header:[: Coverage][: Meaning]]
 
         [data:
             [: Broad]
@@ -103,7 +103,7 @@ listed = sync_navigation(sidebar_id)!
     ## Package model and infrastructure
 
     [styled_table:
-        [header: [: Surface] [: Status] [: Coverage] [: Runtime target] [: Notes] ]
+        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes]]
 
         [data:
             [: Prelude policy]
@@ -184,7 +184,7 @@ listed = sync_navigation(sidebar_id)!
     ## Core packages
 
     [styled_table:
-        [header: [: Surface] [: Status] [: Coverage] [: Runtime target] [: Notes and accepted next gaps] ]
+        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes and accepted next gaps]]
 
         [data:
             [: Core IO package]
@@ -240,7 +240,7 @@ listed = sync_navigation(sidebar_id)!
     ## HTML project builder
 
     [styled_table:
-        [header: [: Surface] [: Status] [: Coverage] [: Runtime target] [: Notes and accepted next gaps] ]
+        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes and accepted next gaps]]
 
         [data:
             [: HTML project builds]
@@ -295,7 +295,7 @@ listed = sync_navigation(sidebar_id)!
             [: Supported]
             [: Targeted Core/MothSource registration, the six exported style fragments, docs-site heading composition, [$html:<code>.mtf</code>] prelude composition and project-facade isolation coverage.]
             [: Every builder / frontend]
-            [: [$html:<code>@core/css</code>] owns exactly [$html:<code>center</code>], [$html:<code>right</code>], [$html:<code>left</code>], [$html:<code>smaller</code>], [$html:<code>medium</code>] and [$html:<code>larger</code>]. Each is a compile-time [$html:<code>&#91;$in style:...&#93;</code>] fragment that fills the [$html:<code>style</code>] slot exposed by [$html:<code>@core/html</code>]. The package is registered under every builder from [$html:<code>packages/core/css/@package.moth</code>] and contributes to the fixed [$html:<code>.mtf</code>] constant prelude. Runtime canvas, DOM and component surfaces stay out of it.]
+            [: [$html:<code>@core/css</code>] owns exactly [$html:<code>center</code>], [$html:<code>right</code>], [$html:<code>left</code>], [$html:<code>smaller</code>], [$html:<code>medium</code>] and [$html:<code>larger</code>]. Each is a compile-time [$html:<code>&#91;in style:...&#93;</code>] fragment that fills the [$html:<code>style</code>] slot exposed by [$html:<code>@core/html</code>]. The package is registered under every builder from [$html:<code>packages/core/css/@package.moth</code>] and contributes to the fixed [$html:<code>.mtf</code>] constant prelude. Runtime canvas, DOM and component surfaces stay out of it.]
         ]
 
         [data:
@@ -328,7 +328,7 @@ listed = sync_navigation(sidebar_id)!
     ## Accepted deferred package and builder work
 
     [styled_table:
-        [header: [: Surface] [: Status] [: Coverage / diagnostic direction] [: Notes] ]
+        [header:[: Surface][: Status][: Coverage / diagnostic direction][: Notes]]
 
         [data:
             [: Core Text collection-valued operations]

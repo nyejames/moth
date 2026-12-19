@@ -20,44 +20,44 @@ A **semantic tree** (still often stored as AST nodes in Moth) adds resolved fact
 Before checking, the page call is unresolved shape. After checking, it is a fact later stages may lower without reopening the dependency clauses.
 
 [@diagrams diagram:
-    [$in label: The same call, before and after checking]
-    [$in caption: Parsing refuses to invent any of the facts on the right. Each one needs a rule and a source of truth, which is exactly what this stage supplies.]
+    [in label: The same call, before and after checking]
+    [in caption: Parsing refuses to invent any of the facts on the right. Each one needs a rule and a source of truth, which is exactly what this stage supplies.]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../declarations-dependencies-and-ordering/]
-            [$in eyebrow: Before]
-            [$in title: greet(visitor) as shape]
+            [in href: ../declarations-dependencies-and-ordering/]
+            [in eyebrow: Before]
+            [in title: greet(visitor) as shape]
             A call expression with an argument list. Grouping is known. Meaning is not.
         ]
     ]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ./]
-            [$in eyebrow: After]
-            [$in title: greet(visitor) as fact]
+            [in href: ./]
+            [in eyebrow: After]
+            [in title: greet(visitor) as fact]
             A call with a known callee, a checked argument contract and a return type.
         ]
 
-        [$in details:
+        [in details:
             [@diagrams branch:
-                [$in label: Facts added here]
+                [in label: Facts added here]
                 [@diagrams lane:
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Which symbol `greet` names
                 ]
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Which local `visitor` names
                 ]
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Argument and return `TypeId` values
                 ]
                 [@diagrams detail:
-                    [$in href: ../diagnostics/]
+                    [in href: ../diagnostics/]
                     Whether the call is legal here
                 ]
                 ]
@@ -67,9 +67,9 @@ Before checking, the page call is unresolved shape. After checking, it is a fact
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../hir/]
-            [$in eyebrow: Downstream]
-            [$in title: Lowered without reopening]
+            [in href: ../hir/]
+            [in eyebrow: Downstream]
+            [in title: Lowered without reopening]
             HIR can lower the call without going back to the dependency clauses to ask what `greet` was.
         ]
     ]

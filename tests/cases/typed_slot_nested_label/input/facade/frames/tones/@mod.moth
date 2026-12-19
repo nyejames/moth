@@ -1,0 +1,3 @@
+frame #[8 Char] = [:<[from]>]
+$export
+contribution #String = [in named:[frame:[from tone = "q"]]]

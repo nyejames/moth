@@ -14,8 +14,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::render::RenderedPayload;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateSlotReason,
-    InvalidTemplateStructureReason, OrderedConstructionRestriction, StoredTemplateHeadConflict,
-    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemKind,
+    InvalidTemplateStructureReason, OrderedConstructionRestriction, SlotLoopOperation,
+    StoredTemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
+    TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
@@ -30,28 +31,28 @@ pub(crate) fn invalid_template_slot_message(
 
     match reason {
         InvalidTemplateSlotReason::InsertOutsideParentSlot => {
-            "`$in name: ...` can only be used while filling an immediate parent template that defines matching `$slot` targets.".to_string()
+            "`[in name: ...]` can only be used while filling an immediate parent template that defines matching `[from ...]` targets.".to_string()
         }
         InvalidTemplateSlotReason::NamedInsertOutsideParentSlot => {
             named_insert_outside_parent_slot_message(slot_name, insert_name, string_table)
         }
         InvalidTemplateSlotReason::ExtraLooseContentWithoutDefaultSlot => {
-            "This template defines positional `$slot n` targets but no default `$slot`. There is more loose content than positional slots available.".to_string()
+            "This template defines positional `[from n]` targets but no default `[from]`. There is more loose content than positional slots available.".to_string()
         }
         InvalidTemplateSlotReason::LooseContentWithoutDefaultSlot => {
-            "This template defines named `$slot name` targets without a default `$slot`. Loose content is not allowed here; use `$in name: ...`.".to_string()
+            "This template defines named `[from name]` targets without a default `[from]`. Loose content is not allowed here. Use `[in name: ...]`.".to_string()
         }
         InvalidTemplateSlotReason::InsertCannotTargetDefaultSlot => {
-            "`$in` cannot target the default slot because the parent template does not define `$slot`.".to_string()
+            "`[in ...]` cannot target the default slot because the parent template does not define `[from]`.".to_string()
         }
         InvalidTemplateSlotReason::InsertTargetsUnknownNamedSlot => {
-            format!("`$in {slot_text}: ...` targets a named slot that does not exist on the immediate parent template.")
+            format!("`[in {slot_text}: ...]` targets a named slot that does not exist on the immediate parent template.")
         }
         InvalidTemplateSlotReason::InsertTargetsUnknownPositionalSlot => {
-            "`$in` targets a positional slot that does not exist on the immediate parent template.".to_string()
+            "`[in ...]` targets a positional slot that does not exist on the immediate parent template.".to_string()
         }
         InvalidTemplateSlotReason::SlotDefinitionOutsideTemplateBody => {
-            "$slot markers are only valid as direct nested templates inside template bodies.".to_string()
+            "`[from ...]` markers are only valid as direct nested templates inside template bodies.".to_string()
         }
         InvalidTemplateSlotReason::ArgumentTypeMismatch
         | InvalidTemplateSlotReason::TextCollectionArgumentMismatch => {
@@ -65,15 +66,6 @@ pub(crate) fn invalid_template_slot_message(
         }
         InvalidTemplateSlotReason::ImportedInsertNonTextOperand => {
             "An imported text insert only fills character-text slots. Declare the insert with the receiving collection type, such as `#[I32]`, or apply it in its defining module.".to_owned()
-        }
-        InvalidTemplateSlotReason::DefaultSlotInChildDecorator => {
-            "A `$before` or `$after` value may only contain named slots. An unnamed `[$slot]` would add a second child insertion point; use `[$slot name]` instead.".to_string()
-        }
-        InvalidTemplateSlotReason::PositionalSlotInChildDecorator => {
-            "A `$before` or `$after` value may only contain named slots. A positional `[$slot n]` would add another child insertion point; use `[$slot name]` instead.".to_string()
-        }
-        InvalidTemplateSlotReason::UnnamedSuppliedInChildDecorator => {
-            "A `$before` or `$after` value may only test a named slot key. An unnamed `[$supplied]` or positional `[$supplied n]` would test the decorator's own child insertion point instead of a key the enclosing application can address; use `[$supplied name: ...]` instead.".to_string()
         }
     }
 }
@@ -236,9 +228,7 @@ pub(crate) fn compile_time_evaluation_error_message(
             format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
-            format!(
-                "A slot default or child decorator inside a const function cannot yet call {operation_text}."
-            )
+            format!("A slot default inside a const function cannot yet call {operation_text}.")
         }
         CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
             format!(
@@ -427,9 +417,11 @@ fn unsupported_template_head_type_message(type_name: &str) -> String {
 /// Control-flow items never reach this helper: the caller names them by kind.
 fn template_head_item_display(
     name: Option<StringId>,
+    keyword: bool,
     string_table: &dyn StringTableResolver,
 ) -> String {
     match name {
+        Some(name) if keyword => format!("`{}`", string_table.resolve(name)),
         Some(name) => format!("`${}`", string_table.resolve(name)),
         None => "an expression".to_owned(),
     }
@@ -444,7 +436,7 @@ fn incompatible_template_head_item_message(
     // Directive names are stored incoming first, then earlier. Expression items store no name.
     let mut names = diagnostic.string_ids().iter();
     let mut next_name = |kind: TemplateHeadItemKind| match kind {
-        TemplateHeadItemKind::Directive => Some(
+        TemplateHeadItemKind::Directive | TemplateHeadItemKind::Keyword => Some(
             *names
                 .next()
                 .expect("a directive conflict item stores its interned name"),
@@ -455,7 +447,11 @@ fn incompatible_template_head_item_message(
         if kind == TemplateHeadItemKind::ControlFlow {
             return "a template control-flow suffix".to_owned();
         }
-        template_head_item_display(next_name(kind), string_table)
+        template_head_item_display(
+            next_name(kind),
+            kind == TemplateHeadItemKind::Keyword,
+            string_table,
+        )
     };
     let incoming = display(conflict.incoming_kind);
     let earlier = display(conflict.earlier_kind);
@@ -468,8 +464,11 @@ fn incompatible_template_head_item_message(
     // A repeated directive is one item appearing twice, not two items that fail to combine.
     // Formatters keep their body-formatting explanation; every other reason already says
     // why the directive may not share the head, so the simple duplicate wording is truthful.
-    let repeated_directive = conflict.earlier_kind == TemplateHeadItemKind::Directive
-        && conflict.incoming_kind == TemplateHeadItemKind::Directive
+    let repeated_directive = conflict.earlier_kind == conflict.incoming_kind
+        && matches!(
+            conflict.incoming_kind,
+            TemplateHeadItemKind::Directive | TemplateHeadItemKind::Keyword
+        )
         && earlier == incoming;
     if repeated_directive {
         return match conflict.reason {
@@ -490,11 +489,11 @@ fn incompatible_template_head_item_message(
         TemplateHeadConflictReason::DiscardedCommentDirectiveMustBeOnlyMeaningfulItem => format!(
             "{subject} cannot be combined with {other} because a discarded comment directive must be the template's only meaningful head item."
         ),
-        TemplateHeadConflictReason::SlotDirectiveMustBeExclusive => format!(
-            "{subject} cannot be combined with {other} because a slot declaration must be the template head's only meaningful item."
+        TemplateHeadConflictReason::SlotDeclarationMustBeExclusive => format!(
+            "{subject} cannot be combined with {other} because a `[from ...]` slot declaration must be the template head's only meaningful item."
         ),
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive => format!(
-            "{subject} cannot be combined with {other}. A `$supplied` directive may share a template head only with a formatter directive."
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive => format!(
+            "{subject} cannot be combined with {other}. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
         ),
     }
 }
@@ -561,7 +560,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "This template is not closed before the end of the file. Add `]`.".to_string()
         }
         InvalidTemplateStructureReason::SlotInHead => {
-            "`$slot` declares a slot as the only item in a template body child, without a colon.".to_owned()
+            "`[from]` declares a slot as the only item in a template body child, without a colon.".to_owned()
         }
         InvalidTemplateStructureReason::MissingHandlerBody => {
             "Template handler is missing a body.".to_string()
@@ -575,7 +574,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
 
         // Template-head values and compile-time requirements.
         InvalidTemplateStructureReason::HelperInConstTemplate => {
-            "Top-level const templates cannot evaluate to `$in name: ...` helpers.".to_string()
+            "Top-level const templates cannot evaluate to `[in name: ...]` helpers.".to_string()
         }
         InvalidTemplateStructureReason::NonFoldableConstTemplate => {
             "Top-level const templates must be fully foldable at compile time.".to_string()
@@ -607,10 +606,10 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             )
         }
         InvalidTemplateStructureReason::HelperOutsideWrapperSlot => {
-            "`$in name: ...` and other structural template directives resolve during compilation and cannot be stored or rendered as values.".to_string()
+            "`[in name: ...]` and other structural template directives resolve during compilation and cannot be stored or rendered as values.".to_string()
         }
         InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert => {
-            "Runtime template control-flow bodies cannot leave unresolved `$in name: ...` helpers.".to_string()
+            "Runtime template control-flow bodies cannot leave unresolved `[in name: ...]` helpers.".to_string()
         }
 
         // Control-flow suffix syntax.
@@ -675,7 +674,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             )
         }
         InvalidTemplateStructureReason::BuilderRootSlotNotRegistered => {
-            "A direct top-level `$in name: ...` contribution targets a builder destination that the active builder does not register.".to_string()
+            "A direct top-level `[in name: ...]` contribution targets a builder destination that the active builder does not register.".to_string()
         }
         InvalidTemplateStructureReason::InvalidMarkdownSectionMarker => {
             "A Markdown section marker does not follow the `@#id` grammar.".to_string()
@@ -684,7 +683,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "This Markdown block already has a section marker.".to_string()
         }
         InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
-            "A compile-time template cannot export this unresolved `$supplied` guard: its guarded content produces no compile-time output, so the wrapper that applies only when that content emits output is dropped from the projection. Keep the guard outside output-conditioned wrappers.".to_string()
+            "A compile-time template cannot export this unresolved `[if from ...]` guard: its guarded content produces no compile-time output, so the wrapper that applies only when that content emits output is dropped from the projection. Keep the guard outside output-conditioned wrappers.".to_string()
         }
         InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
             "A slot loop needs a growable ordered collection type such as `[String]` after its source key.".to_string()
@@ -707,8 +706,17 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SlotLoopSharedHead => {
             "A slot loop cannot share its template head with values or a receiver yet. Put the loop in its own template, for example `[:P[loop from [String] |item|:[item]]]`.".to_string()
         }
-        InvalidTemplateStructureReason::SlotLoopUnsupportedOperation => {
-            "This operation on a slot-loop item or index is not supported in a reusable wrapper. Prepare the value with an ordinary loop before applying the wrapper.".to_string()
+        InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation } => {
+            let action = match operation {
+                SlotLoopOperation::Field => "read a field of",
+                SlotLoopOperation::Call => "call a function or method with",
+                SlotLoopOperation::Arithmetic => "perform arithmetic on",
+                SlotLoopOperation::Condition => "test a condition using",
+                SlotLoopOperation::Source => "drive another loop with",
+                SlotLoopOperation::Step => "compute a loop step from",
+                SlotLoopOperation::Other => "perform this operation on",
+            };
+            format!("A slot loop cannot {action} its item or index yet. Prepare the values in an ordinary loop first, for example `prices [String] = [loop products |product|:[:[product.price] GBP]]`, then supply `[cells:[prices]]`.")
         }
         InvalidTemplateStructureReason::SlotLoopTextSource => {
             "A slot loop cannot iterate the characters of text yet. Take a `[String]` source, or loop over a `String` value with an ordinary loop.".to_string()
@@ -723,15 +731,6 @@ fn ordered_construction_restriction_message(
     restriction: OrderedConstructionRestriction,
 ) -> &'static str {
     match restriction {
-        OrderedConstructionRestriction::Before => {
-            "`$before` cannot decorate a named insert (`$in`) routed into an ordered receiver."
-        }
-        OrderedConstructionRestriction::After => {
-            "`$after` cannot decorate a named insert (`$in`) routed into an ordered receiver."
-        }
-        OrderedConstructionRestriction::Fresh => {
-            "`$fresh` cannot appear on a named insert (`$in`) routed into an ordered receiver."
-        }
         OrderedConstructionRestriction::Formatter => {
             "Formatters require character output and cannot apply to an ordered construction."
         }
@@ -827,7 +826,7 @@ pub(crate) fn render_invalid_template_structure(
                 InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
             ),
             vec![
-                "Place the insert in the receiving template application: use a direct `$in name: ...` for a named slot."
+                "Place the insert in the receiving template application: use a direct `[in name: ...]` for a named slot."
                     .to_string(),
                 "Loose body content fills positional slots in order, then the default slot."
                     .to_string(),
@@ -858,7 +857,7 @@ fn builder_root_slot_not_registered_message(
         .expect("the builder-root-slot code stores its authored target");
     let target = string_table.resolve(*target);
     let message = format!(
-        "`$in {target}: ...` targets a builder destination that the active builder does not register."
+        "`[in {target}: ...]` targets a builder destination that the active builder does not register."
     );
     let guidance = if available.is_empty() {
         "This builder registers no named root destinations. Use an ordinary top-level const template for the default body destination.".to_string()

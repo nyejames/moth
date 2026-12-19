@@ -205,7 +205,7 @@ fn lexical_spread_heads_keep_copy_and_type_fresh_sources() {
 
 #[test]
 fn spread_reports_open_wrappers_and_names_the_expected_sequence() {
-    let definition = "card #= [$html:<b>[$slot = \"missing\"]</b>]\n";
+    let definition = "card #= [$html:<b>[from = \"missing\"]</b>]\n";
     for suffix in [
         "[..card]\n",
         "render { -> String:\n    return [..card]\n}\n",
@@ -227,7 +227,7 @@ fn spread_reports_open_wrappers_and_names_the_expected_sequence() {
         parse_single_file_ast(&source.replace("[..card]", "[..[card:]]"));
     }
 
-    let source = "card #= [:<[$slot = \"missing\"]>]\nobserve #{ -> String:\n    return [..[card:]]\n}\nvalue #String = observe()\nresult = value\n";
+    let source = "card #= [:<[from = \"missing\"]>]\nobserve #{ -> String:\n    return [..[card:]]\n}\nvalue #String = observe()\nresult = value\n";
     assert_folded_text_result(source, "<missing>");
 
     let source = "page String = \"Moth\"\nitems [I32] = [..page]\n";
@@ -305,12 +305,12 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
             "spread_requires_string",
         ),
         (
-            "img #= [$html:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\nlogo #String = \"logo.svg\"\n[img, ..logo:Alt]\n",
+            "img #= [$html:<img src=\"[from 1]\" alt=\"[from]\">]\nlogo #String = \"logo.svg\"\n[img, ..logo:Alt]\n",
             "..",
             "spread_in_slot_argument",
         ),
         (
-            "img #= [$html:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\nrows #[I32] = [1]\n[img, ..rows:]\n",
+            "img #= [$html:<img src=\"[from 1]\" alt=\"[from]\">]\nrows #[I32] = [1]\n[img, ..rows:]\n",
             "..",
             "spread_in_slot_argument",
         ),
@@ -334,7 +334,7 @@ fn spread_rejections_name_the_operand_destination_or_slot() {
             if marker == ".." { 2 } else { 1 },
         );
     }
-    let source = "img #= [$html:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\nlogo #String = \"logo.svg\"\nprefix #String = \"Start\"\n[img, logo:Alt]\n[..prefix, img, logo:Alt]\n[img, [..logo]:Alt]\n";
+    let source = "img #= [$html:<img src=\"[from 1]\" alt=\"[from]\">]\nlogo #String = \"logo.svg\"\nprefix #String = \"Start\"\n[img, logo:Alt]\n[..prefix, img, logo:Alt]\n[img, [..logo]:Alt]\n";
     parse_single_file_ast(source);
 }
 

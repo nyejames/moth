@@ -10,7 +10,7 @@ first #= [$code language:
 // rust comment
 ]
 second #= [$code settings.language:
-$slot
+from
 ]
 third #= [$code fallback:
 let mut

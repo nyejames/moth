@@ -11,7 +11,7 @@ fn deferred_capacity_uses_selected_rows_and_reusable_prefixes() {
             label #{{-> String: return \"é\"}}\n\
             items #[1 I32] = [:[one()][if off():[2][3]]]\n\
             rows #[[1 Char]] = [:[:[label()]]]\n\
-            frame #[2 Char] = [:[label()][$slot]]\n\
+            frame #[2 Char] = [:[label()][from]]\n\
             a #[2 Char] = [frame:a]\nb #[2 Char] = [frame:b]\n\
             result = items\n"
         );
@@ -34,16 +34,16 @@ fn selected_fill_cannot_exceed_a_fixed_receiver_inside_a_wider_destination() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         for (declarations, destinations) in [
             (
-                "label #{-> String: return \"éx\"}\nframe #[2 Char] = [:x[$slot]]",
+                "label #{-> String: return \"éx\"}\nframe #[2 Char] = [:x[from]]",
                 ["[3 Char]", "String"],
             ),
             (
-                "label #{-> [I32]: return [1,2]}\nframe #[2 I32] = [:[9][$slot]]",
+                "label #{-> [I32]: return [1,2]}\nframe #[2 I32] = [:[9][from]]",
                 ["[3 I32]", "[I32]"],
             ),
         ] {
             for destination in destinations {
-                for body in ["[frame:[label()]]", "[:[frame:[label()]][$slot tail]]"] {
+                for body in ["[frame:[label()]]", "[:[frame:[label()]][from tail]]"] {
                     let source = format!(
                         "{methods}{declarations}\nfits #{destination} = [frame:]\nout #{destination} = {body}\n"
                     );
@@ -78,8 +78,8 @@ fn forwarded_slot_keeps_the_original_fixed_receiver_after_selection() {
             let source = format!(
                 "{methods}prefix #{{-> {result}: return {prefix}}}\n\
                 pair #{{-> {result}: return {pair}}}\n\
-                frame #[2 {ty}] = [:[$slot]]\n\
-                relay #[5 {ty}] = [frame:[prefix()][$slot]]\n\
+                frame #[2 {ty}] = [:[from]]\n\
+                relay #[5 {ty}] = [frame:[prefix()][from]]\n\
                 fits #[5 {ty}] = [relay:]\n\
                 out #[5 {ty}] = [relay:[pair()]]\nresult = out\n"
             );
@@ -115,19 +115,19 @@ fn capacity_follows_transparent_guards_but_not_independent_head_arguments() {
     for (source, site) in [
         (
             "prefix #{-> [I32]: return [9]}\n\
-          frame #[2 I32] = [:[$supplied key:[prefix()][$slot key]]]\n\
-          fits #[4 I32] = [frame:]\nout #[4 I32] = [frame:[$in key:[1][2]]]\n",
-            "[frame:[$in",
+          frame #[2 I32] = [:[if from key:[prefix()][from key]]]\n\
+          fits #[4 I32] = [frame:]\nout #[4 I32] = [frame:[in key:[1][2]]]\n",
+            "[frame:[in",
         ),
         (
             "label #{-> [I32]: return [1,2]}\n\
-          frame #[2 I32] = [:[9][$slot]]\nouter #[8 I32] = [:[$slot 1]]\n\
+          frame #[2 I32] = [:[9][from]]\nouter #[8 I32] = [:[from 1]]\n\
           out #[8 I32] = [outer, [frame:[label()]]:]\n",
             "[frame:",
         ),
         (
             "label #{-> String: return \"ab\"}\n\
-          frame #[2 Char] = [:x[$slot]]\nouter #String = [:[$slot 1]]\n\
+          frame #[2 Char] = [:x[from]]\nouter #String = [:[from 1]]\n\
           out #String = [outer, [frame:[label()]]:]\n",
             "[frame:",
         ),
@@ -161,7 +161,7 @@ fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
         ] {
             let source = format!(
                 "off #{{-> Bool: return false}}\nlabel #{{-> String: return \"a\"}}\n\
-                frame #[2 Char] = [:x[$slot]]\nread {{n I32 -> String:\n {amount}\n return {construction}}}\n"
+                frame #[2 Char] = [:x[from]]\nread {{n I32 -> String:\n {amount}\n return {construction}}}\n"
             );
             let (ast, _, _) = parse_single_file_ast(&source);
             assert_eq!(
@@ -194,20 +194,20 @@ fn a_growable_numeric_root_keeps_its_fixed_childs_selected_proof() {
 #[test]
 fn fixed_arguments_are_proved_at_capture_even_without_a_slot_replay() {
     for (wrapper, payload) in [
-        ("[:[$slot]]", "[n][frame:[label()]]"),
-        ("[:[$slot key]]", "[$in key:[frame:[label()]]]"),
+        ("[:[from]]", "[n][frame:[label()]]"),
+        ("[:[from key]]", "[in key:[frame:[label()]]]"),
         (
-            "[:X[$supplied show:[$slot key]]]",
-            "[$in key:[frame:[label()]]]",
+            "[:X[if from show:[from key]]]",
+            "[in key:[frame:[label()]]]",
         ),
         (
-            "[:X[$supplied show:[$slot key]]]",
-            "[$in key:[n][frame:[label()]]]",
+            "[:X[if from show:[from key]]]",
+            "[in key:[n][frame:[label()]]]",
         ),
-        ("[:X[$supplied show:[$slot 1]]]", "[frame:[label()]]"),
+        ("[:X[if from show:[from 1]]]", "[frame:[label()]]"),
     ] {
         let source = format!(
-            "label #{{-> String: return \"a\"}}\nframe #[2 Char] = [:x[$slot]]\n\
+            "label #{{-> String: return \"a\"}}\nframe #[2 Char] = [:x[from]]\n\
             outer #String = {wrapper}\nread {{n I32 -> String: return [outer:{payload}]}}\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
@@ -226,7 +226,7 @@ fn fixed_arguments_are_proved_at_capture_even_without_a_slot_replay() {
 
 #[test]
 fn selected_proofs_do_not_retire_independent_numeric_receivers() {
-    let header = "label #{-> String: return \"a\"}\nframe #[2 Char] = [:x[$slot]]\n\
+    let header = "label #{-> String: return \"a\"}\nframe #[2 Char] = [:x[from]]\n\
         read {n I32, text String -> String:\n amount = 2\n";
     let selected = "good String = [:[amount][n][frame:[label()]]]";
     let unbounded = "unknown [32 Char] = [:[amount][text]]";
@@ -271,7 +271,7 @@ fn deferred_ordered_entries_check_the_selected_fixed_capacity() {
 
 #[test]
 fn fixed_wrapper_counts_each_routed_body_position_before_capacity_check() {
-    let definition = "wrap #[3 I32] = [:[5][$slot 1][$slot 2][$slot 2]]\n";
+    let definition = "wrap #[3 I32] = [:[5][from 1][from 2][from 2]]\n";
     for application in [
         "result #= [wrap:[3][4]]\n",
         "make {a I32, b I32 -> [3 I32]: return [wrap:[a][b]]}\n",
@@ -283,17 +283,17 @@ fn fixed_wrapper_counts_each_routed_body_position_before_capacity_check() {
 }
 
 #[test]
-fn fixed_character_capacity_counts_each_insert_edge_across_storage_forms() {
-    for (edges, capacity) in [
-        (r#"$before "{""#, 1),
-        (r#"$after "}""#, 1),
-        (r#"$before "{", $after "}""#, 2),
+fn fixed_character_capacity_counts_each_insert_body_piece_across_storage_forms() {
+    for (body, capacity) in [
+        (r#"["{"]["x"]"#, 1),
+        (r#"["x"]["}"]"#, 1),
+        (r#"["{"]["x"]["}"]"#, 2),
     ] {
-        let insert = format!(r#"[$in key, {edges}:["x"]]"#);
+        let insert = format!("[in key:{body}]");
         let declarations = format!(
             "piece #String = {insert}\n\
                          fills #= (inner = (piece = piece))\n\
-                         wrap #[{capacity} Char] = [:[$slot key]]\n"
+                         wrap #[{capacity} Char] = [:[from key]]\n"
         );
         for application in [
             format!("wrap:[{insert}]"),
@@ -321,8 +321,8 @@ fn fixed_character_capacity_counts_each_insert_edge_across_storage_forms() {
 
 #[test]
 fn fixed_ordered_named_replay_proves_the_emitted_bound() {
-    let declaration = "wrap #[3 I32] = [:[$slot key][$supplied key:[0]][$slot key]]\n";
-    let fitting = format!("{declaration}items #= [wrap:[$in key:[1]]]\nresult = items\n");
+    let declaration = "wrap #[3 I32] = [:[from key][if from key:[0]][from key]]\n";
+    let fitting = format!("{declaration}items #= [wrap:[in key:[1]]]\nresult = items\n");
     let (ast, _, _) = parse_single_file_ast(&fitting);
     assert_i32_items(
         &ast.const_values,
@@ -332,17 +332,17 @@ fn fixed_ordered_named_replay_proves_the_emitted_bound() {
 
     for (application, reason, length) in [
         (
-            "items #= [wrap:[$in key:[[1, 2]]]]\n",
+            "items #= [wrap:[in key:[[1, 2]]]]\n",
             "initializer_exceeds_fixed_capacity",
             Some(5),
         ),
         (
-            "run {-> [3 I32]:\n v = 1 + 2\n return [wrap:[$in key:[[v, v]]]]\n}\n",
+            "run {-> [3 I32]:\n v = 1 + 2\n return [wrap:[in key:[[v, v]]]]\n}\n",
             "initializer_exceeds_fixed_capacity",
             Some(5),
         ),
         (
-            "run {v [I32] -> [3 I32]: return [wrap:[$in key:[v]]]}\n",
+            "run {v [I32] -> [3 I32]: return [wrap:[in key:[v]]]}\n",
             "unproven_fixed_capacity",
             None,
         ),
@@ -368,8 +368,8 @@ fn fixed_ordered_named_replay_proves_the_emitted_bound() {
 #[test]
 fn fixed_text_replay_reports_the_receiver_bound_not_one_fill() {
     let source = concat!(
-        "wrap #[2 Char] = [:[$slot key][$slot key]]\n",
-        "part #String = [$in key:[\"abc\"]]\n",
+        "wrap #[2 Char] = [:[from key][from key]]\n",
+        "part #String = [in key:[\"abc\"]]\n",
         "items #[2 Char] = [wrap:[part]]\n",
     );
     let diagnostic = parse_single_file_ast_diagnostic(source);
@@ -379,7 +379,7 @@ fn fixed_text_replay_reports_the_receiver_bound_not_one_fill() {
 
 #[test]
 fn fixed_insert_still_proves_its_own_payload() {
-    let source = "hold #[1 I32] = [$in parent:[1][2]]\n";
+    let source = "hold #[1 I32] = [in parent:[1][2]]\n";
     let diagnostic = parse_single_file_ast_diagnostic(source);
     let (_, facts) = assert_capacity_overflow(&diagnostic);
     assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
@@ -432,7 +432,7 @@ fn fixed_ordered_construction_folds_bounded_ranges_and_const_spreads() {
 
 #[test]
 fn fixed_char_construction_counts_each_routed_slot_emission() {
-    let wrapper = "repeat #= [:[$slot]•[$slot]]\n";
+    let wrapper = "repeat #= [:[from]•[from]]\n";
     let source = format!("{wrapper}buffer #[3 Char] = [repeat:🙂]\nresult = buffer\n");
     let (ast, _, _) = parse_single_file_ast(&source);
     let items = folded_collection(&ast, &source);
@@ -488,25 +488,25 @@ fn fixed_text_bound_rejects_unbounded_formatting_and_accepts_integer_width() {
 
 #[test]
 fn fixed_wrappers_distinguish_absent_output_from_selected_empty_text() {
-    let no_output = "buffer #[1 Char] = [$before [:XX]:[loop 0 to 0:X]]\nresult = buffer\n";
+    // A head prefix wraps loop output only when the loop emits, and a selected empty child emits.
+    let no_output = "buffer #[1 Char] = [..\"XX\", loop 0 to 0:X]\nresult = buffer\n";
     let (ast, _, _) = parse_single_file_ast(no_output);
     assert!(folded_collection(&ast, no_output).is_empty());
 
+    let selected_empty = "buffer [1 Char] = [..\"XX\", loop 0 to 1:[\"\"]]\n";
+    let failure = parse_single_file_ast_diagnostic(selected_empty);
+    let (_, facts) = assert_capacity_overflow(&failure);
+    assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
+
     for (source, application, capacity, width) in [
         (
-            "buffer [1 Char] = [$before [:XX]:[\"\"]]\n",
-            "[$before",
-            1,
-            2,
-        ),
-        (
-            "wrap #String = [:[$slot = \"abc\"]]\nbuffer [1 Char] = [wrap:]\n",
+            "wrap #String = [:[from = \"abc\"]]\nbuffer [1 Char] = [wrap:]\n",
             "[wrap:",
             1,
             3,
         ),
         (
-            "repeat #String = [:[$slot][$slot]]\nrender {c Char -> [1 Char]:\n    return [repeat:[c]]\n}\n",
+            "repeat #String = [:[from][from]]\nrender {c Char -> [1 Char]:\n    return [repeat:[c]]\n}\n",
             "[repeat:",
             1,
             2,
@@ -541,7 +541,7 @@ fn cumulative_bound_from_control_head_prefix_uses_construction_span() {
         ("['p', rep, loop 0 to 2:[c]]", 6),
     ] {
         let source = format!(
-            "rep #= [:[$slot]|[$slot]]\nmake {{c Char, flag Bool -> [2 Char]: return {body}}}\n"
+            "rep #= [:[from]|[from]]\nmake {{c Char, flag Bool -> [2 Char]: return {body}}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let (diagnostic, facts) = assert_capacity_overflow(&failure);
@@ -553,9 +553,9 @@ fn cumulative_bound_from_control_head_prefix_uses_construction_span() {
 #[test]
 fn routed_forwarding_preserves_control_row_bound() {
     let declarations = concat!(
-        "wrap #[2 [I32]] = [:[ :[$slot 1]][$slot 2]]\n",
+        "wrap #[2 [I32]] = [:[ :[from 1]][from 2]]\n",
         "row #[I32] = [3,4]\n",
-        "relay #= [wrap:[$slot][loop 0 to 2 |i|:[row]]]\n",
+        "relay #= [wrap:[from][loop 0 to 2 |i|:[row]]]\n",
     );
     for application in [
         "result #= [relay, 1:]\n",
@@ -571,31 +571,31 @@ fn routed_forwarding_preserves_control_row_bound() {
 fn typed_control_heads_check_the_complete_wrapped_bound() {
     for (declaration, application, capacity, length) in [
         (
-            "identity #[I32] = [:[$slot]]\nrow #[I32] = [2]",
+            "identity #[I32] = [:[from]]\nrow #[I32] = [2]",
             "result #[1 [I32]] = [([identity:]):[row]]",
             1,
             2,
         ),
         (
-            "frame #[3 Char] = [:<[$slot]>]",
+            "frame #[3 Char] = [:<[from]>]",
             "result #= [frame, if true:ok]",
             3,
             4,
         ),
         (
-            "frame #[3 Char] = [:<[$slot]>]",
+            "frame #[3 Char] = [:<[from]>]",
             "result #= [frame, loop 0 to 2:x]",
             3,
             4,
         ),
         (
-            "frame #[3 I32] = [:[$slot][$slot]]",
+            "frame #[3 I32] = [:[from][from]]",
             "result #= [frame, loop 0 to 2:[1]]",
             3,
             4,
         ),
         (
-            "frame #[1 I32] = [:[1][$slot][2]]",
+            "frame #[1 I32] = [:[1][from][2]]",
             "empty #[I32] = []\nresult #= [frame, loop 0 to 1:[empty]]",
             1,
             2,
@@ -610,7 +610,7 @@ fn typed_control_heads_check_the_complete_wrapped_bound() {
             "{source}"
         );
     }
-    let source = "frame #[8 Char] = [:<[$slot]>]\nwrap #String = [frame:[$slot]]\nmake {n I32 -> String: return [wrap, loop 0 to n:ok]}\n";
+    let source = "frame #[8 Char] = [:<[from]>]\nwrap #String = [frame:[from]]\nmake {n I32 -> String: return [wrap, loop 0 to n:ok]}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,

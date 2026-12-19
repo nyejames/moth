@@ -13,9 +13,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Design scope"]]
-[$in description:["How Moth keeps calls, data and control flow explicit."]]
-[$in head:[language_theme_head]]
+[in title:["Design scope"]]
+[in description:["How Moth keeps calls, data and control flow explicit."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -33,9 +33,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:design-principles]
-        [$in title:Design principles]
-        [$in advanced:[design_principles]]
+        [in key:design-principles]
+        [in title:Design principles]
+        [in advanced:[design_principles]]
 
         [design_principles_basic]
     ]
@@ -43,9 +43,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:deferred-and-outside-scope]
-        [$in title:Where the rules apply]
-        [$in advanced:[deferred_and_outside_scope]]
+        [in key:deferred-and-outside-scope]
+        [in title:Where the rules apply]
+        [in advanced:[deferred_and_outside_scope]]
 
         [deferred_and_outside_scope_basic]
     ]
@@ -53,9 +53,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:excluded-language-families]
-        [$in title:Excluded language families]
-        [$in advanced:[excluded_language_families]]
+        [in key:excluded-language-families]
+        [in title:Excluded language families]
+        [in advanced:[excluded_language_families]]
 
         [excluded_language_families_basic]
     ]
@@ -63,9 +63,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../markdown/]
-        [$in previous_title:Plain Markdown]
-        [$in next_path:../progress/]
-        [$in next_title:Progress]
+        [in previous_path:../markdown/]
+        [in previous_title:Plain Markdown]
+        [in next_path:../progress/]
+        [in next_title:Progress]
     ]
 ]

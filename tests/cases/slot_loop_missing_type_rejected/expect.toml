@@ -3,12 +3,32 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022"]
+diagnostic_codes = [
+    "MOTH-SYNTAX-0022",
+    "MOTH-SYNTAX-0022",
+    "MOTH-SYNTAX-0022",
+]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 reason = "invalid_template_structure.slot_loop_missing_collection_type"
+occurrence = 1
 path = "input/@entry.moth"
 line = 1
 column = 23
-count = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_missing_collection_type"
+occurrence = 2
+path = "input/probe_default/@entry.moth"
+line = 1
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_missing_collection_type"
+occurrence = 3
+path = "input/probe_positional/@entry.moth"
+line = 1
+column = 23

@@ -95,8 +95,8 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     /// WHAT: carries a slot occurrence's own compile-time fallback as owned
     /// structural text.
     /// WHY: selecting the fallback is an authored output decision, so an empty
-    /// or whitespace-only constant still counts as emitted output for
-    /// output-conditioned wrappers. Ordinary template `Text` keeps
+    /// or whitespace-only constant still counts as emitted output for an
+    /// enclosing aggregate wrapper. Ordinary template `Text` keeps
     /// formatting-only whitespace outside that classification.
     ConstantText {
         text: OwnedFoldedString,
@@ -150,21 +150,6 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
-    /// Output-conditioned wrapper application around one child occurrence.
-    ///
-    /// WHAT: renders `child` into a local accumulator, then renders `wrapper`
-    /// only when the child structurally emitted output. The wrapper uses
-    /// `AggregateOutput` as the child-output splice point.
-    /// WHY: this is the neutral AST/HIR boundary shape for
-    /// `TirWrapperApplicationMode::IfChildEmits`. HIR gets owned nodes only,
-    /// not TIR overlay IDs or AST template handles.
-    ConditionalWrapper {
-        child: Box<OwnedRuntimeTemplateNode>,
-        wrapper: Box<OwnedRuntimeTemplateNode>,
-        #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
-        span: Option<SourceSpan>,
-    },
-
     /// Runtime `if` with one effective selector and one lazily evaluated body.
     Conditional {
         selector: Box<TemplateBranchSelector>,
@@ -184,7 +169,7 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     /// First-entry evaluation and post-loop rendering are separate execution boundaries.
     LoopHead(Box<OwnedRuntimeLoopHead>),
 
-    /// Replays the selected receiver inside its decorations, using already captured sources.
+    /// Replays the selected loop-head receiver application using already captured sources.
     LoopHeadReceiver,
 
     /// Distance to the lexical shared-head binding in the replay tree.
@@ -424,11 +409,6 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_handoff(template, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            walk_owned_runtime_template_node(child, callback)?;
-            walk_owned_runtime_template_node(wrapper, callback)?;
-        }
-
         OwnedRuntimeTemplateNode::Conditional { body, .. }
         | OwnedRuntimeTemplateNode::Ordered { body, .. }
         | OwnedRuntimeTemplateNode::FixedText { body, .. }
@@ -537,11 +517,6 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
 
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
             walk_owned_runtime_template_handoff_mut(template, callback)?;
-        }
-
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            walk_owned_runtime_template_node_mut(child, callback)?;
-            walk_owned_runtime_template_node_mut(wrapper, callback)?;
         }
 
         OwnedRuntimeTemplateNode::Conditional { body, .. }

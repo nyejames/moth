@@ -40,7 +40,7 @@ above one direct body fragment to make it run at page startup:
 
 The directive takes no operand and affects exactly the following fragment,
 even if its content could fold. Keep its target on a later line with no blank
-line between them. Named builder `$in` destinations remain const-required.
+line between them. Named builder `in` destinations remain const-required.
 See @../project-structure/#entry-runtime-and-fragments (Entry fragments).
 
 ### Region labels

@@ -91,6 +91,16 @@ pub(crate) fn unexpected_statement_token(
             span,
         ),
 
+        TokenTag::FROM => choices_control_flow::invalid_statement_position(
+            InvalidStatementPositionReason::FromOutsideTemplateHead,
+            span,
+        ),
+
+        TokenTag::IN => choices_control_flow::invalid_statement_position(
+            InvalidStatementPositionReason::InOutsideTemplateHead,
+            span,
+        ),
+
         TokenTag::MUST | TokenTag::TRAIT_THIS => {
             if let Some(keyword) = reserved_trait_keyword_for_tag(current_tag) {
                 reserved_trait_keyword_error(keyword, span)

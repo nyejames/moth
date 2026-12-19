@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn slot_on_ordered_construction_is_rejected() {
-    let failure = parse_single_file_ast_diagnostic("numbers #[I32] = [$slot 1: [0]]\n");
+    let failure = parse_single_file_ast_diagnostic("numbers #[I32] = [from 1: [0]]\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
@@ -86,8 +86,8 @@ fn ordered_restrictions_label_the_authored_directive() {
     for (source, directive, reason) in [
         ("items #[I32] = [$code \"moth\":[1]]\n", "$code", ordered),
         (
-            "items #[I32] = [$slot]\n",
-            "$slot",
+            "items #[I32] = [from]\n",
+            "from",
             "invalid_template_structure.slot_in_head",
         ),
     ] {
@@ -107,34 +107,30 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
     for (source, expected) in [
         ("numbers #[I32] = [:hello]\n", RawText),
         (
-            "quiet #[I32] = [:[$supplied ready:[7]]]\nrows #[[I32]] = [[1:A[quiet:[$in ready:[$slot x]]]]:[[8]]]\n",
+            "quiet #[I32] = [:[if from ready:[7]]]\nrows #[[I32]] = [[1:A[quiet:[in ready:[from x]]]]:[[8]]]\n",
             RawText,
         ),
         ("numbers #[I32] = [$md:[0]]\n", Formatter),
         ("items #[I32] = [$raw:[0]]\n", RawFormatter),
         ("words #[String] = [$raw:[\"hello\"]]\n", RawFormatter),
         (
-            "wrap #[I32] = [:[$supplied active, $raw:[1]]]\n",
+            "wrap #[I32] = [:[$raw, if from active:[1]]]\n",
             RawFormatter,
         ),
         (
-            "wrap #[I32] = [:[$raw, $supplied active:[1]]]\n",
+            "wrap #[I32] = [:[from a]]\nitems #[I32] = [wrap:[in a, $raw:[1]]]\n",
             RawFormatter,
         ),
         (
-            "wrap #[I32] = [:[$slot a]]\nitems #[I32] = [wrap:[$in a, $raw:[1]]]\n",
+            "wrap #[String] = [:[from a]]\nfill #= [in a, $raw:[\"value\"]]\nitems #= [wrap:[fill]]\n",
             RawFormatter,
         ),
         (
-            "wrap #[String] = [:[$slot a]]\nfill #= [$in a, $raw:[\"value\"]]\nitems #= [wrap:[fill]]\n",
-            RawFormatter,
-        ),
-        (
-            "wrap #[String] = [:[$supplied a:[\"yes\"]]]\nrecord #= (fill = [$in a, $html:[\"value\"]])\nitems #= [wrap, record.fill:]\n",
+            "wrap #[String] = [:[if from a:[\"yes\"]]]\nrecord #= (fill = [in a, $html:[\"value\"]])\nitems #= [wrap, record.fill:]\n",
             Formatter,
         ),
         (
-            "card #String = [:[$slot = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
+            "card #String = [:[from = \"ok\"]]\nitems #[I32] = [card:[1]]\n",
             Wrapper,
         ),
     ] {
@@ -157,88 +153,11 @@ fn ordered_construction_rejects_raw_text_and_text_only_head_items() {
 }
 
 #[test]
-fn ordered_named_insert_rejects_its_own_child_decorators() {
-    use OrderedConstructionRestriction::{After, Before, Fresh};
-
-    let declarations = "ordinary #[1 String] = [:[$slot key]]\n\
-                        guarded #[1 String] = [:[$supplied key:[\"on\"]]]\n\
-                        text #String = [:[$slot key]]\n";
-    for (directive, reason) in [
-        ("$before \"{\"", Before),
-        ("$after \"}\"", After),
-        ("$fresh", Fresh),
-    ] {
-        for receiver in ["ordinary", "guarded"] {
-            let insert = format!("[$in key, {directive}:[\"x\"]]");
-            for (provider, application, site) in [
-                (String::new(), format!("{receiver}:{insert}"), "[$in"),
-                (
-                    format!("fill #String = {insert}\n"),
-                    format!("{receiver}, fill:"),
-                    "fill:",
-                ),
-                (
-                    format!("fill #String = {insert}\n"),
-                    format!("{receiver}:[fill]"),
-                    "[fill]",
-                ),
-                (
-                    format!(
-                        "fill #String = {insert}\nheld #= (outer = (part = fill))\n\
-                             good #String = [text:[held.outer.part]]\n"
-                    ),
-                    format!("{receiver}:[held.outer.part]"),
-                    "[held.outer.part]",
-                ),
-            ] {
-                let source = format!("{declarations}{provider}out #[1 String] = [{application}]\n");
-                let failure = parse_single_file_ast_diagnostic(&source);
-                assert_eq!(ast_error_count(&failure), 1, "{source}");
-                let diagnostic = assert_ast_diagnostic(
-                    &failure,
-                    "MOTH-SYNTAX-0022",
-                    Some("invalid_template_structure.ordered_construction"),
-                );
-                assert!(
-                    ast_first_error_rendered_message(&failure).contains("named insert (`$in`)"),
-                    "{source}"
-                );
-                let facts = diagnostic
-                    .family_view::<InvalidTemplateStructureView>()
-                    .unwrap();
-                assert_eq!(
-                    facts.reason.to_reason(None, facts.limit),
-                    Some(InvalidTemplateStructureReason::OrderedConstruction {
-                        restriction: reason
-                    }),
-                    "{source}",
-                );
-                let token = directive.split_whitespace().next().unwrap();
-                assert_inline_span_at_marker(
-                    ast_error_primary_span(diagnostic),
-                    &source,
-                    token,
-                    token.len(),
-                );
-                let labels = ast_error_label_spans(diagnostic);
-                assert_eq!(labels.len(), 1);
-                let starts_at = labels[0].unwrap().local().inline_range().unwrap().start() as usize;
-                let site_start = source.rfind(site).unwrap();
-                assert!(
-                    (site_start..site_start + site.len()).contains(&starts_at),
-                    "{source}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn unknown_ordered_insert_points_to_current_record_projection() {
-    let declarations = "fill #String = [$in key:[1]]\n\
+    let declarations = "fill #String = [in key:[1]]\n\
                         held #= (part = fill)\n\
-                        text #String = [:[$slot key]]\n\
-                        numbers #[I32] = [:[$slot other]]\n\
+                        text #String = [:[from key]]\n\
+                        numbers #[I32] = [:[from other]]\n\
                         earlier #String = [text:[held.part]]\n";
     for (application, occurrence) in [
         ("numbers:[held.part]", "[held.part]"),
@@ -269,12 +188,12 @@ fn ordered_named_head_operand_mismatch_labels_guard_only_contract() {
         ("I32", "7", "[true]", "true"),
         ("Bool", "false", "[1,2]", "1"),
     ] {
-        let declaration = format!("wrap #[{element}] = [:[$supplied key:[{guard_value}]]]\n");
+        let declaration = format!("wrap #[{element}] = [:[if from key:[{guard_value}]]]\n");
         for application in [
-            format!("wrap:[$in key, {operand}:]"),
-            format!("wrap:[{operand}, $in key:]"),
-            format!("wrap, [$in key, {operand}:]:"),
-            format!("wrap:[([$in key, {operand}:])]"),
+            format!("wrap:[in key, {operand}:]"),
+            format!("wrap:[{operand}, in key:]"),
+            format!("wrap, [in key, {operand}:]:"),
+            format!("wrap:[([in key, {operand}:])]"),
         ] {
             let source = format!("{declaration}out #[{element}] = [{application}]\n");
             let failure = parse_single_file_ast_diagnostic(&source);
@@ -295,7 +214,7 @@ fn ordered_named_head_operand_mismatch_labels_guard_only_contract() {
             let span = labels[0].unwrap().local().inline_range().unwrap();
             assert_eq!(
                 span.start() as usize,
-                source.find("[$supplied").unwrap(),
+                source.find("[if from").unwrap(),
                 "{source}"
             );
         }
@@ -304,8 +223,8 @@ fn ordered_named_head_operand_mismatch_labels_guard_only_contract() {
 
 #[test]
 fn ordinary_head_arithmetic_does_not_receive_a_named_slot_contract() {
-    let source = "wrap #[U64] = [:[$slot key]]\n\
-        out #[U64] = [wrap, ([$in key, 4294967296:] + 1):]\n";
+    let source = "wrap #[U64] = [:[from key]]\n\
+        out #[U64] = [wrap, ([in key, 4294967296:] + 1):]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -318,12 +237,11 @@ fn ordinary_head_arithmetic_does_not_receive_a_named_slot_contract() {
 #[test]
 fn named_slot_without_a_map_shape_preserves_the_map_entry_diagnostic() {
     for application in [
-        "wrap, [$in key, [1 = true, 2 = 4]:]:",
-        "wrap, ([$in key, [1 = true, 2 = 4]:]):",
-        "wrap:[([$in key, [1 = true, 2 = 4]:])]",
+        "wrap, [in key, [1 = true, 2 = 4]:]:",
+        "wrap, ([in key, [1 = true, 2 = 4]:]):",
+        "wrap:[([in key, [1 = true, 2 = 4]:])]",
     ] {
-        let source =
-            format!("wrap #[I32] = [:[$supplied key:[7]]]\nout #[I32] = [{application}]\n");
+        let source = format!("wrap #[I32] = [:[if from key:[7]]]\nout #[I32] = [{application}]\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
         let mismatch = diagnostic.family_view::<TypeMismatchView>().unwrap();
@@ -333,56 +251,31 @@ fn named_slot_without_a_map_shape_preserves_the_map_entry_diagnostic() {
 }
 
 #[test]
-fn unknown_ordered_insert_takes_priority_over_its_decorator() {
-    let declarations = "wrap #[I32] = [:[$slot actual]]\n";
-    let insert = "[$in missing, $before \"{\":[1]]";
-    for (setup, application) in [
-        (String::new(), format!("wrap:{insert}")),
-        (String::new(), format!("wrap:[$in actual:{insert}]")),
-        (String::new(), format!("wrap, {insert}:")),
-        (format!("fill #String = {insert}\n"), "wrap:[fill]".into()),
-        (
-            format!("fill #String = [$in actual:{insert}]\nheld #= (inner = (part = fill))\n"),
-            "wrap:[held.inner.part]".into(),
-        ),
-    ] {
-        let source = format!("{declarations}{setup}out #[I32] = [{application}]\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        assert_eq!(ast_error_count(&failure), 1);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-RULE-0052",
-            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
-        );
-    }
-}
-
-#[test]
 fn rejected_row_insert_reaches_named_routing() {
-    let declarations = "wrap #[[I32]] = [:[$slot key]]\n";
+    let declarations = "wrap #[[I32]] = [:[from key]]\n";
     for (head, code, reason, marker) in [
         (
-            "$in missing, \"no contract\"",
+            "in missing, \"no contract\"",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
-            "[$in",
+            "[in",
         ),
         (
-            "$in key, $html",
+            "in key, $html",
             "MOTH-SYNTAX-0022",
             "invalid_template_structure.ordered_construction",
             "$html",
         ),
         (
-            "$in missing",
+            "in missing",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
-            "[$in",
+            "[in",
         ),
     ] {
         for (application, site) in [
-            (format!("wrap:[{head}:[[4,5]]]"), "[$in"),
-            (format!("wrap, [{head}:[[4,5]]]:"), "[$in"),
+            (format!("wrap:[{head}:[[4,5]]]"), "[in"),
+            (format!("wrap, [{head}:[[4,5]]]:"), "[in"),
         ] {
             let source = format!("{declarations}out #[[I32]] = [{application}]\n");
             let failure = parse_single_file_ast_diagnostic(&source);
@@ -414,39 +307,34 @@ fn rejected_row_insert_reaches_named_routing() {
 
 #[test]
 fn an_unbound_insert_has_no_type_contract_for_its_nested_row() {
-    let source = "wrap #[[I32]] = [:[$slot key]]\n\
-         out #[[I32]] = [wrap:[([$in missing:[:[[4,5]]]])]]\n";
+    let source = "wrap #[[I32]] = [:[from key]]\n\
+         out #[[I32]] = [wrap:[([in missing:[:[[4,5]]]])]]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0052",
         Some("invalid_template_slot.insert_targets_unknown_named_slot"),
     );
-    assert_inline_span_at_marker(
-        ast_error_primary_span(diagnostic),
-        source,
-        "[$in missing",
-        1,
-    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "[in missing", 1);
 }
 
 #[test]
 fn an_insert_cannot_supply_a_grandparent_slot() {
     for (ty, slots, payload) in [
-        ("String", "[$slot parent][$slot child]", "text"),
-        ("[8 Char]", "[$slot parent][$slot child]", "text"),
-        ("[I32]", "[$slot parent][$slot child]", "[1]"),
-        ("[I32]", "[$supplied parent:[7]][$slot child]", ""),
-        ("[I32]", "[$slot parent][$supplied child:[8]]", "[1]"),
+        ("String", "[from parent][from child]", "text"),
+        ("[8 Char]", "[from parent][from child]", "text"),
+        ("[I32]", "[from parent][from child]", "[1]"),
+        ("[I32]", "[if from parent:[7]][from child]", ""),
+        ("[I32]", "[from parent][if from child:[8]]", "[1]"),
     ] {
         let declarations = format!("wrap #{ty} = [:{slots}]\n");
-        let fill = format!("[$in parent:{payload}[$in child:[2]]]");
+        let fill = format!("[in parent:{payload}[in child:[2]]]");
         for usage in [
             format!("result #{ty} = [wrap:{fill}]\n"),
             format!("result {{-> {ty}: return [wrap, {fill}:]}}\n"),
             format!("saved #{ty} = {fill}\nresult #{ty} = [wrap:[saved]]\n"),
             format!("record #= (part = {fill})\nresult #{ty} = [wrap, record.part:]\n"),
-            format!("result #{ty} = [wrap:[$in parent:[([:[$in child:[2]]])]]]\n"),
+            format!("result #{ty} = [wrap:[in parent:[([:[in child:[2]]])]]]\n"),
         ] {
             let source = format!("{declarations}{usage}");
             let failure = parse_single_file_ast_diagnostic(&source);
@@ -459,7 +347,7 @@ fn an_insert_cannot_supply_a_grandparent_slot() {
             assert_inline_span_at_marker(
                 ast_error_primary_span(diagnostic),
                 &source,
-                "[$in child",
+                "[in child",
                 1,
             );
         }
@@ -468,11 +356,11 @@ fn an_insert_cannot_supply_a_grandparent_slot() {
 
 #[test]
 fn runtime_slot_sources_cannot_hide_an_insert_before_guard_only_discard() {
-    for parent in ["[$supplied parent:P]", "[$slot parent]"] {
+    for parent in ["[if from parent:P]", "[from parent]"] {
         let source = format!(
-            "outer #String = [:{parent}[$slot child]]\n\
-             inner #String = [:[$slot]]\n\
-             run {{value String -> String: return [outer:[$in parent:[inner:[:[value][$in child:X]]]]]}}\n"
+            "outer #String = [:{parent}[from child]]\n\
+             inner #String = [:[from]]\n\
+             run {{value String -> String: return [outer:[in parent:[inner:[:[value][in child:X]]]]]}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_eq!(ast_error_count(&failure), 1, "{source}");
@@ -481,24 +369,24 @@ fn runtime_slot_sources_cannot_hide_an_insert_before_guard_only_discard() {
             "MOTH-RULE-0052",
             Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         );
-        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "[$in child", 1);
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "[in child", 1);
     }
 }
 
 #[test]
 fn stored_and_grouped_inserts_cannot_cross_a_fill_boundary() {
     for fill in [
-        "[$in parent:[$in parent:[2]]]",
-        "[$in parent:[part]]",
-        "[$in parent:[record.part]]",
-        "[$in parent, (part):]",
-        "[$in parent, [:[record.part]]:]",
-        "[$in parent, [:[$in child:[2]]]:]",
-        "[$in parent:[$in child:]]",
+        "[in parent:[in parent:[2]]]",
+        "[in parent:[part]]",
+        "[in parent:[record.part]]",
+        "[in parent, (part):]",
+        "[in parent, [:[record.part]]:]",
+        "[in parent, [:[in child:[2]]]:]",
+        "[in parent:[in child:]]",
     ] {
         let source = format!(
-            "wrap #[I32] = [:[$slot parent][$slot child]]\n\
-             part #[I32] = [$in child:[2]]\n\
+            "wrap #[I32] = [:[from parent][from child]]\n\
+             part #[I32] = [in child:[2]]\n\
              record #= (part = part)\n\
              saved #[I32] = {fill}\n\
              result #[I32] = [wrap:[saved]]\n"
@@ -572,20 +460,20 @@ fn known_character_list_and_quoted_map_keys_compare_by_content() {
 
 #[test]
 fn pending_inline_receiver_duplicate_spans_include_mixed_settled_states() {
-    const INLINE_RECEIVER: &str = "[:[value][$slot]]";
-    const GROUPED_RECEIVER: &str = "([:[value][$slot]])";
+    const INLINE_RECEIVER: &str = "[:[value][from]]";
+    const GROUPED_RECEIVER: &str = "([:[value][from]])";
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         for annotation in ["", "[I32] "] {
             for (earlier, later) in [
                 (INLINE_RECEIVER, INLINE_RECEIVER),
                 ("frame", INLINE_RECEIVER),
                 (INLINE_RECEIVER, "frame"),
-                ("[[:[value][$slot]]:[:[value][$slot x]]]", "frame"),
+                ("[[:[value][from]]:[:[value][from x]]]", "frame"),
                 (GROUPED_RECEIVER, "frame"),
                 ("frame", GROUPED_RECEIVER),
             ] {
                 let source = format!(
-                    "{methods}frame #[I32] = [:[$slot]]\nrun {{-> [I32]:\n    value ~= 1\n    output {annotation}= [{earlier}, {later}:]\n    return output\n}}\n"
+                    "{methods}frame #[I32] = [:[from]]\nrun {{-> [I32]:\n    value ~= 1\n    output {annotation}= [{earlier}, {later}:]\n    return output\n}}\n"
                 );
                 let failure = parse_single_file_ast_diagnostic(&source);
                 assert_eq!(ast_error_count(&failure), 1, "{source}");
@@ -619,7 +507,7 @@ fn pending_inline_receiver_slot_diagnostics_keep_typed_reasons_and_sites() {
         for annotation in ["", "[I32] "] {
             for (head, code, reason, primary, primary_length, label, message) in [
                 (
-                    "= [[:[value][$slot]], ..[9]:]",
+                    "= [[:[value][from]], ..[9]:]",
                     "MOTH-SYNTAX-0022",
                     "invalid_template_structure.spread_in_slot_argument",
                     "..[9]",
@@ -628,12 +516,12 @@ fn pending_inline_receiver_slot_diagnostics_keep_typed_reasons_and_sites() {
                     None,
                 ),
                 (
-                    "= [[:[value][$slot]]:[\"x\"]]",
+                    "= [[:[value][from]]:[\"x\"]]",
                     "MOTH-RULE-0052",
                     "invalid_template_slot.argument_type_mismatch",
                     "\"x\"",
                     "\"x\"".len(),
-                    Some(("[$slot]", 1)),
+                    Some(("[from]", 1)),
                     Some("Expected `[I32]`, found `String`"),
                 ),
             ] {

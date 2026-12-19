@@ -1,6 +1,6 @@
 wrapper #= [:
-Positional 1: [$slot 1]
-Default: [$slot]
+Positional 1: [from 1]
+Default: [from]
 ]
 
 ~[wrapper, "P1": Body Text]

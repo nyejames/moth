@@ -1,2 +1,2 @@
 $export
-@inserts module_insert, imported_pattern, pair, fresh_pair, loop_pair, guarded
+@inserts module_insert, imported_pattern, pair, loop_pair, guarded

@@ -68,8 +68,6 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
-
 struct TextFixture {
     store: TemplateIrStore,
     template_id: TemplateIrId,
@@ -112,7 +110,6 @@ fn fold_context<'a>(
         template_work: None,
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings: vec![],
         required_call_rewriter: None,
         open_slot_loops: 0,
@@ -280,7 +277,6 @@ fn fold_view_is_deterministic_with_and_without_active_bindings() {
         template_work: None,
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings: vec![TemplateFoldBinding {
             path,
             value: active_value.into(),
@@ -414,7 +410,6 @@ fn fold_view_slot_overlay_resolves_filled_and_missing_to_empty() {
     let resolved_context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(resolved_overlay_id),
-        wrapper_context: None,
     };
     let resolved_view = TirView::new(
         &store,
@@ -439,7 +434,6 @@ fn fold_view_slot_overlay_resolves_filled_and_missing_to_empty() {
     let missing_context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(missing_overlay_id),
-        wrapper_context: None,
     };
     let missing_view = TirView::new(
         &store,
@@ -546,7 +540,6 @@ fn fold_view_conditional_selectors_use_overlay_or_structural_expression() {
         TemplateViewContext {
             expression_overlay: Some(bool_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("bool overlay view should construct");
@@ -564,7 +557,6 @@ fn fold_view_conditional_selectors_use_overlay_or_structural_expression() {
         TemplateViewContext {
             expression_overlay: Some(option_overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         },
     )
     .expect("option overlay view should construct");
@@ -1020,11 +1012,9 @@ fn finish_single_child_template(
     store: &mut TemplateIrStore,
     child_reference: TemplateTirChildReference,
 ) -> TemplateIrId {
-    let occurrence_id = store.next_child_template_occurrence_id();
     let child_node = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::ChildTemplate {
             reference: child_reference,
-            occurrence_id,
         },
         None,
     ));
@@ -1283,7 +1273,6 @@ fn prepared_fold_preserves_root_expression_overlay_through_nested_children() {
         TemplateViewContext {
             expression_overlay: Some(overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         }
     };
     let second_context = {
@@ -1295,7 +1284,6 @@ fn prepared_fold_preserves_root_expression_overlay_through_nested_children() {
         TemplateViewContext {
             expression_overlay: Some(overlay_id),
             slot_resolution: None,
-            wrapper_context: None,
         }
     };
 
@@ -1470,7 +1458,6 @@ fn prepared_fold_below_composed_child_ignores_unconsumed_overlay_identity() {
             TemplateIrSummary::default(),
             None,
         ));
-        let occurrence_id = store.next_child_template_occurrence_id();
         let parent_child_node = store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::ChildTemplate {
                 reference: TemplateTirChildReference::new(
@@ -1478,7 +1465,6 @@ fn prepared_fold_below_composed_child_ignores_unconsumed_overlay_identity() {
                     TemplateTirPhase::Parsed,
                     missing_context,
                 ),
-                occurrence_id,
             },
             None,
         ));

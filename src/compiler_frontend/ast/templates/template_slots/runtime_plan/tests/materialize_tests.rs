@@ -1,23 +1,20 @@
 //! Fast-path regression for runtime slot plan materialization.
 //!
-//! WHAT: bounds marker retention for an application without inherited wrapper contexts.
-//! WHY: extra plan markers are dead retained nodes and indicate an unnecessary
-//!      wrapper-context walk.
+//! WHAT: bounds marker retention for an ordinary named-slot application.
+//! WHY: extra plan markers are dead retained nodes.
 
 use super::materialize_tir_native_runtime_slot_plan;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrBuilder, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateIrSummary,
-    TemplateViewContext, TirSlotContributions, collect_tir_slot_layout_with_context,
+    TirSlotContributions, collect_tir_slot_layout,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 #[test]
-fn undecorated_named_application_keeps_only_site_markers() {
+fn named_application_keeps_only_site_markers() {
     let mut string_table = StringTable::new();
     let title = string_table.intern("title");
     let mut store = TemplateIrStore::new();
@@ -42,34 +39,23 @@ fn undecorated_named_application_keeps_only_site_markers() {
         None,
     );
 
-    let layout =
-        collect_tir_slot_layout_with_context(&store, wrapper, TemplateViewContext::default())
-            .expect("the undecorated wrapper layout should collect");
-    assert!(
-        !layout.schema.has_child_wrapper_contexts,
-        "a wrapper without fixed-child decorators has no inherited wrapper context"
-    );
+    let layout = collect_tir_slot_layout(&store, wrapper)
+        .expect("the ordinary wrapper layout should collect");
 
     let mut contributions = TirSlotContributions::default();
     contributions.extend_nodes(&SlotKey::Named(title), [contribution]);
 
-    let expressions = AstExpressionBuilder::new().expect("expression builder");
-    let const_values = ConstValueStore::default();
-
     materialize_tir_native_runtime_slot_plan(
         &mut store,
-        &expressions,
-        &const_values,
         wrapper,
-        TemplateViewContext::default(),
         &layout.schema,
         &contributions,
         &string_table,
     )
-    .expect("an undecorated runtime named-slot application should materialize");
+    .expect("an ordinary runtime named-slot application should materialize");
 
     // Site planning needs at most one marker. A second marker would be an
-    // unreachable plan-level node retained by an unnecessary context fill.
+    // unreachable plan-level node.
     let marker_count = (0..store.node_count())
         .filter_map(|index| store.get_node(TemplateIrNodeId::new(index)))
         .filter(|node| {
@@ -81,6 +67,6 @@ fn undecorated_named_application_keeps_only_site_markers() {
         .count();
     assert!(
         marker_count <= 1,
-        "an application without inherited wrapper contexts must not retain extra markers"
+        "an ordinary named-slot application must not retain extra markers"
     );
 }

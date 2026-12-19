@@ -1,13 +1,13 @@
 -- Inline style fragments for the standard style slots in @core/html.
 $export
-center #String = [$in style:text-align: center;]
+center #String = [in style:text-align: center;]
 $export
-right #String = [$in style:text-align: right;]
+right #String = [in style:text-align: right;]
 $export
-left #String = [$in style:text-align: left;]
+left #String = [in style:text-align: left;]
 $export
-smaller #String = [$in style:font-size: smaller;]
+smaller #String = [in style:font-size: smaller;]
 $export
-medium #String = [$in style:font-size: medium;]
+medium #String = [in style:font-size: medium;]
 $export
-larger #String = [$in style:font-size: larger;]
+larger #String = [in style:font-size: larger;]

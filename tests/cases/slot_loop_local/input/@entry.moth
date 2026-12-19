@@ -1,24 +1,24 @@
 rows #[String] = ["named", "source"]
 words [String] = ["spliced", "value"]
-cells #String = [$html:[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
-named_cells #String = [$html:[loop from rows [String] |row, index|:<td style="[$slot style]">[index]=[row]</td>]]
-positional_cells #String = [$html:[loop from 1 [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
+cells #String = [$html:[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
+named_cells #String = [$html:[loop from rows [String] |row, index|:<td style="[from style]">[index]=[row]</td>]]
+positional_cells #String = [$html:[loop from 1 [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
 
 ~[:[cells:]]
 ~[:[cells:[""]]]
 ~[:[cells:[:Priya][:24]]]
 ~[:[cells:[:[:a][:b]]]]
 ~[:[cells:[words]]]
-~[:[named_cells:[$in rows:["named"]["cell"]]]]
+~[:[named_cells:[in rows:["named"]["cell"]]]]
 ~[:[positional_cells:[words]]]
-~[:[cells:[:a][$in style:x;][:b]]]
+~[:[cells:[:a][in style:x;][:b]]]
 pair_cells #String = [$html:[loop from left [String] |l|:<a>[l]</a>][loop from right [String] |r|:<b>[r]</b>]]
-stamped_cells #String = [$html:<section style="[$slot style]">[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]</section>]
+stamped_cells #String = [$html:<section style="[from style]">[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]</section>]
 identity #[I32] = [loop from [I32] |v|:[v]]
 flatten #[I32] = [loop from [[I32]] |row|:[row]]
 rows_wrap #[[I32]] = [loop from [[I32]] |row|:[row]]
 ~[:[stamped_cells:]]
-~[:[pair_cells:[$in left:[:L1][:L2]][$in right:[:R1]]]]
+~[:[pair_cells:[in left:[:L1][:L2]][in right:[:R1]]]]
 ordered_local_probe {-> String:
     ident = [identity:[4][5]]
     matrix [[I32]] = [[1, 2], [3]]
@@ -44,3 +44,37 @@ live_empty_source #{-> [String]: return []}
 live_cells #String = [cells:[live_source()]]
 live_empty_cells #String = [cells:[live_empty_source()]]
 ~[:[live_cells]|[live_empty_cells]]
+
+Product = |price I32|
+format_price {
+    price I32 -> String
+:
+    return [:[price] GBP]
+}
+
+-- The same operations a slot loop rejects, prepared in ordinary loops first.
+price_cells {products [Product] -> String:
+    prices [String] = [loop products |product|:[format_price(product.price)]]
+    return [cells:[prices]]
+}
+total_cells {words_in [String] -> String:
+    totals [String] = [loop words_in |word, index|:[:[word.length() + index]]]
+    return [cells:[totals]]
+}
+selected_cells {products [Product] -> String:
+    selected [String] = [loop products |product|:[if product.price > 1:[:yes]]]
+    return [cells:[selected]]
+}
+nested_cells {matrix [[I32]] -> String:
+    values [String] = [loop matrix |row|:[:[loop row |value|:[value]]]]
+    return [cells:[values]]
+}
+step_cells {products [Product] -> String:
+    steps [String] = [loop products |product|:[:[loop 0 to 4 by product.price |n|:[n]]]]
+    return [cells:[steps]]
+}
+first_values {matrix [[I32]] -> String:
+    first [I32] = [loop matrix |row|:[row.get(0) catch then 0]]
+    return [:[loop first |n|:[n]]]
+}
+~[:[price_cells([Product(1), Product(3)])]|[total_cells(["x", "yz"])]|[selected_cells([Product(1), Product(3)])]|[nested_cells([[4, 5]])]|[step_cells([Product(1), Product(3)])]|[first_values([[4, 5]])]]

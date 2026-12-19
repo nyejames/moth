@@ -3,4 +3,4 @@ runtime_name {  -> String:
 }
 
 x = runtime_name()
-~[$in style: [x]]
+~[in style: [x]]

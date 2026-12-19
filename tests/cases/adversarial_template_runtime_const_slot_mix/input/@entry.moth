@@ -1,14 +1,14 @@
 const_prefix #= [:const]
 
 slot_wrapper #= [..const_prefix:
-    pre [$slot a] mid [$slot] end [$slot b]
+    pre [from a] mid [from] end [from b]
 ]
 
 runtime_value = "rv"
 rendered = [slot_wrapper:
-    [$in a: [:A-[runtime_value]]]
+    [in a: [:A-[runtime_value]]]
     middle
-    [$in b: [:B-[runtime_value]]]
+    [in b: [:B-[runtime_value]]]
 ]
 
 io.line([: [rendered]])

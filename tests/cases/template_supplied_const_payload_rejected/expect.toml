@@ -19,7 +19,7 @@ occurrence = 2
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/named_slot/@entry.moth"
 line = 3
-column = 36
+column = 35
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -27,7 +27,7 @@ occurrence = 3
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/nested_html_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -35,7 +35,7 @@ occurrence = 4
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/nested_implicit_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -50,7 +50,7 @@ code = "MOTH-RULE-0053"
 occurrence = 1
 path = "input/runtime_call/@entry.moth"
 line = 5
-column = 31
+column = 30
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -58,7 +58,7 @@ occurrence = 6
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/two_payloads/@entry.moth"
 line = 7
-column = 25
+column = 24
 
 [backends.html_wasm]
 mode = "failure"
@@ -79,7 +79,7 @@ occurrence = 2
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/named_slot/@entry.moth"
 line = 3
-column = 36
+column = 35
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -87,7 +87,7 @@ occurrence = 3
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/nested_html_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -95,7 +95,7 @@ occurrence = 4
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/nested_implicit_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -110,7 +110,7 @@ code = "MOTH-RULE-0053"
 occurrence = 1
 path = "input/runtime_call/@entry.moth"
 line = 5
-column = 31
+column = 30
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
@@ -118,4 +118,4 @@ occurrence = 6
 reason = "invalid_template_structure.template_loop_source_not_const"
 path = "input/two_payloads/@entry.moth"
 line = 7
-column = 25
+column = 24
