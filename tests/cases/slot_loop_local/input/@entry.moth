@@ -1,0 +1,46 @@
+rows #[String] = ["named", "source"]
+words [String] = ["spliced", "value"]
+cells #String = [$html:[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
+named_cells #String = [$html:[loop from rows [String] |row, index|:<td style="[$slot style]">[index]=[row]</td>]]
+positional_cells #String = [$html:[loop from 1 [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]]
+
+~[:[cells:]]
+~[:[cells:[""]]]
+~[:[cells:[:Priya][:24]]]
+~[:[cells:[:[:a][:b]]]]
+~[:[cells:[words]]]
+~[:[named_cells:[$in rows:["named"]["cell"]]]]
+~[:[positional_cells:[words]]]
+~[:[cells:[:a][$in style:x;][:b]]]
+pair_cells #String = [$html:[loop from left [String] |l|:<a>[l]</a>][loop from right [String] |r|:<b>[r]</b>]]
+stamped_cells #String = [$html:<section style="[$slot style]">[loop from [String] |cell, index|:<td style="[$slot style]">[index]=[cell]</td>]</section>]
+identity #[I32] = [loop from [I32] |v|:[v]]
+flatten #[I32] = [loop from [[I32]] |row|:[row]]
+rows_wrap #[[I32]] = [loop from [[I32]] |row|:[row]]
+~[:[stamped_cells:]]
+~[:[pair_cells:[$in left:[:L1][:L2]][$in right:[:R1]]]]
+ordered_local_probe {-> String:
+    ident = [identity:[4][5]]
+    matrix [[I32]] = [[1, 2], [3]]
+    flat = [flatten:[matrix]]
+    row_result = [rows_wrap:[matrix]]
+    ident_len = ident.length()
+    ident0 = ident.get(0) catch then 0
+    ident1 = ident.get(1) catch then 0
+    flat_len = flat.length()
+    flat0 = flat.get(0) catch then 0
+    flat1 = flat.get(1) catch then 0
+    flat2 = flat.get(2) catch then 0
+    first_row = row_result.get(0) catch then []
+    row_count = row_result.length()
+    first_len = first_row.length()
+    first_second = first_row.get(1) catch then 0
+    return [:[ident_len][ident0][ident1]|[flat_len][flat0][flat1][flat2]|[row_count][first_len][first_second]]
+}
+~[:[ordered_local_probe()]]
+
+live_source #{-> [String]: return ["live", "source"]}
+live_empty_source #{-> [String]: return []}
+live_cells #String = [cells:[live_source()]]
+live_empty_cells #String = [cells:[live_empty_source()]]
+~[:[live_cells]|[live_empty_cells]]

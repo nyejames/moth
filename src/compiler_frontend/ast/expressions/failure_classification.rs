@@ -2806,6 +2806,7 @@ fn classify_loop_header(
             // The step value is fully evaluated before the loop checks it for zero.
             classify_loop_failure_site(LoopFailureSite::Collection { step: *step }, state)
         }
+        TemplateLoopHeader::SlotCollection { .. } => Ok(None),
     }
 }
 

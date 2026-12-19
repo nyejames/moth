@@ -587,6 +587,7 @@ impl<'a> Proof<'a> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source: _,
             } => {
                 let effective =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?;
@@ -781,6 +782,7 @@ impl<'a> Proof<'a> {
                     _ => None,
                 })
             }
+            TemplateLoopHeader::SlotCollection { .. } => Ok(None),
         }
     }
 

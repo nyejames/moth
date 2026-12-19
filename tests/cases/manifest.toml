@@ -8254,6 +8254,62 @@ contract = "language.templates.typed_slot_publication"
 role = "boundary"
 
 [[case]]
+id = "slot_loop_publication"
+path = "slot_loop_publication"
+tags = ["integration", "templates", "slots", "imports", "const", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_missing_type_rejected"
+path = "slot_loop_missing_type_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_map_source_rejected"
+path = "slot_loop_map_source_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_fixed_source_rejected"
+path = "slot_loop_fixed_source_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_fallback_rejected"
+path = "slot_loop_fallback_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step_rejected"
+path = "slot_loop_step_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_shared_head_rejected"
+path = "slot_loop_shared_head_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_local"
+path = "slot_loop_local"
+tags = ["integration", "templates", "slots", "const"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
 id = "typed_slot_imported_rejections"
 path = "typed_slot_imported_rejections"
 tags = ["integration", "templates", "slots", "imports", "diagnostics"]

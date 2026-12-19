@@ -361,7 +361,12 @@ fn accumulate_nodes(
                 if let Some((body, wrapper)) = node.kind.control_roots() {
                     summary.record_control_flow();
                     let depth = child_depth(depth)?;
-                    for root in std::iter::once(body).chain(wrapper) {
+                    let source = node.kind.slot_source_root();
+                    for root in source
+                        .into_iter()
+                        .chain(std::iter::once(body))
+                        .chain(wrapper)
+                    {
                         accumulate_nodes(
                             store,
                             std::slice::from_ref(&root),

@@ -782,8 +782,13 @@ fn collect_fill_paths(
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
             let mut found = false;
+            let source = node.kind.slot_source_root();
             if let Some((body, wrapper)) = node.kind.control_roots() {
-                for child in std::iter::once(body).chain(wrapper) {
+                for child in source
+                    .into_iter()
+                    .chain(std::iter::once(body))
+                    .chain(wrapper)
+                {
                     found |= collect_fill_paths(store, child, target_key, paths)?;
                 }
             }

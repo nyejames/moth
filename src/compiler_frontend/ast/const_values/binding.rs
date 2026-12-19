@@ -47,7 +47,8 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::folded_template::{
     ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotDefault, SlotReceiver,
-    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
+    TemplateLoopBindings, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    TemplateSlot,
 };
 use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -990,6 +991,36 @@ impl PatternProjection<'_, '_, '_, '_> {
                         body: self.pieces(body, output, None)?,
                     });
                 }
+                Piece::SlotLoop {
+                    key,
+                    output: loop_output,
+                    source,
+                    item_path,
+                    index_path,
+                    body,
+                    ..
+                } => {
+                    let source = self.pieces(source, *loop_output, None)?;
+                    let body = self.pieces(body, output, None)?;
+                    projected.push(TemplatePiece::SlotLoop {
+                        key: *key,
+                        output: loop_output.pattern_output(),
+                        source,
+                        bindings: TemplateLoopBindings {
+                            item: item_path.is_some(),
+                            index: index_path.is_some(),
+                        },
+                        body,
+                    });
+                }
+                Piece::LoopItem { role, level } => projected.push(TemplatePiece::LoopItem {
+                    role: *role,
+                    level: *level,
+                }),
+                Piece::LoopIndex { role, level } => projected.push(TemplatePiece::LoopIndex {
+                    role: *role,
+                    level: *level,
+                }),
             }
         }
 

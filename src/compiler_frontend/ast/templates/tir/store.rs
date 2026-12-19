@@ -437,6 +437,9 @@ impl TemplateIrStore {
                     step: step.as_ref().map(|_| self.next_expression_site_id()),
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => {
+                TemplateLoopHeaderExpressionSites::SlotCollection
+            }
         }
     }
 

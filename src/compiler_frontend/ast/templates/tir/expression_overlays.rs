@@ -162,7 +162,8 @@ impl OrdinaryTemplateCalls {
                             let step = match header {
                                 TemplateLoopHeader::Range { range, .. } => range.step,
                                 TemplateLoopHeader::Collection { step, .. } => *step,
-                                TemplateLoopHeader::Conditional { .. } => None,
+                                TemplateLoopHeader::Conditional { .. }
+                                | TemplateLoopHeader::SlotCollection { .. } => None,
                             };
                             if let Some(step) = step {
                                 validate_nonzero_step(expressions.view(step)?, constants)?;
@@ -847,6 +848,7 @@ impl ReachableExpressionSiteWalk<'_> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source,
             } => {
                 visit_loop_header_expression_sites(header, header_sites, |site_id, _| {
                     if record_sites {
@@ -854,6 +856,9 @@ impl ReachableExpressionSiteWalk<'_> {
                     }
                     Ok::<_, InfrastructureFailure>(())
                 })?;
+                if let Some(slot_source) = slot_source {
+                    self.walk_node(store, slot_source.source, context, record_sites)?;
+                }
                 self.walk_node(store, *body, context, record_sites)?;
                 if let Some(wrapper) = aggregate_wrapper {
                     self.walk_node(store, *wrapper, context, record_sites)?;
@@ -969,6 +974,11 @@ pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>
             TemplateLoopHeader::Conditional { condition },
             TemplateLoopHeaderExpressionSites::Conditional { condition: site_id },
         ) => visit(*site_id, *condition),
+
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(()),
 
         (
             TemplateLoopHeader::Range { range, .. },

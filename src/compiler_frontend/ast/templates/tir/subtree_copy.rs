@@ -633,9 +633,29 @@ fn copy_tir_node_with_active_slot_plan(
             header_sites,
             body,
             aggregate_wrapper,
+            slot_source,
         } => {
             copy_state.record_control_flow();
             copy_state.enter_depth();
+            let new_slot_source = slot_source
+                .map(|slot_source| {
+                    let source = copy_tir_node_with_active_slot_plan(
+                        slot_source.source,
+                        active_slot_plan,
+                        store,
+                        copy_state,
+                        identity_remap.as_deref_mut(),
+                    )?;
+                    Ok::<_, TemplateError>(
+                        crate::compiler_frontend::ast::templates::tir::node::TirSlotLoopSource {
+                            key: slot_source.key,
+                            source,
+                            collection_type: slot_source.collection_type,
+                            element_type: slot_source.element_type,
+                        },
+                    )
+                })
+                .transpose()?;
             let new_body = copy_tir_node_with_active_slot_plan(
                 body,
                 active_slot_plan,
@@ -667,6 +687,7 @@ fn copy_tir_node_with_active_slot_plan(
                     header_sites,
                     body: new_body,
                     aggregate_wrapper: new_aggregate_wrapper,
+                    slot_source: new_slot_source,
                 },
                 span,
             ));
@@ -1028,6 +1049,9 @@ fn remap_loop_header_expression_sites(
                     copied_step
                 }),
             }
+        }
+        TemplateLoopHeaderExpressionSites::SlotCollection => {
+            TemplateLoopHeaderExpressionSites::SlotCollection
         }
     }
 }

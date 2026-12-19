@@ -198,6 +198,7 @@ fn expression_site_in_header(
             *start == site_id || *end == site_id || *step == Some(site_id)
         }
         TemplateLoopHeaderExpressionSites::Collection { iterable, step: _ } => *iterable == site_id,
+        TemplateLoopHeaderExpressionSites::SlotCollection => false,
     }
 }
 
@@ -660,5 +661,6 @@ where
             }
             Ok(())
         }
+        TemplateLoopHeader::SlotCollection { .. } => Ok(()),
     }
 }

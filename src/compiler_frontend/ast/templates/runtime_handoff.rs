@@ -56,7 +56,7 @@ pub(crate) enum OwnedRuntimeTemplateBody {
 
 /// AST-resolved role of a contribution relative to the destination element type.
 /// Specialisation preserves the role even when a stored element becomes a collection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OrderedContributionRole {
     StoreOne,
     SpliceElements,
@@ -174,6 +174,7 @@ pub(crate) enum OwnedRuntimeTemplateNode {
 
     Loop {
         header: TemplateLoopHeader,
+        slot_source: Option<Box<OwnedRuntimeSlotLoopSource>>,
         body: Box<OwnedRuntimeTemplateNode>,
         aggregate_wrapper: Option<Box<OwnedRuntimeTemplateNode>>,
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
@@ -216,6 +217,14 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
         span: Option<SourceSpan>,
     },
+}
+
+/// Owned ordered source construction for one slot loop.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeSlotLoopSource {
+    pub(crate) collection_type: TypeId,
+    pub(crate) element_type: TypeId,
+    pub(crate) source: OwnedRuntimeTemplateNode,
 }
 
 /// Owned source-accumulator plan for one runtime slot contribution.
@@ -310,6 +319,7 @@ pub(crate) fn visit_node_expression_ids(
                     visitor(step);
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => {}
         },
         _ => {}
     }
@@ -341,6 +351,7 @@ fn visit_node_expression_ids_mut(
                     visitor(step);
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => {}
         },
         _ => {}
     }
@@ -426,10 +437,14 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         }
 
         OwnedRuntimeTemplateNode::Loop {
+            slot_source,
             body,
             aggregate_wrapper,
             ..
         } => {
+            if let Some(slot_source) = slot_source {
+                walk_owned_runtime_template_node(&slot_source.source, callback)?;
+            }
             walk_owned_runtime_template_node(body, callback)?;
 
             if let Some(aggregate_wrapper) = aggregate_wrapper {
@@ -537,10 +552,14 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         }
 
         OwnedRuntimeTemplateNode::Loop {
+            slot_source,
             body,
             aggregate_wrapper,
             ..
         } => {
+            if let Some(slot_source) = slot_source {
+                walk_owned_runtime_template_node_mut(&mut slot_source.source, callback)?;
+            }
             walk_owned_runtime_template_node_mut(body, callback)?;
 
             if let Some(aggregate_wrapper) = aggregate_wrapper {

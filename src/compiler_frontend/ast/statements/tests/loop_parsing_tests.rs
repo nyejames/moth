@@ -806,6 +806,7 @@ fn find_runtime_range_loop(
 ) -> Option<&crate::compiler_frontend::ast::ast_nodes::RangeLoopSpec> {
     match node {
         OwnedRuntimeTemplateNode::Loop {
+            slot_source: None,
             header: TemplateLoopHeader::Range { range, .. },
             ..
         } => Some(range),
@@ -1537,6 +1538,7 @@ fn find_runtime_collection_loop(
 ) -> Option<(&LoopBindings, ExprId, Option<ExprId>)> {
     match node {
         OwnedRuntimeTemplateNode::Loop {
+            slot_source: None,
             header:
                 TemplateLoopHeader::Collection {
                     bindings,

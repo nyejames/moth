@@ -42,6 +42,16 @@ pub(crate) struct TemplateFoldBinding {
 pub(crate) enum TemplateBindingValue {
     Folded(ExprId),
     Live(TirLiveItem),
+    /// A lexical item read retained by the projected slot loop open at `level`.
+    LoopItem {
+        loop_span: Option<SourceSpan>,
+        level: u32,
+    },
+    /// A lexical source-index read retained by the projected slot loop open at `level`.
+    LoopIndex {
+        loop_span: Option<SourceSpan>,
+        level: u32,
+    },
 }
 
 impl From<ExprId> for TemplateBindingValue {
@@ -54,7 +64,7 @@ impl TemplateBindingValue {
     pub(crate) fn folded(&self) -> Option<ExprId> {
         match self {
             Self::Folded(value) => Some(*value),
-            Self::Live(_) => None,
+            Self::Live(_) | Self::LoopItem { .. } | Self::LoopIndex { .. } => None,
         }
     }
 }
@@ -912,7 +922,9 @@ pub(crate) fn build_collection_iteration_bindings(
                 });
                 expressions.commit_replacement(input)?.id().into()
             }
-            live @ TemplateBindingValue::Live(_) => live,
+            live @ (TemplateBindingValue::Live(_)
+            | TemplateBindingValue::LoopItem { .. }
+            | TemplateBindingValue::LoopIndex { .. }) => live,
         };
         fold_bindings.push(TemplateFoldBinding {
             path: item.id,

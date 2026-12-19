@@ -352,6 +352,7 @@ pub(crate) fn resolve_file_value(
                             expression_builder,
                             const_values,
                             string_table,
+                            path_fork,
                             span,
                         )?
                         .ok_or_else(|| {
@@ -386,6 +387,7 @@ pub(crate) fn resolve_file_value(
                     expression_builder,
                     const_values,
                     string_table,
+                    path_fork,
                     span,
                     use_site,
                 )

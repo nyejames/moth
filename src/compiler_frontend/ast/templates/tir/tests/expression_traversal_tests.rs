@@ -764,6 +764,7 @@ fn template_with_generated_loop_failure(
             header_sites,
             body,
             aggregate_wrapper: None,
+            slot_source: None,
         },
         None,
     ));
@@ -815,6 +816,7 @@ fn mutates_loop_header_body_and_aggregate_wrapper_expression() {
             header_sites,
             body,
             aggregate_wrapper: Some(aggregate_wrapper),
+            slot_source: None,
         },
         None,
     ));
@@ -1320,6 +1322,7 @@ fn collects_dynamic_payloads_conditional_selectors_and_loop_headers() {
             header_sites,
             body: loop_body,
             aggregate_wrapper: Some(aggregate_wrapper),
+            slot_source: None,
         },
         None,
     ));
@@ -1516,6 +1519,7 @@ fn range_loop_header_positions_are_visited_by_mutation_and_collected_by_site_id(
             header_sites,
             body,
             aggregate_wrapper: None,
+            slot_source: None,
         },
         None,
     ));
@@ -2601,6 +2605,7 @@ fn view_walker_reads_loop_header_overlay() {
                 header_sites,
                 body,
                 aggregate_wrapper: None,
+                slot_source: None,
             },
             None,
         ));

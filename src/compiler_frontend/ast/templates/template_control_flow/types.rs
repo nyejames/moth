@@ -13,6 +13,8 @@ use crate::compiler_frontend::ast::numeric_construction::{
     NumericConstructionDomainId, StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
+use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TemplateIrNodeId};
 use crate::compiler_frontend::source::SourceSpan;
 /// Supported template branch selectors.
 #[derive(Clone, Debug)]
@@ -50,6 +52,13 @@ pub(crate) enum TemplateLoopHeader {
         /// The optional independent signed step, evaluated once after the source and its length.
         step: Option<ExprId>,
     },
+    /// A slot-driven loop whose ordered source is a TIR child construction.
+    ///
+    /// The shared header keeps only the ordinary bindings. TIR owns the source child and
+    /// resolved collection type, and runtime handoff converts this into an owned loop source.
+    SlotCollection {
+        bindings: Box<LoopBindings>,
+    },
 }
 
 /// Loop header handoff from the suffix parser to body construction.
@@ -86,6 +95,14 @@ pub(crate) enum TemplateLoopHeaderDraft {
         domain: NumericConstructionDomainId,
         /// Producer-owned deferred range header (retained counter, or the authored operand slots).
         header: Box<DeferredRangeHeader>,
+    },
+
+    /// Slot loop whose key, type and bindings parsed and whose source child is in the TIR store.
+    SlotCollection {
+        bindings: Box<LoopBindings>,
+        key: SlotKey,
+        source: TemplateIrNodeId,
+        output: ConstructionOutput,
     },
 
     /// Collection header whose iterable or step still reaches a pending numeric origin.

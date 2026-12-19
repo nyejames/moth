@@ -307,6 +307,7 @@ fn false_conditional_loop_body_does_not_guarantee_output() {
     let (expressions, const_values, anchor) = expression_fixture();
     let body = plain_text_node("visible");
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional { condition: anchor },
         body: Box::new(body.clone()),
         aggregate_wrapper: None,

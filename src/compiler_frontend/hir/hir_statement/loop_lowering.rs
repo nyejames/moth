@@ -1582,6 +1582,45 @@ impl<'a> HirBuilder<'a> {
         )
     }
 
+    /// Lowers a slot loop whose ordered source has already been evaluated.
+    pub(crate) fn lower_slot_collection_loop_from_value(
+        &mut self,
+        bindings: &LoopBindings,
+        source: HirValueId,
+        collection_type: TypeId,
+        element_type: TypeId,
+        span_ref: &Option<SourceSpan>,
+        emitter: LoopBodyEmitter<
+            '_,
+            impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+        >,
+    ) -> Result<(), HirConstructionFailure> {
+        let runtime =
+            self.create_collection_loop_runtime((collection_type, element_type), None, span_ref)?;
+        let LoopBodyEmitter {
+            first_entry,
+            entered_exit,
+            mut body,
+        } = emitter;
+        let emit_body = |builder: &mut HirBuilder<'_>, runtime: CollectionLoopRuntime<'_>| {
+            let visible_bindings =
+                builder.emit_collection_loop_bindings(bindings, runtime, span_ref)?;
+            builder.with_temporary_local_bindings(visible_bindings, |builder| body(builder))
+        };
+        self.lower_collection_loop_from_value(
+            source,
+            runtime,
+            span_ref,
+            *span_ref,
+            None,
+            LoopBodyEmitter {
+                first_entry,
+                entered_exit,
+                body: emit_body,
+            },
+        )
+    }
+
     /// Builds the one collection-loop CFG shared by statements and runtime templates.
     ///
     /// WHAT: evaluates the source into a compiler temporary, snapshots its length, then either

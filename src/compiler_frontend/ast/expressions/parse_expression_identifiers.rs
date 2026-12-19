@@ -686,6 +686,7 @@ pub(super) fn lower_resolved_declaration_expression(
                 expression_builder,
                 const_values,
                 string_table,
+                path_fork,
                 reference_span,
                 StoredTemplateUse::at_reference(token_stream, stored_template_use),
             )?;
@@ -751,6 +752,7 @@ fn parse_this_reference(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         reference_span,
         StoredTemplateUse::ORDINARY,
     )?;

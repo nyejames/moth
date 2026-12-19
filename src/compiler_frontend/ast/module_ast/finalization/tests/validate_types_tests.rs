@@ -318,6 +318,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
             slot_sites: vec![OwnedRuntimeSlotSite {
                 site: RuntimeSlotSiteId(0),
                 render_root: OwnedRuntimeTemplateNode::Loop {
+                    slot_source: None,
                     header: TemplateLoopHeader::Range {
                         bindings: Box::new(LoopBindings {
                             item: Some(orphan_declaration(&mut expressions)),
@@ -570,6 +571,7 @@ fn owned_runtime_loop_header_type_ids_are_validated_before_inactive_elision() {
     for header in headers {
         validate_owned_handoff_with_orphan_type_id(
             OwnedRuntimeTemplateNode::Loop {
+                slot_source: None,
                 header,
                 body: Box::new(OwnedRuntimeTemplateNode::Sequence {
                     children: Vec::new(),

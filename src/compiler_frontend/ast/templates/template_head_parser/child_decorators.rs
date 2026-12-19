@@ -1239,7 +1239,7 @@ fn resolve_stored_constant_value(
     context: &ScopeContext,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
+    path_fork: &mut PathInternerFork,
     span: Option<SourceSpan>,
 ) -> ChildDecoratorResult<ExprId> {
     let expression = resolve_stored_constant_reference(
@@ -1256,7 +1256,7 @@ fn resolve_stored_constant_value(
         expression_builder,
         context,
         const_values,
-        path_fork,
+        &*path_fork,
     )?;
     let materialized = materialize_constant_template_expression(
         expression_builder.own(expression),
@@ -1264,6 +1264,7 @@ fn resolve_stored_constant_value(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         span,
     )?;
     Ok(materialized.id())
@@ -1310,7 +1311,7 @@ fn resolve_stored_constant_reference(
     context: &ScopeContext,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
+    path_fork: &mut PathInternerFork,
     span: Option<SourceSpan>,
 ) -> ChildDecoratorResult<ExprId> {
     let view = expression_builder.view(expression)?;
@@ -1362,6 +1363,7 @@ fn resolve_stored_constant_reference(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         span,
     )?
     .id())
@@ -1649,8 +1651,13 @@ fn validate_named_only_slots_in_node(
         TemplateIrNodeKind::Conditional { .. }
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            let source = node.kind.slot_source_root();
             if let Some((body, wrapper)) = node.kind.control_roots() {
-                for child in std::iter::once(body).chain(wrapper) {
+                for child in source
+                    .into_iter()
+                    .chain(std::iter::once(body))
+                    .chain(wrapper)
+                {
                     validate_named_only_slots_in_node(
                         store,
                         child,

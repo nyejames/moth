@@ -333,6 +333,12 @@ fn append_public_const_template_pieces(
             | PublicConstTemplatePiece::Member { body, .. } => {
                 append_public_const_template_pieces(union, body);
             }
+            PublicConstTemplatePiece::SlotLoop { source, body, .. } => {
+                append_public_const_template_pieces(union, source);
+                append_public_const_template_pieces(union, body);
+            }
+            PublicConstTemplatePiece::LoopItem { .. }
+            | PublicConstTemplatePiece::LoopIndex { .. } => {}
             PublicConstTemplatePiece::Group { wrappers, body, .. } => {
                 for wrapper in wrappers {
                     append_public_const_template(union, wrapper);

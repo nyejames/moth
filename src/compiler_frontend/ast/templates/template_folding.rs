@@ -128,6 +128,14 @@ pub(crate) trait RequiredCallSiteRewriter {
         inputs: TirSiteInputs<'_>,
     ) -> Result<TirLiveItem, ConstantFoldError>;
 
+    fn ordered_item(
+        &mut self,
+        value: TirOrderedValue,
+        span: Option<SourceSpan>,
+        provenance: &SyntheticInterfaceProvenance,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirLiveItem, ConstantFoldError>;
+
     fn capture_option(
         &mut self,
         expression: ExprId,
@@ -277,6 +285,11 @@ pub(crate) struct TirFoldContext<'a> {
         FxHashMap<TemplateWrapperReference, WrapperSlotRouting>,
     /// Optional executor callback for selected required-call expression sites.
     pub(crate) required_call_rewriter: Option<TirCallExecution<'a>>,
+    /// Slot loops currently open in projected output.
+    ///
+    /// A projected lexical read records the level of the loop that declared its binding, so
+    /// nested loops rebind each read to the right loop after publication.
+    pub(crate) open_slot_loops: u32,
 }
 
 /// Structural no-output is distinct from an emitted empty string for parent wrappers.
@@ -388,6 +401,7 @@ impl<'a> TirFoldContext<'a> {
             source_scope: None,
             prepared_wrapper_slot_routing: FxHashMap::default(),
             required_call_rewriter: None,
+            open_slot_loops: 0,
         }
     }
 }

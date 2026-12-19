@@ -1839,6 +1839,7 @@ fn inherited_wrapper_handoff_injects_through_loop_body_and_aggregate() {
         context,
     );
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         body,
         aggregate_wrapper,
         ..
@@ -2614,6 +2615,7 @@ fn handoff_rejects_mismatched_loop_header_shape() {
             },
             body,
             aggregate_wrapper: None,
+            slot_source: None,
         },
         None,
     ));

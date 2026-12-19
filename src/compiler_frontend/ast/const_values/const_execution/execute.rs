@@ -1714,6 +1714,8 @@ impl ExecutorSiteRewriter<'_> {
                         Source::Folded(shape, view.span())
                     }
                     TemplateBindingValue::Live(item) => Source::Live(item.binding),
+                    TemplateBindingValue::LoopItem { .. }
+                    | TemplateBindingValue::LoopIndex { .. } => continue,
                 };
                 interpreter
                     .budget
@@ -1806,6 +1808,34 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 .unwrap_or_default();
             Ok(Some((TirOrderedValue(value), count, provenance)))
         })
+    }
+
+    fn ordered_item(
+        &mut self,
+        value: TirOrderedValue,
+        span: Option<SourceSpan>,
+        provenance: &SyntheticInterfaceProvenance,
+        inputs: TirSiteInputs<'_>,
+    ) -> Result<TirLiveItem, ConstantFoldError> {
+        self.with_bindings(
+            TirSiteInputs {
+                bindings: &[],
+                ..inputs
+            },
+            |interpreter, _| {
+                interpreter.budget.span = span;
+                interpreter.validate_live_value(value.0, span)?;
+                let metadata_provenance = interpreter
+                    .constants
+                    .metadata(value.0.shape)
+                    .map(|metadata| metadata.synthetic_interface_provenance.clone());
+                let mut provenance = provenance.clone();
+                if let Some(metadata_provenance) = metadata_provenance {
+                    provenance.merge(&metadata_provenance);
+                }
+                Self::live_item(interpreter, value.0, span, &provenance)
+            },
+        )
     }
 
     fn append_ordered_members(

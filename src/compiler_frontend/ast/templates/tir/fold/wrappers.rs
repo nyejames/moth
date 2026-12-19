@@ -109,6 +109,10 @@ pub(super) fn reject_guard_across_skipped_wrapper(
             | FoldedConstTemplatePiece::Group { body, .. } => {
                 reject_guard_across_skipped_wrapper(body)?;
             }
+            FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
+                reject_guard_across_skipped_wrapper(source)?;
+                reject_guard_across_skipped_wrapper(body)?;
+            }
             _ => {}
         }
     }

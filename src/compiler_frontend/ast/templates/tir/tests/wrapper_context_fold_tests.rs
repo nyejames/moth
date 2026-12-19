@@ -83,6 +83,7 @@ fn fold_context<'a>(
         prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings: vec![],
         required_call_rewriter: None,
+        open_slot_loops: 0,
         eager_ordered_types: None,
     }
 }

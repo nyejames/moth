@@ -283,8 +283,13 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
             let mut converted = false;
+            let source = node.kind.slot_source_root();
             if let Some((body, wrapper)) = node.kind.control_roots() {
-                for root in std::iter::once(body).chain(wrapper) {
+                for root in source
+                    .into_iter()
+                    .chain(std::iter::once(body))
+                    .chain(wrapper)
+                {
                     converted |= convert_tir_tree_to_active_slot_plan(
                         root,
                         slot_plan_id,

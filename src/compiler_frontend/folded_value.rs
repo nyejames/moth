@@ -923,6 +923,27 @@ impl TemplateExport<'_, '_> {
                 wrappers: self.patterns(wrappers)?,
                 body: self.pieces(body)?,
             },
+            TemplatePiece::SlotLoop {
+                key,
+                output,
+                source,
+                bindings,
+                body,
+            } => TemplatePiece::SlotLoop {
+                key: self.key(key),
+                output: output.try_map(|type_id| self.type_identity(*type_id))?,
+                source: self.pieces(source)?,
+                bindings: *bindings,
+                body: self.pieces(body)?,
+            },
+            TemplatePiece::LoopItem { role, level } => TemplatePiece::LoopItem {
+                role: *role,
+                level: *level,
+            },
+            TemplatePiece::LoopIndex { role, level } => TemplatePiece::LoopIndex {
+                role: *role,
+                level: *level,
+            },
         })
     }
 

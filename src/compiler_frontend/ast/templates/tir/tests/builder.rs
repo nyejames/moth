@@ -205,6 +205,7 @@ impl<'store> TemplateIrBuilder<'store> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source: None,
             },
             span,
         ))

@@ -318,6 +318,7 @@ pub(crate) fn constant_reference_expression_from_declaration(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     base_span: Option<SourceSpan>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let resolved = reference_expression_from_declaration(
@@ -326,6 +327,7 @@ pub(crate) fn constant_reference_expression_from_declaration(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         base_span,
         StoredTemplateUse::CONSTANT_COMPOSITION,
     )?;
@@ -335,6 +337,7 @@ pub(crate) fn constant_reference_expression_from_declaration(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         base_span,
     )
 }
@@ -353,6 +356,7 @@ pub(crate) fn materialize_constant_template_expression(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     base_span: Option<SourceSpan>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let expression_id = expression.id();
@@ -380,6 +384,7 @@ pub(crate) fn materialize_constant_template_expression(
             expression_builder,
             const_values,
             string_table,
+            path_fork,
             base_span,
         )?
     };
@@ -398,12 +403,17 @@ pub(crate) fn materialize_constant_template_expression(
 }
 
 /// Resolves one authored declaration read, retaining constant content only when its use needs it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "imported slot-loop rebuilds intern fresh binding paths beside the shared read inputs"
+)]
 pub(crate) fn reference_expression_from_declaration(
     reference_arg: &Declaration,
     context: &ScopeContext,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     base_span: Option<SourceSpan>,
     stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -515,6 +525,7 @@ pub(crate) fn reference_expression_from_declaration(
                     expression_builder,
                     const_values,
                     string_table,
+                    path_fork,
                     base_span,
                 )?
             };
@@ -557,12 +568,17 @@ pub(crate) fn reference_expression_from_declaration(
     )?)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "imported slot-loop rebuilds intern fresh binding paths beside the shared read inputs"
+)]
 fn receiver_reference_node(
     reference_arg: &Declaration,
     context: &ScopeContext,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     base_span: Option<SourceSpan>,
     stored_template_use: StoredTemplateUse,
 ) -> Result<AstNode, ExpressionParseError> {
@@ -574,6 +590,7 @@ fn receiver_reference_node(
                 expression_builder,
                 const_values,
                 string_table,
+                path_fork,
                 base_span,
                 stored_template_use,
             )?
@@ -1115,6 +1132,7 @@ fn parse_field_access_with_receiver_access(
             expression_builder,
             const_values,
             string_table,
+            path_fork,
             base_span,
             stored_template_use,
         )?,
@@ -1154,6 +1172,7 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         base_span,
         StoredTemplateUse::ORDINARY,
     )?;

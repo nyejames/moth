@@ -10,6 +10,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateNode,
 };
@@ -575,12 +576,14 @@ impl HirBuilder<'_> {
             }),
             OwnedRuntimeTemplateNode::Loop {
                 header,
+                slot_source,
                 body,
                 aggregate_wrapper: Some(wrapper),
                 span,
             } => self
                 .append_owned_runtime_template_loop(
                     header,
+                    slot_source.as_deref(),
                     body,
                     Some(wrapper),
                     context,
@@ -590,6 +593,7 @@ impl HirBuilder<'_> {
                 .map(|_| ()),
             OwnedRuntimeTemplateNode::Loop {
                 header,
+                slot_source,
                 body,
                 aggregate_wrapper: None,
                 span,
@@ -632,20 +636,29 @@ impl HirBuilder<'_> {
                     body_context.ordered_whole = false;
                     body_context
                 };
-                self.lower_template_loop(
-                    header,
-                    anchor,
-                    span,
-                    LoopBodyEmitter {
-                        first_entry: always.then_some(&mut first),
-                        entered_exit: whole
-                            .is_some_and(|edges| !edges.suffix.is_empty())
-                            .then_some(&mut exit),
-                        body: |builder: &mut HirBuilder<'_>| {
-                            builder.append_ordered_template_node(body, accumulator, body_context)
-                        },
+                let emitter = LoopBodyEmitter {
+                    first_entry: always.then_some(&mut first),
+                    entered_exit: whole
+                        .is_some_and(|edges| !edges.suffix.is_empty())
+                        .then_some(&mut exit),
+                    body: |builder: &mut HirBuilder<'_>| {
+                        builder.append_ordered_template_node(body, accumulator, body_context)
                     },
-                )
+                };
+                if let TemplateLoopHeader::SlotCollection { bindings } = header {
+                    let slot_source = slot_source.as_deref().ok_or_else(invalid_ordered_node)?;
+                    self.lower_slot_collection_loop_source(
+                        slot_source,
+                        bindings,
+                        anchor,
+                        Some(context),
+                        span,
+                        emitter,
+                    )?;
+                } else {
+                    self.lower_template_loop(header, anchor, span, emitter)?;
+                }
+                Ok(())
             }
             _ => Err(invalid_ordered_node()),
         }
@@ -911,7 +924,7 @@ impl HirBuilder<'_> {
         Ok(())
     }
 
-    fn lower_ordered_child(
+    pub(super) fn lower_ordered_child(
         &mut self,
         child: &OwnedRuntimeTemplateNode,
         anchor: ExpressionView<'_>,

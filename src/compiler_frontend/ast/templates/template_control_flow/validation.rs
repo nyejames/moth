@@ -108,6 +108,9 @@ fn validate_runtime_tir_view_node(
         TemplateIrNodeKind::Conditional { .. }
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            if let Some(source) = node.kind.slot_source_root() {
+                validate_runtime_tir_view_node(view, source, expressions, visiting)?;
+            }
             if let Some((body, aggregate_wrapper)) = node.kind.control_roots() {
                 let node_span = node.span;
 
@@ -248,6 +251,12 @@ fn tir_view_subtree_first_escaped_insert(
         TemplateIrNodeKind::Conditional { .. }
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            if let Some(source) = node.kind.slot_source_root()
+                && let Some(site) =
+                    tir_view_subtree_first_escaped_insert(view, source, expressions, visiting)?
+            {
+                return Ok(Some(site));
+            }
             let Some((body, aggregate_wrapper)) = node.kind.control_roots() else {
                 return Ok(None);
             };

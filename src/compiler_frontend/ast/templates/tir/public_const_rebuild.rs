@@ -14,13 +14,16 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributi
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::rc::Rc;
 
-use super::ids::{TemplateIrId, TemplateIrNodeId};
-use super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
+use super::ids::{SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
+use super::node::{
+    TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotLoopSource, TirSlotPlaceholder,
+};
 use super::overlays::TemplateViewContext;
 use super::refs::{TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference};
 use super::store::TemplateIrStore;
 use super::summary::{summarize_existing_root, summarize_with_completed_children};
 use super::view::TemplateTirPhase;
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, LoopBindings};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, StoredConstTemplate,
 };
@@ -31,20 +34,28 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView,
 };
+use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, StoredTemplateKind, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBranchSelector;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    TemplateBranchSelector, TemplateLoopHeader,
+};
 use crate::compiler_frontend::ast::templates::tir::node::InsertRouteSource;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::{
     ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, TemplateOutput,
     TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::value_mode::ValueMode;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::FxHashSet;
 
 /// One value occurrence that selection folded away and rebuild must restore without rendering.
@@ -100,6 +111,9 @@ fn slot_occurrence_exists(
     let Some((first, rest)) = chain.split_first() else {
         return pieces.iter().any(|piece| match piece {
             TemplatePiece::Slot(slot) => slot.key == key,
+            TemplatePiece::SlotLoop { source, body, .. } => {
+                slot_occurrence_exists(source, &[], key) || slot_occurrence_exists(body, &[], key)
+            }
             TemplatePiece::InsertChild { body, .. }
             | TemplatePiece::Member { body, .. }
             | TemplatePiece::Group { body, .. } => slot_occurrence_exists(body, &[], key),
@@ -109,6 +123,9 @@ fn slot_occurrence_exists(
     pieces.iter().any(|piece| match piece {
         TemplatePiece::SuppliedGuard { key: guard, body } if *guard == *first => {
             slot_occurrence_exists(body, rest, key)
+        }
+        TemplatePiece::SlotLoop { source, body, .. } => {
+            slot_occurrence_exists(source, chain, key) || slot_occurrence_exists(body, chain, key)
         }
         TemplatePiece::InsertChild { body, .. }
         | TemplatePiece::Member { body, .. }
@@ -168,6 +185,10 @@ fn local_slot_occurrence_exists(
                     )
                 })
             }
+            FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
+                local_slot_occurrence_exists(store, source, &[], key)
+                    || local_slot_occurrence_exists(store, body, &[], key)
+            }
             FoldedConstTemplatePiece::Member { body, .. }
             | FoldedConstTemplatePiece::Group { body, .. }
             | FoldedConstTemplatePiece::InsertChild { body, .. } => {
@@ -180,6 +201,10 @@ fn local_slot_occurrence_exists(
         FoldedConstTemplatePiece::SuppliedGuard {
             key: guard, body, ..
         } if *guard == *first => local_slot_occurrence_exists(store, body, rest, key),
+        FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
+            local_slot_occurrence_exists(store, source, chain, key)
+                || local_slot_occurrence_exists(store, body, chain, key)
+        }
         FoldedConstTemplatePiece::Member { body, .. }
         | FoldedConstTemplatePiece::Group { body, .. }
         | FoldedConstTemplatePiece::InsertChild { body, .. } => {
@@ -204,6 +229,7 @@ pub(crate) fn rebuild_const_template_reference(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     span: Option<SourceSpan>,
 ) -> Result<Option<Template>, ExpressionParseError> {
     if let Some(ConstValuePayload::Template {
@@ -282,10 +308,12 @@ pub(crate) fn rebuild_const_template_reference(
                 expression_builder: &mut *expression_builder,
                 const_values: &mut *const_values,
                 string_table: &mut *string_table,
+                path_fork: Some(path_fork),
                 span,
                 inert_occurrences: Vec::new(),
                 guard_path: Vec::new(),
                 pending_local_extras: Vec::new(),
+                loop_bindings: Vec::new(),
             }
             .template(&pattern, sites.as_deref())?;
             if let Some(source) = local_source {
@@ -317,16 +345,24 @@ enum LocalChild {
     Group(Option<super::ids::TemplateWrapperSetId>),
 }
 
+#[derive(Clone, Copy)]
+struct LoopBindingContext {
+    item: Option<(PathId, TypeId)>,
+    index: Option<(PathId, TypeId)>,
+}
+
 /// Borrowed services for one rebuild pass.
 struct Rebuild<'a> {
     store: &'a mut TemplateIrStore,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
     string_table: &'a mut StringTable,
+    path_fork: Option<&'a mut PathInternerFork>,
     span: Option<SourceSpan>,
     inert_occurrences: Vec<InertOccurrence>,
     guard_path: Vec<SlotKey>,
     pending_local_extras: Vec<TemplateIrNodeId>,
+    loop_bindings: Vec<LoopBindingContext>,
 }
 
 /// Local folded pieces and their published receiver contract for one local rebuild.
@@ -369,10 +405,12 @@ pub(crate) fn rebuild_local_pattern(
         expression_builder,
         const_values,
         string_table,
+        path_fork: None,
         span: template.span,
         inert_occurrences,
         guard_path: Vec::new(),
         pending_local_extras: Vec::new(),
+        loop_bindings: Vec::new(),
     };
     let output = ir.output;
     let mut root = rebuild.local_root(pieces, output, &mut completed, &mut published_runs)?;
@@ -482,6 +520,54 @@ impl Rebuild<'_> {
                     completed,
                     published_runs,
                 )?,
+                Piece::SlotLoop {
+                    key,
+                    output: loop_output,
+                    source: source_pieces,
+                    item_path,
+                    index_path,
+                    body,
+                    span,
+                } => {
+                    let ConstructionOutput::Ordered {
+                        collection_type,
+                        element_type,
+                    } = loop_output
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Local slot loop projection lost its ordered source output.",
+                        )
+                        .into());
+                    };
+                    let span = span.or(self.span);
+                    let source_root =
+                        self.local_root(source_pieces, loop_output, completed, published_runs)?;
+                    let source = self.push_slot_source_child(source_root, loop_output, span)?;
+                    let item = item_path.map(|path| (path, element_type));
+                    let index = index_path
+                        .map(|path| (path, builtin_type_ids::fixed_scalar(FixedScalar::I32)));
+                    self.loop_bindings.push(LoopBindingContext { item, index });
+                    let body_result = self.local_root(body, output, completed, published_runs);
+                    self.loop_bindings.pop();
+                    let body = body_result?;
+                    self.slot_loop_node(
+                        key,
+                        collection_type,
+                        element_type,
+                        source,
+                        item,
+                        index,
+                        body,
+                        span,
+                    )?
+                }
+                Piece::LoopItem { role, level } => {
+                    self.loop_binding_read(false, level, output, role)?
+                }
+                Piece::LoopIndex { role, level } => {
+                    self.loop_binding_read(true, level, output, role)?
+                }
                 Piece::SuppliedGuard { key, body, span } => {
                     self.guard_path.push(key);
                     let path = self.guard_path.clone();
@@ -538,6 +624,11 @@ impl Rebuild<'_> {
             };
             children.push(node);
         }
+        super::render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper(
+            self.store,
+            &mut children,
+            output,
+        )?;
         Ok(self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence { children },
             self.span,
@@ -850,6 +941,11 @@ impl Rebuild<'_> {
         for piece in pieces {
             children.push(self.piece(piece, output)?);
         }
+        super::render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper(
+            self.store,
+            &mut children,
+            output,
+        )?;
         Ok(self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence { children },
             self.span,
@@ -961,6 +1057,65 @@ impl Rebuild<'_> {
                     None,
                 ))
             }
+            TemplatePiece::SlotLoop {
+                key,
+                output: loop_output,
+                source,
+                bindings,
+                body,
+            } => {
+                let ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                } = ConstructionOutput::from_pattern_output(loop_output)
+                else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Published slot loop pattern lost its ordered source output.",
+                    )
+                    .into());
+                };
+                let source_output = ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                };
+                let source_root = self.pieces_root(source, source_output)?;
+                let source = self.push_slot_source_child(source_root, source_output, self.span)?;
+                let occurrence = self.store.next_slot_occurrence_id();
+                let item = if bindings.item {
+                    Some((self.loop_binding_path("item", occurrence)?, element_type))
+                } else {
+                    None
+                };
+                let index = if bindings.index {
+                    Some((
+                        self.loop_binding_path("index", occurrence)?,
+                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                    ))
+                } else {
+                    None
+                };
+                self.loop_bindings.push(LoopBindingContext { item, index });
+                let body_result = self.pieces_root(body, output);
+                self.loop_bindings.pop();
+                let body = body_result?;
+                self.slot_loop_node(
+                    *key,
+                    collection_type,
+                    element_type,
+                    source,
+                    item,
+                    index,
+                    body,
+                    self.span,
+                )
+            }
+            TemplatePiece::LoopItem { role, level } => {
+                self.loop_binding_read(false, *level, output, *role)
+            }
+            TemplatePiece::LoopIndex { role, level } => {
+                self.loop_binding_read(true, *level, output, *role)
+            }
         }
     }
 
@@ -995,6 +1150,147 @@ impl Rebuild<'_> {
             },
             self.span,
         )))
+    }
+
+    fn push_slot_source_child(
+        &mut self,
+        root: TemplateIrNodeId,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let summary = summarize_existing_root(self.store, root)?;
+        let mut template =
+            TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
+        template.output = output;
+        let template_id = self.store.push_template(template);
+        let child_occurrence = self.store.next_child_template_occurrence_id();
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    template_id,
+                    TemplateTirPhase::Parsed,
+                    TemplateViewContext::default(),
+                ),
+                occurrence_id: child_occurrence,
+            },
+            span,
+        )))
+    }
+
+    fn loop_binding_path(
+        &mut self,
+        role: &str,
+        occurrence: SlotOccurrenceId,
+    ) -> Result<PathId, ExpressionParseError> {
+        let component = self
+            .string_table
+            .intern(&format!("$slot_loop_{role}_{}", occurrence.index()));
+        let Some(path_fork) = self.path_fork.as_deref_mut() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Published slot loop rebuild has no consumer path interner.",
+            )
+            .into());
+        };
+        Ok(path_fork
+            .try_intern_child(PathId::ROOT, component)
+            .ok_or_else(token_lexical::logical_path_capacity)?)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the loop key, source types, source occurrence, bindings and body are distinct authored facts"
+    )]
+    fn slot_loop_node(
+        &mut self,
+        key: SlotKey,
+        collection_type: TypeId,
+        element_type: TypeId,
+        source: TemplateIrNodeId,
+        item: Option<(PathId, TypeId)>,
+        index: Option<(PathId, TypeId)>,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let declaration = |(id, type_id): (PathId, TypeId)| Declaration {
+            id,
+            type_id,
+            type_syntax: None,
+            value_mode: ValueMode::ImmutableOwned,
+            value: DeclarationValue::Absent,
+            binding_span: span,
+            config_contract: None,
+        };
+        let header = TemplateLoopHeader::SlotCollection {
+            bindings: Box::new(LoopBindings {
+                item: item.map(declaration),
+                index: index.map(declaration),
+            }),
+        };
+        let header_sites = self.store.allocate_loop_header_expression_sites(&header);
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Loop {
+                header,
+                header_sites,
+                body,
+                aggregate_wrapper: None,
+                slot_source: Some(TirSlotLoopSource {
+                    key,
+                    source,
+                    collection_type,
+                    element_type,
+                }),
+            },
+            span,
+        )))
+    }
+
+    fn loop_binding_read(
+        &mut self,
+        index: bool,
+        level: u32,
+        output: ConstructionOutput,
+        role: Option<OrderedContributionRole>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let context = self
+            .loop_bindings
+            .get(level as usize)
+            .copied()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Slot loop read reached rebuild without a lexical loop binding.",
+                )
+            })?;
+        let (path, type_id) =
+            if index { context.index } else { context.item }.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Slot loop read reached rebuild without its declared binding.",
+                )
+            })?;
+        let expression = self.expression_builder.reference_with_type_id(
+            path,
+            type_id,
+            self.span,
+            ValueMode::ImmutableOwned,
+            ConstRecordState::RuntimeValue,
+        )?;
+        let mut node = TemplateIrNode::new(
+            TemplateIrNodeKind::DynamicExpression {
+                expression: expression.id(),
+                origin: TemplateSegmentOrigin::Head,
+                site_id: self.store.next_expression_site_id(),
+            },
+            self.span,
+        );
+        let ordered_role = role.or_else(|| {
+            output
+                .is_ordered()
+                .then_some(OrderedContributionRole::StoreOne)
+        });
+        node.ordered_role = ordered_role;
+        Ok(self.store.push_node(node))
     }
 
     fn text(&mut self, value: &ConstStringValue) -> Result<TemplateIrNodeId, ExpressionParseError> {

@@ -707,7 +707,15 @@ fn expand_owned_runtime_template_node<'a>(
             expand_template_branch_selector(selector, context, out)
         }
 
-        OwnedRuntimeTemplateNode::Loop { header, .. } => {
+        OwnedRuntimeTemplateNode::Loop {
+            header,
+            slot_source,
+            ..
+        } => {
+            if let Some(slot_source) = slot_source {
+                validate_type_id(slot_source.collection_type, context)?;
+                validate_type_id(slot_source.element_type, context)?;
+            }
             expand_template_loop_header(header, context, out)
         }
         OwnedRuntimeTemplateNode::LoopHead(head) => {
@@ -778,6 +786,9 @@ fn expand_template_loop_header<'a>(
             if let Some(step) = step {
                 push_expression(*step, context, out);
             }
+        }
+        TemplateLoopHeader::SlotCollection { bindings } => {
+            expand_loop_bindings(bindings, context, out)?;
         }
     }
     Ok(())

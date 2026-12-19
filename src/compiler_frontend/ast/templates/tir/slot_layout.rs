@@ -1200,14 +1200,30 @@ fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
     kind: &TemplateIrNodeKind,
     output: T,
 ) -> impl Iterator<Item = (TemplateIrNodeId, T)> {
-    kind.control_roots()
-        .into_iter()
-        .flat_map(move |(body, wrapper)| {
-            let body_output = wrapper
-                .and_then(|root| store.loop_head(root))
-                .map_or(output, |head| head.aggregate.into());
-            std::iter::once((body, body_output)).chain(wrapper.map(|root| (root, output)))
-        })
+    let source = match kind {
+        TemplateIrNodeKind::Loop {
+            slot_source: Some(slot_source),
+            ..
+        } => Some((
+            slot_source.source,
+            ConstructionOutput::Ordered {
+                collection_type: slot_source.collection_type,
+                element_type: slot_source.element_type,
+            }
+            .into(),
+        )),
+        _ => None,
+    };
+    source.into_iter().chain(
+        kind.control_roots()
+            .into_iter()
+            .flat_map(move |(body, wrapper)| {
+                let body_output = wrapper
+                    .and_then(|root| store.loop_head(root))
+                    .map_or(output, |head| head.aggregate.into());
+                std::iter::once((body, body_output)).chain(wrapper.map(|root| (root, output)))
+            }),
+    )
 }
 
 fn collect_from_node<T>(

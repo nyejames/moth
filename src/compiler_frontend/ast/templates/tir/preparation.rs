@@ -961,10 +961,20 @@ impl PreparationWalk<'_> {
                 TemplateIrNodeKind::Loop {
                     header,
                     header_sites,
+                    slot_source,
                     body,
                     aggregate_wrapper,
                     ..
                 } => {
+                    let mut facts = PreparationFacts::const_value();
+                    if let Some(slot_source) = slot_source {
+                        facts.merge(self.walk_node(
+                            slot_source.source,
+                            view,
+                            loop_binding_paths,
+                            role,
+                        )?);
+                    }
                     let effective_header_override = effective_loop_header_for_view(
                         view,
                         self.expressions,
@@ -972,13 +982,13 @@ impl PreparationWalk<'_> {
                         *header_sites,
                     )?;
                     let effective_header = effective_header_override.as_ref().unwrap_or(header);
-                    let mut facts = self.walk_loop_header(
+                    facts.merge(self.walk_loop_header(
                         view,
                         effective_header,
                         node.span,
                         loop_binding_paths,
                         role,
-                    )?;
+                    )?);
                     let body_binding_paths =
                         loop_body_const_evaluation_bindings(effective_header, loop_binding_paths);
                     let body_facts = self.walk_node(*body, view, &body_binding_paths, role)?;
@@ -1618,6 +1628,7 @@ impl PreparationWalk<'_> {
                     }
                 })
             }
+            TemplateLoopHeader::SlotCollection { .. } => None,
         };
 
         if matches!(self.mode, TemplatePreparationMode::ConstRequired)

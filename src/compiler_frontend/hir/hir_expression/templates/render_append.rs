@@ -5,6 +5,7 @@
 //! WHY: template control flow and aggregate wrapping share the same HIR concatenation semantics,
 //! and runtime slot source/site plans use that path after AST routing and validation.
 
+use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValuePayload,
 };
@@ -18,11 +19,12 @@ use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
 use crate::compiler_frontend::ast::templates::{
-    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff,
-    OwnedRuntimeTemplateNode,
+    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotLoopSource, OwnedRuntimeTemplateBody,
+    OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -393,11 +395,13 @@ impl<'a> HirBuilder<'a> {
 
             OwnedRuntimeTemplateNode::Loop {
                 header,
+                slot_source,
                 body,
                 aggregate_wrapper,
                 span,
             } => self.append_owned_runtime_template_loop(
                 header,
+                slot_source.as_deref(),
                 body,
                 aggregate_wrapper.as_deref(),
                 append_context,
@@ -599,9 +603,42 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
+    pub(super) fn lower_slot_collection_loop_source(
+        &mut self,
+        slot_source: &OwnedRuntimeSlotLoopSource,
+        bindings: &LoopBindings,
+        anchor: ExpressionView<'_>,
+        parent: Option<RuntimeTemplateAppendContext<'_>>,
+        span_ref: &Option<SourceSpan>,
+        emitter: LoopBodyEmitter<
+            '_,
+            impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+        >,
+    ) -> Result<(), HirConstructionFailure> {
+        let parent = parent.map(RuntimeTemplateAppendContext::without_output_tracking);
+        let mut lowered =
+            self.lower_ordered_child(&slot_source.source, anchor, parent, span_ref)?;
+        self.flush_expression_prelude(&mut lowered.prelude)?;
+        let collection_type = self.lower_type_id(slot_source.collection_type)?;
+        let element_type = self.lower_type_id(slot_source.element_type)?;
+        self.lower_slot_collection_loop_from_value(
+            bindings,
+            lowered.value,
+            collection_type,
+            element_type,
+            span_ref,
+            emitter,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a slot loop adds its owned source beside the shared loop append inputs"
+    )]
     pub(super) fn append_owned_runtime_template_loop(
         &mut self,
         header: &TemplateLoopHeader,
+        slot_source: Option<&OwnedRuntimeSlotLoopSource>,
         body: &OwnedRuntimeTemplateNode,
         aggregate_wrapper: Option<&OwnedRuntimeTemplateNode>,
         append_context: RuntimeTemplateAppendContext<'_>,
@@ -726,7 +763,23 @@ impl<'a> HirBuilder<'a> {
                 Ok(())
             },
         };
-        self.lower_template_loop(header, append_context.anchor, span_ref, emitter)?;
+        if let TemplateLoopHeader::SlotCollection { bindings } = header {
+            let slot_source = slot_source.ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "A runtime slot loop lacked its ordered source construction.",
+                )
+            })?;
+            self.lower_slot_collection_loop_source(
+                slot_source,
+                bindings,
+                append_context.anchor,
+                Some(append_context),
+                span_ref,
+                emitter,
+            )?;
+        } else {
+            self.lower_template_loop(header, append_context.anchor, span_ref, emitter)?;
+        }
         let binding = super::append_context::LoopAggregate {
             local: aggregate,
             parent: append_context.loop_aggregate,
@@ -836,6 +889,11 @@ impl<'a> HirBuilder<'a> {
                 span,
                 emitter,
             ),
+            TemplateLoopHeader::SlotCollection { .. } => Err(InfrastructureFailure::internal(
+                CompilerStage::HirConstruction,
+                "A slot loop reached header dispatch instead of lowering its owned source.",
+            )
+            .into()),
         }
     }
 

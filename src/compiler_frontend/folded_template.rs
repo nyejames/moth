@@ -13,6 +13,7 @@ use std::hash::Hash;
 
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -162,6 +163,13 @@ pub(crate) struct SlotReceiver<L: TemplateLeaves> {
 /// WHY: a guard keeps its authored body so a consumer that applies the wrapper again resolves
 /// presence against its own routed contributions. A group keeps its decoration and its own fixed
 /// capacity, and a member stays one element even when it contains open slots.
+/// Which lexical bindings a published slot loop introduces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TemplateLoopBindings {
+    pub(crate) item: bool,
+    pub(crate) index: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     Text(L::Text),
@@ -192,6 +200,24 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         output: TemplateOutput<L::Type>,
         wrappers: Vec<ConstTemplatePattern<L>>,
         body: Vec<TemplatePiece<L>>,
+    },
+    /// A structural slot loop retaining its source construction and one loop body.
+    SlotLoop {
+        key: L::Key,
+        output: TemplateOutput<L::Type>,
+        source: Vec<TemplatePiece<L>>,
+        bindings: TemplateLoopBindings,
+        body: Vec<TemplatePiece<L>>,
+    },
+    /// Item read of the enclosing slot loop at `level`, counted from the outermost loop.
+    LoopItem {
+        role: Option<OrderedContributionRole>,
+        level: u32,
+    },
+    /// Index read of the enclosing slot loop at `level`, counted from the outermost loop.
+    LoopIndex {
+        role: Option<OrderedContributionRole>,
+        level: u32,
     },
 }
 
@@ -269,6 +295,11 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
         TemplatePiece::InsertChild { body, .. }
         | TemplatePiece::SuppliedGuard { body, .. }
         | TemplatePiece::Member { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
+        TemplatePiece::SlotLoop { source, body, .. } => {
+            cloned_slice_bytes(source, local_piece_bytes)
+                .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
+        }
+        TemplatePiece::LoopItem { .. } | TemplatePiece::LoopIndex { .. } => 0,
         TemplatePiece::Group { wrappers, body, .. } => cloned_slice_bytes(body, local_piece_bytes)
             .saturating_add(cloned_slice_bytes(
                 wrappers,
@@ -312,7 +343,10 @@ fn visit_piece_types(
 ) {
     for piece in pieces {
         match piece {
-            TemplatePiece::Text(_) | TemplatePiece::Provenance(_) => {}
+            TemplatePiece::Text(_)
+            | TemplatePiece::Provenance(_)
+            | TemplatePiece::LoopItem { .. }
+            | TemplatePiece::LoopIndex { .. } => {}
             TemplatePiece::Splice(value) => value.visit_type_identities(visitor),
             TemplatePiece::Slot(slot) => {
                 if let Some(default) = &slot.default {
@@ -343,6 +377,16 @@ fn visit_piece_types(
                 for wrapper in wrappers {
                     wrapper.visit_type_identities(visitor);
                 }
+                visit_piece_types(body, visitor);
+            }
+            TemplatePiece::SlotLoop {
+                output,
+                source,
+                body,
+                ..
+            } => {
+                output.visit(&mut |identity| identity.visit(visitor));
+                visit_piece_types(source, visitor);
                 visit_piece_types(body, visitor);
             }
         }

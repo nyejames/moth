@@ -126,7 +126,8 @@ pub(crate) fn loop_body_const_evaluation_bindings(
     let mut paths = inherited_loop_binding_paths.to_vec();
     match header {
         TemplateLoopHeader::Range { bindings, .. }
-        | TemplateLoopHeader::Collection { bindings, .. } => {
+        | TemplateLoopHeader::Collection { bindings, .. }
+        | TemplateLoopHeader::SlotCollection { bindings } => {
             collect_loop_binding_paths(bindings, &mut paths)
         }
         TemplateLoopHeader::Conditional { .. } => {}

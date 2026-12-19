@@ -501,6 +501,14 @@ unit_code! {
         SpreadRequiresCompletedValue = 50,
         SecondHeadReceiver = 51,
         OpenHeadWrapperRequiresBody = 52,
+        SlotLoopMissingCollectionType = 53,
+        SlotLoopMapSource = 54,
+        SlotLoopFixedCapacitySource = 55,
+        SlotLoopSourceNotCollection = 56,
+        SlotLoopFallbackNotAllowed = 57,
+        SlotLoopStepNotSupported = 58,
+        SlotLoopUnsupportedOperation = 59,
+        SlotLoopSharedHead = 60,
     }
 }
 
@@ -685,6 +693,30 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
                 (Self::OpenHeadWrapperRequiresBody, None, None)
             }
+            InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
+                (Self::SlotLoopMissingCollectionType, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopMapSource => {
+                (Self::SlotLoopMapSource, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopFixedCapacitySource => {
+                (Self::SlotLoopFixedCapacitySource, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopSourceNotCollection => {
+                (Self::SlotLoopSourceNotCollection, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed => {
+                (Self::SlotLoopFallbackNotAllowed, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopStepNotSupported => {
+                (Self::SlotLoopStepNotSupported, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation => {
+                (Self::SlotLoopUnsupportedOperation, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopSharedHead => {
+                (Self::SlotLoopSharedHead, None, None)
+            }
             InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
                 Self::OrderedConstruction,
                 None,
@@ -833,6 +865,26 @@ impl InvalidTemplateStructureCode {
             Self::OpenHeadWrapperRequiresBody => {
                 InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody
             }
+            Self::SlotLoopMissingCollectionType => {
+                InvalidTemplateStructureReason::SlotLoopMissingCollectionType
+            }
+            Self::SlotLoopMapSource => InvalidTemplateStructureReason::SlotLoopMapSource,
+            Self::SlotLoopFixedCapacitySource => {
+                InvalidTemplateStructureReason::SlotLoopFixedCapacitySource
+            }
+            Self::SlotLoopSourceNotCollection => {
+                InvalidTemplateStructureReason::SlotLoopSourceNotCollection
+            }
+            Self::SlotLoopFallbackNotAllowed => {
+                InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed
+            }
+            Self::SlotLoopStepNotSupported => {
+                InvalidTemplateStructureReason::SlotLoopStepNotSupported
+            }
+            Self::SlotLoopUnsupportedOperation => {
+                InvalidTemplateStructureReason::SlotLoopUnsupportedOperation
+            }
+            Self::SlotLoopSharedHead => InvalidTemplateStructureReason::SlotLoopSharedHead,
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },

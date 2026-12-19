@@ -570,8 +570,16 @@ pub(super) fn visit_wrapper_occurrences(
         TemplateIrNodeKind::Loop {
             body,
             aggregate_wrapper,
+            slot_source,
             ..
-        } => (*body, *aggregate_wrapper),
+        } => {
+            if let Some(slot_source) = slot_source
+                && descend(slot_source.source)?
+            {
+                return Ok(true);
+            }
+            (*body, *aggregate_wrapper)
+        }
         TemplateIrNodeKind::RetainedNumericIntake(role) if role.completes_into_control_flow() => {
             match *role {
                 RetainedNumericIntakeRole::ConditionalLoopCondition {

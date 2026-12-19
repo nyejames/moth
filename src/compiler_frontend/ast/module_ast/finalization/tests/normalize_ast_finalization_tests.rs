@@ -663,6 +663,7 @@ fn finalization_normalizes_loop_header_payloads_into_expression_overlay() {
                 header_sites,
                 body: loop_body,
                 aggregate_wrapper: None,
+                slot_source: None,
             },
             None,
         ));

@@ -92,6 +92,17 @@ Median `moth check` wall time over nine runs on the same host follows. Each wrap
 | 256 | 19.9 | 19.6 |
 | 1,024 | 60.6 | 46.1 |
 
+## Phase 8A.2 witness
+
+The compiler accepts the final spelling `[loop from key [T] |item, index|:...]` before the public cutover. `from` counts as a slot source only directly after `loop` and before `[`, a key or a positive position. A key followed by anything other than `[` reports the missing collection type. A bare `from` remains an ordinary name until 8B reserves it.
+
+- The TIR `Loop` node owns the source as an ordered `[T]` child construction holding one slot occurrence with no default. The shared header keeps only its bindings. Schema, routing, composition, capture and folding treat the source like any other value consumer, so element versus splice follows `[T]` and caller arguments are captured once in written order.
+- Publication adds one structural loop piece holding the projected source, the binding flags and one body, plus item and index reads. Each read records the nesting level of its loop, so nested loops rebind correctly after import. The projected source keeps forwarded keys and already bound contributions. Rebuild creates fresh bindings and uses the shared aggregate wrapper for text output only.
+- `slot_loop_local` and `slot_loop_publication` render each imported application beside its local twin. They cover zero elements, one empty text, several strings, grouping, splices, named and positional sources, guarded sources, a body slot also used outside the loop, sibling loops, nested loops, forwarding with and without a fill, completed applications, facades, ordered results that splice or keep rows, constant and runtime inputs and the effect count of a style supplied beside an empty source.
+- Negative cases reject a missing, map or fixed source type, a fallback, a `by` step and a slot loop sharing its head with values or a receiver. Publication would lose that shared prefix, so 8A.2 rejects it uniformly for local and imported wrappers.
+- An item operation such as `[cell.length()]` still reports the general constant loop-body diagnostic at `loop`. 8B.2 owns the targeted V1 diagnostic at the operation.
+- A function containing six or more runtime ordered loops took seconds to check. The same growth reproduces on the baseline with ordinary loops and is the queued borrow-validation slowdown with nested ordered constructions. The publication case keeps its rendered lines in constants and its runtime probes in separate functions.
+
 ## Integration probes
 
 | V1 target | Required check |

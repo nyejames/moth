@@ -1175,6 +1175,22 @@ pub enum InvalidTemplateStructureReason {
     SpreadRequiresCompletedValue,
     SecondHeadReceiver,
     OpenHeadWrapperRequiresBody,
+    /// A slot loop omitted or left empty its mandatory collection type annotation.
+    SlotLoopMissingCollectionType,
+    /// A slot loop names a map source instead of a growable ordered collection.
+    SlotLoopMapSource,
+    /// A slot loop names a fixed-capacity collection instead of a growable one.
+    SlotLoopFixedCapacitySource,
+    /// A slot loop names a type that is not an ordered collection.
+    SlotLoopSourceNotCollection,
+    /// A slot loop source carried a fallback value.
+    SlotLoopFallbackNotAllowed,
+    /// A slot loop source carried a `by` step.
+    SlotLoopStepNotSupported,
+    /// A slot-loop body performs an operation V1 cannot publish or rebuild.
+    SlotLoopUnsupportedOperation,
+    /// A slot loop shares its template head with values, spreads or a receiver.
+    SlotLoopSharedHead,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },

@@ -1400,6 +1400,7 @@ impl TemplateIrStore {
                     header_sites,
                     body,
                     aggregate_wrapper,
+                    slot_source: None,
                 }
             }
 
@@ -1584,6 +1585,7 @@ impl TemplateIrStore {
             header_sites: render_data.header_sites,
             body: render_data.body,
             aggregate_wrapper: render_data.aggregate_wrapper,
+            slot_source: None,
         };
 
         self.retained_range_headers[header_index].state = NumericTemplateIntakeState::Installed;
@@ -1752,6 +1754,7 @@ impl TemplateIrStore {
             header_sites,
             body,
             aggregate_wrapper,
+            slot_source: None,
         };
 
         self.retained_collection_headers[header_index].state =
@@ -1874,6 +1877,7 @@ impl TemplateIrStore {
             header_sites,
             body: render_data.body,
             aggregate_wrapper: render_data.aggregate_wrapper,
+            slot_source: None,
         };
 
         self.retained_range_headers[header_index].state = NumericTemplateIntakeState::Installed;

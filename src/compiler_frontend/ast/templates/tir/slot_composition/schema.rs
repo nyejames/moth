@@ -788,12 +788,22 @@ pub(in crate::compiler_frontend::ast::templates) fn rewrite_slot_control(
     let Some((body, wrapper)) = node.kind.control_roots() else {
         return Ok(None);
     };
+    let slot_source = node.kind.slot_source_root();
     let updated_body = rewrite(store, body)?;
     let updated_wrapper = wrapper.map(|root| rewrite(store, root)).transpose()?;
-    if body == updated_body && wrapper == updated_wrapper {
+    let updated_slot_source = slot_source.map(|root| rewrite(store, root)).transpose()?;
+    if body == updated_body && wrapper == updated_wrapper && slot_source == updated_slot_source {
         return Ok(None);
     }
-    derive_slot_control(store, source, node, updated_body, updated_wrapper).map(Some)
+    derive_slot_control_with_source(
+        store,
+        source,
+        node,
+        updated_body,
+        updated_wrapper,
+        updated_slot_source,
+    )
+    .map(Some)
 }
 
 /// Structural derivation preserves occurrence metadata and authored header
@@ -801,19 +811,44 @@ pub(in crate::compiler_frontend::ast::templates) fn rewrite_slot_control(
 pub(super) fn derive_slot_control(
     store: &mut TemplateIrStore,
     source: TemplateIrNodeId,
+    node: TemplateIrNode,
+    updated_body: TemplateIrNodeId,
+    updated_wrapper: Option<TemplateIrNodeId>,
+) -> SlotSchemaResult<TemplateIrNodeId> {
+    let slot_source = node.kind.slot_source_root();
+    derive_slot_control_with_source(
+        store,
+        source,
+        node,
+        updated_body,
+        updated_wrapper,
+        slot_source,
+    )
+}
+
+fn derive_slot_control_with_source(
+    store: &mut TemplateIrStore,
+    source: TemplateIrNodeId,
     mut node: TemplateIrNode,
     updated_body: TemplateIrNodeId,
     updated_wrapper: Option<TemplateIrNodeId>,
+    updated_slot_source: Option<TemplateIrNodeId>,
 ) -> SlotSchemaResult<TemplateIrNodeId> {
     match &mut node.kind {
         TemplateIrNodeKind::Conditional { body, .. } => *body = updated_body,
         TemplateIrNodeKind::Loop {
             body,
             aggregate_wrapper,
+            slot_source,
             ..
         } => {
             *body = updated_body;
             *aggregate_wrapper = updated_wrapper;
+            if let (Some(slot_source), Some(updated_slot_source)) =
+                (slot_source.as_mut(), updated_slot_source)
+            {
+                slot_source.source = updated_slot_source;
+            }
         }
         TemplateIrNodeKind::RetainedNumericIntake(role) => {
             let (body, unit) = role.control_parts_mut().unwrap_or_else(|| {

@@ -910,6 +910,33 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 construction_context.record_loop(header, body_node_id, input.span);
             }
 
+            TemplateLoopHeaderDraft::SlotCollection {
+                bindings,
+                key,
+                source,
+                output,
+            } => {
+                let ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                } = output
+                else {
+                    return Err(TemplateError::from(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "a slot-loop source child did not carry an ordered collection output",
+                    )));
+                };
+                construction_context.record_slot_loop(
+                    bindings,
+                    key,
+                    source,
+                    collection_type,
+                    element_type,
+                    body_node_id,
+                    input.span,
+                );
+            }
+
             TemplateLoopHeaderDraft::RetainedCondition { domain, deferred } => {
                 construction_context.record_retained_loop_condition(
                     domain,
@@ -1892,6 +1919,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             self.expression_builder,
             self.const_values,
             self.string_table,
+            self.path_fork,
             span,
         )?;
         let expression = self.expression_builder.view_owned(expression)?;

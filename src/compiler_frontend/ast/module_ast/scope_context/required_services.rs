@@ -155,6 +155,7 @@ impl ScopeContext {
             external_package_registry: Some(self.shared.external_package_registry.as_ref()),
             prepared_wrapper_slot_routing: FxHashMap::default(),
             required_call_rewriter: None,
+            open_slot_loops: 0,
         }
     }
 }

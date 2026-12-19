@@ -330,6 +330,7 @@ where
         TemplateIrNodeKind::Loop {
             header,
             header_sites,
+            slot_source,
             body,
             aggregate_wrapper,
             ..
@@ -339,6 +340,15 @@ where
                 visit_loop_header(view, expressions, header, *header_sites, &mut state.visitor)?
             {
                 (state.visitor)(TemplatePayload::LoopFailure(failure_site))?;
+            }
+            if let Some(slot_source) = slot_source {
+                walk_node(
+                    state,
+                    view,
+                    slot_source.source,
+                    active_slot_plan,
+                    injection.as_deref_mut(),
+                )?;
             }
             walk_node(
                 state,
@@ -679,6 +689,10 @@ fn visit_loop_header<'expressions>(
             visit_expression(view, expressions, site, *condition, visitor)?;
             Ok(None)
         }
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(None),
         (
             TemplateLoopHeader::Collection { iterable, step, .. },
             TemplateLoopHeaderExpressionSites::Collection {

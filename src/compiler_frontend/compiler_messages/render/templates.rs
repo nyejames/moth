@@ -686,6 +686,30 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
             "A compile-time template cannot export this unresolved `$supplied` guard: its guarded content produces no compile-time output, so the wrapper that applies only when that content emits output is dropped from the projection. Keep the guard outside output-conditioned wrappers.".to_string()
         }
+        InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
+            "A slot loop needs a growable ordered collection type such as `[String]` after its source key.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopMapSource => {
+            "A slot loop cannot iterate a map. Use a growable ordered collection such as `[String]`.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopFixedCapacitySource => {
+            "A slot loop requires a growable ordered collection; fixed-capacity collections are not supported.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopSourceNotCollection => {
+            "A slot loop source type must be a growable ordered collection such as `[String]`.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed => {
+            "A slot loop source cannot have a fallback. Supply the collection when applying the wrapper.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopStepNotSupported => {
+            "A slot loop does not support a `by` step.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopSharedHead => {
+            "A slot loop cannot share its template head with values or a receiver yet. Put the loop in its own template, for example `[:P[loop from [String] |item|:[item]]]`.".to_string()
+        }
+        InvalidTemplateStructureReason::SlotLoopUnsupportedOperation => {
+            "This operation on a slot-loop item or index is not supported in a reusable wrapper. Prepare the value with an ordinary loop before applying the wrapper.".to_string()
+        }
         InvalidTemplateStructureReason::OrderedConstruction { restriction } => {
             ordered_construction_restriction_message(restriction).to_owned()
         }

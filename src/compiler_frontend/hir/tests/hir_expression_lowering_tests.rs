@@ -272,6 +272,7 @@ fn runtime_template_range_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Range {
             bindings: Box::new(bindings),
             range: Box::new(range),
@@ -309,6 +310,7 @@ fn runtime_template_collection_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Collection {
             bindings: Box::new(bindings),
             iterable,
@@ -345,6 +347,7 @@ fn runtime_template_conditional_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional { condition },
         body: Box::new(body),
         aggregate_wrapper: Some(Box::new(aggregate_wrapper)),

@@ -6,7 +6,9 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstantFoldRefusalReason, FoldRequirement, FoldServices, concrete_payload_text, constant_fold,
     fold_expression_with_bindings,
 };
-use crate::compiler_frontend::ast::const_values::const_execution::TirCollectionCapture;
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    TirCollectionCapture, TirOrderedValue,
+};
 use crate::compiler_frontend::ast::const_values::store::PlainTextCursor;
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
@@ -21,13 +23,14 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     build_range_iteration_bindings, const_collection_items, const_collection_step,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    FoldInterrupt, FoldStep, FoldedCondition, TemplateEmission, TemplateFoldResult, TirFoldContext,
-    TirSiteInputs, fold_condition_with_provenance, resolve_fold_bindings_in_expression,
-    selected_option_capture_payload_with_provenance,
+    FoldInterrupt, FoldStep, FoldedCondition, OrderedTemplateItems, TemplateEmission,
+    TemplateFoldResult, TirFoldContext, TirSiteInputs, fold_condition_with_provenance,
+    resolve_fold_bindings_in_expression, selected_option_capture_payload_with_provenance,
 };
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
-    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
+    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotLoopSource,
 };
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -40,6 +43,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::super::capacity_proof::prove_skipped_body;
 use super::estimate::{
@@ -50,8 +54,8 @@ use super::estimate::{
 };
 use super::reducer::{
     FoldInsertion, FoldOutputState, FoldTraversalInput, SlotFoldReplay, build_emission_from_buffer,
-    capture_slot_sources, charge_template_iteration, expression_provenance, fold_tir_node,
-    fold_tir_node_into_buffer, fold_tir_sequence,
+    capture_slot_sources, charge_template_iteration, expression_provenance, fold_slot_loop_source,
+    fold_tir_node, fold_tir_node_into_buffer, fold_tir_sequence,
 };
 use super::wrappers::{
     append_template_result_to_buffer, fold_tir_aggregate_wrapper,
@@ -473,6 +477,7 @@ pub(super) fn fold_tir_loop(
     header_sites: TemplateLoopHeaderExpressionSites,
     body_id: TemplateIrNodeId,
     aggregate_wrapper: Option<TemplateIrNodeId>,
+    slot_source: Option<&TirSlotLoopSource>,
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
     fold_input: &FoldTraversalInput<'_, '_>,
@@ -1022,6 +1027,242 @@ pub(super) fn fold_tir_loop(
                 }
             }
 
+            (aggregate_state, estimated_aggregate)
+        }
+        TemplateLoopHeader::SlotCollection { bindings } => {
+            let slot_source = slot_source.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "TIR fold: slot loop header lost its TIR source.",
+                )
+            })?;
+            if fold_input.projection_enabled {
+                let source_result =
+                    fold_slot_loop_source(slot_source.source, fold_context, fold_input)?;
+                let TemplateFoldResult {
+                    emission: source_emission,
+                    provenance: source_provenance,
+                    projection_pieces: source_projection,
+                    refusal: source_refusal,
+                } = source_result;
+                output_state.merge_provenance(&source_provenance)?;
+                if let Some(reason) = source_refusal {
+                    output_state.refusal = Some(reason);
+                    return Ok(());
+                }
+                let TemplateEmission::Collection { .. } = source_emission else {
+                    return Err(templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
+                        loop_span,
+                    )
+                    .into());
+                };
+                let source_pieces = source_projection.ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "TIR fold: slot-loop source projection lost its pieces.",
+                    )
+                })?;
+                let body_output = if stream {
+                    output_state.construction_output()
+                } else {
+                    aggregate_output
+                };
+                let mut body_state =
+                    FoldOutputState::for_output(body_output, 0, fold_context, fold_input);
+                let level = fold_context.open_slot_loops;
+                let mut projected_bindings = Vec::new();
+                if let Some(item) = &bindings.item {
+                    projected_bindings.push(TemplateFoldBinding {
+                        path: item.id,
+                        value: TemplateBindingValue::LoopItem { loop_span, level },
+                    });
+                }
+                if let Some(index) = &bindings.index {
+                    projected_bindings.push(TemplateFoldBinding {
+                        path: index.id,
+                        value: TemplateBindingValue::LoopIndex { loop_span, level },
+                    });
+                }
+                let previous_bindings = fold_context.push_bindings(projected_bindings);
+                fold_context.open_slot_loops = level + 1;
+                let body_result = fold_tir_node_into_buffer(
+                    body_id,
+                    &mut body_state,
+                    fold_context,
+                    fold_input,
+                    insertion,
+                );
+                fold_context.open_slot_loops = level;
+                fold_context.restore_bindings(previous_bindings);
+                body_result?;
+                output_state.merge_provenance(&body_state.provenance)?;
+                if let Some(reason) = body_state.refusal.take() {
+                    output_state.refusal = Some(reason);
+                    return Ok(());
+                }
+                let body_pieces = body_state.projection_pieces.take().unwrap_or_default();
+                output_state.append_slot_loop(
+                    slot_source.key,
+                    ConstructionOutput::Ordered {
+                        collection_type: slot_source.collection_type,
+                        element_type: slot_source.element_type,
+                    },
+                    source_pieces,
+                    bindings.item.as_ref().map(|binding| binding.id),
+                    bindings.index.as_ref().map(|binding| binding.id),
+                    body_pieces,
+                    loop_span,
+                )?;
+                return Ok(());
+            }
+            let source_result =
+                fold_slot_loop_source(slot_source.source, fold_context, fold_input)?;
+            let TemplateFoldResult {
+                emission,
+                provenance,
+                refusal,
+                ..
+            } = source_result;
+            output_state.merge_provenance(&provenance)?;
+            if let Some(reason) = refusal {
+                output_state.refusal = Some(reason);
+                return Ok(());
+            }
+            let TemplateEmission::Collection { items, .. } = emission else {
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
+                    loop_span,
+                )
+                .into());
+            };
+            enum SlotLoopSourceItems {
+                Folded(Vec<ConstValueId>),
+                Live(Vec<TirOrderedValue>),
+            }
+            let source_items = match items {
+                OrderedTemplateItems::Folded(items) => SlotLoopSourceItems::Folded(items.values),
+                OrderedTemplateItems::Live(items) => SlotLoopSourceItems::Live(items),
+            };
+            let source_len = match &source_items {
+                SlotLoopSourceItems::Folded(values) => values.len(),
+                SlotLoopSourceItems::Live(values) => values.len(),
+            };
+            output_state.record_selected_provenance(&provenance)?;
+            let mut cursor = ConstCollectionCursor::new(
+                source_len,
+                1,
+                fold_context.template_const_loop_iteration_limit,
+                None,
+                loop_span,
+            )?;
+            let estimated_iterations = estimated_collection_iteration_count(
+                source_len,
+                1,
+                fold_context.template_const_loop_iteration_limit,
+            );
+            let estimated_aggregate = bounded_output_estimate(
+                estimate_loop_aggregate_bytes(body_estimate, estimated_iterations),
+                fold_context.template_output_limits.as_ref(),
+            );
+            let mut aggregate_state = FoldOutputState::for_output(
+                aggregate_output,
+                estimated_aggregate,
+                fold_context,
+                fold_input,
+            );
+            while let Some(index) = cursor.next_index()? {
+                let item_value = match &source_items {
+                    SlotLoopSourceItems::Folded(values) => {
+                        let value = *values.get(index).ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "TIR fold: slot-loop source index left the folded collection.",
+                            )
+                        })?;
+                        let value_type = fold_context
+                            .const_values
+                            .metadata(value)
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::ConstantEvaluation,
+                                    "TIR fold: slot-loop source item lost its constant metadata.",
+                                )
+                            })?
+                            .type_id;
+                        let item_expression = fold_context
+                            .expression_builder
+                            .constant(value, value_type, loop_span, ValueMode::ImmutableOwned)?
+                            .id();
+                        Some(TemplateBindingValue::Folded(item_expression))
+                    }
+                    SlotLoopSourceItems::Live(values) => {
+                        if bindings.item.is_none() {
+                            None
+                        } else {
+                            let value = *values.get(index).ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::ConstantEvaluation,
+                                    "TIR fold: slot-loop source index left the live collection.",
+                                )
+                            })?;
+                            let item = fold_context
+                                .required_call_rewriter
+                                .as_mut()
+                                .and_then(|execution| execution.body_rewriter())
+                                .ok_or_else(|| {
+                                    InfrastructureFailure::internal(
+                                        CompilerStage::ConstantEvaluation,
+                                        "TIR fold: slot-loop live source lost its executor.",
+                                    )
+                                })?
+                                .ordered_item(
+                                    value,
+                                    loop_span,
+                                    &provenance,
+                                    TirSiteInputs {
+                                        expression_builder: fold_context.expression_builder,
+                                        const_values: fold_context.const_values,
+                                        string_table: fold_context.string_table,
+                                        source_scope: fold_context.source_scope,
+                                        bindings: &[],
+                                    },
+                                )?;
+                            output_state.record_selected_provenance(&item.provenance)?;
+                            Some(TemplateBindingValue::Live(item))
+                        }
+                    }
+                };
+                add_ast_counter(AstCounter::TemplateFoldLoopIterations, 1);
+                let iteration_bindings = build_collection_iteration_bindings(
+                    bindings,
+                    item_value,
+                    index,
+                    &provenance,
+                    fold_context.expression_builder,
+                    fold_context.const_values,
+                )?;
+                let iteration_output = if stream {
+                    &mut *output_state
+                } else {
+                    &mut aggregate_state
+                };
+                enter(fold_context, iteration_output)?;
+                if iteration_output.refusal.is_some() {
+                    break;
+                }
+                fold_tir_loop_iteration(
+                    body_id,
+                    iteration_bindings,
+                    fold_context,
+                    iteration_output,
+                    fold_input,
+                    insertion,
+                )?;
+                if iteration_output.refusal.is_some() {
+                    break;
+                }
+            }
             (aggregate_state, estimated_aggregate)
         }
     };

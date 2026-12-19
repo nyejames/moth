@@ -1,0 +1,2 @@
+cells #String = [loop from rows |row|:[row]]
+~[:[cells:]]

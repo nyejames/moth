@@ -1414,6 +1414,7 @@ fn parse_head_items(
                         expression_builder,
                         const_values,
                         string_table,
+                        path_fork,
                         span.anchor,
                     )?,
                     None,
@@ -1504,6 +1505,8 @@ fn parse_head_items(
 
                 let body_mode = parse_loop_suffix(
                     token_stream,
+                    head_state.has_spread
+                        || head_state.seen_tags.intersects(TemplateHeadTag::EXPRESSION),
                     context,
                     type_interner,
                     expression_builder,
@@ -1612,6 +1615,7 @@ fn parse_head_items(
                             expression_builder,
                             const_values,
                             string_table,
+                            path_fork,
                             value_span,
                         )?;
                         rebuilt_template.as_ref()
@@ -2892,6 +2896,7 @@ fn parse_head_expression_with_resources_and_boundary(
             expression_builder,
             const_values,
             string_table,
+            path_fork,
             span,
         )?
     } else {

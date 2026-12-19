@@ -45,6 +45,7 @@ fn template_iterations_consume_the_shared_work_meter() {
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        open_slot_loops: 0,
         eager_ordered_types: None,
     };
     charge_template_iteration(&context).expect("the final step is accepted");

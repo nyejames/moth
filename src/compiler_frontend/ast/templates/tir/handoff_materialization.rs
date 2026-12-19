@@ -17,8 +17,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OrderedContributionRole, OwnedRuntimeLoopHead, OwnedRuntimeLoopHeadReceiver,
-    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
-    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
+    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource,
+    OwnedRuntimeSlotLoopSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
+    OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateSegmentOrigin};
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
@@ -806,8 +807,25 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 header_sites,
                 body,
                 aggregate_wrapper,
-                ..
+                slot_source,
             } => {
+                let slot_source = slot_source
+                    .as_ref()
+                    .map(|slot_source| {
+                        let source = self.materialize_node_with_injection(
+                            view,
+                            slot_source.source,
+                            active_slot_plan,
+                            injection,
+                        )?;
+                        Ok::<_, InfrastructureFailure>(OwnedRuntimeSlotLoopSource {
+                            collection_type: slot_source.collection_type,
+                            element_type: slot_source.element_type,
+                            source,
+                        })
+                    })
+                    .transpose()?
+                    .map(Box::new);
                 let header =
                     effective_loop_header_for_view(view, self.expressions, header, *header_sites)?
                         .unwrap_or_else(|| header.clone());
@@ -837,6 +855,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
 
                 Ok(OwnedRuntimeTemplateNode::Loop {
                     header,
+                    slot_source,
                     body: Box::new(body_node),
                     aggregate_wrapper,
                     span: node.span,

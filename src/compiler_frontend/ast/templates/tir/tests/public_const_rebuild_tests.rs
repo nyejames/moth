@@ -302,6 +302,7 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -423,6 +424,7 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -503,6 +505,7 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -550,6 +553,7 @@ fn rebuilt_owned_default_becomes_local_string_constant() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -595,6 +599,7 @@ fn rebuilt_structural_default_preserves_piece_identity() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("structural template payload rebuilds")
@@ -643,6 +648,7 @@ fn rebuilt_default_retains_synthetic_interface_provenance() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -676,6 +682,7 @@ fn rebuilt_explicit_empty_default_stays_present() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -727,6 +734,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -980,6 +988,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
             &mut expression_builder,
             &mut const_values,
             &mut string_table,
+            &mut PathInternerFork::empty(),
             None,
         )
         .expect("template payload rebuilds")
@@ -1564,6 +1573,7 @@ fn root_conditional_wrapper_guard_projection_keeps_published_wrappers() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("template payload rebuilds")
@@ -1838,6 +1848,7 @@ fn published_nested_decorator_keeps_donor_site_through_export_import_and_rebuild
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("imported template rebuilds")
@@ -2060,6 +2071,7 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_harvest_replay() {
         &mut expression_builder,
         &mut const_values,
         &mut string_table,
+        &mut PathInternerFork::empty(),
         None,
     )
     .expect("guarded template rebuilds")

@@ -548,6 +548,32 @@ impl<M: FoldedValueMaterialiser> TemplateImport<'_, M> {
                 wrappers: self.patterns(wrappers)?,
                 body: self.pieces(body, output)?,
             },
+            TemplatePiece::SlotLoop {
+                key,
+                output: loop_output,
+                source,
+                bindings,
+                body,
+            } => {
+                let source = self.pieces(source, loop_output)?;
+                let loop_output = self.output(loop_output)?;
+                let body = self.pieces(body, output)?;
+                TemplatePiece::SlotLoop {
+                    key: self.key(key),
+                    output: loop_output,
+                    source,
+                    bindings: *bindings,
+                    body,
+                }
+            }
+            TemplatePiece::LoopItem { role, level } => TemplatePiece::LoopItem {
+                role: *role,
+                level: *level,
+            },
+            TemplatePiece::LoopIndex { role, level } => TemplatePiece::LoopIndex {
+                role: *role,
+                level: *level,
+            },
         })
     }
 

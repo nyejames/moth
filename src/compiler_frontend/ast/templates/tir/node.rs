@@ -45,6 +45,7 @@ use crate::compiler_frontend::ast::templates::tir::ids::{
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -216,6 +217,16 @@ impl TemplateIrNode {
     }
 }
 
+/// One slot loop's TIR-local source identity.
+#[derive(Clone, Debug)]
+pub(crate) struct TirSlotLoopSource {
+    pub(crate) key: SlotKey,
+    /// Child-template node representing the ordered `[T]` source construction.
+    pub(crate) source: TemplateIrNodeId,
+    pub(crate) collection_type: TypeId,
+    pub(crate) element_type: TypeId,
+}
+
 // -------------------------
 //  Template IR Node Kind
 // -------------------------
@@ -353,6 +364,16 @@ pub(crate) enum TemplateIrNodeKind {
         /// WHY: keeping the wrapper reference inline lets the fold path replace
         /// the nested `AggregateOutput` marker without a separate render plan.
         aggregate_wrapper: Option<TemplateIrNodeId>,
+
+        /// Slot-driven loop source child and resolved receiving type.
+        ///
+        /// WHAT: absent for conditional, range and ordinary collection loops. Present for a
+        ///       `loop from` slot loop; `source` is a child-template node whose template output
+        ///       is the ordered collection that contains the key's slot occurrence.
+        /// WHY: the shared `TemplateLoopHeader` stays free of TIR IDs. Existing owners traverse
+        ///      this child for schema, composition, capture, folding and handoff, and runtime
+        ///      handoff lowers it once into the collection value the ordinary loop iterates.
+        slot_source: Option<TirSlotLoopSource>,
     },
 
     /// Marker for the position of the loop aggregate output inside an
@@ -596,6 +617,15 @@ impl RetainedNumericIntakeRole {
 impl TemplateIrNodeKind {
     /// Visit the body before the aggregate, regardless of header readiness.
     /// Supplied guards have a separate presence policy; expressions are leaves.
+    pub(in crate::compiler_frontend::ast::templates) fn slot_source_root(
+        &self,
+    ) -> Option<TemplateIrNodeId> {
+        match self {
+            Self::Loop { slot_source, .. } => slot_source.as_ref().map(|source| source.source),
+            _ => None,
+        }
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn control_roots(
         &self,
     ) -> Option<(TemplateIrNodeId, Option<TemplateIrNodeId>)> {
@@ -724,4 +754,7 @@ pub(crate) enum TemplateLoopHeaderExpressionSites {
         iterable: ExpressionSiteId,
         step: Option<ExpressionSiteId>,
     },
+
+    /// Slot loop: the source is a TIR child construction with no header expression.
+    SlotCollection,
 }

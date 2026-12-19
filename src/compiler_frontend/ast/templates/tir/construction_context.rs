@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::templates::tir::construction_output::Construc
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
-    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotPlaceholder,
+    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotLoopSource, TirSlotPlaceholder,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     NumericTemplateIntakePosition, RangeOperandSlot,
@@ -661,12 +661,16 @@ impl TemplateConstructionContext {
                         header_sites,
                         body,
                         aggregate_wrapper,
+                        slot_source,
                     } => {
                         visit_loop_header_expression_sites(
                             header,
                             header_sites,
                             |_, expression| (self.visit)(&[ExpressionRpnItem::Operand(expression)]),
                         )?;
+                        if let Some(slot_source) = slot_source {
+                            self.node(slot_source.source)?;
+                        }
                         self.node(*body)?;
                         self.nodes(aggregate_wrapper.as_slice())
                     }
@@ -1520,6 +1524,53 @@ impl TemplateConstructionContext {
                     header_sites,
                     body,
                     aggregate_wrapper: None,
+                    slot_source: None,
+                },
+                span,
+            ))
+        };
+
+        self.record_control_flow_node(node_id);
+
+        node_id
+    }
+
+    /// Records a slot-driven loop whose source is a TIR child construction.
+    ///
+    /// WHAT: stores the slot key, resolved ordered output and source child on the TIR
+    ///       `Loop` node while the shared header carries only the ordinary bindings.
+    /// WHY: keeping the source TIR-local lets later schema, composition, folding and handoff
+    ///      owners traverse one child template rather than reintroducing slot logic into loops.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the header bindings, source identity, resolved output, body and span are distinct authored facts"
+    )]
+    pub(crate) fn record_slot_loop(
+        &mut self,
+        bindings: Box<LoopBindings>,
+        key: SlotKey,
+        source: TemplateIrNodeId,
+        collection_type: TypeId,
+        element_type: TypeId,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
+        let node_id = {
+            let mut store = self.store.borrow_mut();
+            let header = TemplateLoopHeader::SlotCollection { bindings };
+            let header_sites = store.allocate_loop_header_expression_sites(&header);
+            store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Loop {
+                    header,
+                    header_sites,
+                    body,
+                    aggregate_wrapper: None,
+                    slot_source: Some(TirSlotLoopSource {
+                        key,
+                        source,
+                        collection_type,
+                        element_type,
+                    }),
                 },
                 span,
             ))

@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::formatter_view::{
     TirFormatterResult, format_tir_body_node_root, format_tir_template,
 };
@@ -262,6 +263,49 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
         environment,
         scope,
     )
+}
+
+/// Gives each rebuilt text slot loop its aggregate-wrapper replay marker.
+///
+/// WHAT: attaches the marker-only wrapper so the loop body appends at its
+///       authored position. Ordered outputs stream directly and need no text
+///       wrapper. Surrounding prefix and suffix children stay in place.
+/// WHY: rebuilt public patterns retain each slot loop as its own structural
+///      child, matching authored templates whose loop sits in a structural
+///      child instead of sharing an outer head prefix.
+pub(in crate::compiler_frontend::ast::templates) fn prepare_rebuilt_slot_loop_aggregate_wrapper(
+    store: &mut TemplateIrStore,
+    children: &mut [TemplateIrNodeId],
+    output: ConstructionOutput,
+) -> Result<(), TemplateError> {
+    if output.is_ordered() {
+        return Ok(());
+    }
+    for child_id in children.iter().copied() {
+        let needs_wrapper = matches!(
+            store.get_node(child_id).map(|node| &node.kind),
+            Some(TemplateIrNodeKind::Loop {
+                slot_source: Some(_),
+                aggregate_wrapper: None,
+                ..
+            })
+        );
+        if !needs_wrapper {
+            continue;
+        }
+        let wrapper = build_aggregate_wrapper_candidate_root_from_tir_nodes(&[], store)?;
+        let TemplateIrNodeKind::Loop {
+            aggregate_wrapper, ..
+        } = &mut store.node_mut(child_id)?.kind
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "Rebuilt slot loop node changed kind during aggregate-wrapper preparation"
+            );
+        };
+        *aggregate_wrapper = Some(wrapper);
+    }
+    Ok(())
 }
 
 /// Reuse the shared head prefix up to the first control, including a

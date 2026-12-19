@@ -202,6 +202,7 @@ fn owned_runtime_handoff_checks_dynamic_selectors_and_loop_headers() {
     let header_condition = fx.propagated();
     let header_span = fx.span_of(header_condition);
     let header_node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional {
             condition: header_condition,
         },

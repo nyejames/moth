@@ -361,6 +361,48 @@ fn loop_header_error<T>(
     Err(choices_control_flow::invalid_loop_header(reason, span).into())
 }
 
+/// Parses the optional binding suffix of a template slot loop and declares its immutable bindings.
+///
+/// WHAT: reuses the ordinary loop binding-pipe grammar, duplicate-name rejection, naming warnings
+///       and declarations against the resolved element type and `I32` source index.
+/// WHY: slot loops accept the same item/index binding rules as ordinary template loops. The
+///      caller has already parsed the slot key and collection type.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "matches the shared loop-header parser inputs"
+)]
+pub(crate) fn parse_slot_loop_bindings_cursor(
+    token_stream: &AstCursor,
+    header_start: usize,
+    header_end: usize,
+    mut context: ScopeContext,
+    item_type: TypeId,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    warnings: &mut Vec<DiagnosticDraft>,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> LoopHeaderResult<(Box<LoopBindings>, ScopeContext)> {
+    let binding_split =
+        parse_pipe_binding_suffix_cursor(token_stream, header_start, header_end, string_table)?;
+    let mut parser = LoopHeaderParser {
+        scope_context: &mut context,
+        type_interner,
+        expression_builder,
+        const_values,
+        warnings,
+        string_table,
+        path_fork,
+    };
+    let bindings = declare_loop_bindings(
+        binding_split.map(|split| split.bindings),
+        item_type,
+        &mut parser,
+    )?;
+    Ok((Box::new(bindings), context))
+}
+
 /// Parse the sole loop-header grammar directly from its bounded cursor window.
 ///
 /// WHAT: keeps all header reads on the short-lived `AstCursor` view and represents

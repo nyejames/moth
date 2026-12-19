@@ -1876,6 +1876,7 @@ fn building_template_range_loop_value_with_index(
             header_sites,
             body: loop_body,
             aggregate_wrapper: None,
+            slot_source: None,
         },
         None,
     ));
@@ -2012,6 +2013,7 @@ fn collection_loop_template_handoff(
 ) -> OwnedRuntimeTemplateHandoff {
     OwnedRuntimeTemplateHandoff {
         body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop {
+            slot_source: None,
             header: TemplateLoopHeader::Collection {
                 bindings: Box::new(LoopBindings {
                     item: None,

@@ -95,6 +95,7 @@ fn build_test_fold_context<'a>(
         external_package_registry: None,
         prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        open_slot_loops: 0,
         eager_ordered_types: None,
     }
 }

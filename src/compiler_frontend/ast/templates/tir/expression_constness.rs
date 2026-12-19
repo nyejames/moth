@@ -88,6 +88,7 @@ impl TemplateLoopHeaderDraft {
     ) -> Result<bool, InfrastructureFailure> {
         match self {
             Self::Concrete(header) => header.skips_body(expressions, constants, strings),
+            Self::SlotCollection { .. } => Ok(false),
             Self::RetainedCollection {
                 iterable: StatementExpression::Built(id),
                 ..
@@ -139,6 +140,7 @@ impl TemplateLoopHeader {
                 KnownSequence::from_expression(expressions.view(*iterable)?, constants)
                     .is_some_and(|source| source.is_empty(strings))
             }
+            Self::SlotCollection { .. } => false,
         })
     }
 }
@@ -257,6 +259,10 @@ pub(super) fn effective_loop_header(
                 step: effective_step.or(*step),
             }))
         }
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(None),
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR loop header shape does not match its expression sites.",
@@ -459,11 +465,17 @@ impl StructuralConstness<'_> {
             }
             TemplateIrNodeKind::Loop {
                 header,
+                slot_source,
                 body,
                 aggregate_wrapper,
                 ..
             } => {
                 if !self.header(header, bindings)? {
+                    return Ok(false);
+                }
+                if let Some(slot_source) = slot_source
+                    && !self.tree(slot_source.source, bindings, standalone)?
+                {
                     return Ok(false);
                 }
                 let body_bindings = loop_body_const_evaluation_bindings(header, bindings);
@@ -614,6 +626,7 @@ impl StructuralConstness<'_> {
                     None => Ok(true),
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => Ok(false),
         }
     }
 }
