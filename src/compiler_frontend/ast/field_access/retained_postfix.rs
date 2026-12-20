@@ -37,8 +37,9 @@ use super::receiver_access::{
 };
 use super::receiver_calls::{
     DeferredCallReceiver, DeferredReceiverCall, DeferredReceiverCallee, ReservedGenericRequest,
-    complete_deferred_receiver_call, generic_parameter_receiver_type, lookup_receiver_method,
-    recover_pending_producer, resume_deferred_receiver_call,
+    SelectedReceiverMethod, complete_deferred_receiver_call, generic_parameter_receiver_type,
+    lookup_receiver_method, pending_selected_receiver, recover_pending_producer,
+    resume_deferred_receiver_call,
 };
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -314,6 +315,12 @@ pub(crate) struct RetainedDeclaredFieldStep {
 struct RetainedPostfixSteps {
     steps: Vec<RetainedPostfixStep>,
     invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+}
+
+/// The parsed prefix and authored dot of a member whose selected contract is still pending.
+struct RetainedPendingContract {
+    position: usize,
+    steps: Vec<RetainedPostfixStep>,
 }
 
 /// One retained operand whose authored postfix continuation applies before the enclosing
@@ -944,10 +951,8 @@ pub(crate) fn retain_pending_operand_member_access(
         return Ok(());
     };
 
-    let RetainedPostfixSteps {
-        steps,
-        invalid_member,
-    } = parse_retained_postfix_steps(
+    let mut pending_contract = None;
+    let parsed = parse_retained_postfix_steps(
         token_stream,
         RetainedChainRoot {
             shape: receiver,
@@ -960,7 +965,38 @@ pub(crate) fn retain_pending_operand_member_access(
         const_values,
         string_table,
         path_fork,
-    )?;
+        &mut pending_contract,
+    );
+    let RetainedPostfixSteps {
+        steps,
+        invalid_member,
+    } = match parsed {
+        Ok(steps) => steps,
+        Err(ExpressionParseError::DirectiveOperand(wait)) => {
+            let Some(pending) = pending_contract else {
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            };
+            if pending.steps.is_empty() {
+                // A first member that is itself waiting keeps the whole operand in place for
+                // the enclosing expression frame, whose saved token is that member's dot.
+                expression.extend(operand);
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            // Steps already resolved ahead of the waiting member stay retained, and the parser
+            // resumes at that member's authored dot without replaying the prefix.
+            expression.push(retained_operand_item(
+                operand,
+                pending.steps,
+                DeferredExpressionSuffix::None,
+                ExpectedType::Infer,
+                value_mode,
+                expression_builder,
+            )?);
+            token_stream.set_position(pending.position)?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     expression.push(match invalid_member {
         Some(occurrence) => {
             invalid_member_operand(operand, steps, occurrence, value_mode, expression_builder)?
@@ -2242,6 +2278,7 @@ fn parse_retained_postfix_steps(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    pending_contract: &mut Option<RetainedPendingContract>,
 ) -> Result<RetainedPostfixSteps, ExpressionParseError> {
     let RetainedChainRoot {
         shape: receiver_shape,
@@ -2254,6 +2291,7 @@ fn parse_retained_postfix_steps(
     while token_stream.position() < token_stream.length()
         && token_stream.current_tag() == TokenTag::DOT
     {
+        let member_dot_position = token_stream.position();
         token_stream.advance();
 
         // An access that ends immediately after the authored dot has no member name; the dot is
@@ -2351,15 +2389,25 @@ fn parse_retained_postfix_steps(
         // A generic method on a declared generic envelope resolves from the declared owner. The
         // receiver has no canonical type yet, so the concrete instance completes with the receiver.
         if let Some(declared_owner_id) = declared_owner
-            && let Some(method_entry) = lookup_receiver_method(
+            && let Some(selected_method) = lookup_receiver_method(
                 scope_context,
                 declared_owner_id,
                 member_name,
                 member_span,
                 type_interner.environment(),
             )?
-            && let Some(template) =
-                scope_context.lookup_generic_function_template(&method_entry.function_path)
+            && let Some((method_entry, template)) = match selected_method {
+                SelectedReceiverMethod::Ready(method_entry) => scope_context
+                    .lookup_generic_function_template(&method_entry.function_path)
+                    .map(|template| (method_entry, template)),
+                SelectedReceiverMethod::Pending { contract, site } => {
+                    *pending_contract = Some(RetainedPendingContract {
+                        position: member_dot_position,
+                        steps: std::mem::take(&mut steps),
+                    });
+                    return Err(pending_selected_receiver(contract, site));
+                }
+            }
         {
             if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
                 return Err(calls_data::invalid_receiver_call(
@@ -2744,7 +2792,7 @@ fn parse_retained_postfix_steps(
         }
 
         if let Some(type_id) = current_type_id
-            && let Some(method_entry) = lookup_receiver_method(
+            && let Some(selected_method) = lookup_receiver_method(
                 scope_context,
                 type_id,
                 member_name,
@@ -2752,6 +2800,16 @@ fn parse_retained_postfix_steps(
                 type_interner.environment(),
             )?
         {
+            let method_entry = match selected_method {
+                SelectedReceiverMethod::Ready(method_entry) => method_entry,
+                SelectedReceiverMethod::Pending { contract, site } => {
+                    *pending_contract = Some(RetainedPendingContract {
+                        position: member_dot_position,
+                        steps: std::mem::take(&mut steps),
+                    });
+                    return Err(pending_selected_receiver(contract, site));
+                }
+            };
             if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
                 return Err(calls_data::invalid_receiver_call(
                     InvalidReceiverCallReason::MustUseParentheses,

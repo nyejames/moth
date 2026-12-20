@@ -131,7 +131,7 @@ fn pending_receiver_cycle_tracks_the_required_callable_body() {
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
     assert_eq!(ast_error_count(&failure), 1);
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "calculate()", 9);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "capacity_b", 10);
 
     let indirect = source.replace(
         "capacity_b #I32 = calculate()",
@@ -805,6 +805,65 @@ fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
     let (ast, _, _) = parse_single_file_ast(&source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[3]);
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+}
+
+#[test]
+fn custom_field_default_resumes_selected_signature_wait() {
+    let witness = "Point = (value I32)\n\
+        Holder = (value I32 = Point(1).size_b([1, 2]))\n\
+        width #I32 = 2\n\
+        size_b #{this Point, items [width I32] -> I32: return items.length()}\n\
+        answer #I32 = Holder().value\n\
+        result = answer\n";
+    let (ast, _, _) = parse_single_file_ast(witness);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{witness}");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+
+    let constructed = "Point = (value I32)\n\
+        Holder = (value I32 = make_point().size_b(items = make_items()))\n\
+        capacity_b #I32 = 2\n\
+        make_point #{-> Point: return Point(1)}\n\
+        make_items #{-> [2 I32]: return [1, 2]}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n\
+        answer #I32 = Holder().value\n\
+        result = answer\n";
+    let (ast, _, _) = parse_single_file_ast(constructed);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{constructed}");
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        3,
+        "field default receiver, named operand and selected method each run once"
+    );
+}
+
+#[test]
+fn selected_signature_wait_requirements_follow_authored_call_order() {
+    let source = "Point = (value I32)\n\
+        read #{-> I32:\n\
+            local #I32 = make_point().number()\n\
+            return local\n\
+        }\n\
+        number #{this Point -> I32:\n\
+            io.line(\"number\")\n\
+            return this.value\n\
+        }\n\
+        make_point #{-> Point:\n\
+            io.line(\"make\")\n\
+            return Point(1)\n\
+        }\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.const_function_runtime_operation"),
+    );
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "line(\"make\")",
+        4,
+    );
 }
 
 #[test]

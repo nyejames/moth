@@ -194,7 +194,7 @@ fn failed_child_drops_its_suspended_parents_numeric_domain() {
         .unwrap();
     let wait = DirectiveWait {
         scope: Some(parent.suspend()),
-        callees: Vec::new(),
+        requirements: Vec::new(),
         frames: vec![DirectiveFrame::Numeric(Box::new(NumericFrame::Root(
             NumericProgress::new(&parent),
             None,

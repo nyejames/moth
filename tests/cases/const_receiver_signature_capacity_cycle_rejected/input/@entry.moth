@@ -1,0 +1,21 @@
+Point = (value I32)
+
+capacity_a #I32 = calculate()
+capacity_b #I32 = 2
+
+calculate #{ -> I32:
+    raw = 1
+    items [2 I32] = [1, 2]
+    return Point(raw).size_a(items)
+}
+
+size_a #{this Point, items [capacity_a I32] -> I32:
+    return items.length()
+}
+
+size_b #{this Point, items [capacity_b I32] -> I32:
+    return items.length()
+}
+
+$runtime
+[:[capacity_a]]

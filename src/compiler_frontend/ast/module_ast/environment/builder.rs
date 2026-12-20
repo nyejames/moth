@@ -373,8 +373,6 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     ///      `resolved_function_signatures_by_path` is complete. These rows give those scopes the
     ///      canonical callable typing without exposing an incomplete module lookup table.
     pub(crate) early_const_function_signatures: EarlyConstFunctionSignatures,
-    /// Only const signature shapes whose parameter or return types await this local declaration.
-    pub(super) const_shapes_waiting_for_type_dependency: FxHashMap<PathId, Vec<DeclarationId>>,
     /// Fully parsed const bodies retained for compiler execution, in Stage 3 order.
     pub(crate) prepared_const_function_bodies: PreparedConstFunctionBodies,
     /// Retained canonical source view of every prepared const function body.
@@ -454,7 +452,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             receiver_methods_scanned: false,
             deferred_receiver_methods: Vec::new(),
             early_const_function_signatures: Default::default(),
-            const_shapes_waiting_for_type_dependency: FxHashMap::default(),
             prepared_const_function_bodies: PreparedConstFunctionBodies::default(),
             const_function_body_tokens: FxHashMap::default(),
             const_function_executables: Rc::new(RefCell::new(FxHashMap::default())),

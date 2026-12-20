@@ -26602,6 +26602,27 @@ contract = "language.functions.const_method_signature_capacity_cannot_depend_on_
 role = "primary"
 
 [[case]]
+id = "const_receiver_signature_capacity_chain_success"
+path = "const_receiver_signature_capacity_chain_success"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.selected_const_method_signature_capacity_completes_before_operands"
+role = "primary"
+
+[[case]]
+id = "const_receiver_signature_capacity_bridge_success"
+path = "const_receiver_signature_capacity_bridge_success"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.selected_const_method_signature_capacity_completes_through_call_dependency"
+role = "primary"
+
+[[case]]
+id = "const_receiver_signature_capacity_cycle_rejected"
+path = "const_receiver_signature_capacity_cycle_rejected"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.selected_const_method_signature_cycle_keeps_authored_initializer_cycle"
+role = "primary"
+
+[[case]]
 id = "const_receiver_provider_private_constant"
 path = "const_receiver_provider_private_constant"
 tags = ["integration", "functions", "const", "receivers", "imports"]

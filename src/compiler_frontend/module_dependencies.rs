@@ -765,7 +765,6 @@ fn visit_node(
                 let dependency = RequiredDependency {
                     path: target,
                     site: edge.site.or(edge.span),
-                    header_const_body: edge.fact == OrderingFact::ConstBody,
                 };
                 if let OrderingFact::ParameterDefault(slot) | OrderingFact::FieldDefault(slot) =
                     edge.fact

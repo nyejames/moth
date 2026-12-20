@@ -10,15 +10,14 @@
 //! (`builders`, `local_declarations`, `diagnostic_sinks`).
 
 use super::*;
-use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations,
+    choices_control_flow, generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidReceiverCallReason,
-    InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidThisUsageReason,
+    NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
@@ -571,89 +570,18 @@ impl ScopeContext {
             .or_else(|| entries.first())
     }
 
-    /// Explain an exact receiver match held back by a declaration needed for its signature.
+    /// The exact contract fact for an exact receiver match whose signature is still pending.
     /// The ordinary lookup runs first. Pending method identities never become callable rows.
-    pub(crate) fn pending_const_receiver_diagnostic(
+    pub(crate) fn pending_const_receiver_contract(
         &self,
         receiver: &ReceiverKey,
         method_name: StringId,
-        span: Option<SourceSpan>,
-    ) -> Option<DiagnosticDraft> {
+    ) -> Option<PathId> {
         let preparation = self.early_const_function_signatures.as_ref()?.borrow();
-        let &(method, declaration_span) = preparation
+        preparation
             .pending_receivers
-            .get(&(receiver.clone(), method_name))?;
-        if let Some(ordering) = &preparation.declaration_schedule {
-            let active = &ordering.active;
-            let active_positions: rustc_hash::FxHashMap<_, _> = active
-                .iter()
-                .enumerate()
-                .map(|(index, active)| (active.fact, index))
-                .collect();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut remaining = vec![RequiredFact::Contract(method)];
-            while let Some(fact) = remaining.pop() {
-                if !seen.insert(fact) {
-                    continue;
-                }
-                let path = fact.path();
-                if let Some(&start) = active_positions.get(&fact) {
-                    return Some(ordering.cycle_diagnostic(
-                        fact,
-                        active[start].site,
-                        declaration_span,
-                    ));
-                }
-                if let Some(prerequisites) = ordering.prerequisites.get(&path) {
-                    let is_function = |path| {
-                        self.top_level_declarations
-                            .get_by_path(&path)
-                            .is_some_and(|declaration| {
-                                matches!(
-                                    declaration.value,
-                                    DeclarationValue::Shell(DeclarationShell::Function { .. })
-                                )
-                            })
-                    };
-                    // An executable demand follows body calls transitively. Only a
-                    // contract or default's typing prerequisites request contracts.
-                    let contract_children = matches!(
-                        fact,
-                        RequiredFact::Contract(_)
-                            | RequiredFact::Parameter(_)
-                            | RequiredFact::Field(_)
-                    );
-                    remaining.extend(prerequisites.iter().rev().map(|dependency| {
-                        let target = dependency.path;
-                        if self.nominal_type_ids_by_path.contains_key(&target) {
-                            RequiredFact::Shape(target)
-                        } else if active_positions.contains_key(&RequiredFact::Parameter(target)) {
-                            RequiredFact::Parameter(target)
-                        } else if active_positions.contains_key(&RequiredFact::Field(target)) {
-                            RequiredFact::Field(target)
-                        } else if !dependency.header_const_body
-                            && contract_children
-                            && is_function(target)
-                        {
-                            RequiredFact::Contract(target)
-                        } else {
-                            RequiredFact::Declaration(target)
-                        }
-                    }));
-                }
-            }
-        }
-        Some(
-            calls_data::invalid_receiver_call(
-                InvalidReceiverCallReason::ConstSignatureDependencyUnresolved,
-                None,
-                Some(method_name),
-                None,
-                None,
-                span,
-            )
-            .with_label(declaration_span, None),
-        )
+            .get(&(receiver.clone(), method_name))
+            .map(|&(method, _)| method)
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.

@@ -213,6 +213,98 @@ fn retained_casts_use_the_selected_call_result_in_required_templates() {
 }
 
 #[test]
+fn selected_signature_wait_consumes_receiver_and_operands_once() {
+    let source = "Point = (value I32)\n\
+        capacity_a #I32 = calculate()\n\
+        capacity_b #I32 = 2\n\
+        calculate #{ -> I32:\n\
+            return make_point().size_b(make_items())\n\
+        }\n\
+        make_point #{ -> Point: return Point(1)}\n\
+        make_items #{ -> [2 I32]: return [1, 2]}\n\
+        size_a #{this Point, items [capacity_a I32] -> I32: return items.length()}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n\
+        result = capacity_a\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{source}");
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        4,
+        "calculate, receiver construction, argument construction and the selected method each run once"
+    );
+}
+
+#[test]
+fn selected_signature_wait_resumes_nested_owners_once() {
+    let definitions = "Point = (value I32)\n\
+        capacity_b #I32 = 2\n\
+        make_point #{-> Point: return Point(1)}\n\
+        make_items #{-> [2 I32]: return [1, 2]}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n";
+
+    let parameter_default = format!(
+        "{definitions}\
+         pick #{{value I32 = make_point().size_b(items = make_items()) -> I32: return value}}\n\
+         answer #I32 = pick()\nresult = answer\n"
+    );
+    let (ast, _, _) = parse_single_file_ast(&parameter_default);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{parameter_default}");
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        4,
+        "parameter default call, receiver, named operand and selected method each run once"
+    );
+
+    let constructor_argument = format!(
+        "{definitions}\
+         Pair = (value I32)\n\
+         answer #I32 = Pair(make_point().size_b(items = make_items())).value\nresult = answer\n"
+    );
+    let (ast, _, _) = parse_single_file_ast(&constructor_argument);
+    assert_eq!(
+        folded_result_i32(&ast),
+        i32_value(2),
+        "{constructor_argument}"
+    );
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        3,
+        "constructor operand receiver, named argument and selected method each run once"
+    );
+
+    let template = format!(
+        "{definitions}\
+         reader #{{-> String:\n    return [:[make_point().size_b(items = make_items())]]\n}}\n\
+         out #String = reader()\nresult = out\n"
+    );
+    assert_folded_text_result(&template, "2");
+    let (ast, _, _) = parse_single_file_ast(&template);
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        4,
+        "template owner call, receiver, named operand and selected method each run once"
+    );
+
+    let numeric = "Point = (value I32)\n\
+        capacity_b #I32 = 2\n\
+        make_point #{value I32 -> Point: return Point(value)}\n\
+        make_items #{-> [2 I32]: return [1, 2]}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n\
+        calculate #{-> I32:\n\
+            raw = 1\n\
+            return make_point(raw).size_b(items = make_items())\n\
+        }\n\
+        answer #I32 = calculate()\nresult = answer\n";
+    let (ast, _, _) = parse_single_file_ast(numeric);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{numeric}");
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        4,
+        "numeric-dependent call, receiver, named operand and selected method each run once"
+    );
+}
+
+#[test]
 fn module_constant_value_blocks_execute_only_selected_paths() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         for (initializer, expected, calls) in [

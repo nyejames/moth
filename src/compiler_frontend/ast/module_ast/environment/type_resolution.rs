@@ -587,13 +587,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut pending_constants = FxHashMap::default();
         let mut directive_waits = FxHashMap::default();
         if schedule.enabled() {
-            let type_prerequisites = self.prepare_const_signature_shapes(
+            self.prepare_const_signature_shapes(
                 declaration_lanes,
                 sorted_headers,
                 trait_environment,
                 string_table,
             )?;
-            schedule.require_hard(&type_prerequisites)?;
         }
         // Publishing the last alias may unblock an active body or default. Drain
         // those continuations before dropping their scopes and typed roots.
@@ -612,15 +611,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         self.resolve_one_type_alias(header, string_table)?;
                     }
 
-                    if schedule.enabled() {
-                        self.publish_const_signature_shapes_after(
-                            header.declaration_path,
-                            declaration_lanes,
-                            sorted_headers,
-                            trait_environment,
-                            string_table,
-                        )?;
-                    }
                     aliases_left -= 1;
                 }
                 HeaderKind::Custom { members, .. } => {
@@ -661,7 +651,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     .map(|child| RequiredDependency {
                                         path: child.id,
                                         site: slot.member.span,
-                                        header_const_body: false,
                                     })
                                     .collect(),
                             };
@@ -741,11 +730,24 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         continue;
                     }
                     if let DeclarationStep::PrepareFields(path) = step {
-                        self.prepare_scheduled_custom_field(
+                        let result = self.prepare_scheduled_custom_field(
                             header,
                             schedule.field(path),
                             string_table,
-                        )?;
+                            directive_waits.remove(&path),
+                        );
+                        match result {
+                            Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                                schedule.resume_after_wait(
+                                    declaration_id,
+                                    step,
+                                    &wait.requirements,
+                                )?;
+                                directive_waits.insert(path, wait);
+                                continue;
+                            }
+                            result => result?,
+                        }
                     } else if step == DeclarationStep::ResolveShape {
                         self.complete_custom_members(
                             header,
@@ -777,7 +779,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                             .map(|field| RequiredDependency {
                                                 path: field.id,
                                                 site: field.span,
-                                                header_const_body: false,
                                             }),
                                     );
                                     Ok::<_, InfrastructureFailure>(())
@@ -813,6 +814,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             }
                             continue;
                         }
+                        DeclarationStep::ResolveContract => {
+                            if !self
+                                .resolved_function_signatures_by_path
+                                .contains_key(&header.declaration_path)
+                            {
+                                self.resolve_signature_contract(
+                                    declaration_id,
+                                    header,
+                                    trait_environment,
+                                    string_table,
+                                    SignatureDefaultMode::DeferParameterDefaults,
+                                )?;
+                                self.const_body_receiver_catalog(sorted_headers, string_table)?;
+                            }
+                            continue;
+                        }
                         DeclarationStep::ResolveParameter(index) => {
                             let path = signature.parameters[index].id;
                             let dependencies = match self.prepare_const_parameter_default(
@@ -822,7 +839,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 directive_waits.remove(&path),
                             ) {
                                 Err(ExpressionParseError::DirectiveOperand(wait)) => {
-                                    schedule.resume_after(declaration_id, step, &wait.callees);
+                                    schedule.resume_after_wait(
+                                        declaration_id,
+                                        step,
+                                        &wait.requirements,
+                                    )?;
                                     directive_waits.insert(path, wait);
                                     continue;
                                 }
@@ -866,7 +887,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         directive_waits.remove(&header.declaration_path),
                     ) {
                         Err(ExpressionParseError::DirectiveOperand(wait)) if schedule.enabled() => {
-                            schedule.resume_after(declaration_id, step, &wait.callees);
+                            schedule.resume_after_wait(declaration_id, step, &wait.requirements)?;
                             directive_waits.insert(header.declaration_path, wait);
                             continue;
                         }
@@ -922,7 +943,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
                     let resolved = match resolved {
                         Err(ExpressionParseError::DirectiveOperand(wait)) => {
-                            schedule.resume_after(declaration_id, step, &wait.callees);
+                            schedule.resume_after_wait(declaration_id, step, &wait.requirements)?;
                             directive_waits.insert(header.declaration_path, wait);
                             continue;
                         }
@@ -932,15 +953,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         ResolvedConstantHeader::Ready(declaration) => {
                             self.replace_declaration(declaration_id, declaration)?;
                             self.publish_resolved_module_constant(declaration_id);
-                            if schedule.enabled() {
-                                self.publish_const_signature_shapes_after(
-                                    header.declaration_path,
-                                    declaration_lanes,
-                                    sorted_headers,
-                                    trait_environment,
-                                    string_table,
-                                )?;
-                            }
                         }
                         ResolvedConstantHeader::Pending {
                             declaration,
@@ -1623,6 +1635,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         header: &Header,
         slot: DefaultSlot<'_>,
         strings: &mut StringTable,
+        directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
     ) -> Result<(), ExpressionParseError> {
         let mut declaration = match slot.variant {
             Some(tag) => {
@@ -1643,11 +1656,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             )
         })?;
         let source = AstCursor::from_source_tokens(&owner, range)?;
-        let scope = self
+        let mut scope = self
             .environment_header_scope(header, strings)
             .with_file_visibility(self.header_visibility(header)?)
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
             .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
+        if let Some(wait) = directive_resume {
+            scope.resume_directive(*wait)?;
+        }
         let result = self.prepare_custom_field_defaults(
             std::slice::from_ref(slot.member),
             std::slice::from_mut(&mut declaration),
@@ -1655,15 +1671,25 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &scope,
             strings,
         );
-        drop(scope);
-        if let Err(error) = result {
-            return Err(match slot.variant {
-                Some(tag) => self.label_choice_payload_failure(
-                    error,
-                    self.choice_variant_shells_by_path[&slot.owner][tag].span,
-                ),
-                None => error,
-            });
+        match result {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                for warning in scope.take_emitted_warnings() {
+                    self.warnings.push(warning);
+                }
+                wait.scope = Some(scope.suspend());
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => {
+                drop(scope);
+                return Err(match slot.variant {
+                    Some(tag) => self.label_choice_payload_failure(
+                        error,
+                        self.choice_variant_shells_by_path[&slot.owner][tag].span,
+                    ),
+                    None => error,
+                });
+            }
+            Ok(()) => drop(scope),
         }
         let fields = match slot.variant {
             None => Rc::make_mut(&mut self.resolved_struct_fields_by_path)

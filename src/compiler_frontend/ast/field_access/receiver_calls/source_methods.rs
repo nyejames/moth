@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
 };
@@ -55,6 +55,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     choose_retained_argument_destination, instantiate_generic_receiver_method,
     verify_completed_error_return, verify_retained_propagation_error,
 };
+use crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact;
 use crate::compiler_frontend::ast::numeric_construction::{
     CallCompletion, CompletedExpression, DeferredCall, DeferredCallArgument, DeferredCallHandling,
     DeferredExpressionCompletion, DeferredExpressionServices,
@@ -84,24 +85,51 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
+/// One receiver selection outcome: a ready contract or the exact pending contract fact.
+pub(in crate::compiler_frontend::ast::field_access) enum SelectedReceiverMethod<'a> {
+    Ready(&'a ReceiverMethodEntry),
+    Pending {
+        contract: RequiredFact,
+        site: Option<SourceSpan>,
+    },
+}
+
 pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a>(
     context: &'a ScopeContext,
     receiver_type_id: TypeId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
-) -> Result<Option<&'a ReceiverMethodEntry>, ExpressionParseError> {
+) -> Result<Option<SelectedReceiverMethod<'a>>, ExpressionParseError> {
     let Some(receiver_key) = type_environment.receiver_key_for_type_id(receiver_type_id) else {
         return Ok(None);
     };
-    let method = context.lookup_receiver_method(&receiver_key, member_name);
-    if method.is_none()
-        && let Some(diagnostic) =
-            context.pending_const_receiver_diagnostic(&receiver_key, member_name, member_span)
-    {
-        return Err(diagnostic.into());
+    if let Some(method) = context.lookup_receiver_method(&receiver_key, member_name) {
+        return Ok(Some(SelectedReceiverMethod::Ready(method)));
     }
-    Ok(method)
+    let Some(method_path) = context.pending_const_receiver_contract(&receiver_key, member_name)
+    else {
+        return Ok(None);
+    };
+    if !context.has_active_declaration_schedule() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "a pending const receiver method was selected without an active declaration schedule",
+        )
+        .into());
+    }
+    Ok(Some(SelectedReceiverMethod::Pending {
+        contract: RequiredFact::Contract(method_path),
+        site: member_span,
+    }))
+}
+
+/// Converts one pending receiver selection into the exact schedulable wait.
+pub(in crate::compiler_frontend::ast::field_access) fn pending_selected_receiver(
+    contract: RequiredFact,
+    site: Option<SourceSpan>,
+) -> ExpressionParseError {
+    DirectiveWait::for_fact(contract, site)
 }
 
 pub(super) enum SourceReceiverMethodTarget<'a> {

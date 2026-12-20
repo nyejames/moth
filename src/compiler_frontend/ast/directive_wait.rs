@@ -8,6 +8,7 @@ use super::ScopeContext;
 use super::expressions::{
     call_arguments::ArgumentFrame, expression_store::OwnedExpr, parse_expression::ExpressionFrame,
 };
+use super::module_ast::scope_context::RequiredFact;
 use super::templates::{
     create_template_node::TemplateFrame, template_body_parser::BodyFrame,
     template_head_parser::HeadFrame,
@@ -70,9 +71,30 @@ pub(crate) enum DirectiveFrame {
     SourceDirectiveRun(Box<crate::compiler_frontend::style_directives::SourceDirectiveRunFrame>),
 }
 
+/// One exact fact a suspended consumer needs before it can resume.
+///
+/// WHAT: carries the required fact and its authored use site. Existing callers that retain a
+///       dependency path name a declaration, parameter or field dependency through that path.
+/// WHY: a selected receiver contract must request only its own signature, not demand the whole
+///      declaration or unrelated defaults.
+#[derive(Clone, Copy)]
+pub(crate) struct WaitRequirement {
+    pub(crate) fact: RequiredFact,
+    pub(crate) site: Option<crate::compiler_frontend::source::SourceSpan>,
+}
+
+impl WaitRequirement {
+    pub(crate) fn dependency(dependency: RequiredDependency) -> Self {
+        Self {
+            fact: RequiredFact::Declaration(dependency.path),
+            site: dependency.site,
+        }
+    }
+}
+
 pub(crate) struct DirectiveWait {
     pub(super) scope: Option<super::ScopeContext<()>>,
-    pub(super) callees: Vec<RequiredDependency>,
+    pub(super) requirements: Vec<WaitRequirement>,
     pub(super) frames: Vec<DirectiveFrame>,
 }
 
@@ -83,8 +105,22 @@ impl DirectiveWait {
     ) -> super::expressions::error::ExpressionParseError {
         super::expressions::error::ExpressionParseError::DirectiveOperand(Box::new(Self {
             scope: None,
-            callees,
+            requirements: callees
+                .into_iter()
+                .map(WaitRequirement::dependency)
+                .collect(),
             frames: vec![operand],
+        }))
+    }
+
+    pub(in crate::compiler_frontend) fn for_fact(
+        fact: RequiredFact,
+        site: Option<crate::compiler_frontend::source::SourceSpan>,
+    ) -> super::expressions::error::ExpressionParseError {
+        super::expressions::error::ExpressionParseError::DirectiveOperand(Box::new(Self {
+            scope: None,
+            requirements: vec![WaitRequirement { fact, site }],
+            frames: Vec::new(),
         }))
     }
 
@@ -163,7 +199,7 @@ impl ScopeContext {
 impl std::fmt::Debug for DirectiveWait {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DirectiveWait")
-            .field("callees", &self.callees)
+            .field("requirements", &self.requirements.len())
             .field("depth", &self.frames.len())
             .finish()
     }

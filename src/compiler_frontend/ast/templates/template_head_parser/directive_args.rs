@@ -20,7 +20,9 @@ use super::head_parser::parse_directive_operand_expression;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
+use crate::compiler_frontend::ast::directive_wait::{
+    DirectiveFrame, DirectiveWait, WaitRequirement,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
@@ -196,7 +198,10 @@ pub(super) fn declaration_operand(
             return Err(ExpressionParseError::DirectiveOperand(Box::new(
                 DirectiveWait {
                     scope: None,
-                    callees,
+                    requirements: callees
+                        .into_iter()
+                        .map(WaitRequirement::dependency)
+                        .collect(),
                     frames: vec![DirectiveFrame::Operand(
                         operand,
                         resources.token_stream.position(),

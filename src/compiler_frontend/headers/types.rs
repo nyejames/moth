@@ -475,8 +475,6 @@ pub enum LocalDeclarationOrderingHintOrigin {
 pub(crate) struct RequiredDependency {
     pub path: PathId,
     pub site: Option<SourceSpan>,
-    /// The Stage 3 edge was authored in a const executable body.
-    pub header_const_body: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

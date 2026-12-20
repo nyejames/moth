@@ -415,16 +415,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
-    /// Publish each const callable's type contract as soon as its named types and capacities
-    /// are known. Defaults and bodies have separate declaration-time prerequisites.
+    /// Resolve eager const signature contracts and record pending receiver identities.
+    /// Pending signatures are completed only when their authored call site selects them.
     pub(super) fn prepare_const_signature_shapes(
         &mut self,
         lanes: &DeclarationPassLanes,
         headers: &[Header],
         traits: &TraitEnvironment,
         strings: &mut StringTable,
-    ) -> Result<Vec<PathId>, ExpressionParseError> {
-        self.const_shapes_waiting_for_type_dependency.clear();
+    ) -> Result<(), ExpressionParseError> {
         self.early_const_function_signatures
             .borrow_mut()
             .pending_receivers
@@ -452,28 +451,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 )?;
             } else {
                 self.record_pending_const_receiver(header, signature, traits, strings)?;
-                for dependency in dependencies {
-                    self.const_shapes_waiting_for_type_dependency
-                        .entry(dependency.path)
-                        .or_default()
-                        .push(id);
-                }
             }
         }
         self.const_body_receiver_catalog(headers, strings)?;
-        let mut ordered = Vec::new();
-        if !self.const_shapes_waiting_for_type_dependency.is_empty() {
-            for &id in &lanes.ordered {
-                let path = lanes.header(id, headers)?.declaration_path;
-                if self
-                    .const_shapes_waiting_for_type_dependency
-                    .contains_key(&path)
-                {
-                    ordered.push(path);
-                }
-            }
-        }
-        Ok(ordered)
+        Ok(())
     }
 
     /// Resolve only the receiver identity while the rest of the signature awaits type
@@ -578,7 +559,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     dependencies.push(RequiredDependency {
                         path,
                         site: reference.span,
-                        header_const_body: false,
                     });
                 }
             }
@@ -600,11 +580,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     && self.module_symbols.type_alias_paths.contains(&path)
                     && !self.resolved_type_aliases_by_path.contains_key(&path)
                 {
-                    dependencies.push(RequiredDependency {
-                        path,
-                        site,
-                        header_const_body: false,
-                    });
+                    dependencies.push(RequiredDependency { path, site });
                 }
             });
         };
@@ -631,37 +607,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             dependencies.retain(|dependency| seen.insert(dependency.path));
         }
         Ok(dependencies)
-    }
-
-    /// Reconsider only the signatures that depended on the just-published type prerequisite.
-    pub(super) fn publish_const_signature_shapes_after(
-        &mut self,
-        path: PathId,
-        lanes: &DeclarationPassLanes,
-        headers: &[Header],
-        traits: &TraitEnvironment,
-        strings: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        let Some(waiting) = self.const_shapes_waiting_for_type_dependency.remove(&path) else {
-            return Ok(());
-        };
-        for id in waiting {
-            let header = lanes.header(id, headers)?;
-            if self
-                .unresolved_const_signature_type_dependencies(header)?
-                .is_empty()
-            {
-                self.resolve_signature_contract(
-                    id,
-                    header,
-                    traits,
-                    strings,
-                    SignatureDefaultMode::DeferParameterDefaults,
-                )?;
-            }
-        }
-        self.const_body_receiver_catalog(headers, strings)?;
-        Ok(())
     }
 
     fn const_parameter_default_scope(

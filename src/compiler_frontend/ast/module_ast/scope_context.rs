@@ -77,7 +77,6 @@ use crate::compiler_frontend::external_packages::{
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
-use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::instrumentation::{
@@ -493,15 +492,20 @@ pub(crate) struct ActiveRequiredFact {
     pub(crate) declaration: Option<SourceSpan>,
 }
 
-/// The ordered declaration prerequisites and active chain of the current preparation pass.
+/// The active required-fact chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
-    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<RequiredDependency>>>,
     pub(crate) active: Vec<ActiveRequiredFact>,
 }
 
 impl ConstSignatureDependencyContext {
-    /// Reserve `selected` (a pending receiver method's declaration) and omitted-slot evidence
-    /// before bounding the intermediate cycle chain.
+    /// Report one active cycle through its earliest declared participant.
+    ///
+    /// WHAT: selects the earliest declaration header in the active cycle for the diagnostic path
+    ///       and primary site, then reserves member/default evidence before bounded participant
+    ///       sites. The closure site stays as a participant label when room remains.
+    /// WHY: a cycle reached through a prerequisite relation still points at the authored
+    ///      declaration rather than the last dependency occurrence, and the bounded witness keeps
+    ///      both member declarations and dependency sites.
     pub(crate) fn cycle_diagnostic(
         &self,
         fact: RequiredFact,
@@ -509,10 +513,103 @@ impl ConstSignatureDependencyContext {
         selected: Option<SourceSpan>,
     ) -> DiagnosticDraft {
         let start = self.active.iter().position(|active| active.fact == fact);
-        let declaration = start.and_then(|index| self.active[index].declaration);
-        let primary = primary.or(declaration);
-        let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
-        let suffix = &self.active[start.map_or(self.active.len(), |index| index + 1)..];
+        let cycle = &self.active[start.unwrap_or(self.active.len())..];
+        let contract_cycle = cycle
+            .iter()
+            .any(|active| matches!(active.fact, RequiredFact::Contract(_)));
+        if !contract_cycle {
+            // Keep the ordinary declaration cycle bounded to its active suffix and selected
+            // member declarations exactly as authored.
+            let declaration = start.and_then(|index| match self.active[index].fact {
+                RequiredFact::Declaration(_) => None,
+                _ => self.active[index].declaration,
+            });
+            let primary = primary.or(declaration);
+            let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
+            let suffix = &self.active[start.map_or(self.active.len(), |index| index + 1)..];
+            let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
+            let mut count = 0;
+            {
+                let mut reserve = |site: Option<SourceSpan>| {
+                    if let Some(site) = site
+                        && count < reserved.len()
+                        && Some(site) != primary
+                        && !reserved[..count].contains(&Some(site))
+                    {
+                        reserved[count] = Some(site);
+                        count += 1;
+                    }
+                    count == reserved.len()
+                };
+                reserve(declaration);
+                for active in suffix {
+                    if matches!(
+                        active.fact,
+                        RequiredFact::Parameter(_) | RequiredFact::Field(_)
+                    ) && (reserve(active.declaration) || reserve(active.site))
+                    {
+                        break;
+                    }
+                }
+            }
+            for site in reserved[..count].iter().copied() {
+                diagnostic = diagnostic
+                    .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+            }
+            for active in suffix {
+                if count == reserved.len() {
+                    break;
+                }
+                let Some(site) = active.site else {
+                    continue;
+                };
+                if Some(site) == primary || reserved[..count].contains(&Some(site)) {
+                    continue;
+                }
+                reserved[count] = Some(site);
+                count += 1;
+                diagnostic = diagnostic.with_label(
+                    Some(site),
+                    Some(LabelDraftMessage::DependencyCycleParticipant),
+                );
+            }
+            return diagnostic;
+        }
+        let earliest = |declaration_only: bool| {
+            cycle
+                .iter()
+                .filter(|active| {
+                    !declaration_only || matches!(active.fact, RequiredFact::Declaration(_))
+                })
+                .filter_map(|active| {
+                    let span = if matches!(active.fact, RequiredFact::Declaration(_)) {
+                        active
+                            .declaration
+                            .into_iter()
+                            .chain(active.site)
+                            .min_by_key(|span| {
+                                crate::compiler_frontend::headers::hint_span_order_range(*span)
+                            })?
+                    } else {
+                        active.declaration.or(active.site)?
+                    };
+                    Some((
+                        crate::compiler_frontend::headers::hint_span_order_range(span),
+                        active.fact,
+                        span,
+                    ))
+                })
+                .min_by_key(|(order, _, _)| *order)
+        };
+        let chosen = earliest(true)
+            .or_else(|| earliest(false))
+            .map(|(_, fact, span)| (fact, span));
+        let (diagnostic_fact, declaration) = match chosen {
+            Some((chosen_fact, span)) => (chosen_fact, Some(span)),
+            None => (fact, start.and_then(|index| self.active[index].declaration)),
+        };
+        let primary = declaration;
+        let mut diagnostic = project_config::circular_dependency(diagnostic_fact.path(), primary);
         let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
         let mut count = 0;
         {
@@ -527,38 +624,41 @@ impl ConstSignatureDependencyContext {
                 }
                 count == reserved.len()
             };
-            reserve(declaration);
-            reserve(selected);
-            for active in suffix {
+            let contract_cycle = cycle
+                .iter()
+                .any(|active| matches!(active.fact, RequiredFact::Contract(_)));
+            if contract_cycle {
+                // The omission or receiver site that closed a signature demand must stay in
+                // the witness even when contract labels otherwise exhaust the participant budget.
+                reserve(selected);
+                for active in cycle {
+                    if matches!(active.fact, RequiredFact::Contract(_)) {
+                        reserve(active.declaration);
+                        reserve(active.site);
+                    }
+                }
+            }
+            for active in cycle {
                 if matches!(
                     active.fact,
-                    RequiredFact::Parameter(_) | RequiredFact::Field(_)
-                ) && (reserve(active.declaration) || reserve(active.site))
-                {
+                    RequiredFact::Parameter(_) | RequiredFact::Field(_) | RequiredFact::Contract(_)
+                ) {
+                    reserve(active.declaration);
+                    reserve(active.site);
+                }
+            }
+            for active in cycle {
+                if reserve(active.site) {
                     break;
                 }
+            }
+            if !contract_cycle {
+                reserve(selected);
             }
         }
         for site in reserved[..count].iter().copied() {
             diagnostic =
                 diagnostic.with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
-        }
-        for active in suffix {
-            if count == reserved.len() {
-                break;
-            }
-            let Some(site) = active.site else {
-                continue;
-            };
-            if Some(site) == primary || reserved[..count].contains(&Some(site)) {
-                continue;
-            }
-            reserved[count] = Some(site);
-            count += 1;
-            diagnostic = diagnostic.with_label(
-                Some(site),
-                Some(LabelDraftMessage::DependencyCycleParticipant),
-            );
         }
         diagnostic
     }

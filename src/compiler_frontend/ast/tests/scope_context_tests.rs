@@ -1117,12 +1117,8 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
 }
 
 #[test]
-fn pending_receiver_cycle_limits_active_suffix_in_order() {
-    use super::scope_context::{ActiveRequiredFact, ConstSignatureDependencyContext, RequiredFact};
+fn pending_receiver_reports_exact_contract_fact() {
     use crate::compiler_frontend::datatypes::ReceiverKey;
-    use crate::compiler_frontend::headers::RequiredDependency;
-    use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-    use rustc_hash::FxHashMap;
 
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
@@ -1132,47 +1128,11 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
         .expect("method path fits");
     let method_name = strings.intern("method");
     let receiver = ReceiverKey::Custom(scope);
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let spans: Vec<_> = (0..24)
-        .map(|index| {
-            SourceSpan::new(
-                SourceId::from_index(1),
-                LocalSpan::exact(index * 4, 1, &mut span_builder).expect("span fits"),
-            )
-        })
-        .collect();
-    let active: Vec<_> = (0..22)
-        .map(|index| {
-            let path = paths
-                .try_intern_portable_path(&format!("active_{index}"), &mut strings)
-                .expect("active path fits");
-            ActiveRequiredFact {
-                fact: RequiredFact::Declaration(path),
-                site: Some(spans[index]),
-                declaration: None,
-            }
-        })
-        .collect();
-    let mut prerequisites = FxHashMap::default();
-    prerequisites.insert(
-        method,
-        vec![RequiredDependency {
-            path: active[1].fact.path(),
-            site: Some(spans[23]),
-            header_const_body: false,
-        }],
-    );
     let signatures = EarlyConstFunctionSignatures::default();
-    {
-        let mut preparation = signatures.borrow_mut();
-        preparation
-            .pending_receivers
-            .insert((receiver.clone(), method_name), (method, Some(spans[22])));
-        preparation.declaration_schedule = Some(ConstSignatureDependencyContext {
-            prerequisites: Rc::new(prerequisites),
-            active,
-        });
-    }
+    signatures
+        .borrow_mut()
+        .pending_receivers
+        .insert((receiver.clone(), method_name), (method, None));
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1182,17 +1142,10 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
     )
     .with_early_const_function_signatures(signatures);
 
-    let diagnostic = context
-        .pending_const_receiver_diagnostic(&receiver, method_name, Some(spans[23]))
-        .expect("pending receiver should diagnose the cycle");
-    assert_eq!(diagnostic.primary_span(), Some(spans[1]));
-    // The selected method declaration is reserved inside the bounded witness, then the active
-    // suffix fills the remaining participants in walk order.
-    assert_eq!(diagnostic.label_count(), 16);
-    assert_eq!(diagnostic.label_span(0), Some(spans[22]));
-    for (index, span) in spans[2..17].iter().enumerate() {
-        assert_eq!(diagnostic.label_span(index + 1), Some(*span));
-    }
+    assert_eq!(
+        context.pending_const_receiver_contract(&receiver, method_name),
+        Some(method)
+    );
 
     use crate::compiler_frontend::tests::parse_support::{
         assert_ast_diagnostic, ast_error_count, ast_error_label_spans, ast_error_primary_span,
@@ -1340,6 +1293,65 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
             );
         }
     }
+}
+
+#[test]
+fn cycle_budget_reserves_closing_selected_receiver_call() {
+    use crate::compiler_frontend::tests::parse_support::{
+        assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+        parse_single_file_ast_diagnostic,
+    };
+    let source = "Point = (value I32)\n\
+        start #I32 = Point(1).method_0([])\n\
+        cap_0 #I32 = Point(1).method_1([])\n\
+        cap_1 #I32 = Point(1).method_2([])\n\
+        cap_2 #I32 = Point(1).method_3([])\n\
+        cap_3 #I32 = Point(1).method_4([])\n\
+        cap_4 #I32 = Point(1).method_5([])\n\
+        cap_5 #I32 = Point(1).method_6([])\n\
+        cap_6 #I32 = Point(1).method_7([])\n\
+        cap_7 #I32 = Point(1).method_8([])\n\
+        cap_8 #I32 = Point(1).method_0([])\n\
+        method_0 #{this Point, items [cap_0 I32] -> I32: return items.length()}\n\
+        method_1 #{this Point, items [cap_1 I32] -> I32: return items.length()}\n\
+        method_2 #{this Point, items [cap_2 I32] -> I32: return items.length()}\n\
+        method_3 #{this Point, items [cap_3 I32] -> I32: return items.length()}\n\
+        method_4 #{this Point, items [cap_4 I32] -> I32: return items.length()}\n\
+        method_5 #{this Point, items [cap_5 I32] -> I32: return items.length()}\n\
+        method_6 #{this Point, items [cap_6 I32] -> I32: return items.length()}\n\
+        method_7 #{this Point, items [cap_7 I32] -> I32: return items.length()}\n\
+        method_8 #{this Point, items [cap_8 I32] -> I32: return items.length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let labels = ast_error_label_spans(cycle);
+    let participants = cycle
+        .durable_labels()
+        .filter(|label| {
+            matches!(
+                label.message,
+                crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage::DependencyCycleParticipant
+            )
+        })
+        .count();
+    assert!(
+        participants
+            <= crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+    );
+    assert!(labels.len() <= participants + 1);
+    let unique: FxHashSet<_> = labels.iter().copied().collect();
+    assert_eq!(unique.len(), labels.len(), "cycle labels must not repeat");
+    let starts: FxHashSet<_> = labels
+        .iter()
+        .flatten()
+        .map(|span| span.local().inline_range().unwrap().start() as usize)
+        .collect();
+    let closing = source.find("cap_8 #I32").unwrap();
+    let closing_call = closing + source[closing..].find("method_0([])").unwrap();
+    assert!(
+        starts.contains(&closing_call),
+        "closure through cap_8 must stay in cycle evidence"
+    );
 }
 
 /// A scope's early const signature table is one live shared map, not a per-scope snapshot.

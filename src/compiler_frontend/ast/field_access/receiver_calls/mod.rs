@@ -23,10 +23,12 @@ mod shared;
 mod source_methods;
 
 pub(super) use shared::{finish_pending_receiver_call_expression, recover_pending_producer};
-pub(in crate::compiler_frontend::ast::field_access) use source_methods::lookup_receiver_method;
 pub(crate) use source_methods::{
     DeferredCallReceiver, DeferredReceiverCall, DeferredReceiverCallee, NumericReceiverFrame,
     ReservedGenericRequest, complete_deferred_receiver_call, resume_deferred_receiver_call,
+};
+pub(in crate::compiler_frontend::ast::field_access) use source_methods::{
+    SelectedReceiverMethod, lookup_receiver_method, pending_selected_receiver,
 };
 
 /// True when a receiver type is still an unresolved generic parameter.
@@ -88,13 +90,19 @@ pub(super) fn parse_receiver_method_call_typed(
     } = member_step_context;
 
     // 1. Visible declared source receiver method.
-    if let Some(method_entry) = source_methods::lookup_receiver_method(
+    if let Some(selected_method) = source_methods::lookup_receiver_method(
         scope_context,
         receiver_type_id,
         member_name,
         member_span,
         type_interner.environment(),
     )? {
+        let method_entry = match selected_method {
+            source_methods::SelectedReceiverMethod::Ready(method_entry) => method_entry,
+            source_methods::SelectedReceiverMethod::Pending { contract, site } => {
+                return Err(source_methods::pending_selected_receiver(contract, site));
+            }
+        };
         let node = source_methods::parse_source_receiver_method_target_call_typed(
             source_methods::SourceReceiverMethodCallInput {
                 token_stream,
