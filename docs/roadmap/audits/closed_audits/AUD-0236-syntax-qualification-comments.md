@@ -1,6 +1,6 @@
 # AUD-0236: Syntax qualification — Comments
 
-- State: `complete`
+- State: `closed`
 - Kind: `Comments`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0236-F01: Correct the retained catch producer-order explanation
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 - **Priority:** P2 · Confidence 0.98.
@@ -34,7 +34,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0236-F02: Document the slot-classification anchor ID domain
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 - **Priority:** P2 · Confidence 0.95.
@@ -50,3 +50,9 @@ Projection comments distinguish declaration identity from public routes and diag
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. The catch owner distinguishes producer evaluation order, success shape and enclosing exits. The formatter contract names the unchanged input IDs and the TIR lookup explains their absolute child positions.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

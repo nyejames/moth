@@ -1,6 +1,6 @@
 # AUD-0233: Syntax qualification — Redundancy
 
-- State: `complete`
+- State: `closed`
 - Kind: `Redundancy`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0233-F01: Select private const callees once during generic capture
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 - **Priority:** P2, candidate.
@@ -35,7 +35,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0233-F02: Cache projected constant identity rather than duplicate declarations
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 - **Priority:** P2, candidate.
@@ -52,3 +52,9 @@ Retained numeric failures carry information unavailable after forward registrati
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. Const freezing consumes selected paths, without constructing discarded call sets for ordinary bodies. Imported constants cache only type and folded identity per origin; all local paths use one binding and registration sequence.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

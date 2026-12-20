@@ -1,6 +1,6 @@
 # AUD-0235: Syntax qualification — Style
 
-- State: `complete`
+- State: `closed`
 - Kind: `Style`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0235-F01: Keep formatter anchor identity typed through slot classification
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Style`
 
 - **Priority:** P2 · Candidate.
@@ -39,3 +39,9 @@ Numeric retention and failure summaries now use named states rather than lossy b
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. Classification carries FormatterAnchorId to the checked TIR lookup; nested list instances are matched by ID, not traversal order.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

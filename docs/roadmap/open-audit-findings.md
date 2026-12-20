@@ -331,26 +331,7 @@ None.
 
 ## Accepted
 
-- [AUD-0231-F01: Avoid suggesting an illegal empty immutable fixed initializer](./audits/open_audits/AUD-0231-syntax-qualification-diagnostics.md#aud-0231-f01-avoid-suggesting-an-illegal-empty-immutable-fixed-initializer)
-  - `Diagnostics` | `contract.syntax_qualification`
-- [AUD-0232-F01: Stop replaying growing Markdown prefixes for inline slots](./audits/open_audits/AUD-0232-syntax-qualification-performance.md#aud-0232-f01-stop-replaying-growing-markdown-prefixes-for-inline-slots)
-  - `Performance` | `contract.syntax_qualification`
-- [AUD-0232-F02: Resolve const call targets once during generic capture](./audits/open_audits/AUD-0232-syntax-qualification-performance.md#aud-0232-f02-resolve-const-call-targets-once-during-generic-capture)
-  - `Performance` | `contract.syntax_qualification`
-- [AUD-0233-F01: Select private const callees once during generic capture](./audits/open_audits/AUD-0233-syntax-qualification-redundancy.md#aud-0233-f01-select-private-const-callees-once-during-generic-capture)
-  - `Redundancy` | `contract.syntax_qualification`
-- [AUD-0233-F02: Cache projected constant identity rather than duplicate declarations](./audits/open_audits/AUD-0233-syntax-qualification-redundancy.md#aud-0233-f02-cache-projected-constant-identity-rather-than-duplicate-declarations)
-  - `Redundancy` | `contract.syntax_qualification`
-- [AUD-0234-F01: Protect deferred map key and value failures under an enclosing catch](./audits/open_audits/AUD-0234-syntax-qualification-tests.md#aud-0234-f01-protect-deferred-map-key-and-value-failures-under-an-enclosing-catch)
-  - `Tests` | `contract.syntax_qualification`
-- [AUD-0235-F01: Keep formatter anchor identity typed through slot classification](./audits/open_audits/AUD-0235-syntax-qualification-style.md#aud-0235-f01-keep-formatter-anchor-identity-typed-through-slot-classification)
-  - `Style` | `contract.syntax_qualification`
-- [AUD-0236-F01: Correct the retained catch producer-order explanation](./audits/open_audits/AUD-0236-syntax-qualification-comments.md#aud-0236-f01-correct-the-retained-catch-producer-order-explanation)
-  - `Comments` | `contract.syntax_qualification`
-- [AUD-0236-F02: Document the slot-classification anchor ID domain](./audits/open_audits/AUD-0236-syntax-qualification-comments.md#aud-0236-f02-document-the-slot-classification-anchor-id-domain)
-  - `Comments` | `contract.syntax_qualification`
-- [AUD-0237-F01: Distinguish default donor labels from wrong-receiver diagnostics](./audits/open_audits/AUD-0237-syntax-qualification-documentation.md#aud-0237-f01-distinguish-default-donor-labels-from-wrong-receiver-diagnostics)
-  - `Documentation` | `contract.syntax_qualification`
+None.
 
 ## In progress
 

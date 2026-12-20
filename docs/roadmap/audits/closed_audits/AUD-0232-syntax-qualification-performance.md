@@ -1,6 +1,6 @@
 # AUD-0232: Syntax qualification — Performance
 
-- State: `complete`
+- State: `closed`
 - Kind: `Performance`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0232-F01: Stop replaying growing Markdown prefixes for inline slots
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 **P2 · Confidence 0.99 · Structural efficiency, unmeasured.** `src/compiler_frontend/ast/templates/styles/markdown/mod.rs:79–88,102–111`. `inline_slot_anchors` renders `lines[start..=end]` on each slot-bearing line. A captured inline slot followed by any `@` leaves `start` unchanged, even for a complete same-line link. Repeat the line `` `a[from label]b` @./guide (Guide) `` inside one `$md` wrapper with a supplied `label`. Each line captures its slot, but successive classifications revisit 1, 2, …, N lines. `blocks.rs:render_inline_blocks` and `parsing.rs:146–169` rebuild and copy the paragraph atoms on every visit. Discarding output does not eliminate these traversals.
@@ -34,7 +34,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0232-F02: Resolve const call targets once during generic capture
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 **P2 · Confidence 0.99 · Structural efficiency, unmeasured.** `src/compiler_frontend/ast/generic_functions/materialisation/preparation_freeze.rs:1120–1129,1135–1144`. `freeze_template` scans source names, namespace members and qualified references separately for each selected nonreceiver const function. `semantic_closure.rs:940–976` and `visibility.rs:172–189` select every source member of a referenced namespace. Extend `qualified_const_call_captures_only_its_resolved_helper` with N private const helpers in `helpers.moth`, retaining only `util.read_value(6)` in the generic. Each of the N−1 uncalled helpers requires a full unsuccessful scan of the namespace's N members. This work occurs before the imported-function exclusion and despite retaining just one executable row.
@@ -50,3 +50,9 @@ Flat literals retain their direct path. Forward producers carry failure summarie
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. Markdown classifies growing windows geometrically and restarts at a structural boundary. Resolved local call paths are selected during visibility and qualified-reference capture, not reverse-searched per const row. With four Rayon threads, interleaving the baseline and corrected debug CLI for one warmup and five measured `check --terse` runs, Markdown rows with a code slot and a complete link at widths 32/64/128 took median 23.22/25.45/32.38 ms before and 23.10/24.09/25.76 ms after. At the same widths a namespace with one called helper took 28.32/31.95/40.60 ms before and 28.52/32.05/40.36 ms after. No end-to-end namespace speedup claimed.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

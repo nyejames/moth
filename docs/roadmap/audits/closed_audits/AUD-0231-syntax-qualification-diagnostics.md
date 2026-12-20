@@ -1,6 +1,6 @@
 # AUD-0231: Syntax qualification — Diagnostics
 
-- State: `complete`
+- State: `closed`
 - Kind: `Diagnostics`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0231-F01: Avoid suggesting an illegal empty immutable fixed initializer
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 - **Priority:** P2. Candidate.
@@ -40,3 +40,9 @@ Deferred incompatible catches preserve typed producer labels in evaluation order
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. Fixed collection receivers distinguish nonempty immutable initializers from empty mutable bindings and field defaults. Growable and fixed controls check the literal opener.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

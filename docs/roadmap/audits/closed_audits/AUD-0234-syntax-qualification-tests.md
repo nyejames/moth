@@ -1,6 +1,6 @@
 # AUD-0234: Syntax qualification — Tests
 
-- State: `complete`
+- State: `closed`
 - Kind: `Tests`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0234-F01: Protect deferred map key and value failures under an enclosing catch
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **Priority:** P2 · Candidate · Confidence 0.95
@@ -43,3 +43,9 @@ Exact donor and consumer sites survive direct, projected and re-exported rejecti
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. The enclosing catch tests read a custom field from both retained map positions and assert key-before-value labels for incompatible producers.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.

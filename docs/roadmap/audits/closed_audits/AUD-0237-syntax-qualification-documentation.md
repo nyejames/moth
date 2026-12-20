@@ -1,6 +1,6 @@
 # AUD-0237: Syntax qualification — Documentation
 
-- State: `complete`
+- State: `closed`
 - Kind: `Documentation`
 - Area: `contract.syntax_qualification` - Phase 14 deferred numeric receivers and catch validation, template diagnostics and Markdown, generic capture, projected allocation and borrow facts, editor grammar, consumer rebuilds and closure evidence.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0237-F01: Distinguish default donor labels from wrong-receiver diagnostics
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 
 **P2 · Candidate · Confidence 0.98.** `docs/roadmap/evidence/syntax-corpus.md:60` says the four new refusals check the consumer reference and donor keyword separately. Only the three default cases assert both sites. `tests/cases/template_imported_insert_wrong_receiver_rejected/expect.toml:8–13,20–25` instead checks `MOTH-RULE-0052` at the consumer alone. `ast/templates/tir/slot_composition/helpers.rs:68–84` constructs that unknown-slot diagnostic from the application span, whereas `ast/field_access/parse_chain.rs:355–392` adds donor provenance only for `HelperOutsideWrapperSlot`.
@@ -39,3 +39,9 @@ Deferred numeric catch coverage agrees with the retained producer walk and recov
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `eba1b30d72`. The ledger distinguishes three dual-site default diagnostics from the application-only wrong-receiver refusal.
+
+Independent correction review plus 334 affected Rust tests, 66 project outcomes and 12 watcher generations per profile, `just clippy`, `just source-audit` (zero findings) and `just ci-gate-docs` passed.
