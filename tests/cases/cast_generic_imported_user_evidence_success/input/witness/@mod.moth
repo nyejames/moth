@@ -1,7 +1,7 @@
 $export
-CUSTOM_DISPLAY must:
+CUSTOM_DISPLAY = {
     display {This -> String}
-;
+}
 
 $export
 WitnessLabel = |

@@ -4,9 +4,9 @@ Label = |
 
 Tag as Label
 
-DESCRIBE must:
+DESCRIBE = {
     describe {This, tag Tag -> String}
-;
+}
 
 Badge = |
     id I32,

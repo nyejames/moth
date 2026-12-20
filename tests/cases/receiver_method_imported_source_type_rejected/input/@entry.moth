@@ -1,8 +1,8 @@
 @models Label
 
-LABEL_TEXT must:
+LABEL_TEXT = {
     text {This -> String}
-;
+}
 
 text {this Label  -> String:
     return this.value

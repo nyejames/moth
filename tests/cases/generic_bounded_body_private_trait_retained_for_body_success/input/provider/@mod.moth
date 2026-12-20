@@ -1,11 +1,11 @@
-LOCAL_DISPLAY must:
+LOCAL_DISPLAY = {
     display {This -> String}
-;
+}
 
 $export
-PUBLIC_LABEL must:
+PUBLIC_LABEL = {
     label {This -> String}
-;
+}
 
 $export
 Label = |

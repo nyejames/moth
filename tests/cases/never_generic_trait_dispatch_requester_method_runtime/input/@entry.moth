@@ -1,6 +1,6 @@
-STOPPABLE must:
+STOPPABLE = {
     stop {This -> !}
-;
+}
 
 abort type T is STOPPABLE {value T  -> !:
     value.stop()

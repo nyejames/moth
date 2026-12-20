@@ -17,9 +17,9 @@ fn inactive_generic_demand_detaches_nested_trait_dispatch_without_executable_wor
     let (mut build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-NUMERIC must:
+NUMERIC = {
     calculate {This, operand I32 -> I32}
-;
+}
 
 Scale = |factor I32|
 

@@ -1,9 +1,9 @@
 capacity #I32 = 2
 Names as [capacity String]
 
-NAMED must:
+NAMED = {
     names {This -> Names}
-;
+}
 
 Person = |
     name String,

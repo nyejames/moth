@@ -1,6 +1,6 @@
-STOPPABLE must:
+STOPPABLE = {
     stop {This -> !}
-;
+}
 
 Thing = |
     value I32,

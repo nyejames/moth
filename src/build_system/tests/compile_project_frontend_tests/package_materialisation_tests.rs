@@ -2670,21 +2670,21 @@ fn requester_public_receiver_evidence_preserves_independent_declaration_bounds()
     fs::write(
         source_root.join("provider/@mod.moth"),
         r#"$export
-LEFT_TEXT must:
+LEFT_TEXT = {
     left_text {This -> String}
-;
+}
 $export
-RIGHT_TEXT must:
+RIGHT_TEXT = {
     right_text {This -> String}
-;
+}
 $export
-FIRST_TEXT must:
+FIRST_TEXT = {
     first_text {This -> String}
-;
+}
 $export
-SECOND_TEXT must:
+SECOND_TEXT = {
     second_text {This -> String}
-;
+}
 
 $export
 combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:

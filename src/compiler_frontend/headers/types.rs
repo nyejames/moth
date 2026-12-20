@@ -310,7 +310,7 @@ pub enum HeaderKind {
     /// Start functions are build-system-only; they are not dependency-bindable or callable from modules.
     StartFunction,
 
-    /// Trait declaration: `TRAIT must: requirements ;`
+    /// Trait declaration: `TRAIT = { requirements }`
     ///
     /// WHAT: parse-only shell for a trait declaration discovered at the header stage.
     /// WHY: trait declarations are top-level declarations that participate in normal

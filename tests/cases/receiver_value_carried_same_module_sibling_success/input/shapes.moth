@@ -10,9 +10,9 @@ area {this Square  -> I32:
     return this.side * this.side
 }
 
-MEASURED must:
+MEASURED = {
     measure {This -> I32}
-;
+}
 
 measure {this Square  -> I32:
     return this.side

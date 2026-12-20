@@ -2,6 +2,6 @@ Box type T = |
     value T,
 |
 
-WRAPPER must:
+WRAPPER = {
     wrap {This -> Box of This}
-;
+}

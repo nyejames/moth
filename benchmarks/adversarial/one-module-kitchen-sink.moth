@@ -33,9 +33,9 @@ Status ::
 ;
 
 -- Trait
-DESCRIBED must:
+DESCRIBED = {
     describe {This -> String}
-;
+}
 
 -- Receiver methods (one trait method name per file, so Point owns describe)
 describe {this Point  -> String:

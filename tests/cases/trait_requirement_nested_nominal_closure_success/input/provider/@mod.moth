@@ -1,7 +1,7 @@
 $export
-BOX_SOURCE must:
+BOX_SOURCE = {
     boxed {This -> Box of Helper}
-;
+}
 
 $export
 Helper = |

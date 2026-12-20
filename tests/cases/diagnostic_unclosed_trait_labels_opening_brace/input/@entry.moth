@@ -1,2 +1,2 @@
-NAMED must:
+NAMED = {
     name {~This -> String}

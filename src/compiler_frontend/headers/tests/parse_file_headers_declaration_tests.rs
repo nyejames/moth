@@ -1131,7 +1131,7 @@ fn import_is_a_valid_struct_identifier() {
 
 #[test]
 fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
-    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE must:\n    render {This, handler {inner {value I32 = seed +\n        3}}}\n;\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
+    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE = {\n    render {This, handler {inner {value I32 = seed +\n        3}}}\n}\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
     let (headers, strings) = parse_single_file_headers_with_table(source);
     let mut callback_defaults = 0;
     let mut ordinary_defaults = 0;

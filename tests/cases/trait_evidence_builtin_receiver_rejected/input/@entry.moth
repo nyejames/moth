@@ -1,6 +1,6 @@
-INT_LABEL must:
+INT_LABEL = {
     label {This -> String}
-;
+}
 
 label {this I32  -> String:
     return "int evidence"

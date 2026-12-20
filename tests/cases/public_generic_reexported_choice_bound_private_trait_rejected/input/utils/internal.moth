@@ -1,6 +1,6 @@
-LOCAL_DISPLAY must:
+LOCAL_DISPLAY = {
     display {This -> String}
-;
+}
 
 Maybe type T is LOCAL_DISPLAY ::
     Some | value T |,

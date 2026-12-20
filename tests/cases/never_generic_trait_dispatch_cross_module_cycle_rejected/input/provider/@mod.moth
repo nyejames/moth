@@ -1,7 +1,7 @@
 $export
-STOPPABLE must:
+STOPPABLE = {
     stop {This -> !}
-;
+}
 
 $export
 abort type T is STOPPABLE {value T  -> !:

@@ -386,7 +386,7 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Partial]
             [: Broad declaration, conformance, visibility, generic-bound receiver-call, trait-name rejection, core cast trait metadata covering all eleven fixed numeric targets, incompatibility metadata, public API leak and diagnostics coverage.]
             [: Frontend static semantics]
-            [: Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. Accepted incomplete work covers static non-method requirements, additional compiler-owned builtin conformance families and a broader standard trait taxonomy that remains static.]
+            [: Traits use [$html:<code>NAME = { ... }</code>] with comma-separated requirements or an empty marker body. Conformance and incompatibility retain [$html:<code>must</code>]. Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. Accepted incomplete work covers static non-method requirements, additional compiler-owned builtin conformance families and a broader standard trait taxonomy that remains static.]
         ]
 
         [data:

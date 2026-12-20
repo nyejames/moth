@@ -1,3 +1,3 @@
-RENDERABLE must:
+RENDERABLE = {
     render {This -> String}
-;
+}

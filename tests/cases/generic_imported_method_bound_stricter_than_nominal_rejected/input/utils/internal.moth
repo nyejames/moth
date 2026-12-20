@@ -1,10 +1,10 @@
-NOMINAL_DISPLAY must:
+NOMINAL_DISPLAY = {
     display {This -> String}
-;
+}
 
-STRICT_DISPLAY must:
+STRICT_DISPLAY = {
     shout {This -> String}
-;
+}
 
 Label = |
     text String,

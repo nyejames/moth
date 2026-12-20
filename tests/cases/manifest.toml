@@ -23066,10 +23066,10 @@ contract = "language.scopes.semicolon_cannot_close_braced_control"
 role = "primary"
 
 [[case]]
-id = "diagnostic_unclosed_trait_labels_opening_colon"
-path = "diagnostic_unclosed_trait_labels_opening_colon"
+id = "diagnostic_unclosed_trait_labels_opening_brace"
+path = "diagnostic_unclosed_trait_labels_opening_brace"
 tags = ["integration", "traits", "diagnostics", "labels"]
-contract = "language.traits.missing_closer_names_the_open_declaration"
+contract = "language.traits.unclosed_declaration_labels_opening_brace"
 role = "primary"
 
 [[case]]

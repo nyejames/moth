@@ -182,7 +182,7 @@ fn stolen_function_closer_names_the_function_body_and_the_inner_closer() {
 
 #[test]
 fn unclosed_trait_names_the_trait_declaration() {
-    let source = "MARKER must:\n";
+    let source = "MARKER = {\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(result, "a missing trait closer should be rejected");
 
@@ -193,7 +193,7 @@ fn unclosed_trait_names_the_trait_declaration() {
         "unclosed_source_scope.trait_declaration",
         &[(
             ExpectedLabelRole::UnclosedScopeStartsHere,
-            source_span_for(source, ":", 0),
+            source_span_for(source, "{", 0),
         )],
     );
 }

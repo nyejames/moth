@@ -4,9 +4,9 @@ render {this Widget  -> String:
     return this.name
 }
 
-LOCAL_RENDER must:
+LOCAL_RENDER = {
     render {This -> String}
-;
+}
 
 Widget = |
     name String,

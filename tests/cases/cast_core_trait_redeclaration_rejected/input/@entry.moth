@@ -1,2 +1,2 @@
-CASTABLE_TO_STRING must:
-;
+CASTABLE_TO_STRING = {
+}

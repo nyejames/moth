@@ -146,8 +146,10 @@ pub(super) enum SymbolStatementStart {
     Choice,
     /// `name as ...`.
     TypeAlias,
-    /// `name must:` or `name must TRAIT`.
+    /// `NAME = { ... }`.
     Trait,
+    /// `Type must TRAIT` or `NAME must not OTHER`.
+    TraitRelation,
     /// `Name of T must TRAIT` (specialized generic conformance).
     SpecializedGenericConformance,
     /// Not a declaration start.
@@ -180,17 +182,11 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
 
     match follower.tag {
         TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,
-        TokenTag::ASSIGN => {
-            if follower_index
-                .checked_add(1)
-                .and_then(|index| tokens.get(index))
-                .is_some_and(|token| token.tag == TokenTag::TYPE_PARAMETER_BRACKET)
-            {
-                SymbolStatementStart::Struct
-            } else {
-                SymbolStatementStart::ValueBinding
-            }
-        }
+        TokenTag::ASSIGN => match tokens.get(follower_index + 1).map(|token| token.tag) {
+            Some(TokenTag::OPEN_CURLY) => SymbolStatementStart::Trait,
+            Some(TokenTag::TYPE_PARAMETER_BRACKET) => SymbolStatementStart::Struct,
+            _ => SymbolStatementStart::ValueBinding,
+        },
         TokenTag::DOUBLE_COLON => SymbolStatementStart::Choice,
         TokenTag::AS => SymbolStatementStart::TypeAlias,
         TokenTag::HASH
@@ -201,7 +197,7 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
             SymbolStatementStart::Function
         }
         TokenTag::HASH => SymbolStatementStart::CompileTimeBinding,
-        TokenTag::MUST => SymbolStatementStart::Trait,
+        TokenTag::MUST => SymbolStatementStart::TraitRelation,
         TokenTag::OF => {
             if starts_specialized_generic_conformance_at_scanned(tokens, follower_index) {
                 SymbolStatementStart::SpecializedGenericConformance
@@ -229,6 +225,7 @@ impl SymbolStatementStart {
                 | Self::Choice
                 | Self::TypeAlias
                 | Self::Trait
+                | Self::TraitRelation
                 | Self::SpecializedGenericConformance
         )
     }

@@ -455,7 +455,7 @@ fn comma_continued_into_declaration_reports_continuation_entered_statement() {
         ),
         (
             "trait declaration",
-            "@core/html/tables data,\nSHOW must:\n;\n",
+            "@core/html/tables data,\nSHOW = {\n}\n",
             "SHOW",
         ),
         (

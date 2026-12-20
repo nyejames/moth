@@ -3,21 +3,21 @@
 -- receiver calls through many generic declarations and concrete uses.
 
 -- Traits with distinct method names so multiple types can conform in one file.
-DESCRIBED must:
+DESCRIBED = {
     describe {This -> String}
-;
+}
 
-MEASURED must:
+MEASURED = {
     measure {This -> F64}
-;
+}
 
-NAMED must:
+NAMED = {
     item_name {This -> String}
-;
+}
 
-RENDERED must:
+RENDERED = {
     render_text {This -> String}
-;
+}
 
 -- Concrete types
 Point = | x F64, y F64 |

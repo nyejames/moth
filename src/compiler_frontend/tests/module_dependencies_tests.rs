@@ -1262,9 +1262,9 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
             (
                 "src/traits.moth",
                 "@types Message\n\
-                 DISPLAYABLE must:\n\
+                 DISPLAYABLE = {\n\
                      display {This -> Message}\n\
-                 ;\n",
+                 }\n",
             ),
             ("src/types.moth", "Message = | text String |\n"),
         ],
@@ -1305,9 +1305,9 @@ fn trait_conformance_references_do_not_create_dependency_sort_edges() {
             ),
             (
                 "src/traits.moth",
-                "DISPLAYABLE must:\n\
+                "DISPLAYABLE = {\n\
                      display {This -> String}\n\
-                 ;\n",
+                 }\n",
             ),
         ],
         "src/app.moth",
@@ -1346,11 +1346,10 @@ fn trait_incompatibility_references_do_not_create_dependency_sort_edges() {
             (
                 "src/app.moth",
                 "@traits SERIALIZABLE\n\
-                 DISPLAYABLE must:\n\
-                 ;\n\
+                 DISPLAYABLE = {}\n\
                  DISPLAYABLE must not SERIALIZABLE\n",
             ),
-            ("src/traits.moth", "SERIALIZABLE must:\n;\n"),
+            ("src/traits.moth", "SERIALIZABLE = {}\n"),
         ],
         "src/app.moth",
     );

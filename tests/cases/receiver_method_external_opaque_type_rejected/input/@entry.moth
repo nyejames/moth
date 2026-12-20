@@ -1,8 +1,8 @@
 @core/time Duration, duration_from_seconds
 
-DURATION_LABEL must:
+DURATION_LABEL = {
     label {This -> String}
-;
+}
 
 label {this Duration  -> String:
     return [:duration=[this.as_seconds()]]

@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Documentation prepared, implementation queued | Phase 0 complete | Primary-development branch activation and delivered const graph, production borrow and typed-construction capabilities | Verify section 1.1 before activating Phase 1. Phases 1-7 remain pending. |
+| Active within syntax Phase 10 | Phase 3: retained declarations and construction | None awaiting a decision | Migrate trait declarations and the common/variant shell with their callers. |
 
 ## Global constraints
 
@@ -23,14 +23,14 @@
 - Keep source diagnostics, infrastructure failures and proven compiler bugs separate.
 - Migrate callers and delete displaced paths together. Add no parallel parser, compatibility API, anonymous execution system or speculative inference/registry framework.
 - Claim only executable target support. Closures, Channels, full Wasm aggregates and Moth-native MON retain their separate delivery boundaries.
-- Use British English and ASCII documentation. Record activation revisions and measurements in local working notes, not the queued status block.
+- Use British English and ASCII documentation. Record activation revisions and measurements in local working notes, not the status block.
 - Close meaningful slices with focused validation and the section 17 review. Section 16 retains the coordinated syntax audits.
 
 ## 1. Mandate, scope and sequencing
 
 This plan owns unified nominal types, anonymous construction, aggregate defaults/publication, shared pattern places and repeated statement predicate semantics. One syntax coordinator owns all retained grammar and the executable corpus cutover, including Custom Type shells, callable heads, closures, controls, regions, naming, foreign annotations and highlighting. It retains all seven assigned bug closures. These are capability handoffs within one integrated change, not duplicate parser or corpus assignments.
 
-Phase 0 published the accepted design on `moth-new-syntax`. Compiler implementation stays queued until the integrated branch becomes the primary development branch and the capabilities below are verified.
+Phase 0 published the accepted design on `moth-new-syntax`. The integrated branch is now primary development. Phase 1 verified the capabilities below, and the integrated nominal definition and mixed member cache satisfy Phase 2. Whole nominal constant transport remains a Phase 4 exit.
 
 ### 1.1 Capability prerequisites
 
@@ -580,17 +580,17 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 1A: Verify the prerequisites
 
-- [ ] Record revision, clean/dirty worktree state, pinned toolchain, active target/production-checker support and pre-existing failures locally. Reload routed authorities and refresh the owner map.
-- [ ] Run the separate freeze, public graph, import, runtime materialisation and production provenance witnesses from section 1.1, plus profile parity. Include retained-child calls/joins and grouped results.
-- [ ] Verify required selection/projection facts can be represented without implementing new pattern syntax or reviving an obsolete checker prototype. Record any still-pending lifetime/physical-memory handoff accurately.
-- [ ] For a missing capability, retain a blocking executable witness with its existing foundation owner. Keep dependent delivery gated while continuing independent analysis/docs.
+- [x] Record revision, clean/dirty worktree state, pinned toolchain, active target/production-checker support and pre-existing failures locally. Reload routed authorities and refresh the owner map.
+- [x] Run the separate freeze, public graph, import, runtime materialisation and production provenance witnesses from section 1.1, plus profile parity. Include retained-child calls/joins and grouped results.
+- [x] Verify required selection/projection facts can be represented without implementing new pattern syntax or reviving an obsolete checker prototype. Record any still-pending lifetime/physical-memory handoff accurately.
+- [x] For a missing capability, retain a blocking executable witness with its existing foundation owner. Keep dependent delivery gated while continuing independent analysis/docs.
 
 #### Task 1B: Inventory semantic owners and join the source inventory
 
-- [ ] Use `rg`, the manifest and `tests --list` to map displaced semantic/public/backend paths. Join the coordinator's single parser/corpus inventory and record each semantic replacement or deletion.
-- [ ] Map CT-01 through CT-13 to actual case IDs, module filters, diagnostic assertions and targets before adding tests. Preserve each migrated negative's original purpose and all seven syntax bug controls.
-- [ ] Supply Custom Type obligations to the coordinator's semantic-intent ledger for packages, generated source, fixtures, docs and tooling. Reuse its activation inventory rather than starting a second corpus migration.
-- [ ] Capture equivalent bounded workloads for shared common fields, nested defaults, repeated-child graphs, import fanout and guarded matches. Keep raw measurements local.
+- [x] Use `rg`, the manifest and `tests --list` to map displaced semantic/public/backend paths. Join the coordinator's single parser/corpus inventory and record each semantic replacement or deletion.
+- [x] Map CT-01 through CT-13 to actual case IDs, module filters, diagnostic assertions and targets before adding tests. Preserve each migrated negative's original purpose and all seven syntax bug controls.
+- [x] Supply Custom Type obligations to the coordinator's semantic-intent ledger for packages, generated source, fixtures, docs and tooling. Reuse its activation inventory rather than starting a second corpus migration.
+- [x] Capture equivalent bounded workloads for shared common fields, nested defaults, repeated-child graphs, import fanout and guarded matches. Keep raw measurements local.
 
 **Exit:** Every prerequisite has evidence and every displaced owner has a consumer/deletion/test assignment.
 
@@ -601,16 +601,16 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 2A: Replace the type families
 
-- [ ] Introduce the section 11.1 definition and migrate current callers. Delete `StructTypeDefinition`, `ChoiceTypeDefinition`, separate receiver/type categories and obsolete queries with their consumers. Remove the type-level `const_record` flag and `TypeEnvironment::is_const_record` across compatibility, display and nominal registration. Preserve actual evaluation-time facts with the const owner. Derive field count/tag presence from owned members.
-- [ ] Preserve early nominal registration and strict completion. Update display snapshots, field lookup, equality eligibility and semantic visitors without widening common expression/token/diagnostic records.
-- [ ] Consolidate declared-recursion rejection in `ast/type_resolution/recursive_types.rs`, traversing common fields, payloads and hidden descendants with bounded visited work. Preserve the existing acceptance boundary. Keep declaration/alias cycles in Stage 3 and remove the choice syntax-only self-reference check once equivalent diagnostics are covered.
-- [ ] Test identity and member lookup for field-only, variant-only and mixed shapes. Land independently only if existing source exercises a coherent replacement, otherwise keep it coupled to the cutover.
+- [x] Introduce the section 11.1 definition and migrate current callers. Delete `StructTypeDefinition`, `ChoiceTypeDefinition`, separate receiver/type categories and obsolete queries with their consumers. Remove the type-level `const_record` flag and `TypeEnvironment::is_const_record` across compatibility, display and nominal registration. Preserve actual evaluation-time facts with the const owner. Derive field count/tag presence from owned members.
+- [x] Preserve early nominal registration and strict completion. Update display snapshots, field lookup, equality eligibility and semantic visitors without widening common expression/token/diagnostic records.
+- [x] Consolidate declared-recursion rejection in `ast/type_resolution/recursive_types.rs`, traversing common fields, payloads and hidden descendants with bounded visited work. Preserve the existing acceptance boundary. Keep declaration/alias cycles in Stage 3 and remove the choice syntax-only self-reference check once equivalent diagnostics are covered.
+- [x] Test identity and member lookup for field-only, variant-only and mixed shapes. Land independently only if existing source exercises a coherent replacement, otherwise keep it coupled to the cutover.
 
 #### Task 2B: Consolidate generic member completion
 
-- [ ] Replace split generic field/variant caches with one substituted-member view and the existing refresh boundary.
-- [ ] Consolidate `updating_choice_variants_refreshes_generic_instance_variant_cache` and `updating_struct_fields_refreshes_cached_substituted_generic_instance_views` into one mixed-shape refresh control. Assert stable canonical instance identity and completed members.
-- [ ] Retain generated-fork tests as separate immutable-prefix lifetime controls. Complete members before exposing inherited views. Add hidden descendant coverage with Task 3B's first real producer, not unused registries here.
+- [x] Replace split generic field/variant caches with one substituted-member view and the existing refresh boundary.
+- [x] Consolidate `updating_choice_variants_refreshes_generic_instance_variant_cache` and `updating_struct_fields_refreshes_cached_substituted_generic_instance_views` into one mixed-shape refresh control. Assert stable canonical instance identity and completed members.
+- [x] Retain generated-fork tests as separate immutable-prefix lifetime controls. Complete members before exposing inherited views. Add hidden descendant coverage with Task 3B's first real producer, not unused registries here.
 
 **Exit:** One current nominal/query/cache owner supports existing shapes, with a verified completion boundary.
 

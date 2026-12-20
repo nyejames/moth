@@ -609,9 +609,7 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
         SourceScopeConstruct::FunctionBody => {
             "This function body is never closed. Add `}` after its body."
         }
-        SourceScopeConstruct::IfBlock => {
-            "This `if` block is never closed. Add `}` after its body."
-        }
+        SourceScopeConstruct::IfBlock => "This `if` block is never closed. Add `}` after its body.",
         SourceScopeConstruct::LoopBlock => {
             "This `loop` block is never closed. Add `}` after its body."
         }
@@ -625,7 +623,7 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
             "This choice declaration is never closed. Add `;` on its own line after its variants."
         }
         SourceScopeConstruct::TraitDeclaration => {
-            "This trait declaration is never closed. Add `;` on its own line after its requirements."
+            "This trait declaration is never closed. Add `}` after its requirements."
         }
         SourceScopeConstruct::DeclaredRegion => {
             "This declared region is never closed. Add `;` on its own line after its body."

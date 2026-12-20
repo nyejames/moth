@@ -1,8 +1,8 @@
 -- A closing brace can follow the last statement or another closing brace on its line.
 Status :: Ready, Busy;
 
-MARKER must:
-;
+MARKER = {
+}
 
 wrap {value I32  -> I32: return value + 1}
 

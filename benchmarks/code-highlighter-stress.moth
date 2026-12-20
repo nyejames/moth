@@ -49,19 +49,17 @@ Status ::
 ;
 
 -- traits and conformances
-DISPLAY_TEXT must:
+DISPLAY_TEXT = {
     display |this Label| -> String
-;
+}
 
-SERIALIZABLE must:
-;
+SERIALIZABLE = {}
 
-COMPARABLE must:
+COMPARABLE = {
     compare |this Label, other Label| -> I32
-;
+}
 
-FROZEN must:
-;
+FROZEN = {}
 
 Label must DISPLAY_TEXT
 Label must SERIALIZABLE and COMPARABLE
@@ -420,14 +418,14 @@ DEFAULT_COLOR #= "blue"
 CONFIG_PATH #= "@project/config"
 
 -- trait requirements
-SHAPE must:
-    area |this| -> F64
+SHAPE = {
+    area |this| -> F64,
     perimeter |this| -> F64
-;
+}
 
-DRAWABLE must:
+DRAWABLE = {
     draw |this, canvas Canvas| -> Bool
-;
+}
 
 -- conformance with lists
 Circle must SHAPE and DRAWABLE

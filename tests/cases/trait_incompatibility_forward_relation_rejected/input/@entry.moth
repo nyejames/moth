@@ -1,9 +1,9 @@
 A must not B
 
-A must:
+A = {
     req {This}
-;
+}
 
-B must:
+B = {
     req {This}
-;
+}

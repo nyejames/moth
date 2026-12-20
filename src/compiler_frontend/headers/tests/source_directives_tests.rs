@@ -812,7 +812,7 @@ fn export_modifier_marks_every_eligible_declaration_kind_public() {
 $export\nButton = | label String |\n\n\
 $export\nStatus :: Ready, Failed;\n\n\
 $export\nUserId as I32\n\n\
-$export\nDISPLAY must:\n    show {This -> String}\n;\n\n\
+$export\nDISPLAY = {\n    show {This -> String}\n}\n\n\
 $export\ninferred #= 1\n\n\
 $export\ntyped #I32 = 2\n";
     let headers = expect_header_success(
@@ -873,8 +873,8 @@ $export\ntyped #I32 = 2\n";
 #[test]
 fn export_modifier_rejects_conformance_and_incompatibility() {
     let cases = [
-        "DISPLAY must:\n    show {This -> String}\n;\n\nBox = | x I32 |\n\n$export\nBox must DISPLAY\n",
-        "DISPLAY must:\n    show {This -> String}\n;\n\nOTHER must:\n    other {This -> String}\n;\n\nBox = | x I32 |\n\n$export\nDISPLAY must not OTHER\n",
+        "DISPLAY = {\n    show {This -> String}\n}\n\nBox = | x I32 |\n\n$export\nBox must DISPLAY\n",
+        "DISPLAY = {\n    show {This -> String}\n}\n\nOTHER = {\n    other {This -> String}\n}\n\nBox = | x I32 |\n\n$export\nDISPLAY must not OTHER\n",
     ];
 
     for source in cases {
@@ -1543,7 +1543,7 @@ fn routed_export_keeps_existing_target_eligibility() {
         "the receiver declaration owns the rejection span"
     );
 
-    let conformance = "DISPLAY must:\n    show {This -> String}\n;\n\nBox = | x I32 |\n\n$export @forms\nBox must DISPLAY\n";
+    let conformance = "DISPLAY = {\n    show {This -> String}\n}\n\nBox = | x I32 |\n\n$export @forms\nBox must DISPLAY\n";
     let diagnostics = export_route_diagnostics(conformance);
     let diagnostic =
         assert_directive_reason(&diagnostics, InvalidTemplateDirectiveCode::WrongTarget);
@@ -1842,7 +1842,7 @@ fn constraint_modifiers_reject_non_function_headers() {
         "$fast_math\nButton = | label String |\n",
         "$safe_math\nStatus :: Ready, Failed;\n",
         "$infallible\nUserId as I32\n",
-        "$fast_math\nDISPLAY must:\n    show {This -> String}\n;\n",
+        "$fast_math\nDISPLAY = {\n    show {This -> String}\n}\n",
         "$safe_math\ninferred #= 1\n",
         "$infallible\ntyped #I32 = 2\n",
         "$fast_math\n[if true: hello]\n",

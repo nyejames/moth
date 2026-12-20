@@ -3737,9 +3737,9 @@ fn generated_private_trait_requirement_retains_provider_request() {
             r#"
 Request :: Query,;
 
-HANDLER must:
+HANDLER = {
     handle {This, request Request -> String}
-;
+}
 
 keep type T {value T  -> T:
     return value
@@ -4400,7 +4400,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         (
             "label.moth",
             concat!(
-                "DISPLAY_TEXT must:\n    display {This -> String}\n;\n",
+                "DISPLAY_TEXT = {\n    display {This -> String}\n}\n",
                 "Label = |text String|\n",
                 "display {this Label  -> String:\n    return this.text\n}\n",
                 "Label must DISPLAY_TEXT\n",

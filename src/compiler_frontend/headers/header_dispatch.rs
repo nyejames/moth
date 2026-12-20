@@ -184,10 +184,10 @@ fn cursor_span(cursor: &TokenCursor<'_>, fallback: SourceSpan) -> SourceSpan {
 //
 // Dispatch summary:
 //   `{` / `#{`                   → callable head + body range capture
-//   `=`  (Assign)                → struct shell
+//   `=`  (Assign)                → trait or struct shell
 //   `::` (DoubleColon)           → choice/union variants
 //   `#`  (Hash)                  → compile-time constant binding
-//   `must:` / `must TRAIT`       → trait declaration/conformance
+//   `must` / `must not`          → conformance/incompatibility
 pub(super) fn create_header(
     full_name: PathId,
     cursor: &mut TokenCursor<'_>,
@@ -270,12 +270,9 @@ pub(super) fn create_header(
         });
     }
 
-    // Check for trait syntax after generic parameters and before token dispatch.
-    // WHAT: `must:` begins a trait declaration; `must not` begins an incompatibility
-    //      declaration; `must TRAIT` begins a conformance declaration.
-    // WHY: trait declarations, conformances, and incompatibility metadata are top-level
-    //      declarations that participate in header parsing.
-    if current_tag == TokenTag::MUST {
+    let trait_declaration =
+        current_tag == TokenTag::ASSIGN && next_tag == Some(TokenTag::OPEN_CURLY);
+    if trait_declaration || current_tag == TokenTag::MUST {
         if !generic_parameters.is_empty() {
             return Err(HeaderParseFailure::Diagnostic(
                 names_declarations::invalid_declaration(
@@ -286,9 +283,7 @@ pub(super) fn create_header(
             ));
         }
 
-        let peek = next_tag;
-
-        if peek == Some(TokenTag::NOT) {
+        if next_tag == Some(TokenTag::NOT) {
             ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
 
             // Trait incompatibility declaration: `Name must not TRAIT, TRAIT`
@@ -312,38 +307,16 @@ pub(super) fn create_header(
                 "trait incompatibility cursor handoff exceeded its source owner",
             )?;
             kind = HeaderKind::TraitIncompatibility { incompatibility };
-        } else if peek == Some(TokenTag::COLON) {
+        } else if trait_declaration {
             ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
-
-            // Trait declaration: `Name must: requirements ;`
-            // `next_tag` already established that `must` is followed by this colon.
-            let body_opening_span =
-                cursor
-                    .peek_next()
-                    .map(TokenRef::source_span)
-                    .ok_or_else(|| {
-                        HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-                            "Trait declaration handoff did not retain its `must:` colon.",
-                            Some(name_span),
-                        ))
-                    })?;
-            let mut trait_cursor = *cursor;
-            let _ = trait_cursor.advance(); // past must
-            let _ = trait_cursor.advance(); // past :
-
+            cursor.advance(); // `=`
             let declaration = parse_trait_declaration(
-                &mut trait_cursor,
+                cursor,
+                full_name,
                 name_span,
                 declaration_name,
-                body_opening_span,
                 declaration_order,
                 context,
-            )?;
-            let cursor_position = trait_cursor.position();
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "trait declaration cursor handoff exceeded its source owner",
             )?;
 
             // Collect local declaration-ordering hints from requirement signatures.
@@ -991,6 +964,20 @@ pub(super) fn capture_function_body_range_from_cursor(
     if let Some(diagnostic) = callback_error {
         return Err(diagnostic.into());
     }
+    check_header_closer(cursor, body_closer.source_span())?;
+    TokenRange::try_new_for(source, body_start, body_closer.index()).map_err(|error| {
+        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            format!("function body token range was invalid: {error:?}"),
+        ))
+    })
+}
+
+/// A top-level body can share a line with its closer, but not with the next statement.
+pub(super) fn check_header_closer(
+    cursor: &TokenCursor<'_>,
+    closer: SourceSpan,
+) -> HeaderDispatchResult<()> {
     if let Some(next) = cursor.current()
         && !matches!(next.tag(), TokenTag::NEWLINE | TokenTag::EOF)
     {
@@ -1004,19 +991,11 @@ pub(super) fn capture_function_body_range_from_cursor(
                 InvalidScopeLayoutReason::ContentAfterCloser,
                 Some(next.source_span()),
             )
-            .with_label(
-                Some(body_closer.source_span()),
-                Some(LabelDraftMessage::ScopeCloserBeforeThis),
-            )
+            .with_label(Some(closer), Some(LabelDraftMessage::ScopeCloserBeforeThis))
         };
         return Err(diagnostic.into());
     }
-    TokenRange::try_new_for(source, body_start, body_closer.index()).map_err(|error| {
-        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::HeaderParsing,
-            format!("function body token range was invalid: {error:?}"),
-        ))
-    })
+    Ok(())
 }
 
 fn create_constant_header_payload(

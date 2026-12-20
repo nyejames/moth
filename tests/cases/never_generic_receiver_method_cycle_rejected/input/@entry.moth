@@ -1,6 +1,6 @@
-STOPPABLE must:
+STOPPABLE = {
     stop {This -> !}
-;
+}
 
 Box type T = |
     value T,

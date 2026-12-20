@@ -1,8 +1,8 @@
 @contracts PUBLIC_LABEL
 
-LOCAL_DISPLAY must:
+LOCAL_DISPLAY = {
     display {This -> String}
-;
+}
 
 $export
 Label = |

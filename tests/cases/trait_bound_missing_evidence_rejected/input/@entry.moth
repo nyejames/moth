@@ -1,6 +1,6 @@
-DISPLAY_TEXT must:
+DISPLAY_TEXT = {
     display {This -> String}
-;
+}
 
 Label = |
     text String,

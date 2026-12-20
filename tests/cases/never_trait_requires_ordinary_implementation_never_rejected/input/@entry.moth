@@ -1,6 +1,6 @@
-IDENTITY must:
+IDENTITY = {
     identify {This -> I32}
-;
+}
 
 Thing = |
     value I32,

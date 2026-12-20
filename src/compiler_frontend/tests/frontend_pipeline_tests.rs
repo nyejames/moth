@@ -4934,7 +4934,7 @@ fn implicit_failure_origin_free_self_recursion_stays_infallible_at_concrete_boun
 fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requirement_contract() {
     let mut project = failure_project(
         "Failure = | message String |\n\
-         DISPLAY_TEXT must:\n    display {This -> String}\n;\n\
+         DISPLAY_TEXT = {\n    display {This -> String}\n}\n\
          render type T is DISPLAY_TEXT {value T  -> String, Failure!:\n\
              return value.display()\n}\n",
     );

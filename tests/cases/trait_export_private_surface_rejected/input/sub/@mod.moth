@@ -1,6 +1,6 @@
 @internal PrivateType
 
 $export
-PUBLIC_TRAIT must:
+PUBLIC_TRAIT = {
     expose {This, value PrivateType -> String}
-;
+}

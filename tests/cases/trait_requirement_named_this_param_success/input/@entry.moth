@@ -1,5 +1,5 @@
-EQUATABLE must:
+EQUATABLE = {
     equals {This, other This -> Bool}
-;
+}
 
 io.line("named This parameter accepted")

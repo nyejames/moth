@@ -2,9 +2,9 @@ Helper = |
     text String,
 |
 
-HELPER_SOURCE must:
+HELPER_SOURCE = {
     helper_for {This -> Helper}
-;
+}
 
 Maker = |
     label String,

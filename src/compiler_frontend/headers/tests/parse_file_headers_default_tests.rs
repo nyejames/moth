@@ -152,7 +152,7 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
 #[test]
 fn special_member_default_reasons_win_over_missing_default_value() {
     let trait_requirement = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong {This, value I32 =}\n;\n",
+        "BAD = {\n    wrong {This, value I32 =}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );

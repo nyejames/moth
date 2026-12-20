@@ -1,3 +1,3 @@
-IMPORTED_DISPLAY must:
+IMPORTED_DISPLAY = {
     display {This -> String}
-;
+}

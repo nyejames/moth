@@ -1352,7 +1352,7 @@ pub enum SourceScopeConstruct {
     PlainScope,
     /// A choice declaration opened by `::`.
     ChoiceDeclaration,
-    /// A trait declaration opened by its `must:` colon.
+    /// A trait declaration opened by the brace following `=`.
     TraitDeclaration,
     /// A declared region opened by the line-initial `name:`.
     DeclaredRegion,

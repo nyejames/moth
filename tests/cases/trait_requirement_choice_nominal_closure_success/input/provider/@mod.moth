@@ -1,12 +1,12 @@
 $export
-KIND_SOURCE must:
+KIND_SOURCE = {
     kind {This -> Kind}
-;
+}
 
 $export
-KIND_LABEL must:
+KIND_LABEL = {
     label {This -> String}
-;
+}
 
 $export
 Kind ::

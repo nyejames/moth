@@ -1,5 +1,5 @@
-A must:
+A = {
     req {This}
-;
+}
 
 A must not A

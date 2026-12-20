@@ -1,6 +1,6 @@
-STATE_TEXT must:
+STATE_TEXT = {
     text {This -> String}
-;
+}
 
 Status ::
     Ready,

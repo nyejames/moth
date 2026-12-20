@@ -67,9 +67,9 @@ result = probe(3, true)
 fn inactive_failure_query_closes_through_exact_generated_trait_dispatch() {
     let source = "selected #= false
 
-NUMERIC must:
+NUMERIC = {
     calculate {This, operand I32, again Bool -> I32}
-;
+}
 
 Scale = |factor I32|
 

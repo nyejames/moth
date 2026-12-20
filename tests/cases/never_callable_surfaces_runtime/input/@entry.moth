@@ -15,9 +15,9 @@ stop {this Controller  -> !:
 }
 
 -- A trait requirement with `-> !` accepts an exactly matching implementation.
-STOPPABLE must:
+STOPPABLE = {
     stop {This -> !}
-;
+}
 
 Controller must STOPPABLE
 

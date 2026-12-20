@@ -681,9 +681,9 @@ fn same_file_generic_calls_emit_requests_without_eager_function_bodies() {
 #[test]
 fn generic_receiver_diagnostic_retains_exact_multibyte_member_span() {
     let source = "prefix String = \"é\"\n\
-DISPLAY_TEXT must:\n\
+DISPLAY_TEXT = {\n\
     display {This -> String}\n\
-;\n\
+}\n\
 Plain = |\n\
     text String,\n\
 |\n\

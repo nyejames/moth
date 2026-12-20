@@ -820,16 +820,12 @@ fn handle_symbol_item(
         .tag();
 
     if let Some(first_span) = state.encountered_symbols.get(&name_id) {
-        // Treat `must:` as a duplicate definition. Leave other `must` forms to the declaration
-        // parser so it can accept metadata or diagnose malformed syntax.
         let start = classify_symbol_statement_start_at_source(canonical, follower_index.index());
-        let is_conformance_declaration = match start {
-            SymbolStatementStart::Trait => cursor
-                .peek_next()
-                .is_none_or(|token| token.tag() != TokenTag::COLON),
-            SymbolStatementStart::SpecializedGenericConformance => true,
-            _ => false,
-        };
+        let is_conformance_declaration = matches!(
+            start,
+            SymbolStatementStart::TraitRelation
+                | SymbolStatementStart::SpecializedGenericConformance
+        );
 
         if !is_conformance_declaration && start.starts_header_declaration() {
             return Err(diagnostic_failure(

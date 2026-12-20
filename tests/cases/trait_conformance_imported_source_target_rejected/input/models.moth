@@ -1,5 +1,5 @@
-MARKED must:
-;
+MARKED = {
+}
 
 Label = |
     value String,

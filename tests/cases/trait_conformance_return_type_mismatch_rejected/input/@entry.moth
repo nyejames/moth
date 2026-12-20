@@ -1,6 +1,6 @@
-MEASURABLE must:
+MEASURABLE = {
     measure {This -> I32}
-;
+}
 
 Label = |
     text String,

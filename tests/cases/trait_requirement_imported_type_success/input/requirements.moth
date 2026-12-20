@@ -1,8 +1,8 @@
 @shapes Label
 
-DESCRIBE must:
+DESCRIBE = {
     describe {This, tag Label -> String}
-;
+}
 
 Badge = |
     id I32,

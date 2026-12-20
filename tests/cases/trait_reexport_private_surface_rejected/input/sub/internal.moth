@@ -2,6 +2,6 @@ PrivateData = |
     value String,
 |
 
-DISPLAYABLE must:
+DISPLAYABLE = {
     display {This -> PrivateData}
-;
+}

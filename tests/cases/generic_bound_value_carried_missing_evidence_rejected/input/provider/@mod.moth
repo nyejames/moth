@@ -1,7 +1,7 @@
 $export
-LABELED must:
+LABELED = {
     label {This -> String}
-;
+}
 
 $export
 Label = |

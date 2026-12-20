@@ -1,10 +1,10 @@
-DISPLAY_TEXT must:
+DISPLAY_TEXT = {
     display {This -> String}
-;
+}
 
-HAS_NAME must:
+HAS_NAME = {
     name {This -> String}
-;
+}
 
 Label = |
     text String,

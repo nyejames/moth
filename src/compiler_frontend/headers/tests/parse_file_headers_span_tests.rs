@@ -809,9 +809,9 @@ fn trait_shell_spans_retain_original_ranges_after_remapping_and_rebinding() {
     let incompatible_name = format!("INCOMPATIBLE_{}", "Y".repeat(1100));
     let source = format!(
         "-- é🦋\n\
-{trait_name} must:\n\
+{trait_name} = {{\n\
     {requirement_name} {{This -> String}}\n\
-;\n\
+}}\n\
 {target_name} must {trait_name}, SERIALIZABLE\n\
 {trait_name} must not {incompatible_name}, OTHER_TRAIT\n\
 Generic of A must {trait_name}\n"

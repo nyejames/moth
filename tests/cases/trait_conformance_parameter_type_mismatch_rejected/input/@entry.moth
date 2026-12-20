@@ -1,6 +1,6 @@
-FORMATTER must:
+FORMATTER = {
     format {This, value I32 -> String}
-;
+}
 
 Label = |
     text String,

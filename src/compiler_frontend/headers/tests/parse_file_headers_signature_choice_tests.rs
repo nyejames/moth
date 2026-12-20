@@ -107,7 +107,7 @@ fn trait_requirement_reports_missing_return_type_after_arrow_colon() {
     // `MissingTraitRequirementReturnType`, which never tells a bodyless requirement to add
     // the function-body `:` terminator. The diagnostic points at the first missing-type
     // boundary after the arrow, not at the requirement name or `This` receiver.
-    let source = "DISPLAYABLE must:\n    display {This -> :}\n;\n";
+    let source = "DISPLAYABLE = {\n    display {This -> :}\n}\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
@@ -129,7 +129,7 @@ fn trait_requirement_reports_missing_return_type_after_arrow_colon() {
 
     assert_eq!(
         diagnostic_primary_span(diagnostic),
-        Some(source_span_for(source, ":", 1)),
+        Some(source_span_for(source, ":", 0)),
         "missing return type should point at the authored boundary after `->`",
     );
 }
@@ -139,7 +139,7 @@ fn trait_requirement_reports_missing_return_type_after_arrow_before_closer() {
     // A newline inside the head is whitespace; the closer is the missing type boundary.
     // The requirement-specific reason is used so the guidance never suggests the function
     // body `:` terminator.
-    let source = "DISPLAYABLE must:\n    display {This ->\n    }\n;\n";
+    let source = "DISPLAYABLE = {\n    display {This ->\n    }\n}\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
@@ -380,19 +380,6 @@ fn header_parsing_rejects_keyword_shadow_constant_name() {
             .family_view::<names_declarations::ReservedNameCollisionView>()
             .is_some_and(|facts| facts.reserved_by == ReservedNameOwner::Keyword)
     }));
-}
-
-#[test]
-fn trait_declarations_using_must_parse_as_trait_headers() {
-    let headers = parse_single_file_headers("DISPLAYABLE must:\n    display {This -> String}\n;\n");
-
-    assert!(
-        headers
-            .headers
-            .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Trait { .. })),
-        "trait declarations using 'must:' should produce trait headers"
-    );
 }
 
 #[test]

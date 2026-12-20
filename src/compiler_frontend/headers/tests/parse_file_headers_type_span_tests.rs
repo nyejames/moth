@@ -256,10 +256,10 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
     let named_trait_name = format!("NAMED_{}", "N".repeat(1100));
     let source = format!(
         "-- é🦋\n\
-{display_trait_name} must:\n\
-;\n\
-{named_trait_name} must:\n\
-;\n\
+{display_trait_name} = {{\n\
+}}\n\
+{named_trait_name} = {{\n\
+}}\n\
 render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\
 }}\n\

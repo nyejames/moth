@@ -7,9 +7,9 @@ private_label type T is DISPLAY_TEXT {this PrivateBox of T  -> String:
 }
 
 $export
-DISPLAY_TEXT must:
+DISPLAY_TEXT = {
     display {This -> String}
-;
+}
 
 $export
 make type T is DISPLAY_TEXT {value T  -> String:
