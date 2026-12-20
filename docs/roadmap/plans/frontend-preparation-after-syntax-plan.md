@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 1 closing | Cycle witness labels for omitted field and receiver paths | None | Reserve omitted-field declaration and omission sites in every cycle path, then start Task 2 with the acyclic capacity and `bridge` witnesses |
+| Task 2 next | Selected receiver contract before operand typing | None | Establish the acyclic capacity and `bridge` witnesses, then inventory the live parser state at the missing-signature point |
 
 ## Prerequisites and completion boundary
 
@@ -105,7 +105,7 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 - [x] Distinguish callable contract, body and individual default completion at their existing owners. Introduce only the fact keys needed by these consumers. A request for an already ready contract must not enter the declaration's unfinished default work.
 - [x] Preserve body/default/slot reasons in `headers/constant_dependencies.rs` before its collectors merge references. Separate Stage 3 edges that are genuine type/value prerequisites from default-only or body-related prerequisites. Preserve structural provider/file edges, binding rules and same-file constant source order. Classify before target deduplication when one declaration occurs in both a capacity and a default.
 - [x] Have typed call production retain call occurrence and omitted-slot demand. Replace path-only dependency collection where it loses necessary distinctions. Keep static const-body recursion checks, including uncalled bodies, separate from omission-dependent completion cycles.
-- [ ] Extend the current heap stack so required children finish or fail before a parent resumes. Cycle detection keys the active required fact, not just its enclosing declaration. Use stable authored order for the witness and report one cause per failed dependency group.
+- [x] Extend the current heap stack so required children finish or fail before a parent resumes. Cycle detection keys the active required fact, not just its enclosing declaration. Use stable authored order for the witness and report one cause per failed dependency group.
 - [x] Preserve validation of unused defaults and uncalled bodies at their owning checkpoint. Completing the supplied D2 path does not waive the default that was not used by that call.
 - [x] Complete required source calls in explicit body-local `#` bindings inside const functions before binding, including nested templates. Suspend the typed statement owner for missing executable prerequisites without restarting the body. Replace `const_call_in_const_body_local` only when earlier and later methods, unused declarations, real cycles and parameter rejection are covered.
 - [x] Use the same body readiness for slot defaults inside const functions. Cover required defaults in a slot loop with no iterations. Retire decorator-only obligations with the structural cutover. Replace `const_call_in_const_body_directive` only after preserving mandatory completion, including nested and unused declarations, for free functions and methods in both orders. Keep interpreted calls separate.

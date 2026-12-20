@@ -65,7 +65,10 @@ use crate::compiler_frontend::build_config::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    project_config, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -482,10 +485,83 @@ impl RequiredFact {
     }
 }
 
+/// An active request retains its use and, for defaults, its declaration site.
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveRequiredFact {
+    pub(crate) fact: RequiredFact,
+    pub(crate) site: Option<SourceSpan>,
+    pub(crate) declaration: Option<SourceSpan>,
+}
+
 /// The ordered declaration prerequisites and active chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
     pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<RequiredDependency>>>,
-    pub(crate) active: Vec<(RequiredFact, Option<SourceSpan>)>,
+    pub(crate) active: Vec<ActiveRequiredFact>,
+}
+
+impl ConstSignatureDependencyContext {
+    /// Reserve `selected` (a pending receiver method's declaration) and omitted-slot evidence
+    /// before bounding the intermediate cycle chain.
+    pub(crate) fn cycle_diagnostic(
+        &self,
+        fact: RequiredFact,
+        primary: Option<SourceSpan>,
+        selected: Option<SourceSpan>,
+    ) -> DiagnosticDraft {
+        let start = self.active.iter().position(|active| active.fact == fact);
+        let declaration = start.and_then(|index| self.active[index].declaration);
+        let primary = primary.or(declaration);
+        let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
+        let suffix = &self.active[start.map_or(self.active.len(), |index| index + 1)..];
+        let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
+        let mut count = 0;
+        {
+            let mut reserve = |site: Option<SourceSpan>| {
+                if let Some(site) = site
+                    && count < reserved.len()
+                    && Some(site) != primary
+                    && !reserved[..count].contains(&Some(site))
+                {
+                    reserved[count] = Some(site);
+                    count += 1;
+                }
+                count == reserved.len()
+            };
+            reserve(declaration);
+            reserve(selected);
+            for active in suffix {
+                if matches!(
+                    active.fact,
+                    RequiredFact::Parameter(_) | RequiredFact::Field(_)
+                ) && (reserve(active.declaration) || reserve(active.site))
+                {
+                    break;
+                }
+            }
+        }
+        for site in reserved[..count].iter().copied() {
+            diagnostic =
+                diagnostic.with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+        }
+        for active in suffix {
+            if count == reserved.len() {
+                break;
+            }
+            let Some(site) = active.site else {
+                continue;
+            };
+            if Some(site) == primary || reserved[..count].contains(&Some(site)) {
+                continue;
+            }
+            reserved[count] = Some(site);
+            count += 1;
+            diagnostic = diagnostic.with_label(
+                Some(site),
+                Some(LabelDraftMessage::DependencyCycleParticipant),
+            );
+        }
+        diagnostic
+    }
 }
 
 /// Shared state common to a scope and all its cloned children.

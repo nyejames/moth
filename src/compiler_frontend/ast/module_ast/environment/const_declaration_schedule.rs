@@ -8,11 +8,9 @@
 use super::builder::DeclarationPassLanes;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ConstSignatureDependencyContext, EarlyConstFunctionSignatures, RequiredFact,
+    ActiveRequiredFact, ConstSignatureDependencyContext, EarlyConstFunctionSignatures, RequiredFact,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     SignatureMemberKind, SignatureMemberSyntax,
@@ -92,77 +90,6 @@ pub(super) struct ConstDeclarationSchedule<'a> {
     contract_active: Vec<bool>,
     parameters: FxHashMap<PathId, ParameterSlot>,
     fields: FxHashMap<PathId, DefaultSlot<'a>>,
-}
-
-fn cycle(
-    ordering: &ConstSignatureDependencyContext,
-    fact: RequiredFact,
-    primary: Option<SourceSpan>,
-    declaration: Option<SourceSpan>,
-    parameters: &FxHashMap<PathId, ParameterSlot>,
-    lanes: &DeclarationPassLanes,
-    headers: &[Header],
-) -> Result<ExpressionParseError, InfrastructureFailure> {
-    let primary = primary.or(declaration);
-    let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
-    let start = ordering
-        .active
-        .iter()
-        .position(|(active, _)| *active == fact)
-        .map_or(ordering.active.len(), |index| index + 1);
-    let suffix = &ordering.active[start..];
-
-    // Preserve omission evidence before intermediate calls can exhaust the bound.
-    let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
-    let mut reserved_count = 0;
-    if let Some(site) = declaration
-        && Some(site) != primary
-    {
-        reserved[reserved_count] = Some(site);
-        reserved_count += 1;
-    }
-    for &(active, span) in suffix {
-        if reserved_count == reserved.len() {
-            break;
-        }
-        let RequiredFact::Parameter(path) = active else {
-            continue;
-        };
-        let slot = parameters[&path];
-        let header = lanes.header(slot.declaration, headers)?;
-        let HeaderKind::Function { signature, .. } = &header.kind else {
-            unreachable!()
-        };
-        let authored = signature.parameters[slot.index].span;
-        for site in [authored, span].into_iter().flatten() {
-            if reserved_count == reserved.len() {
-                break;
-            }
-            if Some(site) != primary && !reserved[..reserved_count].contains(&Some(site)) {
-                reserved[reserved_count] = Some(site);
-                reserved_count += 1;
-            }
-        }
-    }
-    for site in reserved[..reserved_count].iter().copied() {
-        diagnostic =
-            diagnostic.with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
-    }
-    let mut remaining = project_config::MAX_CYCLE_PARTICIPANTS - reserved_count;
-    for &(active, span) in suffix {
-        if remaining == 0 {
-            break;
-        }
-        if matches!(active, RequiredFact::Parameter(_))
-            || (span.is_some() && reserved[..reserved_count].contains(&span))
-        {
-            continue;
-        }
-        diagnostic =
-            diagnostic.with_label(span, Some(LabelDraftMessage::DependencyCycleParticipant));
-        remaining -= 1;
-    }
-    Ok(diagnostic.into())
 }
 
 impl<'a> ConstDeclarationSchedule<'a> {
@@ -325,19 +252,17 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     match *state {
                         Status::Complete => continue,
                         Status::Active => {
-                            return Err(cycle(
-                                ordering,
-                                fact,
-                                site.or(header.name_span),
-                                None,
-                                &self.parameters,
-                                self.lanes,
-                                self.headers,
-                            )?);
+                            return Err(ordering
+                                .cycle_diagnostic(fact, site.or(header.name_span), None)
+                                .into());
                         }
                         Status::Unseen => *state = Status::Active,
                     }
-                    ordering.active.push((fact, site.or(header.name_span)));
+                    ordering.active.push(ActiveRequiredFact {
+                        fact,
+                        site: site.or(header.name_span),
+                        declaration: None,
+                    });
                     if shape_only {
                         self.stack.push(Visit::LeaveShape(id));
                         self.stack
@@ -375,22 +300,18 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     match slot.status {
                         Status::Complete => continue,
                         Status::Active => {
-                            return Err(cycle(
-                                ordering,
-                                RequiredFact::Parameter(path),
-                                site,
-                                authored,
-                                &self.parameters,
-                                self.lanes,
-                                self.headers,
-                            )?);
+                            return Err(ordering
+                                .cycle_diagnostic(RequiredFact::Parameter(path), site, None)
+                                .into());
                         }
                         Status::Unseen => {}
                     }
                     self.parameters.get_mut(&path).unwrap().status = Status::Active;
-                    ordering
-                        .active
-                        .push((RequiredFact::Parameter(path), site.or(authored)));
+                    ordering.active.push(ActiveRequiredFact {
+                        fact: RequiredFact::Parameter(path),
+                        site: site.or(authored),
+                        declaration: authored,
+                    });
                     self.stack.push(Visit::LeaveParameter(path));
                     self.stack.push(Visit::Step(
                         id,
@@ -411,18 +332,16 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     }
                     let fact = RequiredFact::Contract(header.declaration_path);
                     if self.contract_active[id.index()] {
-                        return Err(cycle(
-                            ordering,
-                            fact,
-                            site.or(header.name_span),
-                            None,
-                            &self.parameters,
-                            self.lanes,
-                            self.headers,
-                        )?);
+                        return Err(ordering
+                            .cycle_diagnostic(fact, site.or(header.name_span), None)
+                            .into());
                     }
                     self.contract_active[id.index()] = true;
-                    ordering.active.push((fact, site.or(header.name_span)));
+                    ordering.active.push(ActiveRequiredFact {
+                        fact,
+                        site: site.or(header.name_span),
+                        declaration: None,
+                    });
                     self.stack.push(Visit::LeaveContract(id));
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::RequireContract));
@@ -437,22 +356,22 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     match slot.status {
                         Status::Complete => continue,
                         Status::Active => {
-                            return Err(cycle(
-                                ordering,
-                                RequiredFact::Field(path),
-                                site.or(slot.member.span),
-                                slot.member.span,
-                                &self.parameters,
-                                self.lanes,
-                                self.headers,
-                            )?);
+                            return Err(ordering
+                                .cycle_diagnostic(
+                                    RequiredFact::Field(path),
+                                    site.or(slot.member.span),
+                                    None,
+                                )
+                                .into());
                         }
                         Status::Unseen => {}
                     }
                     self.fields.get_mut(&path).unwrap().status = Status::Active;
-                    ordering
-                        .active
-                        .push((RequiredFact::Field(path), site.or(slot.member.span)));
+                    ordering.active.push(ActiveRequiredFact {
+                        fact: RequiredFact::Field(path),
+                        site: site.or(slot.member.span),
+                        declaration: slot.member.span,
+                    });
                     self.stack.push(Visit::LeaveField(path));
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::ResolveField(path)));

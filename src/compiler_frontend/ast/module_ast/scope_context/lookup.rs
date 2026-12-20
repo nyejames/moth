@@ -13,7 +13,7 @@ use super::*;
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations, project_config,
+    calls_data, choices_control_flow, generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
@@ -588,7 +588,7 @@ impl ScopeContext {
             let active_positions: rustc_hash::FxHashMap<_, _> = active
                 .iter()
                 .enumerate()
-                .map(|(index, &(fact, _))| (fact, index))
+                .map(|(index, active)| (active.fact, index))
                 .collect();
             let mut seen = rustc_hash::FxHashSet::default();
             let mut remaining = vec![RequiredFact::Contract(method)];
@@ -598,18 +598,10 @@ impl ScopeContext {
                 }
                 let path = fact.path();
                 if let Some(&start) = active_positions.get(&fact) {
-                    let mut diagnostic = project_config::circular_dependency(path, active[start].1);
-                    // Keep the active suffix bounded while retaining the selected method site.
-                    for &(_, site) in active[start + 1..]
-                        .iter()
-                        .take(project_config::MAX_CYCLE_PARTICIPANTS)
-                    {
-                        diagnostic = diagnostic
-                            .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
-                    }
-                    return Some(diagnostic.with_label(
+                    return Some(ordering.cycle_diagnostic(
+                        fact,
+                        active[start].site,
                         declaration_span,
-                        Some(LabelDraftMessage::DependencyCycleParticipant),
                     ));
                 }
                 if let Some(prerequisites) = ordering.prerequisites.get(&path) {

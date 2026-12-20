@@ -1118,7 +1118,7 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
 
 #[test]
 fn pending_receiver_cycle_limits_active_suffix_in_order() {
-    use super::scope_context::{ConstSignatureDependencyContext, RequiredFact};
+    use super::scope_context::{ActiveRequiredFact, ConstSignatureDependencyContext, RequiredFact};
     use crate::compiler_frontend::datatypes::ReceiverKey;
     use crate::compiler_frontend::headers::RequiredDependency;
     use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
@@ -1146,14 +1146,18 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
             let path = paths
                 .try_intern_portable_path(&format!("active_{index}"), &mut strings)
                 .expect("active path fits");
-            (RequiredFact::Declaration(path), Some(spans[index]))
+            ActiveRequiredFact {
+                fact: RequiredFact::Declaration(path),
+                site: Some(spans[index]),
+                declaration: None,
+            }
         })
         .collect();
     let mut prerequisites = FxHashMap::default();
     prerequisites.insert(
         method,
         vec![RequiredDependency {
-            path: active[1].0.path(),
+            path: active[1].fact.path(),
             site: Some(spans[23]),
             header_const_body: false,
         }],
@@ -1182,14 +1186,16 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
         .pending_const_receiver_diagnostic(&receiver, method_name, Some(spans[23]))
         .expect("pending receiver should diagnose the cycle");
     assert_eq!(diagnostic.primary_span(), Some(spans[1]));
-    assert_eq!(diagnostic.label_count(), 17);
-    for (index, span) in spans[2..18].iter().enumerate() {
-        assert_eq!(diagnostic.label_span(index), Some(*span));
+    // The selected method declaration is reserved inside the bounded witness, then the active
+    // suffix fills the remaining participants in walk order.
+    assert_eq!(diagnostic.label_count(), 16);
+    assert_eq!(diagnostic.label_span(0), Some(spans[22]));
+    for (index, span) in spans[2..17].iter().enumerate() {
+        assert_eq!(diagnostic.label_span(index + 1), Some(*span));
     }
-    assert_eq!(diagnostic.label_span(16), Some(spans[22]));
 
     use crate::compiler_frontend::tests::parse_support::{
-        assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+        assert_ast_diagnostic, ast_error_count, ast_error_label_spans, ast_error_primary_span,
         parse_single_file_ast_diagnostic,
     };
     let mut source = String::from("make_default #{-> I32: return helper_0()}\n");
@@ -1224,6 +1230,116 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
     assert_eq!(label_start(1), source.find("select_value()").unwrap());
     assert_eq!(label_start(2), source.find("helper_0()").unwrap());
     assert_eq!(label_start(15), source.find("helper_13()").unwrap());
+
+    let fields = "Box = (left I32 = make_left(), right I32 = make_right())\n\
+        make_left #{-> I32: return Box(left = 1).right}\n\
+        make_right #{-> I32: return Box(right = 2).left}\n";
+    let mut deep_fields = String::from(
+        "Box = (left I32 = make_left(), right I32 = make_right())\n\
+         make_left #{-> I32: return field_helper_0()}\n",
+    );
+    for index in 0..15 {
+        deep_fields.push_str(&format!(
+            "field_helper_{index} #{{-> I32: return field_helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    deep_fields.push_str(
+        "field_helper_15 #{-> I32: return Box(left = 1).right}\n\
+         make_right #{-> I32: return Box(right = 2).left}\n",
+    );
+    let receiver = "Point = (value I32)\n\
+        Box = (score I32 = make_default())\n\
+        extract #{box Box -> I32: return box.score}\n\
+        capacity #I32 = extract(Box())\n\
+        make_default #{-> I32: return Point(1).size([1])}\n\
+        size #{this Point, items [capacity I32] -> I32: return items.length()}\n";
+    let mut deep_receiver = String::from(
+        "Point = (value I32)\n\
+         Box = (score I32 = make_default())\n\
+         extract #{box Box -> I32: return box.score}\n\
+         capacity #I32 = extract(Box())\n\
+         make_default #{-> I32: return receiver_helper_0()}\n",
+    );
+    for index in 0..15 {
+        deep_receiver.push_str(&format!(
+            "receiver_helper_{index} #{{-> I32: return receiver_helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    deep_receiver.push_str(
+        "receiver_helper_15 #{-> I32: return Point(1).size([1])}\n\
+         size #{this Point, items [capacity I32] -> I32: return items.length()}\n",
+    );
+    // Eight omitted parameter defaults alone would fill the participant budget.
+    let mut omitting_receiver = String::from(
+        "Point = (value I32)\n\
+         Box = (score I32 = make_default())\n\
+         extract #{box Box -> I32: return box.score}\n\
+         capacity #I32 = extract(Box())\n\
+         make_default #{-> I32: return omit_0()}\n",
+    );
+    for index in 0..7 {
+        omitting_receiver.push_str(&format!(
+            "omit_{index} #{{x I32 = omit_{}() -> I32: return x}}\n",
+            index + 1
+        ));
+    }
+    omitting_receiver.push_str(
+        "omit_7 #{x I32 = Point(1).size([1]) -> I32: return x}\n\
+         size #{this Point, items [capacity I32] -> I32: return items.length()}\n",
+    );
+    for (source, expected) in [
+        (fields, &["left I32", "right I32", "Box(left = 1)"][..]),
+        (
+            deep_fields.as_str(),
+            &["left I32", "right I32", "Box(left = 1)"][..],
+        ),
+        (receiver, &["score I32", "Box()", "size #{"][..]),
+        (
+            deep_receiver.as_str(),
+            &["score I32", "Box()", "size #{"][..],
+        ),
+        (
+            omitting_receiver.as_str(),
+            &["score I32", "Box()", "size #{"][..],
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+        assert_eq!(ast_error_count(&failure), 1);
+        let labels = ast_error_label_spans(cycle);
+        // The budget bounds cycle participants. A signature member being typed may add one
+        // unmessaged location anchor of its own.
+        let participants = cycle
+            .durable_labels()
+            .filter(|label| {
+                matches!(
+                    label.message,
+                    crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage::DependencyCycleParticipant
+                )
+            })
+            .count();
+        assert!(
+            participants
+                <= crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+        );
+        assert!(labels.len() <= participants + 1);
+        let unique: FxHashSet<_> = labels.iter().copied().collect();
+        assert_eq!(unique.len(), labels.len(), "cycle labels must not repeat");
+        assert!(!labels.contains(&ast_error_primary_span(cycle)));
+        let starts: FxHashSet<_> = labels
+            .iter()
+            .flatten()
+            .map(|span| span.local().inline_range().unwrap().start() as usize)
+            .collect();
+        for marker in expected {
+            assert!(
+                starts.contains(&source.find(marker).unwrap()),
+                "missing {marker} in cycle evidence"
+            );
+        }
+    }
 }
 
 /// A scope's early const signature table is one live shared map, not a per-scope snapshot.
