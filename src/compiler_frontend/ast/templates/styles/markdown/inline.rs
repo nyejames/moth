@@ -15,8 +15,9 @@ use super::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterOpaqueKind, FormatterOutputPiece,
+    FormatterAnchorId, FormatterOpaqueKind, FormatterOutputPiece,
 };
+use rustc_hash::FxHashSet;
 
 /// Inline-rendered content plus the section markers found in this block.
 pub(super) struct RenderedInline {
@@ -37,7 +38,7 @@ pub(super) struct RenderedInline {
 ///   and child-template lines own a wrapper, so the inline walk only renders content.
 pub(super) fn render_inline_atoms(
     atoms: MarkdownAtomsRef<'_>,
-    inline_code_anchors: Option<&mut Vec<usize>>,
+    inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedInline, TemplateError> {
     let mut renderer = InlineRenderer::new(inline_code_anchors);
     renderer.render_atoms(atoms)?;
@@ -47,7 +48,7 @@ pub(super) fn render_inline_atoms(
 /// Output and emphasis state shared by every inline construct in one block.
 struct InlineRenderer<'a> {
     output: MarkdownOutputBuilder,
-    inline_code_anchors: Option<&'a mut Vec<usize>>,
+    inline_code_anchors: Option<&'a mut FxHashSet<FormatterAnchorId>>,
     emphasis_strength: Option<usize>,
     pending_open_strength: usize,
     markers: Vec<ParsedMarkdownMarker>,
@@ -59,7 +60,7 @@ struct InlineRenderer<'a> {
 }
 
 impl InlineRenderer<'_> {
-    fn new(inline_code_anchors: Option<&mut Vec<usize>>) -> InlineRenderer<'_> {
+    fn new(inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>) -> InlineRenderer<'_> {
         InlineRenderer {
             output: MarkdownOutputBuilder::new(inline_code_anchors.is_some()),
             inline_code_anchors,
@@ -362,7 +363,7 @@ impl InlineRenderer<'_> {
                 if let MarkdownInlineAtom::Opaque(anchor) = atom
                     && anchor.kind == FormatterOpaqueKind::SlotBoundary
                 {
-                    anchors.push(anchor.id.0);
+                    anchors.insert(anchor.id);
                 }
             }
             return;

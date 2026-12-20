@@ -55,8 +55,8 @@ use crate::compiler_frontend::folded_value::{
     convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
-    HeaderBindingEnvironment, NamespaceValueMember, ResolvedQualifiedReference,
-    ResolvedQualifiedTarget, SourceDeclarationTarget, SourceFunctionTarget,
+    HeaderBindingEnvironment, ResolvedQualifiedReference, ResolvedQualifiedTarget,
+    SourceDeclarationTarget, SourceFunctionTarget,
 };
 
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -190,10 +190,8 @@ struct TemplateDeclarationSelection<'template> {
     referenced_names: FxHashSet<String>,
     selected_paths: FxHashSet<PathId>,
     declarations: Box<[StableDeclarationBinding]>,
-    free_calls: FxHashSet<String>,
     member_calls: FxHashSet<String>,
-    namespace_calls: FxHashSet<(String, String)>,
-    qualified_calls: FxHashSet<PathSyntaxId>,
+    called_paths: FxHashSet<PathId>,
     local_declarations: Box<[PathId]>,
     qualified_references: Vec<(PathSyntaxId, ResolvedQualifiedReference)>,
 }
@@ -880,11 +878,16 @@ impl ModuleMaterialisationCapture {
             symbols: referenced_names,
             member_calls,
             ..
-        } = stable_body_symbol_names(body, capture_string_table)?;
-        let mut selected_paths =
-            self.selected_visible_paths(&source_file, &referenced_names, &member_calls, path_fork)?;
+        } = stable_body_symbol_names(body, capture_string_table, false)?;
+        let mut selected_paths = self.selected_visible_paths(
+            &source_file,
+            &referenced_names,
+            &member_calls,
+            path_fork,
+            None,
+        )?;
         let qualified_references =
-            self.stable_qualified_references_for_body(body, &mut selected_paths)?;
+            self.stable_qualified_references_for_body(body, &mut selected_paths, None)?;
         let signature = self.stable_function_signature(
             const_values,
             &resolved.signature,
@@ -1051,10 +1054,8 @@ impl ModuleMaterialisationCapture {
             generic_parameters,
             referenced_names,
             selected_paths,
-            free_calls,
             member_calls,
-            namespace_calls,
-            qualified_calls,
+            called_paths,
             declarations,
             local_declarations,
             qualified_references,
@@ -1096,11 +1097,8 @@ impl ModuleMaterialisationCapture {
             resources,
             path_fork,
         )?;
-        // Free const calls resolve by their visible name. A generic receiver becomes nominal only
-        // at instantiation, so retain method candidates only for authored member calls.
-        let source_visibility = self
-            .binding_environment
-            .visibility_for(&template.source_file)?;
+        // A generic receiver becomes nominal only at instantiation, so retain method candidates
+        // for authored member calls. Free calls have already been resolved during selection.
         let mut const_callable_rows = Vec::new();
         for path in &selected_paths {
             let Some(resolved) = self.resolved_function_signatures_by_path.get(path) else {
@@ -1117,37 +1115,7 @@ impl ModuleMaterialisationCapture {
                 if !member_calls.contains(name) {
                     continue;
                 }
-            } else if !source_visibility.visible_source_names.iter().any(
-                |(visible_name, target)| {
-                    target.local_path() == path
-                        && free_calls.contains(self.string_table.resolve(*visible_name))
-                },
-            ) && !source_visibility.visible_namespace_records.iter().any(
-                |(namespace, record)| {
-                    let namespace = self.string_table.resolve(*namespace);
-                    record.value_members.iter().any(|(member, target)| {
-                        let NamespaceValueMember::SourceDeclaration(target) = target else {
-                            return false;
-                        };
-                        let member = self.string_table.resolve(*member);
-                        target.local_path() == path
-                            && namespace_calls
-                                .iter()
-                                .any(|(called_namespace, called_member)| {
-                                    called_namespace == namespace && called_member == member
-                                })
-                    })
-                },
-            ) && !qualified_references.iter().any(|(syntax, reference)| {
-                qualified_calls.contains(syntax)
-                    && match &reference.target {
-                        ResolvedQualifiedTarget::Source { declaration_path } => {
-                            declaration_path == path
-                        }
-                        ResolvedQualifiedTarget::Imported { local_path, .. } => local_path == path,
-                        ResolvedQualifiedTarget::External { .. } => false,
-                    }
-            }) {
+            } else if !called_paths.contains(path) {
                 continue;
             }
             // Imported functions use the provider registry, not this declaring context.
@@ -1258,6 +1226,7 @@ impl ModuleMaterialisationCapture {
         &self,
         body: &GenericFunctionBody,
         selected_paths: &mut FxHashSet<PathId>,
+        mut calls: Option<(&FxHashSet<PathSyntaxId>, &mut FxHashSet<PathId>)>,
     ) -> Result<Vec<(PathSyntaxId, ResolvedQualifiedReference)>, InfrastructureFailure> {
         let donor_file_id = body.donor_source_id();
         let (source_tokens, token_range, token_sequence) = body.canonical_view();
@@ -1276,14 +1245,18 @@ impl ModuleMaterialisationCapture {
                     .binding_environment
                     .qualified_reference_target(donor_file_id, path_syntax)
             {
-                match &resolved.target {
-                    ResolvedQualifiedTarget::Source { declaration_path } => {
-                        selected_paths.insert(*declaration_path);
+                let local_path = match &resolved.target {
+                    ResolvedQualifiedTarget::Source { declaration_path } => Some(*declaration_path),
+                    ResolvedQualifiedTarget::Imported { local_path, .. } => Some(*local_path),
+                    ResolvedQualifiedTarget::External { .. } => None,
+                };
+                if let Some(path) = local_path {
+                    selected_paths.insert(path);
+                    if let Some((qualified_calls, called_paths)) = calls.as_mut()
+                        && qualified_calls.contains(&path_syntax)
+                    {
+                        called_paths.insert(path);
                     }
-                    ResolvedQualifiedTarget::Imported { local_path, .. } => {
-                        selected_paths.insert(*local_path);
-                    }
-                    ResolvedQualifiedTarget::External { .. } => {}
                 }
                 references.push((path_syntax, resolved.clone()));
             }
@@ -1310,23 +1283,20 @@ impl ModuleMaterialisationCapture {
         let generic_parameters = self.stable_generic_parameters(template)?;
         let capture_string_table =
             body.capture_string_table(self.donor_identity().strings().as_ref());
-        let StableBodyNames {
-            symbols: mut referenced_names,
-            free_calls,
-            member_calls,
-            namespace_calls,
-            qualified_calls,
-        } = stable_body_symbol_names(body, capture_string_table)?;
+        let mut names = stable_body_symbol_names(body, capture_string_table, true)?;
+        let mut referenced_names = std::mem::take(&mut names.symbols);
         self.retain_generic_bound_trait_names(
             &template.source_file,
             &generic_parameters,
             &mut referenced_names,
         )?;
+        let mut called_paths = FxHashSet::default();
         let selection_before_bounds = self.selected_visible_paths(
             &template.source_file,
             &referenced_names,
-            &member_calls,
+            &names.member_calls,
             path_fork,
+            Some((&names, &mut called_paths)),
         )?;
         let names_before_bounds = referenced_names.len();
         self.retain_selected_bound_trait_names(
@@ -1342,23 +1312,25 @@ impl ModuleMaterialisationCapture {
             self.selected_visible_paths(
                 &template.source_file,
                 &referenced_names,
-                &member_calls,
+                &names.member_calls,
                 path_fork,
+                None,
             )?
         };
         // Qualified references install no local name, so name-based visibility selection missed
         // their declarations. Retain the targets and add their paths before local declarations
         // and the semantic closure decide what crosses the materialisation boundary.
-        let qualified_references =
-            self.stable_qualified_references_for_body(body, &mut selected_paths)?;
+        let qualified_references = self.stable_qualified_references_for_body(
+            body,
+            &mut selected_paths,
+            Some((&names.qualified_calls, &mut called_paths)),
+        )?;
         let local_declarations =
             self.stable_local_declaration_bindings(const_values, &selected_paths);
         Ok(TemplateDeclarationSelection {
             declarations: self.stable_declaration_bindings(&selected_paths, declarations),
-            free_calls,
-            member_calls,
-            namespace_calls,
-            qualified_calls,
+            member_calls: names.member_calls,
+            called_paths,
             template,
             generic_parameters,
             referenced_names,

@@ -293,13 +293,14 @@ pub(super) struct StableBodyNames {
     pub(super) symbols: FxHashSet<String>,
     pub(super) free_calls: FxHashSet<String>,
     pub(super) member_calls: FxHashSet<String>,
-    pub(super) namespace_calls: FxHashSet<(String, String)>,
+    pub(super) namespace_calls: FxHashMap<String, FxHashSet<String>>,
     pub(super) qualified_calls: FxHashSet<PathSyntaxId>,
 }
 
 pub(super) fn stable_body_symbol_names(
     body: &GenericFunctionBody,
     string_table: &FrozenStringTable,
+    collect_calls: bool,
 ) -> Result<StableBodyNames, InfrastructureFailure> {
     let (source_owner, token_range, token_sequence) = body.canonical_view();
     let mut cursor = crate::compiler_frontend::ast::generic_functions::templates::body_cursor(
@@ -325,25 +326,29 @@ pub(super) fn stable_body_symbol_names(
                     .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
                 {
                     names.member_calls.insert(name.to_owned());
-                    if let Some(receiver) = dotted_receiver {
+                    if collect_calls && let Some(receiver) = dotted_receiver {
                         names
                             .namespace_calls
-                            .insert((string_table.resolve(receiver).to_owned(), name.to_owned()));
+                            .entry(string_table.resolve(receiver).to_owned())
+                            .or_default()
+                            .insert(name.to_owned());
                     }
                 }
             } else if previous == Some(TokenTag::PATH) {
                 if cursor
                     .current()
                     .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                    && collect_calls
                     && let Some(path) = previous_path
                 {
                     names.qualified_calls.insert(path);
                 }
                 names.symbols.insert(name.to_owned());
             } else {
-                if cursor
-                    .current()
-                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                if collect_calls
+                    && cursor
+                        .current()
+                        .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
                 {
                     names.free_calls.insert(name.to_owned());
                 }
@@ -943,16 +948,30 @@ impl ModuleMaterialisationCapture {
         referenced_names: &FxHashSet<String>,
         member_calls: &FxHashSet<String>,
         path_fork: &PathInternerFork,
+        calls: Option<(&StableBodyNames, &mut FxHashSet<PathId>)>,
     ) -> Result<FxHashSet<PathId>, InfrastructureFailure> {
         let visibility = self.binding_environment.visibility_for(source_file)?;
-        let mut selected = visibility
-            .visible_source_names
-            .iter()
-            .chain(visibility.visible_type_alias_names.iter())
-            .chain(visibility.visible_trait_names.iter())
-            .filter(|(name, _)| referenced_names.contains(self.string_table.resolve(**name)))
-            .map(|(_, target)| *target.local_path())
-            .collect::<FxHashSet<_>>();
+        let mut calls = calls;
+        let mut selected = FxHashSet::default();
+        for (name, target) in &visibility.visible_source_names {
+            let name = self.string_table.resolve(*name);
+            if referenced_names.contains(name) {
+                selected.insert(*target.local_path());
+            }
+            if let Some((names, called_paths)) = calls.as_mut()
+                && names.free_calls.contains(name)
+            {
+                called_paths.insert(*target.local_path());
+            }
+        }
+        selected.extend(
+            visibility
+                .visible_type_alias_names
+                .iter()
+                .chain(visibility.visible_trait_names.iter())
+                .filter(|(name, _)| referenced_names.contains(self.string_table.resolve(**name)))
+                .map(|(_, target)| *target.local_path()),
+        );
         for (name, methods) in &visibility.visible_receiver_methods {
             let name = self.string_table.resolve(*name);
             if referenced_names.contains(name) || member_calls.contains(name) {
@@ -963,8 +982,15 @@ impl ModuleMaterialisationCapture {
         // name selects it whether or not the name is visible in the body's file.
         selected.extend(self.value_carried_paths_for_names(referenced_names, member_calls));
         for (name, record) in &visibility.visible_namespace_records {
-            if referenced_names.contains(self.string_table.resolve(*name)) {
-                collect_namespace_source_paths(record, &mut selected);
+            let namespace = self.string_table.resolve(*name);
+            if referenced_names.contains(namespace) {
+                let namespace_calls = calls.as_mut().and_then(|(names, called_paths)| {
+                    names
+                        .namespace_calls
+                        .get(namespace)
+                        .map(|members| (members, &self.string_table, &mut **called_paths))
+                });
+                collect_namespace_source_paths(record, &mut selected, namespace_calls);
             }
         }
         // WHY: an imported receiver method is projected under the authored binding path of its

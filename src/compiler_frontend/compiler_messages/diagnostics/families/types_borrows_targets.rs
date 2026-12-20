@@ -417,6 +417,7 @@ pub(crate) enum EmptyLiteralProblem {
     MissingType,
     ExpectedMap,
     ExpectedSequence,
+    ExpectedFixedSequence,
 }
 
 unit_code! {
@@ -424,6 +425,7 @@ unit_code! {
         MissingType = 1,
         ExpectedMap = 2,
         ExpectedSequence = 3,
+        ExpectedFixedSequence = 4,
     }
 }
 

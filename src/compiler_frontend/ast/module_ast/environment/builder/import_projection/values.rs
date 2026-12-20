@@ -155,59 +155,57 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .imported_declarations_by_local_path
             .clone();
         // Public routes are names for a declaration, not independent folded allocations.
-        let mut projected_by_origin: FxHashMap<OriginDeclarationId, Declaration> =
+        let mut projected_by_origin: FxHashMap<OriginDeclarationId, (TypeId, ConstValueId)> =
             FxHashMap::default();
         for (local_path, origin) in imported {
-            if let Some(projected) = projected_by_origin.get(&origin) {
-                let mut declaration = projected.clone();
-                declaration.id = local_path;
-                let DeclarationValue::Default(id) = &declaration.value else {
-                    unreachable!("imported constants always have a folded value");
+            let (type_id, value_id) = if let Some(&projected) = projected_by_origin.get(&origin) {
+                projected
+            } else {
+                let (constant, declaration_provenance) = {
+                    let Some(record) = self
+                        .binding_environment
+                        .imported_declarations_by_origin
+                        .get(&origin)
+                    else {
+                        continue;
+                    };
+                    let PublicDeclarationSemantics::Constant(constant) = &record.semantics else {
+                        continue;
+                    };
+                    (
+                        constant.clone(),
+                        record.synthetic_interface_provenance.clone(),
+                    )
                 };
-                self.context
-                    .const_values
-                    .bind_module_constant(local_path, *id)?;
-                append_projected_constant(
-                    &mut self.declaration_table,
-                    &mut self.resolved_module_constants,
-                    declaration,
-                    self.path_fork,
+                let projected = self.project_imported_constant(
+                    &constant,
+                    &declaration_provenance,
+                    &origin,
+                    string_table,
+                    self.binding_environment
+                        .imported_declaration_spans_by_local_path
+                        .get(&local_path)
+                        .copied()
+                        .or(self.binding_environment.imported_projection_request_span),
                 )?;
-                continue;
-            }
-            let (constant, declaration_provenance) = {
-                let Some(record) = self
-                    .binding_environment
-                    .imported_declarations_by_origin
-                    .get(&origin)
-                else {
-                    continue;
-                };
-                let PublicDeclarationSemantics::Constant(constant) = &record.semantics else {
-                    continue;
-                };
-                (
-                    constant.clone(),
-                    record.synthetic_interface_provenance.clone(),
-                )
+                projected_by_origin.insert(origin, projected);
+                projected
             };
-            let declaration = self.project_imported_constant(
-                local_path,
-                &constant,
-                &declaration_provenance,
-                &origin,
-                string_table,
-                self.binding_environment
-                    .imported_declaration_spans_by_local_path
-                    .get(&local_path)
-                    .copied()
-                    .or(self.binding_environment.imported_projection_request_span),
-            )?;
-            projected_by_origin.insert(origin, declaration.clone());
+            self.context
+                .const_values
+                .bind_module_constant(local_path, value_id)?;
             append_projected_constant(
                 &mut self.declaration_table,
                 &mut self.resolved_module_constants,
-                declaration,
+                Declaration {
+                    id: local_path,
+                    type_id,
+                    type_syntax: None,
+                    value_mode: ValueMode::ImmutableReference,
+                    value: DeclarationValue::Default(value_id),
+                    binding_span: None,
+                    config_contract: None,
+                },
                 self.path_fork,
             )?;
         }
@@ -215,13 +213,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     }
     fn project_imported_constant(
         &mut self,
-        local_path: PathId,
         constant: &PublicConstantSemantics,
         declaration_provenance: &SyntheticInterfaceProvenance,
         origin: &OriginDeclarationId,
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
-    ) -> Result<Declaration, ExpressionParseError> {
+    ) -> Result<(TypeId, ConstValueId), ExpressionParseError> {
         let type_id = self.intern_imported_canonical_type(&constant.type_identity)?;
         let mut synthetic_interface_provenance = declaration_provenance.clone();
         if is_project_globals_origin(origin) {
@@ -272,19 +269,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 },
             )
         })?;
-        self.context
-            .const_values
-            .bind_module_constant(local_path, id)?;
-
-        Ok(Declaration {
-            id: local_path,
-            type_id,
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableReference,
-            value: DeclarationValue::Default(id),
-            binding_span: None,
-            config_contract: None,
-        })
+        Ok((type_id, id))
     }
 
     /// Runs one projection with the constant store moved out of the builder.

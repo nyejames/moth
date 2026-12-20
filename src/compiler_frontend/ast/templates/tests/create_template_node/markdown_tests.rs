@@ -111,6 +111,14 @@ fn markdown_allows_literal_head_insert_inside_inline_code_span() {
 fn markdown_preserves_inline_code_across_named_slot_occurrences() {
     for (source, expected) in [
         (
+            "[[$md:`a[from label]b` @./guide (Guide)\n`c[from label]d` @./guide (Guide)\n`e[from label]f` @./guide (Guide)]:[in label:X]]",
+            "<p><code>aXb</code> <a href=\"./guide\">Guide</a> <code>cXd</code> <a href=\"./guide\">Guide</a> <code>eXf</code> <a href=\"./guide\">Guide</a></p>",
+        ),
+        (
+            "[[$md:Intro\n\n- `a[from label]b`\n  - `c[from label]d`]:[in label:X]]",
+            "<p>Intro</p><ul><li><code>aXb</code><ul><li><code>cXd</code></li></ul></li></ul>",
+        ),
+        (
             "[[$md:Use `a[from label]b` here.]:[in label:]]",
             "<p>Use <code>ab</code> here.</p>",
         ),

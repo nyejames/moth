@@ -804,11 +804,20 @@ fn classify_inline_slot_anchors(
     let mut pieces = Vec::new();
     let mut classify = |pieces: Vec<FormatterInputPiece>| -> Result<(), TemplateError> {
         if !pieces.is_empty() {
-            for index in formatter
+            for anchor in formatter
                 .formatter
                 .inline_slot_anchors(FormatterInput { pieces }, string_table)?
             {
-                inline_slots[index] = true;
+                // Classification IDs are absolute child positions, even after
+                // a head prefix or an intervening structural boundary.
+                let Some(slot) = inline_slots.get_mut(anchor.0) else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "formatter returned a slot outside its input sequence",
+                    )
+                    .into());
+                };
+                *slot = true;
             }
         }
         Ok(())

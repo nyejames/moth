@@ -369,13 +369,17 @@ fn qualified_const_call_captures_only_its_resolved_helper() {
     for (body, expected_file) in [
         ("return @helpers read_value(6)", "helpers"),
         ("return util.read_value(6)", "helpers"),
+        ("return other.read_value(6)", "other"),
+        ("return helper_read(6)", "helpers"),
         (
-            "other #I32 = @helpers offset\n    return read_value(6)",
+            "offset_copy #I32 = @helpers offset\n    return read_value(6)",
             "@entry",
         ),
     ] {
         let entry = format!(
             "@helpers as util\n\
+             @helpers read_value as helper_read\n\
+             @other as other\n\
              read_value #{{value I32 -> I32: return value}}\n\
              probe type T {{ignored T -> I32:\n    {body}\n}}\n"
         );
@@ -383,7 +387,16 @@ fn qualified_const_call_captures_only_its_resolved_helper() {
             ("@entry.moth", &entry),
             (
                 "helpers.moth",
-                "offset #I32 = 9\nread_value #{value I32 -> I32: return value}\n",
+                "offset #I32 = 9\n\
+                 read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
+            ),
+            (
+                "other.moth",
+                "read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
             ),
         ]);
         let result = prepare_closure_fixture(module, &paths);

@@ -660,11 +660,9 @@ fn receiver_operand_shape(
 /// WHAT: parses the handler through the shared fallible-handling suffix entry, pairs it with the
 ///       fragment as the protected value, and raises the deferral whose single item is the catch
 ///       attachment rebuilt at the body root.
-/// WHY: the fragment's value does not exist where the catch is authored, so the handler cannot
-///      attach yet; it rebuilds through the existing catch constructor, using the same site facts
-///      the completed path derives — the trailing fallible pending call's signature when there is
-///      one, and the builtin Error boundary the completed path synthesises for a value that is
-///      infallible by authored shape otherwise.
+/// WHY: the terminal shape supplies the success slots, but even a collection can
+///      contain a typed error producer. The first such producer in evaluation
+///      order supplies the handler binding independently of the success shape.
 fn retain_pending_fragment_catch(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     items: Vec<ExpressionRpnItem>,
@@ -949,7 +947,8 @@ fn terminal_call_success(
 
 /// The first and first-disagreeing typed producers of one retained fragment.
 ///
-/// WHAT: returns the first and first-disagreeing typed producers in authored order.
+/// WHAT: typed producers follow evaluation order (arguments before the call).
+///       Postfix exits follow enclosing-expression order instead.
 ///       A numeric-dependent producer is `Pending` with its error shape.
 /// WHY: a deferred call argument stores this summary when it registers as a forward producer, so
 ///      its enclosing call replays the summary without the fragment's items.

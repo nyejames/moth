@@ -282,6 +282,12 @@ pub(crate) fn parse_bracket_literal(
         use types_borrows_targets::EmptyLiteralProblem;
         let problem = match head.direct_assignment.is_some() {
             false if map.is_some() => Some(EmptyLiteralProblem::ExpectedMap),
+            true if collection
+                .as_ref()
+                .is_some_and(|row| row.fixed_capacity.is_some()) =>
+            {
+                Some(EmptyLiteralProblem::ExpectedFixedSequence)
+            }
             true if collection.is_some() => Some(EmptyLiteralProblem::ExpectedSequence),
             _ => None,
         };

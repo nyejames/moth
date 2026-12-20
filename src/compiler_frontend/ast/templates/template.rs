@@ -10,7 +10,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterInput, FormatterOutput,
+    FormatterAnchorId, FormatterInput, FormatterOutput,
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -177,12 +177,13 @@ pub(crate) trait TemplateFormatter: Send + Sync {
         false
     }
 
-    /// Selects slot anchors that may join their surrounding formatting run.
+    /// Return the unchanged IDs of `SlotBoundary` anchors that join their run.
+    /// These are neither input positions nor the dense IDs of final formatting.
     fn inline_slot_anchors(
         &self,
         _input: FormatterInput,
         _string_table: &StringTable,
-    ) -> Result<Vec<usize>, TemplateError> {
+    ) -> Result<Vec<FormatterAnchorId>, TemplateError> {
         Ok(Vec::new())
     }
 

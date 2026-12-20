@@ -1083,8 +1083,30 @@ fn empty_literals_suggest_the_spelling_required_by_the_receiver() {
     ] {
         let source = format!("take {{values {receiver}:}}\nf {{: take({literal}) }}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
-        assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("[", 1).span_in(&source))
+        );
         assert!(ast_first_error_rendered_message(&failure).contains(correction));
+    }
+    for source in [
+        "items [4 I32] = [=]",
+        "items ~[4 I32] = [=]",
+        "Row = (items [4 I32] = [=])",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("[", 1).span_in(source))
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains("nonempty initializer")
+                && message.contains("`[]` for an empty mutable binding or field default"),
+            "{message}"
+        );
     }
 }
 

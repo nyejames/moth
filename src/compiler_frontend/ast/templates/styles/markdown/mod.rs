@@ -33,6 +33,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::StyleDirectiveArgumentValue;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 mod blocks;
@@ -60,56 +61,54 @@ impl TemplateFormatter for MarkdownTemplateFormatter {
         &self,
         input: FormatterInput,
         string_table: &StringTable,
-    ) -> Result<Vec<usize>, TemplateError> {
+    ) -> Result<Vec<FormatterAnchorId>, TemplateError> {
         let mut lines = split_formatter_input_into_lines(input, string_table);
         let mut anchors = Vec::new();
+        // A code span ends on its line and a link cannot cross a slot. The
+        // first line with a non-code slot therefore settles the prefix through
+        // that line. Its suffix starts a new block, even inside a heading.
         let mut start = 0;
-        // Code cannot cross a newline and a link cannot cross an opaque slot.
-        // Thus the line containing a slot is enough lookahead to decide it. A
-        // non-code slot starts a fresh block, even halfway through a heading.
-        for end in 0..lines.len() {
-            let is_slot = |atom: &MarkdownInlineAtom| {
-                matches!(atom,
-                MarkdownInlineAtom::Opaque(anchor) if anchor.kind == FormatterOpaqueKind::SlotBoundary)
-            };
-            if !lines[end].atoms.iter().any(is_slot) {
+        let mut end = 0;
+        let mut window = 1;
+        let mut captured = FxHashSet::default();
+        while end < lines.len() {
+            let next = (start + window).min(lines.len());
+            if !lines[end..next].iter().any(|line| line.atoms.iter().any(|atom| matches!(atom,
+                MarkdownInlineAtom::Opaque(anchor) if anchor.kind == FormatterOpaqueKind::SlotBoundary))) {
+                end = next;
+                window *= 2;
                 continue;
             }
-            let first = anchors.len();
-            render_markdown_stream(&lines[start..=end], "p", Some(&mut anchors))?;
-            let line = &mut lines[end];
-            let mut captured = anchors[first..].iter().peekable();
-            let mut boundary = 0;
-            for (index, atom) in line.atoms.iter_mut().enumerate() {
-                if let MarkdownInlineAtom::Opaque(anchor) = atom
-                    && anchor.kind == FormatterOpaqueKind::SlotBoundary
-                {
-                    if captured.next_if_eq(&&anchor.id.0).is_some() {
-                        // This line can supply the next paragraph's link target.
-                        // Do not report its already classified anchors twice.
-                        anchor.kind = FormatterOpaqueKind::DynamicExpression;
-                    } else {
-                        boundary = index + 1;
+            // Grow geometrically while a paragraph continues. In particular,
+            // N code-only slot lines must not render N increasing prefixes.
+            captured.clear();
+            render_markdown_stream(&lines[start..next], "p", Some(&mut captured))?;
+            // Nested lists may render children before parents. Select by ID,
+            // then return occurrences in source order.
+            for line in &mut lines[end..next] {
+                let mut boundary = 0;
+                for (index, atom) in line.atoms.iter_mut().enumerate() {
+                    if let MarkdownInlineAtom::Opaque(anchor) = atom
+                        && anchor.kind == FormatterOpaqueKind::SlotBoundary
+                    {
+                        if captured.contains(&anchor.id) {
+                            anchors.push(anchor.id);
+                            anchor.kind = FormatterOpaqueKind::DynamicExpression;
+                        } else {
+                            boundary = index + 1;
+                        }
                     }
                 }
+                end += 1;
+                if boundary != 0 {
+                    line.atoms.drain(..boundary);
+                    // Only the final runs issue diagnostics with authored spans.
+                    line.marker_origins.clear();
+                    start = end - 1;
+                    break;
+                }
             }
-            if boundary != 0 {
-                line.atoms.drain(..boundary);
-                // Classification emits no diagnostics. The final formatter runs
-                // retain the original authored offsets.
-                line.marker_origins.clear();
-                start = end;
-            } else if !line
-                .atoms
-                .iter()
-                .rev()
-                .take_while(|atom| !matches!(atom, MarkdownInlineAtom::Opaque(_)))
-                .any(|atom| matches!(atom, MarkdownInlineAtom::Char('@')))
-            {
-                // Links cannot cross opaque content. Only a trailing reference
-                // can make this block relevant to a later slot line.
-                start = end + 1;
-            }
+            window = (end - start) * 2;
         }
         Ok(anchors)
     }
@@ -251,7 +250,7 @@ fn close_marker_origin_segment(
 fn render_markdown_stream(
     lines: &[MarkdownLine],
     default_tag: &str,
-    mut inline_code_anchors: Option<&mut Vec<usize>>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<Vec<FormatterOutputPiece>, TemplateError> {
     let mut output = MarkdownOutputBuilder::new(inline_code_anchors.is_some());
     let mut line_index = 0usize;

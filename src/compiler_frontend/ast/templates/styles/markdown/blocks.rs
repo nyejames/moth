@@ -13,8 +13,9 @@ use super::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterOpaqueKind, FormatterOutputPiece,
+    FormatterAnchorId, FormatterOpaqueKind, FormatterOutputPiece,
 };
+use rustc_hash::FxHashSet;
 
 /// One inline-rendered unit inside a plain region or a list item.
 enum MarkdownInlineBlock<'a> {
@@ -98,7 +99,7 @@ impl<'a> InlineBlockBuilder<'a> {
 pub(super) fn render_plain_region(
     lines: &[MarkdownLine],
     default_tag: &str,
-    inline_code_anchors: Option<&mut Vec<usize>>,
+    inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<Vec<FormatterOutputPiece>, TemplateError> {
     let mut builder = InlineBlockBuilder::default();
     for line in lines {
@@ -118,7 +119,7 @@ pub(super) fn render_plain_region(
 pub(super) fn render_list_block(
     lines: &[MarkdownLine],
     default_tag: &str,
-    mut inline_code_anchors: Option<&mut Vec<usize>>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<(Vec<FormatterOutputPiece>, usize), TemplateError> {
     struct MarkdownRenderedListSection {
         kind: MarkdownListKind,
@@ -223,7 +224,7 @@ struct RenderedListItem {
 fn render_list_item(
     blocks: Vec<MarkdownInlineBlock<'_>>,
     default_tag: &str,
-    mut inline_code_anchors: Option<&mut Vec<usize>>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedListItem, TemplateError> {
     let paragraph_block_count = blocks
         .iter()
@@ -267,7 +268,7 @@ fn render_inline_blocks(
     blocks: Vec<MarkdownInlineBlock<'_>>,
     paragraph_tag: Option<&str>,
     marker_mode: BlockMarkerMode,
-    mut inline_code_anchors: Option<&mut Vec<usize>>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedInlineBlocks, TemplateError> {
     let mut output = MarkdownOutputBuilder::new(inline_code_anchors.is_some());
     let mut collected_markers = Vec::new();
@@ -284,9 +285,7 @@ fn render_inline_blocks(
                     continue;
                 }
                 if marker_mode == BlockMarkerMode::PerParagraph {
-                    if inline_code_anchors.is_none() {
-                        ensure_at_most_one_marker(&rendered.markers)?;
-                    }
+                    ensure_at_most_one_marker(&rendered.markers)?;
                     append_owned_paragraph(&mut output, rendered, paragraph_tag);
                 } else {
                     collected_markers.extend(rendered.markers);
@@ -361,7 +360,7 @@ fn append_unowned_paragraph(
 pub(super) fn render_heading_line(
     output: &mut MarkdownOutputBuilder,
     heading: &ParsedMarkdownHeadingLine<'_>,
-    mut inline_code_anchors: Option<&mut Vec<usize>>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<(), TemplateError> {
     let level = heading.level;
     let content =

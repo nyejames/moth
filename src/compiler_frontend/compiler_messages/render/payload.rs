@@ -1113,6 +1113,7 @@ pub(crate) fn render_empty_collection_type_ambiguity(
     let message = match view.problem {
         EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[=]` for an empty map.",
         EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[=]`. Use `[]` for an empty sequence.",
+        EmptyLiteralProblem::ExpectedFixedSequence => "Expected a fixed sequence, found an empty map `[=]`. Immutable fixed bindings need a nonempty initializer. Use `[]` for an empty mutable binding or field default.",
         EmptyLiteralProblem::MissingType => return RenderedPayload {
             message: "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned(),
         guidance: vec![

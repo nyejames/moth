@@ -3681,37 +3681,40 @@ fn deferred_catch_reports_propagation_before_incompatible_producers() {
 
 #[test]
 fn deferred_catch_labels_nested_producers_in_evaluation_order() {
-    let source = "Failure = (detail I32)\nOther = (other I32)\n\
+    for expression in ["outer(inner(n))", "[inner(n) = outer(n)]"] {
+        let source = "Failure = (detail I32)\nOther = (other I32)\n\
         inner {n I32 -> I32, Failure!: return n }\n\
         outer {n I32 -> I32, Other!: return n }\n\
         recover {: n = 3\n\
-        out = outer(inner(n)) catch then 0\n}\n";
-    let mut project = failure_project(source);
-    let failure = project
-        .ast_result()
-        .expect_ast_failure("incompatible nested producers");
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0051",
-        Some("invalid_fallible_handling.incompatible_catch_error_types"),
-    );
-    let starts: Vec<_> = diagnostic_label_spans(diagnostic)
-        .into_iter()
-        .map(|span| {
-            span.expect("producer span")
-                .local()
-                .inline_range()
-                .expect("inline span")
-                .start() as usize
-        })
-        .collect();
-    assert_eq!(
-        starts,
-        [
-            source.rfind("inner(n)").expect("inner call"),
-            source.rfind("outer(inner").expect("outer call")
-        ]
-    );
+        out = PROTECTED catch then 0\n}\n"
+            .replace("PROTECTED", expression);
+        let mut project = failure_project(&source);
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("incompatible nested producers");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.incompatible_catch_error_types"),
+        );
+        let starts: Vec<_> = diagnostic_label_spans(diagnostic)
+            .into_iter()
+            .map(|span| {
+                span.expect("producer span")
+                    .local()
+                    .inline_range()
+                    .expect("inline span")
+                    .start() as usize
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                source.rfind("inner(n)").expect("inner call"),
+                source.rfind("outer(").expect("outer call")
+            ]
+        );
+    }
 }
 
 #[test]
@@ -3724,6 +3727,17 @@ fn deferred_collection_catch_preserves_nested_typed_producer() {
          return values\n}\n",
     );
     project.ast();
+
+    for entries in ["load(n) = n", "n = load(n)"] {
+        let mut map = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             recover {{-> I32: n = 3\n\
+             values = [{entries}] catch |err| {{ return err.detail }}\n\
+             return values.length\n}}\n"
+        ));
+        map.ast();
+    }
 
     let mut unhandled = failure_project(
         "Failure = (detail I32)\n\
