@@ -27,11 +27,13 @@ use super::parse_expression_literals::{
     LiteralParseState, parse_literal_expression, typed_suffix_follows,
 };
 use super::parse_expression_places::{
-    ParsedCopyPlace, parse_copy_place_expression, parse_mutable_receiver_expression,
+    ParsedCopyPlace, copied_place_from_chain, parse_copy_place_expression,
+    parse_mutable_receiver_expression,
 };
 use super::parse_expression_qualified_references::try_parse_qualified_reference_primary;
 use super::parse_expression_templates::parse_template_expression;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
@@ -650,7 +652,6 @@ pub(super) fn dispatch_expression_token(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
-    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     if let Some(DirectiveFrame::RetainedPostfix(frame)) =
         context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedPostfix(_)))
     {
@@ -1312,17 +1313,42 @@ fn dispatch_non_group_expression_token(
 
         TokenTag::COPY => {
             let copy_span = Some(token_stream.current_span());
+            let resumed = context
+                .directive_frame_if(|frame| matches!(frame, DirectiveFrame::CopyPlace { .. }));
             token_stream.advance();
 
-            match parse_copy_place_expression(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            )? {
+            let parsed_place = if let Some(DirectiveFrame::CopyPlace {
+                receiver,
+                receiver_span,
+            }) = resumed
+            {
+                let parsed = parse_postfix_chain_expression(
+                    token_stream,
+                    expression_builder.own(receiver),
+                    receiver_span,
+                    PostfixChainAccess::copy_place(),
+                    false,
+                    StoredTemplateUse::ORDINARY,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?;
+                copied_place_from_chain(parsed, expression_builder)?
+            } else {
+                parse_copy_place_expression(
+                    token_stream,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?
+            };
+            match parsed_place {
                 ParsedCopyPlace::Ready { place, type_id } => {
                     if let Err(restriction) =
                         type_interner.environment().check_explicit_copy(type_id)

@@ -309,6 +309,32 @@ struct RetainedPostfixProgress {
     receiver_access: RetainedReceiverAccess,
     suspend_position: Option<usize>,
     invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+    rejected_resume: Option<RejectedChainResume>,
+}
+
+/// The interrupted argument list of one rejected member chain.
+///
+/// WHAT: the first rejected occurrence and the authored opening parenthesis of the list whose
+///       arguments suspended.
+/// WHY: resumption continues inside that list and consumes the remaining steps once, while the
+///      diagnostic still reports the first rejected member rather than the resumption site.
+#[derive(Debug, Clone)]
+struct RejectedChainResume {
+    occurrence: body_symbol::PendingNumericMemberAccess,
+    opening_position: usize,
+}
+
+/// Why a rejected-chain walk stopped before consuming the remaining authored steps.
+///
+/// WHAT: either a suspended argument list with its opening cursor, or an ordinary parse error.
+/// WHY: the walk only needs to report the list boundary when its argument expression suspends;
+///      callers update the saved progress with the authored cursor and keep the original error.
+enum RejectedWalkError {
+    Wait {
+        opening_position: usize,
+        error: ExpressionParseError,
+    },
+    Error(ExpressionParseError),
 }
 
 /// Deferred outer retained member chain resumed from its suspended member dot.
@@ -953,36 +979,39 @@ pub(crate) fn retain_pending_operand_member_access(
                 string_table,
             ));
         }
-        // The rejected member's authored syntax goes through the shared member-name and
-        // call-argument owners, so a nested call's own parameter expectations still witness the
-        // origins they constrain while the member itself has no signature to validate against.
-        let occurrence = match consume_invalid_member_access(
+        // An origin that fixes no receiver type still consumes the rejected member syntax
+        // through the shared rejected-chain walk, retaining the original operand and any
+        // interrupted argument list until completion.
+        let mut progress = RetainedPostfixProgress {
+            steps: Vec::new(),
+            current_shape: None,
+            receiver_access: item
+                .map(retained_chain_root)
+                .unwrap_or_else(RetainedReceiverAccess::temporary),
+            suspend_position: None,
+            invalid_member: None,
+            rejected_resume: None,
+        };
+        let parsed = parse_retained_postfix_steps(
             token_stream,
+            &chain_access,
             scope_context,
             type_interner,
             expression_builder,
             const_values,
             string_table,
             path_fork,
-        ) {
-            Err(ExpressionParseError::DirectiveOperand(wait)) => {
-                // The enclosing expression frame resumes at the authored dot with the operand
-                // intact; the rejected-member walk replays only its member-name prefix.
-                expression.extend(operand);
-                return Err(ExpressionParseError::DirectiveOperand(wait));
-            }
-            result => result?,
-        };
-        // The occurrence is diagnostic metadata only; the original operand retains the binding
-        // identity and cannot contribute a result value or receiver constraint.
-        expression.push(invalid_member_operand(
+            &mut progress,
+        );
+        return finish_retained_postfix_walk(
+            parsed,
             operand,
-            Vec::new(),
-            occurrence,
+            progress,
+            chain_access,
             value_mode,
+            expression,
             expression_builder,
-        )?);
-        return Ok(());
+        );
     };
 
     let mut progress = RetainedPostfixProgress {
@@ -991,6 +1020,7 @@ pub(crate) fn retain_pending_operand_member_access(
         receiver_access: retained_chain_root(receiver_item),
         suspend_position: None,
         invalid_member: None,
+        rejected_resume: None,
     };
     let parsed = parse_retained_postfix_steps(
         token_stream,
@@ -1109,18 +1139,69 @@ pub(crate) fn resume_retained_operand_member_access(
         chain_access,
         value_mode,
     } = frame;
-    token_stream.set_position(position)?;
-    let parsed = parse_retained_postfix_steps(
-        token_stream,
-        &chain_access,
-        scope_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-        &mut progress,
-    );
+    let parsed = if let Some(resume) = progress.rejected_resume.take() {
+        let RejectedChainResume {
+            occurrence,
+            opening_position,
+        } = resume;
+        token_stream.set_position(opening_position)?;
+        match parse_call_arguments_without_expectations(
+            token_stream,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        ) {
+            Ok(_) => match consume_rejected_following_members(
+                token_stream,
+                scope_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            ) {
+                Ok(()) => {
+                    progress.invalid_member = Some(occurrence);
+                    Ok(())
+                }
+                Err(RejectedWalkError::Wait {
+                    opening_position,
+                    error,
+                }) => {
+                    progress.rejected_resume = Some(RejectedChainResume {
+                        occurrence,
+                        opening_position,
+                    });
+                    Err(error)
+                }
+                Err(RejectedWalkError::Error(error)) => Err(error),
+            },
+            Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                progress.rejected_resume = Some(RejectedChainResume {
+                    occurrence,
+                    opening_position,
+                });
+                Err(ExpressionParseError::DirectiveOperand(wait))
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        token_stream.set_position(position)?;
+        parse_retained_postfix_steps(
+            token_stream,
+            &chain_access,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+            &mut progress,
+        )
+    };
     finish_retained_postfix_walk(
         parsed,
         operand,
@@ -3199,64 +3280,10 @@ pub(crate) fn authored_propagation_suffix(
     .then(|| Some(token_stream.current_span()))
 }
 
-/// Parse the authored member syntax of one already-rejected occurrence through the shared owners.
-///
-/// WHAT: consumes the authored dot, the member name and every following argument list through the
-///       shared member-name and call-argument owners, then consumes any further authored steps the
-///       same way; returns the rejected member's name and exact span for its delayed diagnostic.
-/// WHY: the member has no signature at any numeric type, so its arguments cannot be validated — but
-///      they are authored syntax whose own nested uses must still register, and delimiter or
-///      postfix bookkeeping must stay in the shared owners instead of a second scanner.
-///
-/// PRECONDITION: the cursor is on the authored dot.
-fn consume_invalid_member_access(
-    token_stream: &mut AstCursor<'_>,
-    scope_context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<body_symbol::PendingNumericMemberAccess, ExpressionParseError> {
-    let dot_span = Some(token_stream.current_span());
-    token_stream.advance();
-
-    if token_stream.position() >= token_stream.length()
-        || token_stream.current_tag() == TokenTag::EOF
-    {
-        return Err(calls_data::invalid_field_access(
-            InvalidFieldAccessReason::ExpectedNameAfterDot,
-            None,
-            None,
-            Vec::new(),
-            dot_span,
-        )
-        .into());
-    }
-
-    let member_span = Some(token_stream.current_span());
-    let member_name = parse_member_name_typed(token_stream, string_table)?;
-    let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
-    consume_rejected_member_steps(
-        token_stream,
-        scope_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-    Ok(body_symbol::PendingNumericMemberAccess {
-        member_name,
-        member_span,
-        next_token,
-    })
-}
-
 /// Consume one rejected member and every following step without recursing over authored input.
 ///
-/// WHAT: parses each member and argument list through their shared owners, retaining no callee
-///       contract for the rejected member.
+/// WHAT: consumes the authored member name, parses each argument list through the shared call
+///       owner, and walks every further dot/member pair iteratively.
 /// WHY: nested calls keep their own parameter expectations, and chain length must not consume
 ///      compiler stack or introduce another delimiter/member grammar.
 fn consume_rejected_member_steps(
@@ -3267,16 +3294,126 @@ fn consume_rejected_member_steps(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<(), ExpressionParseError> {
-    loop {
-        // `parse_member_name_typed` only reads the name token, so consume it before checking for
-        // arguments or the next dot. This also resumes bare properties at their continuation.
-        token_stream.advance();
+) -> Result<(), RejectedWalkError> {
+    token_stream.advance();
+    consume_rejected_member_steps_tail(
+        token_stream,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
 
+/// Consume every argument list and following member after a rejected member name.
+///
+/// WHAT: reports the authored opening cursor when an argument list suspends, then leaves the
+///       remaining continuation to the caller.
+/// WHY: both first-entry and resumed rejected walks share the same tail scanner and suspend
+///      boundary.
+fn consume_rejected_member_steps_tail(
+    token_stream: &mut AstCursor<'_>,
+    scope_context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<(), RejectedWalkError> {
+    if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
+        consume_rejected_argument_list(
+            token_stream,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+    }
+    consume_rejected_following_members(
+        token_stream,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Parse one rejected member's authored argument list through the shared call owner.
+///
+/// WHAT: reports the list's opening cursor when its arguments suspend.
+/// WHY: the argument list's own expression frames must resume inside the list, while the
+///      rejected walk keeps the outer chain continuation at this boundary.
+fn consume_rejected_argument_list(
+    token_stream: &mut AstCursor<'_>,
+    scope_context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<(), RejectedWalkError> {
+    let opening_position = token_stream.position();
+    match parse_call_arguments_without_expectations(
+        token_stream,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    ) {
+        Ok(_) => Ok(()),
+        Err(ExpressionParseError::DirectiveOperand(wait)) => Err(RejectedWalkError::Wait {
+            opening_position,
+            error: ExpressionParseError::DirectiveOperand(wait),
+        }),
+        Err(error) => Err(RejectedWalkError::Error(error)),
+    }
+}
+
+/// Consume every member and argument list after the current member's argument list.
+///
+/// WHAT: walks authored dots iteratively, parsing each member name and argument list through
+///       the shared owners.
+/// WHY: resumed rejected chains continue after the interrupted list without re-entering that
+///      list or checking it twice.
+fn consume_rejected_following_members(
+    token_stream: &mut AstCursor<'_>,
+    scope_context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<(), RejectedWalkError> {
+    loop {
+        if token_stream.current_tag() != TokenTag::DOT {
+            return Ok(());
+        }
+        token_stream.advance();
+        if token_stream.position() >= token_stream.length()
+            || token_stream.current_tag() == TokenTag::EOF
+        {
+            let error: ExpressionParseError = calls_data::invalid_field_access(
+                InvalidFieldAccessReason::ExpectedNameAfterDot,
+                None,
+                None,
+                Vec::new(),
+                Some(token_stream.current_span()),
+            )
+            .into();
+            return Err(RejectedWalkError::Error(error));
+        }
+        parse_member_name_typed(token_stream, string_table).map_err(RejectedWalkError::Error)?;
+        token_stream.advance();
         if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
-            // The unknown member has no callee identity or contract. Parse its ordinary named and
-            // positional values once so nested real calls still register.
-            let _ = parse_call_arguments_without_expectations(
+            consume_rejected_argument_list(
                 token_stream,
                 scope_context,
                 type_interner,
@@ -3286,24 +3423,6 @@ fn consume_rejected_member_steps(
                 path_fork,
             )?;
         }
-
-        if token_stream.current_tag() != TokenTag::DOT {
-            return Ok(());
-        }
-        token_stream.advance();
-        if token_stream.position() >= token_stream.length()
-            || token_stream.current_tag() == TokenTag::EOF
-        {
-            return Err(calls_data::invalid_field_access(
-                InvalidFieldAccessReason::ExpectedNameAfterDot,
-                None,
-                None,
-                Vec::new(),
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-        parse_member_name_typed(token_stream, string_table)?;
     }
 }
 
@@ -3330,7 +3449,7 @@ fn rejected_chain_member(
     progress: &mut RetainedPostfixProgress,
     occurrence: body_symbol::PendingNumericMemberAccess,
 ) -> Result<(), ExpressionParseError> {
-    consume_rejected_member_steps(
+    match consume_rejected_member_steps(
         token_stream,
         scope_context,
         type_interner,
@@ -3338,7 +3457,21 @@ fn rejected_chain_member(
         const_values,
         string_table,
         path_fork,
-    )?;
-    progress.invalid_member = Some(occurrence);
-    Ok(())
+    ) {
+        Ok(()) => {
+            progress.invalid_member = Some(occurrence);
+            Ok(())
+        }
+        Err(RejectedWalkError::Wait {
+            opening_position,
+            error,
+        }) => {
+            progress.rejected_resume = Some(RejectedChainResume {
+                occurrence,
+                opening_position,
+            });
+            Err(error)
+        }
+        Err(RejectedWalkError::Error(error)) => Err(error),
+    }
 }

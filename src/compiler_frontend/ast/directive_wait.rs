@@ -36,6 +36,10 @@ pub(crate) enum DirectiveFrame {
         usage: super::field_access::StoredTemplateUse,
     },
     RetainedPostfix(Box<super::field_access::RetainedPostfixFrame>),
+    CopyPlace {
+        receiver: super::expressions::expression_store::ExprId,
+        receiver_span: Option<crate::compiler_frontend::source::SourceSpan>,
+    },
     Arguments(Box<ArgumentFrame>),
     Collection(usize, Box<super::statements::collections::CollectionBuild>),
     Map(usize, Box<super::statements::collections::MapBuild>),

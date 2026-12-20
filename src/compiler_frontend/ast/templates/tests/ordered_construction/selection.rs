@@ -1,6 +1,7 @@
 //! Required calls under active and inactive control, including discarded payloads.
 
 use super::*;
+use crate::compiler_frontend::tests::parse_support::LayoutSite;
 
 #[test]
 fn presence_only_inline_insert_checks_calls_without_executing_them() {
@@ -306,6 +307,59 @@ fn ready_receiver_statement_resumes_retained_chain_after_wait() {
             .declaration_wait_resumptions,
         1,
         "the standalone statement must resume its retained chain after the selected wait"
+    );
+}
+
+#[test]
+fn copy_place_resumes_retained_chain_before_copy_validation() {
+    let source = "Point = (x I32)\n\
+        capacity_b #I32 = 2\n\
+        with_value #{this Point, n I32 -> Point: return Point(n)}\n\
+        calculate #{base Point -> I32:\n\
+            raw = 1\n\
+            items [2 I32] = [1, 2]\n\
+            return copy base.with_value(raw).size_b(items)\n\
+        }\n\
+        size_b #{this Point, items [capacity_b I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        result = calculate(Point(1))\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0056",
+        Some("invalid_copy_target.non_place"),
+    );
+    assert_eq!(ast_error_count(&failure), 1);
+}
+
+#[test]
+fn rejected_chain_resumes_inside_interrupted_argument_list_once() {
+    let source = "Point = (x I32, y I32)\n\
+        capacity_b #I32 = 2\n\
+        parts #{this Point -> I32, I32: return this.x, this.y}\n\
+        with_value #{this Point, n I32 -> Point: return Point(n, n)}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        calculate #{base Point -> I32:\n\
+            raw = 1\n\
+            items [2 I32] = [1, 2]\n\
+            [:[base.with_value(raw).parts().missing(1).later(Point(raw, 2).size_b(items),]]\n\
+            return 2\n\
+        }\n\
+        result = calculate(Point(1, 2))\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let mut later_opener = source.find(".later(").expect("fixture has .later(");
+    later_opener += ".later".len();
+    let opener_occurrence = source[..later_opener].matches('(').count();
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(
+            LayoutSite::nth("(", opener_occurrence).span_in(source)
+        )]
     );
 }
 

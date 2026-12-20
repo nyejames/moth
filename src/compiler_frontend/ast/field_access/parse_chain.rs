@@ -47,7 +47,10 @@ use super::collection_builtin::parse_collection_builtin_member_typed;
 use super::field_member::{parse_field_member_access_typed, parse_member_name_typed};
 use super::map_builtin::parse_map_builtin_member_typed;
 use super::receiver_calls::{ParsedReceiverMethodCall, parse_receiver_method_call_typed};
-use super::{MemberStepContext, ParsedBuiltinMemberCall, PostfixChainAccess, ReceiverAccessMode};
+use super::{
+    MemberStepContext, ParsedBuiltinMemberCall, PostfixChainAccess, ReceiverAccessMode,
+    resume_retained_operand_member_access,
+};
 
 /// One parsed postfix/member chain in an operand or place position.
 ///
@@ -675,6 +678,59 @@ pub(crate) fn parse_postfix_chain_expression(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedPostfixExpression, ExpressionParseError> {
+    if let Some(DirectiveFrame::RetainedPostfix(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedPostfix(_)))
+    {
+        let mut items = Vec::with_capacity(1);
+        resume_retained_operand_member_access(
+            token_stream,
+            &mut items,
+            *frame,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+        let Some(item) = items.pop() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a retained chain resumption produced no operand item"
+            );
+        };
+        return Ok(ParsedPostfixExpression::RetainedOperand(item));
+    }
+    if let Some(DirectiveFrame::Postfix {
+        position,
+        receiver,
+        span,
+        access,
+        usage,
+    }) = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Postfix { .. }))
+    {
+        token_stream.set_position(position)?;
+        let operand = expression_builder.own(receiver);
+        let mutable_receiver = access.mode == ReceiverAccessMode::Mutable;
+        let postfix = parse_postfix_chain_expression(
+            token_stream,
+            operand,
+            span,
+            access,
+            allow_boundary_catch,
+            usage,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+        if mutable_receiver && let ParsedPostfixExpression::Terminating(never_call) = &postfix {
+            return Err(never_call.used_as_value_diagnostic().into());
+        }
+        return Ok(postfix);
+    }
     expression_builder.view_owned(receiver_expression)?;
     let receiver_node = AstNode {
         kind: NodeKind::ExpressionStatement(receiver_expression.id()),

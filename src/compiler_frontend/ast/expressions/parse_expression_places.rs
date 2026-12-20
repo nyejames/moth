@@ -11,6 +11,7 @@ use super::parse_expression_dispatch::{push_expression_operand, push_pending_num
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOp, ExpressionOperationView,
     OwnedExpr, PlaceId, PlaceProjection, PlaceProjectionView, PlaceRecord, PlaceView,
@@ -338,12 +339,13 @@ pub(super) fn parse_copy_place_expression(
                 )?;
                 token_stream.advance();
 
-                let copied_expression = if token_stream.position() < token_stream.length()
+                if token_stream.position() < token_stream.length()
                     && token_stream.current_tag() == TokenTag::DOT
                 {
-                    match parse_postfix_chain_expression(
+                    let receiver = reference_expression.id();
+                    let parsed = match parse_postfix_chain_expression(
                         token_stream,
-                        reference_expression,
+                        expression_builder.own(receiver),
                         reference_span,
                         PostfixChainAccess::copy_place(),
                         // A `copy` operand is a place: an authored boundary catch never attaches to
@@ -356,39 +358,20 @@ pub(super) fn parse_copy_place_expression(
                         const_values,
                         string_table,
                         path_fork,
-                    )? {
-                        ParsedPostfixExpression::Value(value) => value,
-                        // A Never call has no value and can never be a copy operand.
-                        ParsedPostfixExpression::Terminating(never_call) => {
-                            return Err(never_call.used_as_value_diagnostic().into());
+                    ) {
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::CopyPlace {
+                                receiver,
+                                receiver_span: reference_span,
+                            });
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
                         }
-                        // A retained receiver call has no value and can never be a place.
-                        ParsedPostfixExpression::RetainedOperand(item) => {
-                            return Err(calls_data::invalid_copy_target(
-                                InvalidCopyTargetReason::NonPlace,
-                                item.source_span(expression_builder)?,
-                            )
-                            .into());
-                        }
-                    }
-                } else {
-                    reference_expression
-                };
+                        result => result?,
+                    };
+                    return copied_place_from_chain(parsed, expression_builder);
+                }
 
-                let copied_view = expression_builder.view_owned(copied_expression)?;
-                let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
-                let copied_span = copied_view.span();
-                let Some(place) =
-                    place_expression_from_expression(expression_builder, copied_expression)?
-                else {
-                    return Err(calls_data::invalid_copy_target(
-                        InvalidCopyTargetReason::NonPlace,
-                        copied_span,
-                    )
-                    .into());
-                };
-
-                Ok(ParsedCopyPlace::Ready { place, type_id })
+                finish_copy_place_from_expression(reference_expression, expression_builder)
             }
         }
 
@@ -430,6 +413,53 @@ pub(super) fn parse_copy_place_expression(
         )
         .into()),
     }
+}
+
+/// Validate one resumed copy-place chain through the same place and type checks as fresh parsing.
+///
+/// WHAT: returns the ready place for a value chain and the ordinary non-place diagnostics for a
+///       retained operand or a `Never` call.
+/// WHY: resuming a saved chain must still pass through the copy-place owner rather than treating
+///      the retained item or receiver directly as a copy target.
+pub(super) fn copied_place_from_chain(
+    parsed: ParsedPostfixExpression,
+    expression_builder: &mut AstExpressionBuilder,
+) -> Result<ParsedCopyPlace, ExpressionParseError> {
+    let copied_expression = match parsed {
+        ParsedPostfixExpression::Value(value) => value,
+        // A Never call has no value and can never be a copy operand.
+        ParsedPostfixExpression::Terminating(never_call) => {
+            return Err(never_call.used_as_value_diagnostic().into());
+        }
+        // A retained receiver call has no value and can never be a place.
+        ParsedPostfixExpression::RetainedOperand(item) => {
+            return Err(calls_data::invalid_copy_target(
+                InvalidCopyTargetReason::NonPlace,
+                item.source_span(expression_builder)?,
+            )
+            .into());
+        }
+    };
+    finish_copy_place_from_expression(copied_expression, expression_builder)
+}
+
+/// Validate one completed copy-place expression as a single named place.
+fn finish_copy_place_from_expression(
+    copied_expression: OwnedExpr,
+    expression_builder: &mut AstExpressionBuilder,
+) -> Result<ParsedCopyPlace, ExpressionParseError> {
+    let copied_view = expression_builder.view_owned(copied_expression)?;
+    let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
+    let copied_span = copied_view.span();
+    let Some(place) = place_expression_from_expression(expression_builder, copied_expression)?
+    else {
+        return Err(calls_data::invalid_copy_target(
+            InvalidCopyTargetReason::NonPlace,
+            copied_span,
+        )
+        .into());
+    };
+    Ok(ParsedCopyPlace::Ready { place, type_id })
 }
 
 fn resolve_place_root<'a>(
