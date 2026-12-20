@@ -1,6 +1,6 @@
 # AUD-0210: MON cutover — Diagnostics
 
-- State: `complete`
+- State: `closed`
 - Kind: `Diagnostics`
 - Area: `contract.mon_cutover` - Phase 11 MON schema, prepared fields, record and variant defaults, bracket syntax, both writer paths, standalone API, re-export, examples, budget and source parity changes. Excludes unchanged scalar internals, Moth-native extraction and later naming work.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0210-F01: Distinguish anonymous and named qualifier failures in typed encoding
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 **P2 · Confidence 0.98 · `crates/moth-mon/src/schema.rs:857–864`**
@@ -43,3 +43,9 @@ Structured first-error propagation remains separate from compiler diagnostics. B
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `ad85886e67`. Named receivers report the expected name. Anonymous receivers explain that the qualifier must be omitted. The same distinction survives default validation.
+
+VerifyMonCodec and VerifyMonTests independently retraced the corrected paths. `cargo test -p moth-mon` (56 unit, 63 public), `cargo test -p moth-lexical` (68), both `--doc` suites, `cargo test -p moth --test mon_reexport`, `cargo test -p moth --lib mon_syntax_parity` (33), `cargo clippy -p moth-mon --all-targets -- -D warnings` passed. Nested defaults, payload defaults and runtime operand order passed via `target/debug/moth tests --case <id> --terse`. Docs check and release build passed (95 outputs). `just validate` passed 10,351 Rust and 4,452 project outcomes. `just test-honesty-audit`: 337 advisory findings, no hard or integrity findings.

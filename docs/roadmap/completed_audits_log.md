@@ -8,6 +8,13 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0210 MON cutover — Diagnostics](./audits/closed_audits/AUD-0210-mon-cutover-diagnostics.md). `ad85886e67`. Named receivers report the expected name. Anonymous receivers explain that the qualifier must be omitted. The same distinction survives default validation.
+- [AUD-0211 MON cutover — Performance](./audits/closed_audits/AUD-0211-mon-cutover-performance.md). `ad85886e67`. Move the charged variant name into the completion path and recover it for the result. The long-name case completes both omitted groups within 600 decoded bytes. No timing claim.
+- [AUD-0212 MON cutover — Redundancy](./audits/closed_audits/AUD-0212-mon-cutover-redundancy.md). `ad85886e67`. The source wrapper and MON fixture now share each literal, including escaped duplicate keys. Typed receiver envelopes and error expectations remain independent.
+- [AUD-0213 MON cutover — Tests](./audits/closed_audits/AUD-0213-mon-cutover-tests.md). `ad85886e67`. Added host-required parent and text-default rejection, positional common-to-payload routing with duplicate detection, and encoder expansion controls for both groups.
+- [AUD-0214 MON cutover — Style](./audits/closed_audits/AUD-0214-mon-cutover-style.md). `ad85886e67`. Restore supplied-field paths to a saved parent length. Default completion moves owned field and variant names back into the output. Supplied output-label exhaustion stays at the parent constructor.
+- [AUD-0215 MON cutover — Comments](./audits/closed_audits/AUD-0215-mon-cutover-comments.md). `ad85886e67`. FieldView documents why an empty payload still selects argument diagnostics.
+
 - [AUD-0216 MON cutover — Documentation](./audits/closed_audits/AUD-0216-mon-cutover-documentation.md). No findings at `ead2d112a6`. Examples and rendered guidance agree on the 0.2.0 grammar, explicit Rust schemas, completed defaults and the source/data boundary.
 
 - Syntax Phase 10 exit: [AUD-0203 Diagnostics](./audits/closed_audits/AUD-0203-custom-types-diagnostics.md). `d1febb4dd6`. Preserved source-owned declaration labels and bounded imported or generated origin names, earlier capture sites, authored variant spellings, operation-specific guidance, and consumer-side budget attribution. Imported donor fields without an owned site carry names rather than fabricated labels.

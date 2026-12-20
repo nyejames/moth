@@ -1,6 +1,6 @@
 # AUD-0213: MON cutover — Tests
 
-- State: `complete`
+- State: `closed`
 - Kind: `Tests`
 - Area: `contract.mon_cutover` - Phase 11 MON schema, prepared fields, record and variant defaults, bracket syntax, both writer paths, standalone API, re-export, examples, budget and source parity changes. Excludes unchanged scalar internals, Moth-native extraction and later naming work.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0213-F01: Test required parents with fully defaulted children
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **P2 · confidence 0.99 · `crates/moth-mon/tests/public_api.rs:1371–1379`**
@@ -34,7 +34,7 @@ The new required-field test omits a required scalar `host` inside `::selected()`
 
 ### AUD-0213-F02: Reject character collections as prepared text defaults
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **P2 · confidence 0.99 · `crates/moth-mon/tests/public_api.rs:1445–1448`**
@@ -45,7 +45,7 @@ The new text distinction test rejects authored character lists and empty bracket
 
 ### AUD-0213-F03: Exercise positional routing across the common/payload boundary
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **P2 · confidence 0.97 · `crates/moth-mon/src/tests/reader_tests.rs:1029–1037`**
@@ -56,7 +56,7 @@ The new combined receiver supplies only the first common field positionally and 
 
 ### AUD-0213-F04: Check default-expansion limits during typed variant encoding
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **P2 · confidence 0.98 · `crates/moth-mon/tests/public_api.rs:1333–1345`**
@@ -72,3 +72,9 @@ Public/standalone type identity and executable example; prepared schema collisio
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `ad85886e67`. Added host-required parent and text-default rejection, positional common-to-payload routing with duplicate detection, and encoder expansion controls for both groups.
+
+VerifyMonCodec and VerifyMonTests independently retraced the corrected paths. `cargo test -p moth-mon` (56 unit, 63 public), `cargo test -p moth-lexical` (68), both `--doc` suites, `cargo test -p moth --test mon_reexport`, `cargo test -p moth --lib mon_syntax_parity` (33), `cargo clippy -p moth-mon --all-targets -- -D warnings` passed. Nested defaults, payload defaults and runtime operand order passed via `target/debug/moth tests --case <id> --terse`. Docs check and release build passed (95 outputs). `just validate` passed 10,351 Rust and 4,452 project outcomes. `just test-honesty-audit`: 337 advisory findings, no hard or integrity findings.

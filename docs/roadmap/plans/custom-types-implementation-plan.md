@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active within syntax Phase 11 | Task 6A | None awaiting a decision | Use the Phase 10 schema witnesses for MON preparation, decoding, encoding and source parity. |
+| Active within syntax Phases 12–14 | Task 6C | None awaiting a decision | Recheck parity after shared word changes, then qualify the corpus and tooling controls. |
 
 ## Global constraints
 
@@ -722,12 +722,12 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 
 #### Task 6A: Unify MON receiving schemas
 
-- [ ] Replace nominal struct/choice schema variants with one Custom Type receiver, optional qualifier, common fields and variants. Preserve data-record/root framing and value representation.
-- [ ] Retain common fields once. Expose the selected merged view through `PreparedFields::find`/ordered fields. Delete `prepare_fields`' obsolete `allow_defaults` argument and payload-default rejection.
-- [ ] Make reader routing, private `validate_and_complete_value`/`complete_record` and both encoders consume the view. Reuse `clone_default`, budgets and error paths while retaining parsed byte spans. Add no public completion API.
-- [ ] Preserve `Schema::prepare` and the four codec operations: `decode_document`, `decode_document_bytes`, `encode_document` and `encode_value`. Test common/payload defaults, total-field parentheses, contextual anonymous variants, host-required fields, explicit none and duplicate variant/common-payload collisions through those paths.
-- [ ] Migrate schema callers, `crates/moth-mon/src/lib.rs`, its README examples and the identical `moth::mon` re-export together. Preserve application-owned version fields, with one current API/grammar and no invented versioning framework.
-- [ ] Run CT-12 and update the real-source parity observer. Replace delivered contextual/default gaps with positives, retaining intentional source/data differences and independent gaps.
+- [x] Replace nominal struct/choice schema variants with one Custom Type receiver, optional qualifier, common fields and variants. Preserve data-record/root framing and value representation.
+- [x] Retain common fields once. Expose the selected merged view through `PreparedFields::find`/ordered fields. Delete `prepare_fields`' obsolete `allow_defaults` argument and payload-default rejection.
+- [x] Make reader routing, private `validate_and_complete_value`/`complete_record` and both encoders consume the view. Reuse `clone_default`, budgets and error paths while retaining parsed byte spans. Add no public completion API.
+- [x] Preserve `Schema::prepare` and the four codec operations: `decode_document`, `decode_document_bytes`, `encode_document` and `encode_value`. Test common/payload defaults, total-field parentheses, contextual anonymous variants, host-required fields, explicit none and duplicate variant/common-payload collisions through those paths.
+- [x] Migrate schema callers, `crates/moth-mon/src/lib.rs`, its README examples and the identical `moth::mon` re-export together. Preserve application-owned version fields, with one current API/grammar and no invented versioning framework.
+- [x] Run CT-12 and update the real-source parity observer. Replace delivered contextual/default gaps with positives, retaining intentional source/data differences and independent gaps.
 
 #### Task 6B: Qualify backend semantics and capability checks
 

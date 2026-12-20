@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `moth-new-syntax` | Phase 11 | None awaiting a decision. | Apply the schema handoff to the standalone MON codec and source parity. |
+| Active on `moth-new-syntax` | Phase 12 | None awaiting a decision. | Finish naming, region attachment and direct entry roles. |
 
 ## Resume here
 
@@ -187,11 +187,15 @@ Use S4-5 and the [declaration](../../docs/custom-types/custom-type-declarations.
 
 Use B29 and [MON](../../docs/mon/mon-format.mtf). Coordinate the Custom Types codec tasks here. Keep the standalone Rust codec and application-owned versioning.
 
-- [ ] **11.1 Prepare fields once.** In `crates/moth-mon/` unify nominal schemas around common and selected payload fields. Share prepared lookup and ordered views across decoding, validation and both encoders. Remove obsolete payload-default restrictions. Preserve `Schema::prepare`, document/byte decoding, document/value encoding and the `moth::mon` re-export.
-- [ ] **11.2 Switch reader and writer together.** Cover `[]`, `[=]`, exact scalars, insertion order, duplicate timing, qualifiers, contextual variants, spans and bounded default copying. A nested unqualified record and qualified variant both inherit height 720. Explicit `none` overrides omission. Nested input never deep-merges. Reject expressions, wrappers and splices. Apply breaking-format and shared lexical compatibility policy.
-- [ ] **11.3 Prove parity.** Distinguish quoted text, empty text, Char, empty text lists, one empty member and quoted map keys. Reject character lists and `[]` for text fields/defaults. Detect duplicate decoded keys across escapes. Standalone character sequences remain distinct. Future schema extraction maps transparent text aliases to quoted text. Update codec examples, Rust callers and `src/compiler_tests/mon_syntax_parity/`. Move delivered gaps to shared acceptance and retain undelivered ones explicitly.
+- [x] **11.1 Prepare fields once.** In `crates/moth-mon/` unify nominal schemas around common and selected payload fields. Share prepared lookup and ordered views across decoding, validation and both encoders. Remove obsolete payload-default restrictions. Preserve `Schema::prepare`, document/byte decoding, document/value encoding and the `moth::mon` re-export.
+- [x] **11.2 Switch reader and writer together.** Cover `[]`, `[=]`, exact scalars, insertion order, duplicate timing, qualifiers, contextual variants, spans and bounded default copying. A nested unqualified record and qualified variant both inherit height 720. Explicit `none` overrides omission. Nested input never deep-merges. Reject expressions, wrappers and splices. Apply breaking-format and shared lexical compatibility policy.
+- [x] **11.3 Prove parity.** Distinguish quoted text, empty text, Char, empty text lists, one empty member and quoted map keys. Reject character lists and `[]` for text fields/defaults. Detect duplicate decoded keys across escapes. Standalone character sequences remain distinct. Future schema extraction maps transparent text aliases to quoted text. Update codec examples, Rust callers and `src/compiler_tests/mon_syntax_parity/`. Move delivered gaps to shared acceptance and retain undelivered ones explicitly.
 
 **Exit.** Run `cargo test -p moth-mon`, `cargo test -p moth-lexical`, both crates' doc tests and `cargo test -p moth --lib mon_syntax_parity`. Verify selected cases and repeat after any further Phase 12 lexical changes. Moth-native schema extraction and the static asset builder remain separate.
+
+**Accepted.** The standalone 0.2.0 cutover at `ead2d112a6` replaced the split nominal schemas and brace grammar. Corrections at `ad85886e67` preserve receiver diagnostics, avoid repeated default-path copies and cover the host-required and text-default boundaries. Correctness and AUD-0210–0216 covered the changed handoffs.
+
+VerifyMonCodec and VerifyMonTests independently retraced the corrected paths. `cargo test -p moth-mon` (56 unit, 63 public), `cargo test -p moth-lexical` (68), both `--doc` suites, `cargo test -p moth --test mon_reexport`, `cargo test -p moth --lib mon_syntax_parity` (33), `cargo clippy -p moth-mon --all-targets -- -D warnings` passed. Nested defaults, payload defaults and runtime operand order passed via `target/debug/moth tests --case <id> --terse`. Docs check and release build passed (95 outputs). `just validate` passed 10,351 Rust and 4,452 project outcomes. `just test-honesty-audit`: 337 advisory findings, no hard or integrity findings.
 
 ## Phase 12. Finish naming, region attachment and entry roles
 
