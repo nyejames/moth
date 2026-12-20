@@ -403,6 +403,37 @@ fn normal_root_cannot_resolve_a_support_root_local_declaration() {
 }
 
 #[test]
+fn an_inferred_branch_local_is_not_a_facade_dependency() {
+    let facade = ("theme #= 2\n".to_owned(), "src/@mod.moth".to_owned());
+    let source = "out #I32 = if true {\n    theme = 1\n    then theme\nelse:\n    then 0\n}\n";
+    let sources = [
+        facade.clone(),
+        (source.to_owned(), "src/@entry.moth".to_owned()),
+    ];
+    let (headers, _, strings) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let headers = headers
+        .unwrap_or_else(|_| panic!("the branch name belongs to the initializer, not the facade"));
+    assert_eq!(declared_header_names(&headers, &strings), ["out", "theme"]);
+
+    let sources = [
+        facade,
+        (
+            source.replace("    theme = 1\n", ""),
+            "src/@entry.moth".to_owned(),
+        ),
+    ];
+    let diagnostics = expect_single_root_local_diagnostic(&sources);
+    let diagnostic = diagnostics.first().expect("the bag holds its diagnostic");
+    let view = diagnostic
+        .family_view::<imports::RootLocalDeclarationNotVisibleView>()
+        .expect("without a branch local, the read still names the invisible facade declaration");
+    assert_eq!(
+        view.root_role,
+        crate::compiler_frontend::compiler_messages::RootLocalDeclarationRole::NormalFacade,
+    );
+}
+
+#[test]
 fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
     let sources = [
         ("theme #= \"dark\"\n".to_owned(), "src/@mod.moth".to_owned()),

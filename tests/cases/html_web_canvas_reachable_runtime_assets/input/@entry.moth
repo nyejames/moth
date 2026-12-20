@@ -17,8 +17,8 @@ draw {  -> String, Error!:
     return "canvas_context_ready"
 }
 
-status = draw() catch:
+status = draw() catch {
     then "canvas_context_unavailable"
-;
+}
 
 io.line([: [status]])

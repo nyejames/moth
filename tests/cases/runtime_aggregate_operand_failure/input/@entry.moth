@@ -26,15 +26,15 @@ named_probe {trace ~I32  -> I32, Error!:
 }
 
 list_trace ~= 0
-list_size = list_probe(~list_trace) catch:
+list_size = list_probe(~list_trace) catch {
     then -1
-;
+}
 map_trace ~= 0
-map_size = map_probe(~map_trace) catch:
+map_size = map_probe(~map_trace) catch {
     then -1
-;
+}
 named_trace ~= 0
-named_value = named_probe(~named_trace) catch:
+named_value = named_probe(~named_trace) catch {
     then -1
-;
+}
 ~[:list=[list_trace]/[list_size] map=[map_trace]/[map_size] named=[named_trace]/[named_value]]

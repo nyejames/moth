@@ -316,10 +316,10 @@ pub(crate) fn classify_template_from_effective_tir<'a>(
             } else {
                 TemplatePreparationMode::Value
             };
-            // A nested argument's template view omits its enclosing slot
+            // A nested argument's template view omits its enclosing template
             // loops. Admit their bindings for classification only. The
             // enclosing TIR checks their use at the call itself.
-            let bindings: Vec<_> = scope.slot_loop_bindings().map(|(id, _)| id).collect();
+            let bindings: Vec<_> = scope.template_loop_bindings().map(|(id, _)| id).collect();
             let prepared = prepare_required_template(
                 &view,
                 expression_builder,

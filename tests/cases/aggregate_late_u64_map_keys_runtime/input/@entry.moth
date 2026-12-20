@@ -2,12 +2,12 @@
 -- Max and max-1 stay distinct keys, and the absent lower key remains absent.
 
 read_scores {scores [U64 = U64]  -> String:
-    top = scores.get(18_446_744_073_709_551_615) catch:
+    top = scores.get(18_446_744_073_709_551_615) catch {
         then 0
-    ;
-    below = scores.get(18_446_744_073_709_551_614) catch:
+    }
+    below = scores.get(18_446_744_073_709_551_614) catch {
         then 0
-    ;
+    }
     len = scores.length
     top_found = scores.contains(18_446_744_073_709_551_615)
     lower_found = scores.contains(18_446_744_073_709_551_613)

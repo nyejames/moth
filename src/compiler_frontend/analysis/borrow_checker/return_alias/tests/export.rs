@@ -26,9 +26,9 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     let (ast, mut paths, mut strings) = parse_single_file_ast(
         r#"Link = |items [I32]|
 wrap {left [I32], right [I32], branch Bool  -> Link:
-    if branch:
+    if branch {
         return Link(left)
-    ;
+    }
     return Link(right)
 }
 "#,
@@ -92,17 +92,17 @@ wrap {left [I32], right [I32], branch Bool  -> Link:
 // after its own summary becomes known, which resolves the caller's payload holder.
 const RECURSIVE_PICK: &str = r#"
 pick {again Bool, holder ~Link  -> Link?:
-    if again:
-        if pick(false, ~holder) is none:
+    if again {
+        if pick(false, ~holder) is none {
             return holder
-        ;
-    ;
+        }
+    }
     return none
 }
 "#;
 
 const WRITE_THROUGH_PICK: &str = r#"
-through {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
+forward {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
     writer ~= pick(flag, ~holder)?
     ~holder.items = first
     ~writer.items = next
@@ -112,18 +112,18 @@ through {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
 
 const MUTUAL_PING: &str = r#"
 ping {depth I32, holder ~Link  -> Link?:
-    if depth > 0:
+    if depth > 0 {
         return pong(depth - 1, ~holder)
-    ;
+    }
     return none
 }
 "#;
 
 const MUTUAL_PONG: &str = r#"
 pong {depth I32, holder ~Link  -> Link?:
-    if depth is 1:
+    if depth is 1 {
         return holder
-    ;
+    }
     return ping(depth, ~holder)
 }
 "#;
@@ -147,12 +147,12 @@ fn recursive_module(declarations: &[&str]) -> String {
 const SLOT_OR_ALIAS_STASH: &str = r#"
 stash {flag Bool, left ~Left, right ~Right, incoming [I32]  -> [I32]:
     writer ~= [0]
-    if flag:
+    if flag {
         ready = gate()
         ~writer = left.items
-    else
+    else:
         ~writer = [0]
-    ;
+    }
     ~writer = right.items
     ~writer = identity(incoming)
     size = writer.length()
@@ -244,12 +244,12 @@ recursive {items [I32]  -> Link:
 fn separate_exits_and_value_if_keep_same_execution_pairs_through_forwarding_and_copy() {
     for (body, shared_body) in [
         (
-            "    if flag:\n        return Pair(a, [2])\n    ;\n    return Pair([3], b)\n",
-            "    if flag:\n        return Pair(a, b)\n    ;\n    return Pair([3], b)\n",
+            "    if flag {\n        return Pair(a, [2])\n    }\n    return Pair([3], b)\n",
+            "    if flag {\n        return Pair(a, b)\n    }\n    return Pair([3], b)\n",
         ),
         (
-            "    chosen Pair = if flag:\n        then Pair(a, [2])\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
-            "    chosen Pair = if flag:\n        then Pair(a, b)\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag {\n        then Pair(a, [2])\n    else:\n        then Pair([3], b)\n    }\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag {\n        then Pair(a, b)\n    else:\n        then Pair([3], b)\n    }\n    return Pair(chosen.left, chosen.right)\n",
         ),
     ] {
         for (body, shares) in [(body, false), (shared_body, true)] {
@@ -311,9 +311,9 @@ fn pairs_from_different_exits_do_not_become_transitive_after_substitution() {
 Triple = |left [I32], middle [I32], right [I32]|
 
 select {flag Bool, a [I32], b [I32], c [I32], d [I32]  -> Triple:
-    if flag:
+    if flag {
         return Triple(a, b, [3])
-    ;
+    }
     return Triple([1], c, d)
 }
 
@@ -345,18 +345,18 @@ fn stores_are_lane_specific_and_catch_projects_failure_stores_to_its_own_success
     with_results(
         r#"
 fail_after_write {rows ~[[I32]], child [I32], ok Bool  -> I32, Error!:
-    if ok:
+    if ok {
         return 7
-    ;
+    }
     ~rows.push(child)
     return! Error("failed")
 }
 
 write_on_success {rows ~[[I32]], child [I32], ok Bool  -> I32, Error!:
-    if ok:
+    if ok {
         ~rows.push(child)
         return 7
-    ;
+    }
     return! Error("failed")
 }
 
@@ -405,36 +405,36 @@ fn snapshots_keep_joint_store_results_and_split_invoke_arity() {
 Item = |tag I32|
 Holder = |item Item|
 replace {dst ~Holder, x Item, y Item, choose_x Bool :
-    if choose_x:
+    if choose_x {
         ~dst.item = x
         return
-    ;
+    }
     ~dst.item = y
 }
 produce {dst ~Holder, x Item, y Item, choose_x Bool, fail Bool  -> Item, I32, Error!:
-    if fail:
+    if fail {
         return! Error("failed before writing")
-    ;
-    if choose_x:
+    }
+    if choose_x {
         ~dst.item = x
         return x, 7
-    ;
+    }
     ~dst.item = y
     return y, 7
 }
 relay {dst ~Holder, x Item, y Item, choose_x Bool, fail Bool  -> Item:
-    value, status = produce(~dst, x, y, choose_x, fail) catch:
+    value, status = produce(~dst, x, y, choose_x, fail) catch {
         return dst.item
-    ;
+    }
     return value
 }
 loan_or_fallback {items [I32], fallback I32  -> I32:
     return items.get(0) catch then fallback
 }
 stop {  -> !:
-    loop true:
+    loop true {
         io.line("no continuation")
-    ;
+    }
 }
 "#,
     );
@@ -762,10 +762,10 @@ stop {  -> !:
 }
 
 unwrap_link {maybe Link?  -> Link:
-    if maybe is:
-        |present| => return present
-        none => stop()
-    ;
+    if maybe {
+        case |present|: return present
+        case none: stop()
+    }
 }
 
 probe {  -> I32:
@@ -826,7 +826,7 @@ fn a_write_through_a_holder_a_recursive_callee_resolves_later_converges_monotoni
     with_results(
         &recursive_module(&[RECURSIVE_PICK, WRITE_THROUGH_PICK]),
         |function, checker| {
-            let facts = facts(checker, function("through"));
+            let facts = facts(checker, function("forward"));
             let items: (usize, &[CallField]) = (0, &[CallField::Field(0)]);
             assert!(has_entry_cell_write(facts, items, Some((2, &[]))));
             assert!(!has_entry_cell_write(facts, items, Some((1, &[]))));
@@ -850,7 +850,7 @@ fn recursive_summaries_reach_the_same_fixed_point_across_definition_orders() {
         MUTUAL_PONG,
         WRITE_THROUGH_PING,
     ];
-    let names = ["pick", "through", "ping", "pong", "relay"];
+    let names = ["pick", "forward", "ping", "pong", "relay"];
     let mut orders = Vec::new();
     for rotation in 0..declarations.len() {
         let mut order = declarations.to_vec();
@@ -931,11 +931,11 @@ Right = |pad I32, items [I32]|
 
 stash {flag Bool, left ~Left, right ~Right  -> I32:
     writer ~= [0]
-    if flag:
+    if flag {
         ~writer = left.items
-    else
+    else:
         ~writer = right.items
-    ;
+    }
     ~writer = [7]
     return writer.length()
 }
@@ -1019,12 +1019,12 @@ build {  -> [Box]:
 
 probe {incoming [I32]  -> [I32]:
     boxes ~= build()
-    first ~= boxes.get(0) catch:
+    first ~= boxes.get(0) catch {
         return incoming
-    ;
-    second = boxes.get(1) catch:
+    }
+    second = boxes.get(1) catch {
         return incoming
-    ;
+    }
     ~first.items = incoming
     return second.items
 }
@@ -1049,9 +1049,9 @@ seed {boxes ~[Box] :
 take {  -> I32, Error!:
     boxes ~[Box] = []
     seed(~boxes)
-    removed ~= ~boxes.remove(0) catch |err|:
+    removed ~= ~boxes.remove(0) catch |err| {
         return! err
-    ;
+    }
     ~removed.items = [1]
     return removed.items.length()
 }
@@ -1145,9 +1145,9 @@ fn imported_result_only_invoke_uses_both_original_edges() {
         r#"
 $export
 opaque_provider {flag Bool, left String  -> String, I32!:
-    if flag:
+    if flag {
         return left
-    ;
+    }
     return! 7
 }
 "#,
@@ -1170,9 +1170,9 @@ opaque_provider {flag Bool, left String  -> String, I32!:
         r#"
 @donor opaque_provider
 relay {flag Bool, left String, right String  -> String:
-    value = opaque_provider(flag, left) catch:
+    value = opaque_provider(flag, left) catch {
         return right
-    ;
+    }
     return value
 }
 "#,
@@ -1824,7 +1824,7 @@ fn admitted_replay(
 
 #[test]
 fn read_after_projected_pin_follows_the_address_at_use() {
-    let branch = "    if choose:\n        return dest\n    ;\n";
+    let branch = "    if choose {\n        return dest\n    }\n";
     for (write, branch, writes_through_pin) in [
         ("~holder.selected = 7", "", false),
         ("~holder.selected = 7", branch, false),
@@ -1886,9 +1886,9 @@ fn projected_pin_at_a_bypass_join_keeps_its_result_and_binding_together() {
             r#"
 Pair = |pad I32, selected I32|
 pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
-    if choose:
+    if choose {{
         ~dest = holder.selected
-{write}    ;
+{write}    }}
     return dest
 }}
 "#,

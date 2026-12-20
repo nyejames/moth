@@ -4,11 +4,11 @@
 x ~= "test_value"
 condition = true
 
-if condition:
+if condition {
     result1 ~= x
     io.line([: path_dependent_reborrow executed-path-result=[result1]])
-else
+else:
     result2 ~= x
     io.line([: path_dependent_reborrow alternate-path-result=[result2]])
     io.line([: path_dependent_reborrow alternate-source=[x]])
-;
+}

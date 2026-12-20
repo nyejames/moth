@@ -1,7 +1,7 @@
 value I32 = 1
 match_result ~= "unset"
 
-if value is:
-    1.5 => ~match_result = "decimal"
-    else => ~match_result = "other"
-;
+if value {
+    case 1.5: ~match_result = "decimal"
+    else: ~match_result = "other"
+}

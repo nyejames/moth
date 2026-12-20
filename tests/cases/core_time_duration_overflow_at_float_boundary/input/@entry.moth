@@ -46,25 +46,25 @@ read_absolute_not_a_number {  -> F64, Error!:
 
 opaque = survive_scale()
 overflow_code ~U32 = 0
-overflow_value = read_overflow() catch |err|:
+overflow_value = read_overflow() catch |err| {
     ~overflow_code = copy err.code
     then 0
-;
+}
 
-recovered = recover_by_clamp() catch |recover_err|:
+recovered = recover_by_clamp() catch |recover_err| {
     then 0.0 - 1.0
-;
+}
 
 not_a_number_negative = clamp_not_a_number()
 clamped_code ~U32 = 0
-clamped_value = read_clamped_not_a_number() catch |clamped_err|:
+clamped_value = read_clamped_not_a_number() catch |clamped_err| {
     ~clamped_code = copy clamped_err.code
     then 0
-;
+}
 absolute_code ~U32 = 0
-absolute_value = read_absolute_not_a_number() catch |absolute_err|:
+absolute_value = read_absolute_not_a_number() catch |absolute_err| {
     ~absolute_code = copy absolute_err.code
     then 0
-;
+}
 
 ~[:duration_overflow opaque=[opaque] code=[overflow_code] recovered=[recovered] nan_negative=[not_a_number_negative] nan_clamp_code=[clamped_code] nan_abs_code=[absolute_code]]

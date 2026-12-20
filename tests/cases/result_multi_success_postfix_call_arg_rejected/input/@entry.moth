@@ -10,8 +10,8 @@ recover {  -> String, Error!:
     return render(pair()!)
 }
 
-value = recover() catch:
+value = recover() catch {
     then "fallback"
-;
+}
 
 io.line([: [value]])

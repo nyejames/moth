@@ -96,10 +96,10 @@ read_map_i64 {values [String = I64]  -> String, Error!:
 }
 
 read_optional_u64 {value U64?  -> String:
-    return if value is:
-        |present| => then read_u64(present)
-        none => then "missing"
-    ;
+    return if value {
+        case |present|: then read_u64(present)
+        case none: then "missing"
+    }
 }
 
 read_packet_u64 {value Packet of U64  -> String:
@@ -112,10 +112,10 @@ read_packet_collection_u64 {value Packet of [U64]  -> String, Error!:
 }
 
 read_outcome_u64 {value Outcome of U64  -> String:
-    return if value is:
-        Some(value as payload) => then read_u64(payload)
-        Empty => then "missing"
-    ;
+    return if value {
+        case Some(value as payload): then read_u64(payload)
+        case Empty: then "missing"
+    }
 }
 
 read_second_u64 {values [U64]  -> String, Error!:

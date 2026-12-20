@@ -29,9 +29,9 @@ verify #{ok Bool  -> U32:
 
 -- A conversion failure in the first argument skips the second and the containing call.
 parse_code #{value String  -> U32:
-    number = take_left(cast value, verify(false)) catch |err|:
+    number = take_left(cast value, verify(false)) catch |err| {
         return err.code
-    ;
+    }
     return number
 }
 
@@ -56,9 +56,9 @@ parse_or_runtime {value String  -> I32:
 }
 
 parse_code_runtime {value String  -> U32:
-    return cast value catch |err|:
+    return cast value catch |err| {
         then err.code
-    ;
+    }
 }
 
 rendered #String = stringify(42)

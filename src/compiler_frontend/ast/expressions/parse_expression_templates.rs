@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueMetadata, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
 use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
 use crate::compiler_frontend::ast::templates::create_template_node::{
@@ -124,7 +125,14 @@ pub(super) fn parse_template_expression(
             *value_mode,
         )?);
     }
-    let template_context = context.new_template_parsing_context();
+    // The initializer owns its numeric positions across mandatory directive waits.
+    let template_context = if let Some(DirectiveFrame::InitializerTemplate(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::InitializerTemplate(_)))
+    {
+        saved.resume(context)
+    } else {
+        context.new_template_parsing_context()
+    };
     let expected = receiving.expected;
     let required = context.kind.is_constant_context()
         || context.retains_required_calls() && !context.in_discarded_payload();
@@ -172,6 +180,11 @@ pub(super) fn parse_template_expression(
                 complete_fragment: true,
             }))
         }
+        crate::compiler_frontend::ast::templates::error::TemplateError::DirectiveOperand(mut wait)
+            if template_context.is_numeric_body_root() => {
+            wait.frames.push(DirectiveFrame::InitializerTemplate(Box::new(template_context.suspend())));
+            ExpressionParseError::DirectiveOperand(wait)
+        }
         error => ExpressionParseError::from(error),
     })?;
 
@@ -191,9 +204,14 @@ pub(super) fn parse_template_expression(
     let result_type = output.result_type();
     // Only ordinary const-body values execute the construction against live operands.
     // A # initializer uses the same folded publication as a literal or a module constant.
-    if context.is_const_body()
-        && !context.kind.is_constant_context()
-        && output.constructs_collection()
+    if context.in_const_initializer_body()
+        && matches!(
+            template_kind,
+            TemplateType::String | TemplateType::StringFunction
+        )
+        || context.is_const_body()
+            && !context.kind.is_constant_context()
+            && output.constructs_collection()
     {
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
         return retain_template_expression(

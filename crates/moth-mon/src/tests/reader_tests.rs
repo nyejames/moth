@@ -1486,7 +1486,23 @@ fn reserved_name_error(source: &str, name: &str, path: Vec<PathSegment>, schema:
 fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     let scalar_schema = schema(vec![Field::required("value", SchemaType::I32)]);
     let reserved_names = [
-        "if", "__LoOp", "from", "__FrOm", "in", "_In", "_U64", "dec01", "dec257", "true", "false",
+        "if",
+        "__LoOp",
+        "from",
+        "__FrOm",
+        "in",
+        "_In",
+        "case",
+        "_CASE",
+        "when",
+        "_When",
+        "through",
+        "__THROUGH",
+        "_U64",
+        "dec01",
+        "dec257",
+        "true",
+        "false",
         "none",
     ];
 
@@ -1557,16 +1573,16 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     ]);
     assert_eq!(
         decode_document(
-            r#"text = "if", lookup = {"true" = 1, "if" = 2}"#,
+            r#"text = "case when through", lookup = {"when" = 1, "true" = 2}"#,
             &data_schema
         ),
         Ok(Value::Record(vec![
-            ("text".into(), Value::String("if".into())),
+            ("text".into(), Value::String("case when through".into())),
             (
                 "lookup".into(),
                 Value::Map(vec![
-                    (Value::String("true".into()), Value::I32(1)),
-                    (Value::String("if".into()), Value::I32(2)),
+                    (Value::String("when".into()), Value::I32(1)),
+                    (Value::String("true".into()), Value::I32(2)),
                 ]),
             ),
         ]))
@@ -1576,16 +1592,24 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
         Field::required("DecBox", SchemaType::I32),
         Field::required("configuration", SchemaType::I32),
         Field::required("_configuration", SchemaType::I32),
+        Field::required("select", SchemaType::I32),
+        Field::required("async", SchemaType::I32),
+        Field::required("yield", SchemaType::I32),
+        Field::with_default("checked", SchemaType::I32, Value::I32(7)),
     ]);
     assert_eq!(
         decode_document(
-            "DecBox = 1, configuration = 2, _configuration = 3",
+            "DecBox = 1, configuration = 2, _configuration = 3, select = 4, async = 5, yield = 6",
             &ordinary_schema
         ),
         Ok(Value::Record(vec![
             ("DecBox".into(), Value::I32(1)),
             ("configuration".into(), Value::I32(2)),
             ("_configuration".into(), Value::I32(3)),
+            ("select".into(), Value::I32(4)),
+            ("async".into(), Value::I32(5)),
+            ("yield".into(), Value::I32(6)),
+            ("checked".into(), Value::I32(7)),
         ]))
     );
 }

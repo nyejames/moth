@@ -9,7 +9,7 @@ Response ::
 
 r = Response::Err("bad")
 
-if r is:
-    Err(message(nested)) => io.line([: [nested]])
-    else => io.line("other")
-;
+if r {
+    case Err(message(nested)): io.line([: [nested]])
+    else: io.line("other")
+}

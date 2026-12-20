@@ -341,7 +341,7 @@ pub(crate) fn common_syntax_mistake_message(
             "Constants don't use `const` in Moth.".to_string()
         }
         CommonSyntaxMistakeReason::MatchKeyword => {
-            "Use `if value is:` for pattern matching, not `match`.".to_string()
+            "Use `if value { ... }` for pattern matching, not `match`.".to_string()
         }
         CommonSyntaxMistakeReason::StructKeyword { keyword } => {
             let keyword = string_table.resolve(*keyword);
@@ -448,7 +448,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Write `name #= value` for an inferred compile-time constant or `name #Type = value` for an explicit constant type".to_owned()
         }
         CommonSyntaxMistakeReason::MatchKeyword => {
-            "Replace `match value {` with `if value is:` and use `<pattern> =>` arms".to_owned()
+            "Replace `match value {` with `if value { ... }` and use `case pattern:` arms".to_owned()
         }
         CommonSyntaxMistakeReason::StructKeyword { .. } => {
             "Write `Name = | field Type, |` instead of `struct Name { ... }`".to_owned()
@@ -573,9 +573,6 @@ pub(crate) fn expected_symbol_statement_message() -> String {
 ///      names that misunderstanding first instead of blaming a later token.
 pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> String {
     match reason {
-        InvalidScopeLayoutReason::NestedScopeOpenerOnLine => {
-            "Move the nested scope opener to a new line. Each scope that a `;` closes opens on its own physical line.".to_string()
-        }
         InvalidScopeLayoutReason::MultilineCloserAfterCode => {
             "`;` closes a scope, not a statement. Place this closer on its own line, after the scope's body.".to_string()
         }
@@ -608,20 +605,21 @@ pub(crate) fn render_invalid_scope_layout(
 ///      scope, the reader needs to know which construct to close rather than where the file ended.
 pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> String {
     match construct {
+        SourceScopeConstruct::PlainScope => "This scope is never closed. Add `}` after its body.",
         SourceScopeConstruct::FunctionBody => {
             "This function body is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::IfBlock => {
-            "This `if` block is never closed. Add `;` on its own line after its body."
+            "This `if` block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::LoopBlock => {
-            "This `loop` block is never closed. Add `;` on its own line after its body."
+            "This `loop` block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::CatchHandler => {
-            "This `catch` block is never closed. Add `;` on its own line after its body."
+            "This `catch` block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::MatchBlock => {
-            "This match block is never closed. Add `;` on its own line after its body."
+            "This match block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::ChoiceDeclaration => {
             "This choice declaration is never closed. Add `;` on its own line after its variants."
@@ -675,20 +673,17 @@ pub(crate) fn render_missing_collection_item(
 
 pub(crate) fn invalid_match_arm_message(reason: InvalidMatchArmReason) -> String {
     match reason {
-        InvalidMatchArmReason::SemicolonDelimiter => {
-            "Match arms are not closed with semicolons. Use the next line-initial arm, 'else', or the final match ';' to delimit arms.".to_string()
-        }
-        InvalidMatchArmReason::InvalidArrow => {
-            "Unexpected '->' in match arm. Match arms use '=>'.".to_string()
-        }
+        InvalidMatchArmReason::ExpectedArmColon => "Expected `:` between the arm header and its body.".to_string(),
+        InvalidMatchArmReason::MixedCaseAndWhen => "Use only `case` arms or only `when` arms in the same selection.".to_string(),
+        InvalidMatchArmReason::ArmAfterElse => "The `else:` arm must be last.".to_string(),
         InvalidMatchArmReason::ArmMustStartNewLine => {
-            "Match arms must start at the beginning of a logical line.".to_string()
+            "Arm headers must start at the beginning of a logical line.".to_string()
         }
         InvalidMatchArmReason::ExpectedArmHeader => {
-            "Expected a match arm like `<pattern> => <body>` or `else => <body>`.".to_string()
+            "Expected a match arm like `case pattern: ...` or `else: ...`.".to_string()
         }
         InvalidMatchArmReason::MissingBody => {
-            "This match arm has no body. Add a statement after `=>`. Only `else =>` may be bodyless.".to_string()
+            "This arm has no body. Add a statement after `:`. Only a final statement `else:` may be empty.".to_string()
         }
         InvalidMatchArmReason::ExpressionBodyInStatementMatch => {
             "This is a statement match, so this arm body must contain statements. To compute a value, place the match at a declaration, assignment, return or multi-bind receiver and use `then` in every producing arm.".to_string()
@@ -709,11 +704,9 @@ pub(crate) fn render_invalid_match_arm(
 
 pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> String {
     match reason {
-        InvalidLoopHeaderReason::EmptyHeader => {
-            "Loop header is empty. Expected a condition or iteration source after 'loop'.".to_string()
-        }
-        InvalidLoopHeaderReason::MissingColon => {
-            "A loop must have ':' after the loop header.".to_string()
+        InvalidLoopHeaderReason::RemovedInclusiveRangeMarker => "Use `through` instead of `to &` for an inclusive range.".to_string(),
+        InvalidLoopHeaderReason::MissingOpeningBrace => {
+            "Expected `{` after the loop header.".to_string()
         }
         InvalidLoopHeaderReason::MissingClosingPipe => {
             "Missing closing pipe in loop bindings.".to_string()
@@ -801,7 +794,7 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
 ///      has no type to name yet.
 fn invalid_loop_header_collection_source_message(found_type: Option<&str>) -> String {
     const GUIDANCE: &str = "Use a collection after 'loop'. For numeric iteration, use range \
-                            syntax such as 'loop 0 to 10 |i|:'.";
+                            syntax such as 'loop 0 to 10 |i| { ... }'.";
     match found_type {
         Some(found_type) => {
             format!("Collection loop source must be a collection, found '{found_type}'. {GUIDANCE}")
@@ -851,7 +844,7 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "Unexpected '}' with no matching opening brace.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedPipe => {
-            "Unexpected '|' in function body. Pipes delimit captures, trait requirement parameters, struct fields and choice payload fields.".to_string()
+            "Unexpected '|' in function body. Pipes delimit captures, struct fields and choice payload fields.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedArrow => {
             "Unexpected '->' in function body. Arrow syntax is only valid in function signatures.".to_string()

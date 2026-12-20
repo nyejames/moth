@@ -30,6 +30,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
     ExpressionView, OccurrenceFacts, SuccessShape,
 };
+use crate::compiler_frontend::ast::statements::collections::check_map_key_payloads;
 use crate::compiler_frontend::ast::statements::value_production::expression_build::{
     commit_constant_result_block, validate_result_slots,
 };
@@ -1028,6 +1029,23 @@ impl ConstInterpreter<'_> {
             ExpressionOperationView::Collection(_) => {
                 Some((children.len(), std::mem::size_of::<ConstValueId>()))
             }
+            ExpressionOperationView::Map(entries) => {
+                if entries.len() > 1 {
+                    check_map_key_payloads(
+                        entries
+                            .iter()
+                            .zip(operands.iter().step_by(2))
+                            .map(|(entry, key)| {
+                                (
+                                    key.and_then(|id| self.constants.payload(id)),
+                                    entry.key().span(),
+                                )
+                            }),
+                        self.string_table,
+                    )?;
+                }
+                Some((children.len(), std::mem::size_of::<ConstValueId>()))
+            }
             ExpressionOperationView::Struct { .. } | ExpressionOperationView::Choice { .. } => {
                 Some((children.len(), std::mem::size_of::<ConstValueField>()))
             }
@@ -1090,6 +1108,7 @@ impl ConstInterpreter<'_> {
             ExpressionOperationView::Struct { .. }
             | ExpressionOperationView::Choice { .. }
             | ExpressionOperationView::Collection(_)
+            | ExpressionOperationView::Map(_)
             | ExpressionOperationView::Coerce { .. } => {
                 self.state
                     .storage

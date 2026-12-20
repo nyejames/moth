@@ -230,11 +230,6 @@ pub(crate) fn compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
             format!("A slot default inside a const function cannot yet call {operation_text}.")
         }
-        CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
-            format!(
-                "Module constant {operation_text} cannot yet take its value directly from `if`."
-            )
-        }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => match limit {
             Some(limit) => {
                 format!("Const function execution exhausted `const_work_limit` at {limit} steps.")
@@ -342,9 +337,6 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
             "Use a literal or a completed constant declared outside the function as the directive operand."
-        }
-        CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => {
-            "Move the conditional into a const function and call it from the initializer."
         }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => {
             "Raise `const_work_limit` or reduce the call's compile-time work."
@@ -630,7 +622,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "Unexpected token after template control-flow suffix.".to_string()
         }
         InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported => {
-            "Template `if` heads support Bool conditions and option-present capture only. Use ordinary statement/value `if value is:` blocks for pattern matching outside templates.".to_string()
+            "Template `if` heads support Bool conditions and option-present capture only. Use ordinary statement/value `if value { ... }` blocks for pattern matching outside templates.".to_string()
         }
 
         // Const-required selectors and loop contents.

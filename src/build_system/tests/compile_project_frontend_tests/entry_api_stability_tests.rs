@@ -266,7 +266,7 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
         ("src/impl.moth", BASE_HELPER),
     ]);
 
-    let private_body_change = "compute {value I32  -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n}\n";
+    let private_body_change = "compute {value I32  -> I32:\n    if value > 0 {\n        return value\n    }\n    return value\n}\n";
     let private_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         ("src/@entry.moth", base_entry),
@@ -847,7 +847,7 @@ fn assert_ordered_const_memory_exhaustion(
 
 #[test]
 fn live_ordered_head_reads_an_imported_module_constant() {
-    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch: then [0];\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
+    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch { then [0] }\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", entry),
         ("src/child/@mod.moth", "$export\nrow #[I32] = [1, 2]\n"),
@@ -907,7 +907,7 @@ fn exported_ordered_asset_collection_keeps_member_origins_across_modules() {
     let entry = "\
 @child labels
 read #{r [String] -> Bool:
-    item = r.get(0) catch: then \"fallback\";
+    item = r.get(0) catch { then \"fallback\" }
     return item is \"fallback\"
 }
 flag #Bool = read(labels)
@@ -1455,7 +1455,7 @@ fn exported_summary<'a>(
 
 /// Compiles one exported callable whose private helper body is the only changing source fact.
 fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCompilation {
-    let entry = "@impl compute\n\nresult = compute(1) catch:\n    then 0\n;\n~[:[result]]\n";
+    let entry = "@impl compute\n\nresult = compute(1) catch {\n    then 0\n}\n~[:[result]]\n";
     let provider = format!(
         "compute {{value I32  -> I32, Error!:\n    result = helper(value)!\n    return result\n}}\n\nhelper {{value I32  -> I32, Error!:\n{helper_body}\n}}\n"
     );

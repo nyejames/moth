@@ -97,7 +97,6 @@ use crate::compiler_frontend::source::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 
@@ -593,17 +592,6 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     pub kind: ContextKind,
     pub scope: PathId,
 
-    /// Preserves an enclosing match arm's line boundary in child expression contexts.
-    pub(crate) match_arm_boundary: bool,
-
-    /// The nearest still-open scope opener enclosing this body.
-    ///
-    /// WHAT: the opener whose physical line a nested `:`-opened block or branch body must not
-    ///       share. `None` only at the compiler-owned entry start, which has no enclosing scope.
-    /// WHY: each opener site installs its own opening site on the child contexts it parses, so the
-    ///      nested-opener rule reads one inherited fact instead of maintaining an opener stack.
-    pub(crate) enclosing_opener: Option<ScopeOpening>,
-
     /// True only on a statement-match arm body. Nested children of that arm stay false.
     ///
     /// WHY: a statement match nested in a catch or value-producing branch still inherits
@@ -721,7 +709,33 @@ impl ScopeContext {
     }
 
     pub(crate) fn schedules_required_calls(&self) -> bool {
-        self.required_calls == RequiredCalls::Scheduled
+        matches!(
+            self.required_calls,
+            RequiredCalls::Scheduled | RequiredCalls::ScheduledInitializerBody
+        )
+    }
+
+    pub(crate) fn open_const_initializer_body(&mut self) {
+        self.required_calls = if self.schedules_required_calls() {
+            RequiredCalls::ScheduledInitializerBody
+        } else {
+            RequiredCalls::LocalInitializerBody
+        };
+    }
+
+    pub(crate) fn in_const_initializer_body(&self) -> bool {
+        matches!(
+            self.required_calls,
+            RequiredCalls::LocalInitializerBody | RequiredCalls::ScheduledInitializerBody
+        )
+    }
+
+    pub(crate) fn close_const_initializer_body(&mut self) {
+        self.required_calls = if self.schedules_required_calls() {
+            RequiredCalls::Scheduled
+        } else {
+            RequiredCalls::Local
+        };
     }
 
     pub(crate) fn in_discarded_payload(&self) -> bool {
@@ -744,11 +758,15 @@ impl ScopeContext {
     /// discarded payload. Keep the lexical scope kind for operand diagnostics.
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
         let ordinary = !self.in_required_declaration();
-        (ordinary || self.in_discarded_payload()).then(|| {
+        let interpreted = self.in_const_initializer_body();
+        (ordinary || interpreted || self.in_discarded_payload()).then(|| {
             let mut scope = self.new_expression_policy_context();
             scope.numeric_policy.get_mut().discarded = false;
             scope.numeric_policy.get_mut().staging_operands = false;
-            if ordinary {
+            if interpreted {
+                scope.close_const_initializer_body();
+                scope.mark_local_const_initializer(self);
+            } else if ordinary {
                 scope.retain_declaration_calls();
             }
             scope
@@ -795,8 +813,6 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
         ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: self.in_statement_match_arm,
             defer_typed_error_validation: self.defer_typed_error_validation,
             shared,
@@ -875,6 +891,8 @@ enum RequiredCalls {
     Ordinary,
     Local,
     Scheduled,
+    LocalInitializerBody,
+    ScheduledInitializerBody,
 }
 
 /// High-level scope categories used by parser/lowering rules.
@@ -901,7 +919,9 @@ pub enum ContextKind {
     Branch,
     CatchHandler,
 
-    /// Statement body of one `<pattern> =>` or `else =>` arm in a match block.
+    PlainScope,
+
+    /// One decision arm, including its fallback.
     MatchArm,
 
     Template,
@@ -1171,6 +1191,17 @@ impl ScopeContext {
         self.const_initializer_scope.is_some()
     }
 
+    /// An independent initializer can see an enclosing runtime name but must not
+    /// resolve its numeric binding ID against the initializer's own tables.
+    pub(crate) fn is_pending_initializer_local(&self, name: StringId) -> bool {
+        self.const_initializer_scope.is_some_and(|outer| {
+            matches!(
+                self.arena.borrow().lookup(outer, &name),
+                Some((LocalDeclarationSlot::Pending { .. }, _))
+            )
+        })
+    }
+
     pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {
         self.const_initializer_scope.is_some_and(|scope| {
             self.arena
@@ -1253,8 +1284,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind,
-            match_arm_boundary: false,
-            enclosing_opener: None,
             in_statement_match_arm: false,
             defer_typed_error_validation: false,
             scope,
@@ -1310,7 +1339,10 @@ impl ScopeContext {
         let scope = path_fork
             .try_intern_child(self.scope, scope_component)
             .ok_or_else(token_lexical::logical_path_capacity)?;
-        let active_value_target = if matches!(kind, ContextKind::Branch | ContextKind::MatchArm) {
+        let active_value_target = if matches!(
+            kind,
+            ContextKind::Branch | ContextKind::MatchArm | ContextKind::PlainScope
+        ) {
             self.active_value_target.clone()
         } else {
             None
@@ -1328,7 +1360,6 @@ impl ScopeContext {
         } else {
             self.expected_result_type_ids.clone()
         };
-        let match_arm_boundary = self.match_arm_boundary || matches!(&kind, ContextKind::MatchArm);
         // Control operands and bodies can be part of the enclosing expression. A catch
         // handler, unlike its protected expression, owns a separate statement boundary.
         let defer_typed_error_validation =
@@ -1336,8 +1367,6 @@ impl ScopeContext {
 
         Ok(ScopeContext {
             kind,
-            match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation,
             scope,
@@ -1381,8 +1410,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind: ContextKind::Expression,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
@@ -1445,6 +1472,10 @@ impl ScopeContext {
             .alloc_child_frame(self.current_frame_id);
         record_scope_frame_depth(self.arena.borrow().frame(child_frame_id).depth());
 
+        // An independent constant initializer cannot leave retained template operands for
+        // the enclosing runtime body. Nested template children still join this domain.
+        let independent = matches!(self.kind, ContextKind::ConstantHeader)
+            || self.kind == ContextKind::Constant && self.is_local_const_initializer();
         let template_kind = if self.kind.is_constant_context() {
             ContextKind::ConstTemplate
         } else {
@@ -1453,8 +1484,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind: template_kind,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
@@ -1473,8 +1502,12 @@ impl ScopeContext {
             generic_template_validation: self.generic_template_validation,
             generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
-            numeric_construction: Rc::clone(&self.numeric_construction),
-            numeric_body_root: false,
+            numeric_construction: if independent {
+                Rc::new(RefCell::new(NumericConstructionState::new()))
+            } else {
+                Rc::clone(&self.numeric_construction)
+            },
+            numeric_body_root: independent,
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
@@ -1500,8 +1533,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind: ContextKind::Constant,
-            match_arm_boundary: parent.match_arm_boundary,
-            enclosing_opener: parent.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation: false,
             scope,

@@ -1,9 +1,9 @@
 show {value String?  -> String:
-    label = if value is:
-        none => then "ABSENT"
-        "" => then "EMPTY"
-        |text| => then text
-    ;
+    label = if value {
+        case none: then "ABSENT"
+        case "": then "EMPTY"
+        case |text|: then text
+    }
     return label
 }
 

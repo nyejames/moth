@@ -1668,7 +1668,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
             None,
         ),
-        names_declarations::deferred_feature_reason(DeferredFeatureReason::AsyncBlock, None),
+        names_declarations::deferred_feature_reason(DeferredFeatureReason::CallbackSlot, None),
     ];
     let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(drafts), None);
     let rendered = compact
@@ -1688,7 +1688,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "Config declarations cannot depend on runtime evaluation",
         "User-defined cast evidence must be fully evaluable at compile time",
         "`value String? = none`",
-        "future language support",
+        "Callback slots are not supported yet",
         "This template must be fully evaluated at compile time",
         "optional value's presence cannot be determined at compile time",
     ] {

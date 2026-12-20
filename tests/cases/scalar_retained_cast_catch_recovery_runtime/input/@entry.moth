@@ -9,19 +9,19 @@ mutable_source ~= 43
 immutable_inline U32 = cast immutable_source catch then 101
 mutable_inline U32 = cast mutable_source catch then 102
 
-immutable_block U32 = cast immutable_source catch:
+immutable_block U32 = cast immutable_source catch {
     then 103
-;
-mutable_block U32 = cast mutable_source catch:
+}
+mutable_block U32 = cast mutable_source catch {
     then 104
-;
+}
 
-immutable_handler U32 = cast immutable_source catch |immutable_error|:
+immutable_handler U32 = cast immutable_source catch |immutable_error| {
     then 105
-;
-mutable_handler U32 = cast mutable_source catch |mutable_error|:
+}
+mutable_handler U32 = cast mutable_source catch |mutable_error| {
     then 106
-;
+}
 
 immutable_group U32 = cast (immutable_source) catch then 107
 mutable_group U32 = cast (mutable_source) catch then 108
@@ -39,19 +39,19 @@ mutable_failure_source ~= -1
 failure_inline U32 = cast failure_source catch then 201
 mutable_failure_inline U32 = cast mutable_failure_source catch then 202
 
-failure_block U32 = cast failure_source catch:
+failure_block U32 = cast failure_source catch {
     then 203
-;
-mutable_failure_block U32 = cast mutable_failure_source catch:
+}
+mutable_failure_block U32 = cast mutable_failure_source catch {
     then 204
-;
+}
 
-failure_handler U32 = cast failure_source catch |failure_error|:
+failure_handler U32 = cast failure_source catch |failure_error| {
     then 205
-;
-mutable_failure_handler U32 = cast mutable_failure_source catch |mutable_failure_error|:
+}
+mutable_failure_handler U32 = cast mutable_failure_source catch |mutable_failure_error| {
     then 206
-;
+}
 
 failure_group U32 = cast (failure_source) catch then 207
 mutable_failure_group U32 = cast (mutable_failure_source) catch then 208

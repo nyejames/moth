@@ -151,17 +151,17 @@ fn assert_external_binding_collision(source: &str, name: &str) {
 #[test]
 fn loop_external_binding_collisions_retain_name_spans() {
     for (source, name) in [
-        ("items [I32] = [1]\nloop items |io|:\n;\n", "io"),
+        ("items [I32] = [1]\nloop items |io| {\n}\n", "io"),
         (
-            "items = [1]\nloop items |prelude_print|:\n;\n",
+            "items = [1]\nloop items |prelude_print| {\n}\n",
             "prelude_print",
         ),
-        ("loop 0 to 2 |io|:\n;\n", "io"),
+        ("loop 0 to 2 |io| {\n}\n", "io"),
         (
-            "start I32 = 0\nend I32 = 2\nloop start to end |io|:\n;\n",
+            "start I32 = 0\nend I32 = 2\nloop start to end |io| {\n}\n",
             "io",
         ),
-        ("loop 0 to 2 |item, prelude_print|:\n;\n", "prelude_print"),
+        ("loop 0 to 2 |item, prelude_print| {\n}\n", "prelude_print"),
     ] {
         assert_external_binding_collision(source, name);
     }
@@ -170,9 +170,9 @@ fn loop_external_binding_collisions_retain_name_spans() {
 #[test]
 fn option_external_capture_collisions_retain_name_spans() {
     for (source, name) in [
-        ("value I32? = 1\nif value is |io|:\n;\n", "io"),
+        ("value I32? = 1\nif value is |io| {\n}\n", "io"),
         (
-            "Slot type T = |value T?|\nslot = Slot(1)\nif slot.value is:\n    |prelude_print| =>\n    none =>\n;\n",
+            "Slot type T = |value T?|\nslot = Slot(1)\nif slot.value {\n    case |prelude_print|: io.line(\"present\")\n    case none: io.line(\"absent\")\n}\n",
             "prelude_print",
         ),
     ] {
@@ -183,11 +183,11 @@ fn option_external_capture_collisions_retain_name_spans() {
 #[test]
 fn choice_external_capture_collisions_retain_alias_spans() {
     assert_external_binding_collision(
-        "Response :: Ready |amount I32|;\nvalue Response = Response::Ready(1)\nif value is:\n    Ready(amount as prelude_print) =>\n;\n",
+        "Response :: Ready |amount I32|;\nvalue Response = Response::Ready(1)\nif value {\n    case Ready(amount as prelude_print): io.line(\"ready\")\n}\n",
         "prelude_print",
     );
     assert_external_binding_collision(
-        "Outcome type T :: Some |value T|, Empty;\norigin = Outcome::Some(1)\nif (origin) is:\n    Some(value as io) =>\n    Empty =>\n;\n",
+        "Outcome type T :: Some |value T|, Empty;\norigin = Outcome::Some(1)\nif (origin) {\n    case Some(value as io): assert(true)\n    case Empty: assert(true)\n}\n",
         "io",
     );
 }

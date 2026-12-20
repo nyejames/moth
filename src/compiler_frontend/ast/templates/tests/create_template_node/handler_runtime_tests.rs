@@ -510,7 +510,7 @@ fn const_required_template_range_loop_folds_iteration_bindings() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop 0 to & 3 |i, index|:
+        "[loop 0 through 3 |i, index|:
             [index]:[i];
         ]",
         &mut expression_builder,
@@ -1444,7 +1444,7 @@ fn const_required_template_loop_reports_expansion_limit() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop 0 to & 10000 |i|:
+        "[loop 0 through 10000 |i|:
             [i]
         ]",
         &mut expression_builder,
@@ -1479,7 +1479,7 @@ fn const_required_template_loop_uses_configured_expansion_limit() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, context, mut string_table) = parse_const_required_template(
-        "[loop 0 to & 10000 |i|:
+        "[loop 0 through 10000 |i|:
             [if false:
                 hidden
             ]

@@ -2102,18 +2102,18 @@ type KnownMapKeys = HashMap<KnownMapKey, Option<SourceSpan>>;
 /// Attempt to extract a `KnownMapKey` from a coerced key view so duplicate-key detection runs
 /// for folded and named constant keys without cloning declaration content.
 fn try_extract_known_map_key(
-    key: ExpressionView<'_>,
-    const_values: &ConstValueStore,
+    payload: Option<&ConstValuePayload>,
+    span: Option<SourceSpan>,
     string_table: &mut StringTable,
 ) -> Option<KnownMapKey> {
-    let known_key = match const_values.folded_payload(key) {
+    let known_key = match payload {
         Some(payload @ ConstValuePayload::String(_)) => {
             // A key whose final text is still unresolved is simply not knowable here, exactly like
             // a runtime operand. The constant-context check above owns the refusal, so duplicate
             // detection must not raise a second one from this collector.
             let Ok(Some(id)) = concrete_payload_text(
                 payload,
-                key.span(),
+                span,
                 ConstStringRequirement::DuplicateKeyValidation,
                 string_table,
             ) else {
@@ -2163,19 +2163,19 @@ fn validate_compile_time_map_key(
 
 fn record_known_map_key(
     known_keys: &mut KnownMapKeys,
-    key: ExpressionView<'_>,
-    const_values: &ConstValueStore,
+    payload: Option<&ConstValuePayload>,
+    span: Option<SourceSpan>,
     string_table: &mut StringTable,
 ) -> Result<(), DiagnosticDraft> {
-    let Some(known_key) = try_extract_known_map_key(key, const_values, string_table) else {
+    let Some(known_key) = try_extract_known_map_key(payload, span, string_table) else {
         return Ok(());
     };
 
-    if let Some(earlier) = known_keys.insert(known_key, key.span()) {
+    if let Some(earlier) = known_keys.insert(known_key, span) {
         // A named or imported key does not show its value, so point at the entry it repeats.
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::DuplicateKnownKey,
-            key.span(),
+            span,
         )
         .with_label(earlier, Some(LabelDraftMessage::EarlierMapKey)));
     }
@@ -2196,8 +2196,8 @@ fn validate_map_key_entry(
     validate_compile_time_map_key(key, const_values, context, string_table)?;
     Ok(record_known_map_key(
         known_keys,
-        key,
-        const_values,
+        const_values.folded_payload(key),
+        key.span(),
         string_table,
     )?)
 }
@@ -2209,9 +2209,20 @@ pub(crate) fn check_completed_map_keys<'a>(
     constants: &ConstValueStore,
     strings: &mut StringTable,
 ) -> Result<(), DiagnosticDraft> {
+    check_map_key_payloads(
+        keys.map(|key| (constants.folded_payload(key), key.span())),
+        strings,
+    )
+}
+
+/// Validate concrete keys at the execution boundary without allocating replacement AST nodes.
+pub(crate) fn check_map_key_payloads<'a>(
+    keys: impl Iterator<Item = (Option<&'a ConstValuePayload>, Option<SourceSpan>)>,
+    strings: &mut StringTable,
+) -> Result<(), DiagnosticDraft> {
     let mut known = KnownMapKeys::default();
-    for key in keys {
-        record_known_map_key(&mut known, key, constants, strings)?;
+    for (key, span) in keys {
+        record_known_map_key(&mut known, key, span, strings)?;
     }
     Ok(())
 }

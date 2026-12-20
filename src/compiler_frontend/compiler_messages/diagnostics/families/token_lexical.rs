@@ -1397,7 +1397,6 @@ pub(crate) fn unexpected_token_in_declaration(span: Option<SourceSpan>) -> Diagn
 
 unit_code! {
     impl InvalidScopeLayoutReason {
-        NestedScopeOpenerOnLine = 1,
         MultilineCloserAfterCode = 2,
         ContentAfterCloser = 3,
         AdditionalCloserOnLine = 4,
@@ -1414,7 +1413,6 @@ diagnostic_family! {
         facts: [reason: UnitFact<InvalidScopeLayoutReason>],
         labels: [
             LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
-            LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE,
             LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
         ],
         extra: None,
@@ -1448,6 +1446,7 @@ unit_code! {
         ChoiceDeclaration = 6,
         TraitDeclaration = 7,
         DeclaredRegion = 8,
+        PlainScope = 9,
     }
 }
 

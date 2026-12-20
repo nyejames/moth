@@ -475,7 +475,7 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
 #[test]
 fn inferred_range_guard_has_no_success_slots() {
     let (hir, _, _, _, _) =
-        install_lanes("walk {step I32 :\n    loop 0 to 4 by step |value|:\n    ;\n}\n");
+        install_lanes("walk {step I32 :\n    loop 0 to 4 by step |value| {\n    }\n}\n");
     let mut guards = 0;
     for block in &hir.blocks {
         if let HirTerminator::Invoke {
@@ -611,8 +611,8 @@ fn fast_range_guards_and_ordinal_never_join_the_private_failure_lane() {
          $fast_math\n\
          looper {start F32, end F32, step F32, seed I32  -> I32:\n\
          \x20   bumped = failer(seed)\n\
-         \x20   loop start to end by step |i, ordinal|:\n\
-         \x20   ;\n\
+         \x20   loop start to end by step |i, ordinal| {\n\
+         \x20   }\n\
          \x20   return bumped\n\
          }\n";
     let LaneFixture {

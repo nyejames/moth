@@ -1044,27 +1044,17 @@ fn malformed_nested_template_constant_initializer_reports_eof_delimiter_error() 
     );
 }
 
-/// A symbol-shaped malformed match arm must keep the function body scope balanced.
-///
-/// WHAT: captures the function body that contains a `Busy:` or `Ready:` arm instead of `=>`, and
-///       a real `request:` region after a preceding statement.
-/// WHY: the body scan runs before AST diagnostics, so a phantom declared-region scope would
-///      replace the arm's real diagnostic with an unexpected end-of-file report. The genuine
-///      region case proves the scan still recognises a region outside a match body.
+/// Match punctuation and contextual closure delimiters must not change the owned function range.
 #[test]
-fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
+fn function_body_retains_closures_and_malformed_arm_headers() {
     let sources = [
         (
-            "Status :: Ready, Busy;\nwork {s Status :\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n}\n",
-            0usize,
+            "work {:\n    if accepts({candidate: return candidate}) {\n        wrapped = [accepts({candidate: return candidate}):accepted]\n    }\n}\nnext {:}\n",
+            3,
         ),
         (
-            "work { :\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n}\n",
-            0usize,
-        ),
-        (
-            "work { :\n    value = 1\n    request:\n        value = 2\n    ;\n}\n",
-            0usize,
+            "work {:\n    label = [:héllo]\n    if value {\n        case -1\n        case 0: use_it([:case Ready: {ok}; =>])\n        else:\n    }\n}\nnext {:}\n",
+            2,
         ),
     ];
 
@@ -1073,10 +1063,10 @@ fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
         let header = headers
             .headers
             .iter()
-            .find(|header| matches!(header.kind, HeaderKind::Function { .. }))
+            .find(|header| header.name_span == Some(source_span_for(source, "work", 0)))
             .expect("expected the function header");
         let closing_brace = source_span_for(source, "}", closer_occurrence);
-        // The half-open range excludes the callable's own `}` but includes the inner `;`.
+        // The half-open range excludes the callable's own `}` but includes every nested scope.
         let range = header_body_tokens(&headers, header).range();
         let terminator = headers
             .source_token_owners

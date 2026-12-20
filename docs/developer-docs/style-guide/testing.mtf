@@ -673,11 +673,6 @@ command:
         [: `timers`, `benchmark_counters`, `data_layout_memory_probe`]
         [: the collector-backed counters and the retained-layout allocator probe]
     ]
-    [td:
-        [: `scoped-blocks`]
-        [: `checked_blocks`, `async_blocks`]
-        [: the current Alpha diagnostics for the earlier `$checked:` and `$async:` block spellings]
-    ]
 
     [td:
         [: `dev-output`]

@@ -24,9 +24,9 @@ qualified {body String  -> String:
 $safe_math
 inactive {  -> String:
     $fast_math
-    if false:
+    if false {
         insert #String = [in title:[1 + 2]]
-    ;
+    }
     return "selected"
 }
 

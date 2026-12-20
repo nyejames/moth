@@ -140,6 +140,7 @@ fn ordinary_program_const_call_reserves_its_argument_schedule_before_reading_ope
             path_fork: &PathInternerFork::empty(),
         },
         call,
+        &[],
     );
     assert!(
         matches!(result, Err(ConstantFoldError::Budget(failure)) if failure.category == ConstBudgetCategory::Memory)

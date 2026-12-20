@@ -42,7 +42,7 @@ fn named_never_arguments_complete_in_authored_order_inside_a_catch() {
              overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
              fatal {{a I32, b I32 -> !: assert(false)}}\n\
              risky {{-> I32, Error!: return! Error(\"no\")}}\n\
-             read {{-> I32:\n value = risky() catch |err|:\n fatal({args})\n ;\n return value }}\n"
+             read {{-> I32:\n value = risky() catch |err| {{\n fatal({args})\n }}\n return value }}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
@@ -408,7 +408,7 @@ fn generic_never_statement_records_a_concrete_instantiation_request() {
 fn generic_never_statement_in_inactive_static_branch_is_discarded() {
     let source = "disabled #= false\n\
                   abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
-                  stop {value I32  -> !:\n    if disabled:\n        abort(value)\n    ;\n    assert(false, \"stop\")\n}\n";
+                  stop {value I32  -> !:\n    if disabled {\n        abort(value)\n    }\n    assert(false, \"stop\")\n}\n";
     let (build_result, _, _) = parse_single_file_ast_build_result(source)
         .expect("an inactive generic Never call must not fail the active body");
 
@@ -528,7 +528,7 @@ fn map_element_rejects_a_never_call() {
 #[test]
 fn condition_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("check { :\n    if fatal():\n        io.line(\"unreachable\")\n    ;\n}\n"),
+        &with_fatal("check { :\n    if fatal() {\n        io.line(\"unreachable\")\n    }\n}\n"),
         "a condition",
     );
 }
@@ -578,7 +578,7 @@ fn inline_value_branch_rejects_a_never_call() {
 #[test]
 fn block_value_branch_accepts_a_never_call() {
     let source = format!(
-        "{FATAL}choose {{ready Bool -> String:\n    value = if ready:\n        then \"yes\"\n    else\n        fatal()\n    ;\n    return value\n}}\n"
+        "{FATAL}choose {{ready Bool -> String:\n    value = if ready {{\n        then \"yes\"\n    else:\n        fatal()\n    }}\n    return value\n}}\n"
     );
     let result = parse_single_file_ast_result(&source);
     assert!(
@@ -600,7 +600,7 @@ fn postfix_option_propagation_is_rejected() {
 #[test]
 fn catch_is_rejected() {
     assert_handled(
-        &with_fatal("check { :\n    fatal() catch:\n        io.line(\"fallback\")\n    ;\n}\n"),
+        &with_fatal("check { :\n    fatal() catch {\n        io.line(\"fallback\")\n    }\n}\n"),
         "`catch`",
     );
 }

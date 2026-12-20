@@ -9,9 +9,9 @@ show {n I32  -> I32:
 }
 
 flag_value {flag Bool  -> I32:
-    if flag:
+    if flag {
         return 1
-    ;
+    }
     return 0
 }
 

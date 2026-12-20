@@ -7,9 +7,9 @@ back #Byte = cast octet
 octet2 #U8 = cast back
 m #I32 = cast octet2
 total #I32 = n + m
-half #F16 = cast 65519.0 catch:
+half #F16 = cast 65519.0 catch {
     then 0
-;
+}
 half_float #F64 = cast half
 big #I64 = 9007199254740993
 double #F64 = cast big

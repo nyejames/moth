@@ -1,21 +1,21 @@
 classify_number {value Dec2  -> String:
-    label = if value is:
-        < -1.25 => then "below"
-        <= -1.25 => then "negative-boundary"
-        > 1.25 => then "above"
-        >= 1.25 => then "positive-boundary"
-        else => then "middle"
-    ;
+    label = if value {
+        case < -1.25: then "below"
+        case <= -1.25: then "negative-boundary"
+        case > 1.25: then "above"
+        case >= 1.25: then "positive-boundary"
+        else: then "middle"
+    }
     return label
 }
 
 classify_optional_number {value Dec2?  -> String:
-    label = if value is:
-        none => then "none"
-        0 => then "zero"
-        < 0 => then "negative"
-        else => then "positive"
-    ;
+    label = if value {
+        case none: then "none"
+        case 0: then "zero"
+        case < 0: then "negative"
+        else: then "positive"
+    }
     return label
 }
 

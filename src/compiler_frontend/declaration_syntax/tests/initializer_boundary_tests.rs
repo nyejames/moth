@@ -76,14 +76,9 @@ fn parse_shell(source: &str) -> Vec<&'static str> {
         .set_position(TokenIndex::from_raw(2))
         .expect("tokenized test stream must seek to the initializer");
     let mut declaration_cursor = DeclarationCursor::new(canonical_cursor);
-    let declaration_syntax = parse_declaration_syntax(
-        &mut declaration_cursor,
-        name,
-        &mut string_table,
-        &mut span_builder,
-        None,
-    )
-    .expect("declaration shell should parse");
+    let declaration_syntax =
+        parse_declaration_syntax(&mut declaration_cursor, name, &mut string_table, None)
+            .expect("declaration shell should parse");
     let initializer_range = declaration_syntax
         .initializer_range
         .expect("test declaration should retain initializer range");
@@ -317,14 +312,8 @@ fn parse_shell_error(source: &str) -> (CompactDiagnosticBagForTest, StringId) {
         .set_position(TokenIndex::from_raw(2))
         .expect("tokenized test stream must seek to the declaration initializer");
     let mut declaration_cursor = DeclarationCursor::new(canonical_cursor);
-    let failure = parse_declaration_syntax(
-        &mut declaration_cursor,
-        name,
-        &mut string_table,
-        &mut span_builder,
-        None,
-    )
-    .expect_err("declaration shell should reject the missing initializer");
+    let failure = parse_declaration_syntax(&mut declaration_cursor, name, &mut string_table, None)
+        .expect_err("declaration shell should reject the missing initializer");
     let diagnostic = match failure {
         HeaderParseFailure::Diagnostic(diagnostic) => diagnostic,
         HeaderParseFailure::Infrastructure(error) => {

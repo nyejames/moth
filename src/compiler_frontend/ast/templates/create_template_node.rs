@@ -1810,9 +1810,12 @@ fn finish_prepared_template(
             &view,
             expression_builder,
             const_values,
-            if build_state.unbound_named_insert || is_insert_carrier {
-                // Carriers leave const preparation to the consuming fill.
-                // For an unbound key, routing reports the application error.
+            if build_state.unbound_named_insert
+                || is_insert_carrier
+                || context.in_const_initializer_body()
+            {
+                // Carriers leave const preparation to the consuming fill. Interpreted
+                // initializers prepare again with all lexical control and TIR bindings.
                 TemplatePreparationMode::Value
             } else {
                 preparation_mode

@@ -3,11 +3,11 @@ decorate {value String?  -> String?:
 }
 
 render {value String?  -> String:
-    if decorate(value) is |text|:
+    if decorate(value) is |text| {
         return [:received [text]]
-    else
+    else:
         return "missing"
-    ;
+    }
 }
 
 present String? = "Priya"

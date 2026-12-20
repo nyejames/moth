@@ -63,11 +63,11 @@ observed_length {text String -> I32:
 }
 inspected_builder {iterations I32 -> String:
     text ~= ""
-    loop 0 to iterations:
-        if observed_length(text) is text.length():
+    loop 0 to iterations {
+        if observed_length(text) is text.length() {
             ~text = [:x[text]]
-        ;
-    ;
+        }
+    }
     return text
 }
 label {text String -> String, String:
@@ -78,16 +78,16 @@ keep_only_fresh {text String -> Cell:
     return Cell(independent)
 }
 alias_or_raise {text String, succeeds Bool -> String, String!:
-    if succeeds:
+    if succeeds {
         return text
-    ;
+    }
     return! "fresh"
 }
 retain_only_error {text String, succeeds Bool -> I32:
-    result = alias_or_raise(text, succeeds) catch |payload|:
+    result = alias_or_raise(text, succeeds) catch |payload| {
         retained = Cell(payload)
         return retained.text.length()
-    ;
+    }
     return result.length()
 }
 start_cell_count()
@@ -112,9 +112,9 @@ linked_collection {seed String -> String:
     return observe_pair(text, first)
 }
 foreign_ingress {-> String:
-    result = fail_with_message() catch |failure|:
+    result = fail_with_message() catch |failure| {
         return observe_pair(failure.message, failure.message)
-    ;
+    }
     return result
 }
 ~[:[linked_collection("Hi")]|[foreign_ingress()]]
@@ -122,10 +122,10 @@ foreign_ingress {-> String:
 compact_alias_builder {count I32 -> String:
     text ~= ""
     writer ~= text
-    loop 0 to count:
+    loop 0 to count {
         next ~= [:x[writer]]
         ~writer = next
-    ;
+    }
     return writer
 }
 start_cell_count()

@@ -7,8 +7,8 @@ draw_rectangle {  -> String, Error!:
     return "alias_free_function_import_ready"
 }
 
-status = draw_rectangle() catch:
+status = draw_rectangle() catch {
     then "alias_free_function_binding_unavailable"
-;
+}
 
 io.line([: [status]])

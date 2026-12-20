@@ -14,21 +14,21 @@
 -- result still returns 200.
 
 pick_value {flag Bool  -> I16:
-    chosen I16 = if flag:
+    chosen I16 = if flag {
         held = 7
         then held
-    else
+    else:
         alternate = 9
         then alternate
-    ;
+    }
     return chosen
 }
 
 left I8 = 100
 right U8 = 100
-protected I16 = left + right catch:
+protected I16 = left + right catch {
     fallback = 7
     then fallback
-;
+}
 
 ~[:scalar pending body drain branch=[pick_value(true)]/[pick_value(false)] protected=[protected]]

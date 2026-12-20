@@ -1,5 +1,5 @@
 LABELED must:
-    label |This| -> String
+    label {This -> String}
 ;
 
 show type U is LABELED {value U  -> String:

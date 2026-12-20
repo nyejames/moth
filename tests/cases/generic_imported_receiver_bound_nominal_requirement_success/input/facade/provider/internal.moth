@@ -3,7 +3,7 @@ Helper = |
 |
 
 HELPER_SOURCE must:
-    helper_for |This| -> Helper
+    helper_for {This -> Helper}
 ;
 
 Maker = |

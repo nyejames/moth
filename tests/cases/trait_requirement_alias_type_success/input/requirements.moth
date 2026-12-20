@@ -5,7 +5,7 @@ Label = |
 Tag as Label
 
 DESCRIBE must:
-    describe |This, tag Tag| -> String
+    describe {This, tag Tag -> String}
 ;
 
 Badge = |

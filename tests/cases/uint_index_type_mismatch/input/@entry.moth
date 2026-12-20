@@ -3,7 +3,7 @@
 
 values = [10, 20, 30]
 at U32 = 1
-result = values.get(at) catch:
+result = values.get(at) catch {
     then -1
-;
+}
 ~[:uint_index_type_mismatch result=[result]]

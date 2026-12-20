@@ -161,20 +161,20 @@ fn inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept()
     let source = "\
 $fast_math
 inactive {  -> U8:
-    if false:
+    if false {
         $safe_math
         return 200 + 56
-    else
+    else:
         return 1
-    ;
+    }
 }
 $fast_math
 active {  -> U8:
-    if true:
+    if true {
         return 200 + 56
-    else
+    else:
         return 1
-    ;
+    }
 }
 ";
     let (hir, path_fork, string_table) = lower_source(source);
@@ -290,9 +290,9 @@ fn a_generated_fast_range_guard_is_a_witness_without_authored_arithmetic() {
 $fast_math
 guarded_range {  -> I32:
     value ~= 0
-    loop 0 to 3 by 1 |item|:
+    loop 0 to 3 by 1 |item| {
         ~value = item
-    ;
+    }
     return value
 }
 ";
@@ -418,9 +418,9 @@ witness {left I32, right I32  -> Bool:
 probe {value I32  -> Bool:
     early = witness(value, 2)
     $safe_math
-    result = calm(value) < calm(1) catch |error|:
+    result = calm(value) < calm(1) catch |error| {
         return witness(value, 1)
-    ;
+    }
     return result
 }
 ";
@@ -454,12 +454,12 @@ fn skipped_handler_range_guard_is_selected_evidence() {
     let source = "\
 $fast_math
 literal_handler {  -> I32:
-    result I32 = 10 // 2 catch |error|:
-        loop 0 to 3 by 1:
+    result I32 = 10 // 2 catch |error| {
+        loop 0 to 3 by 1 {
             io.line(\"x\")
-        ;
+        }
         return 0
-    ;
+    }
     return result
 }
 ";
@@ -493,9 +493,9 @@ $fast_math $safe_math
 dead_after_return {limit I32  -> I32:
     return 0
     value I32 = witness(1)
-    loop 0 to limit by 1:
+    loop 0 to limit by 1 {
         io.line(\"x\")
-    ;
+    }
 }
 ";
     let (hir, path_fork, string_table) = lower_source(source);
@@ -535,9 +535,9 @@ fn skipped_range_without_generated_checks_selects_no_guard_evidence() {
 $fast_math
 dead_unstepped {limit I32  -> I32:
     return 0
-    loop 0 to limit:
+    loop 0 to limit {
         io.line(\"x\")
-    ;
+    }
 }
 ";
     let (hir, path_fork, string_table) = lower_source(source);

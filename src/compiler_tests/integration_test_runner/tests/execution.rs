@@ -1456,7 +1456,7 @@ fn synthetic_start_authored_return_stays_a_source_diagnostic() {
     for directory_entry in [true, false] {
         for source in [
             "return\n",
-            "if true:\n    return\n;\n",
+            "if true {\n    return\n}\n",
             "return! Error(\"root\")\n",
         ] {
             let fixture = EntryFixture::new(source, directory_entry);
@@ -1489,9 +1489,9 @@ fn synthetic_start_preserves_nested_returns_inside_authored_functions() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let fixture = EntryFixture::new(
         "choose {  -> String, Error!:\n\
-             if true:\n\
+             if true {\n\
                  return \"nested\"\n\
-             ;\n\
+             }\n\
              return! Error(\"unused\")\n\
          }\n\
          value = choose()!\n~[:[value]]\n",
@@ -2025,9 +2025,9 @@ fn synthetic_start_dynamic_zero_range_step_is_entry_failure_without_body_output(
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
             "step ~= 0\n\
-             loop 0 to 3 by step |value|:\n\
+             loop 0 to 3 by step |value| {\n\
                  io.line(\"range-body-ran\")\n\
-             ;\n",
+             }\n",
             directory_entry,
         );
         let (mut built, warnings) = fixture.build_with_warnings(&[]);
@@ -2165,10 +2165,10 @@ fn synthetic_start_stack_overflow_is_a_host_fault_not_a_caught_failure() {
              \x20   return boom(depth + 1)\n\
              }\n\
              io.line(\"before-overflow\")\n\
-             result = boom(0) catch:\n\
+             result = boom(0) catch {\n\
              \x20   io.line(\"handler-ran\")\n\
              \x20   then 0 - 99\n\
-             ;\n",
+             }\n",
             directory_entry,
         );
         let (mut built, warnings) = fixture.build_with_warnings(&[]);

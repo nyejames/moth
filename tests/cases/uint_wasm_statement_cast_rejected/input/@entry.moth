@@ -7,11 +7,11 @@ to_int {value U32  -> I32, Error!:
 }
 
 top U32 = 4294967295 + 0
-top_to_int I32 = to_int(top) catch:
+top_to_int I32 = to_int(top) catch {
     then -1
-;
-small_to_int I32 = to_int(7) catch:
+}
+small_to_int I32 = to_int(7) catch {
     then -2
-;
+}
 
 ~[:uint statement casts=[top_to_int]/[small_to_int]]

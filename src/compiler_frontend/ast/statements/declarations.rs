@@ -12,8 +12,12 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
 };
-use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
+use crate::compiler_frontend::ast::const_values::const_execution::is_const_value_block;
+use crate::compiler_frontend::ast::const_values::required_calls::{
+    has_deferred_required_call, required_const_callees,
+};
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
@@ -28,14 +32,16 @@ use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BindingContinuation, NumericContinuation, NumericContinuationId, classify_recipe,
-    register_binding_annotation,
+    BindingContinuation, DeferredExpressionServices, NumericContinuation, NumericContinuationId,
+    classify_recipe, register_binding_annotation,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::directed_recipe_shape;
+use crate::compiler_frontend::ast::statements::diagnostics::same_line_scope_sibling;
 use crate::compiler_frontend::ast::statements::functions::{
     SignatureDefaultMode, SignatureTypeFallbackPolicy, deferred_callback_slots,
     signature_member_to_declaration,
 };
+use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_initializer;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
@@ -69,7 +75,7 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
 use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceSpan};
+use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
 };
@@ -223,6 +229,14 @@ fn register_pending_declaration(
     Ok(continuation)
 }
 
+/// The declaration shell has already retained the active statement's initializer tokens.
+pub(crate) struct LocalDeclarationFrame {
+    syntax: DeclarationSyntax,
+    position: usize,
+    qualified_name: PathId,
+    first_local_definition: usize,
+}
+
 /// Parse a new body-local declaration from the token stream.
 ///
 /// Rejects module-only declaration headers before parsing, then resolves value declarations.
@@ -278,36 +292,31 @@ pub(crate) fn new_declaration(
         return Err(diagnostic.into());
     }
 
-    // Move past the name
-    token_stream.advance();
+    let (declaration_syntax, qualified_name, first_local_definition) =
+        if let Some(DirectiveFrame::LocalDeclaration(saved)) =
+            context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LocalDeclaration(_)))
+        {
+            token_stream.set_position(saved.position)?;
+            (
+                saved.syntax,
+                saved.qualified_name,
+                saved.first_local_definition,
+            )
+        } else {
+            token_stream.advance(); // past the name
+            let qualified_name = path_fork
+                .try_intern_child(context.scope, symbol_id)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            if let Some(error) = misplaced_binding_as(token_stream) {
+                return Err(error.into());
+            }
 
-    let qualified_name = path_fork
-        .try_intern_child(context.scope, symbol_id)
-        .ok_or_else(token_lexical::logical_path_capacity)?;
-
-    if let Some(error) = misplaced_binding_as(token_stream) {
-        return Err(error.into());
-    }
-
-    // ----------------------------
-    //  Parse declaration syntax
-    // ----------------------------
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let declaration_syntax = {
-        let (syntax, next_index) = {
             let mut declaration_cursor = token_stream.declaration_cursor();
-            let syntax = parse_declaration_syntax(
-                &mut declaration_cursor,
-                symbol_id,
-                string_table,
-                &mut span_builder,
-                None,
-            )?;
-            (syntax, declaration_cursor.position())
+            let syntax =
+                parse_declaration_syntax(&mut declaration_cursor, symbol_id, string_table, None)?;
+            token_stream.set_position(declaration_cursor.position())?;
+            (syntax, qualified_name, const_values.value_count())
         };
-        token_stream.set_position(next_index)?;
-        syntax
-    };
 
     // Heuristic: a leading type-parameter pipe after the binding marker indicates
     // a struct or generic type definition, which uses type-like naming conventions.
@@ -320,18 +329,9 @@ pub(crate) fn new_declaration(
         IdentifierNamingKind::ValueLike
     };
 
-    if let Some(warning) = naming_warning_for_identifier(
-        symbol_id,
-        declaration_syntax.span,
-        naming_kind,
-        string_table,
-    ) {
-        context.emit_warning(warning);
-    }
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
-    let first_local_definition = const_values.value_count();
-    let mut declaration = match resolve_declaration_syntax(
-        declaration_syntax,
+    let lowered = resolve_declaration_syntax(
+        &declaration_syntax,
         qualified_name,
         binding_span,
         Some(token_stream),
@@ -343,7 +343,30 @@ pub(crate) fn new_declaration(
             string_table,
             path_fork,
         },
-    )? {
+    );
+    let lowered = match lowered {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::LocalDeclaration(Box::new(
+                LocalDeclarationFrame {
+                    syntax: declaration_syntax,
+                    position: token_stream.position(),
+                    qualified_name,
+                    first_local_definition,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
+    if let Some(warning) = naming_warning_for_identifier(
+        symbol_id,
+        declaration_syntax.span,
+        naming_kind,
+        string_table,
+    ) {
+        context.emit_warning(warning);
+    }
+    let mut declaration = match lowered {
         DeclarationLowering::Ready(declaration) => declaration,
         DeclarationLowering::PendingNumeric(continuation) => {
             return Ok(NewDeclarationOutcome::PendingNumeric(continuation));
@@ -414,7 +437,7 @@ pub(crate) enum DeclarationLowering {
     reason = "declaration lowering keeps the syntax, name, span, owner, scope and mutable state separate"
 )]
 pub fn resolve_declaration_syntax(
-    declaration_syntax: DeclarationSyntax,
+    declaration_syntax: &DeclarationSyntax,
     qualified_name: PathId,
     binding_span: Option<SourceSpan>,
     source_owner: Option<&AstCursor>,
@@ -616,16 +639,6 @@ pub fn resolve_declaration_syntax(
     )?;
 
     let parsed_initializer = match initializer_stream.current_tag() {
-        // Module constants have no owner for executing a value block or
-        // resuming a suspended declaration operand inside one of its arms.
-        TokenTag::IF if constant_header && declaration_syntax.binding_mode.is_compile_time() => {
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ModuleConstantValueBlock,
-                path_fork.component(qualified_name),
-                Some(initializer_stream.current_span()),
-            )
-            .into());
-        }
         // A leading `|` opens a struct definition; parenthesized const records parse
         // through the ordinary expression grammar below.
         TokenTag::TYPE_PARAMETER_BRACKET => {
@@ -745,7 +758,11 @@ pub fn resolve_declaration_syntax(
             {
                 expression_context.kind = ContextKind::Constant;
                 expression_context.mark_local_const_initializer(context);
-                if context.has_const_functions() && !context.is_const_body() {
+                if context.in_const_initializer_body() {
+                    // An explicit local constant is itself a mandatory declaration, not an
+                    // operand of the selected branch.
+                    expression_context.close_const_initializer_body();
+                } else if context.has_const_functions() && !context.is_const_body() {
                     // Ordinary bodies already have the complete executable registry.
                     // Keep calls typed until the whole initializer can select them.
                     expression_context.retain_declaration_calls();
@@ -753,8 +770,19 @@ pub fn resolve_declaration_syntax(
             } else {
                 expression_context.kind = context.kind.clone();
             }
+            if constant_header && initializer_stream.current_tag() == TokenTag::IF {
+                expression_context.open_const_initializer_body();
+            }
 
-            let expression = if let Some(value_block_result) = try_parse_value_block_at_receiver(
+            let local_constant_resume = expression_context
+                .directive_frame_if(|frame| matches!(frame, DirectiveFrame::LocalConstant(..)));
+            let resuming_local_constant = local_constant_resume.is_some();
+            let expression = if let Some(DirectiveFrame::LocalConstant(value, position)) =
+                local_constant_resume
+            {
+                initializer_stream.set_position(position)?;
+                value
+            } else if let Some(value_block_result) = try_parse_value_block_at_receiver(
                 &mut initializer_stream,
                 &expression_context,
                 type_interner,
@@ -772,6 +800,22 @@ pub fn resolve_declaration_syntax(
                     // completion pass (a body-local runtime binding) and registers the deferral
                     // exactly like a retained fragment initializer, or it owns none and rejects
                     // the position instead of dropping the retained bodies.
+                    Ok(ParsedReceiverValue::Retained(retained)) if constant_header => {
+                        let deferral = retained.into_deferral(&value_mode).take_numeric_deferral(
+                            "the value-block initializer of a module constant",
+                        )?;
+                        complete_numeric_initializer(
+                            deferral,
+                            DeferredExpressionServices {
+                                context: &expression_context,
+                                type_interner,
+                                expression_builder,
+                                const_values,
+                                string_table,
+                                path_fork,
+                            },
+                        )?
+                    }
                     Ok(ParsedReceiverValue::Retained(retained)) => {
                         let deferral = retained.into_deferral(&value_mode);
                         if !retain_pending_origin {
@@ -832,6 +876,10 @@ pub fn resolve_declaration_syntax(
                 if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
                     input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
                 }
+                if constant_header {
+                    // The header owns its numeric domain, including retained template operands.
+                    input = input.with_numeric_deferral_owner();
+                }
                 if retain_pending_origin {
                     // The initializer is the position's whole authored syntax and it owns its
                     // deferred fragment, so completion may splice it verbatim at the body root.
@@ -850,31 +898,50 @@ pub fn resolve_declaration_syntax(
                 match create_expression_with_trailing_newline_policy(input) {
                     Ok(expression) => expression,
                     Err(error) => {
-                        if !retain_pending_origin {
-                            // A compile-time or otherwise non-runtime initializer folds at this
-                            // declaration boundary; it can never retain an unresolved numeric
-                            // origin, and the boundary names the rejected position.
-                            return Err(error.reject_at_boundary_without_numeric_retention(
-                                "a compile-time or non-runtime declaration initializer",
-                            ));
+                        if constant_header
+                            && matches!(error, ExpressionParseError::NumericDeferral(_))
+                        {
+                            let deferral =
+                                error.take_numeric_deferral("a module constant initializer")?;
+                            complete_numeric_initializer(
+                                deferral,
+                                DeferredExpressionServices {
+                                    context: &expression_context,
+                                    type_interner,
+                                    expression_builder,
+                                    const_values,
+                                    string_table,
+                                    path_fork,
+                                },
+                            )?
+                        } else {
+                            if !retain_pending_origin {
+                                // A compile-time or otherwise non-runtime initializer folds at this
+                                // declaration boundary; it can never retain an unresolved numeric
+                                // origin, and the boundary names the rejected position.
+                                return Err(error.reject_at_boundary_without_numeric_retention(
+                                    "a compile-time or non-runtime declaration initializer",
+                                ));
+                            }
+                            let deferral = error.take_numeric_deferral(
+                                "the initializer of a body-local declaration",
+                            )?;
+                            ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
+                            let continuation = register_pending_declaration(
+                                context,
+                                type_interner,
+                                expression_builder,
+                                path_fork,
+                                qualified_name,
+                                declaration_syntax.span,
+                                binding_span,
+                                value_mode.to_owned(),
+                                declaration_syntax.binding_mode.is_mutable(),
+                                deferral.items,
+                                declared_type_id,
+                            )?;
+                            return Ok(DeclarationLowering::PendingNumeric(continuation));
                         }
-                        let deferral = error
-                            .take_numeric_deferral("the initializer of a body-local declaration")?;
-                        ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-                        let continuation = register_pending_declaration(
-                            context,
-                            type_interner,
-                            expression_builder,
-                            path_fork,
-                            qualified_name,
-                            declaration_syntax.span,
-                            binding_span,
-                            value_mode.to_owned(),
-                            declaration_syntax.binding_mode.is_mutable(),
-                            deferral.items,
-                            declared_type_id,
-                        )?;
-                        return Ok(DeclarationLowering::PendingNumeric(continuation));
                     }
                 }
             };
@@ -885,6 +952,17 @@ pub fn resolve_declaration_syntax(
                     expression_builder,
                     &expression_context,
                 )? {
+                if expression_context.schedules_required_calls() && !resuming_local_constant {
+                    let callees = required_const_callees(
+                        expression.id(),
+                        expression_builder,
+                        &expression_context,
+                    )?;
+                    return Err(DirectiveWait::for_operand(
+                        callees,
+                        DirectiveFrame::LocalConstant(expression, initializer_stream.position()),
+                    ));
+                }
                 complete_required_const_calls(
                     &expression_context,
                     expression,
@@ -924,8 +1002,11 @@ pub fn resolve_declaration_syntax(
         .view(parsed_initializer)?
         .require_single(ValueReceiverContext::Declaration)?;
 
-    // Body-local compile-time constants use the same folded binding regardless of syntax.
+    // Module value blocks keep their checked bodies until the declaration scheduler has made
+    // the required callees ready. Ordinary initializers still use the expression constness check.
     if declaration_syntax.binding_mode.is_compile_time()
+        && !(constant_header
+            && is_const_value_block(expression_builder.view(parsed_initializer)?.operation()))
         && !has_deferred_required_call(parsed_initializer, expression_builder, context)?
         && !initializer_is_compile_time_constant(
             expression_builder.view(parsed_initializer)?,
@@ -1005,7 +1086,7 @@ pub fn resolve_declaration_syntax(
 
 /// Requires a declaration initializer to end after its single expression.
 ///
-/// WHAT: skips trailing newlines and reports any leftover token as an unexpected token.
+/// WHAT: skips trailing newlines and diagnoses unconsumed source at the declaration boundary.
 /// WHY: the expression parser stops at a token it cannot continue with, so every declaration
 ///      boundary checks the remaining tokens, including when numeric completion is deferred.
 fn ensure_initializer_stream_ends(
@@ -1014,6 +1095,9 @@ fn ensure_initializer_stream_ends(
 ) -> DeclarationResult<()> {
     initializer_stream.skip_newlines();
     if initializer_stream.current_tag() != TokenTag::EOF {
+        if let Some(diagnostic) = same_line_scope_sibling(initializer_stream) {
+            return Err(diagnostic.into());
+        }
         let found = initializer_stream
             .current_diagnostic_token(string_table)
             .map_err(|error| {

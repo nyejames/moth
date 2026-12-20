@@ -71,249 +71,249 @@ Event ::
 
 -- Exhaustive match on choice without else
 handle_status {status Status  -> String:
-    if status is:
-        Pending => return "Status is pending"
-        Running => return "Status is running"
-        Paused => return "Status is paused"
-        Cancelled => return "Status is cancelled"
-        Completed => return "Status is completed"
-        Failed => return "Status is failed"
-    ;
+    if status {
+        case Pending: return "Status is pending"
+        case Running: return "Status is running"
+        case Paused: return "Status is paused"
+        case Cancelled: return "Status is cancelled"
+        case Completed: return "Status is completed"
+        case Failed: return "Status is failed"
+    }
 }
 
 handle_priority {priority Priority  -> I32:
-    if priority is:
-        Low => return 1
-        Medium => return 2
-        High => return 3
-        Critical => return 4
-        Urgent => return 5
-    ;
+    if priority {
+        case Low: return 1
+        case Medium: return 2
+        case High: return 3
+        case Critical: return 4
+        case Urgent: return 5
+    }
 }
 
 handle_color {color Color  -> String:
-    if color is:
-        Red => return "#ff0000"
-        Green => return "#00ff00"
-        Blue => return "#0000ff"
-        Yellow => return "#ffff00"
-        Magenta => return "#ff00ff"
-        Cyan => return "#00ffff"
-        White => return "#ffffff"
-        Black => return "#000000"
-    ;
+    if color {
+        case Red: return "#ff0000"
+        case Green: return "#00ff00"
+        case Blue: return "#0000ff"
+        case Yellow: return "#ffff00"
+        case Magenta: return "#ff00ff"
+        case Cyan: return "#00ffff"
+        case White: return "#ffffff"
+        case Black: return "#000000"
+    }
 }
 
 -- Match with else fallback
 handle_status_else {status Status  -> String:
-    if status is:
-        Running => return "active"
-        Completed => return "done"
-        Failed => return "error"
-        else => return "other"
-    ;
+    if status {
+        case Running: return "active"
+        case Completed: return "done"
+        case Failed: return "error"
+        else: return "other"
+    }
 }
 
 -- Guard expressions
 classify_number {value I32  -> String:
-    if value is:
-        0 => return "zero"
-        1 => return "one"
-        2 => return "two"
-        < 0 => return "negative"
-        < 10 => return "small"
-        < 100 => return "medium"
-        < 1000 => return "large"
-        else => return "huge"
-    ;
+    if value {
+        case 0: return "zero"
+        case 1: return "one"
+        case 2: return "two"
+        case < 0: return "negative"
+        case < 10: return "small"
+        case < 100: return "medium"
+        case < 1000: return "large"
+        else: return "huge"
+    }
 }
 
 classify_with_guards {value I32, enabled Bool  -> String:
-    if value is:
-        0 if enabled => return "zero-enabled"
-        0 => return "zero-disabled"
-        1 if enabled => return "one-enabled"
-        1 => return "one-disabled"
-        < 10 if enabled => return "small-enabled"
-        < 10 => return "small-disabled"
-        else => return "other"
-    ;
+    if value {
+        case 0 if enabled: return "zero-enabled"
+        case 0: return "zero-disabled"
+        case 1 if enabled: return "one-enabled"
+        case 1: return "one-disabled"
+        case < 10 if enabled: return "small-enabled"
+        case < 10: return "small-disabled"
+        else: return "other"
+    }
 }
 
 check_range {value I32  -> String:
-    if value is:
-        < 0 => return "below-zero"
-        0 => return "zero"
-        <= 10 => return "one-to-ten"
-        <= 50 => return "eleven-to-fifty"
-        <= 100 => return "fifty-one-to-hundred"
-        > 100 => return "above-hundred"
-        else => return "impossible"
-    ;
+    if value {
+        case < 0: return "below-zero"
+        case 0: return "zero"
+        case <= 10: return "one-to-ten"
+        case <= 50: return "eleven-to-fifty"
+        case <= 100: return "fifty-one-to-hundred"
+        case > 100: return "above-hundred"
+        else: return "impossible"
+    }
 }
 
 -- Payload capture patterns
 handle_result {result Result  -> String:
-    if result is:
-        Ok => return "Success"
-        Err(message) => return [: Error: [message]]
-    ;
+    if result {
+        case Ok: return "Success"
+        case Err(message): return [: Error: [message]]
+    }
 }
 
 handle_optional {opt Optional  -> String:
-    if opt is:
-        NoneVariant => return "No value"
-        Some(value) => return [: Value: [value]]
-    ;
+    if opt {
+        case NoneVariant: return "No value"
+        case Some(value): return [: Value: [value]]
+    }
 }
 
 handle_message {msg Message  -> String:
-    if msg is:
-        Text(content) => return [: Text: [content]]
-        Number(value) => return [: Number: [value]]
-        Flag(active) => return [: Flag: [active]]
-        Pair(first, second) => return [: Pair: ([first], [second])]
-        Triple(a, b, c) => return [: Triple: ([a], [b], [c])]
-    ;
+    if msg {
+        case Text(content): return [: Text: [content]]
+        case Number(value): return [: Number: [value]]
+        case Flag(active): return [: Flag: [active]]
+        case Pair(first, second): return [: Pair: ([first], [second])]
+        case Triple(a, b, c): return [: Triple: ([a], [b], [c])]
+    }
 }
 
 handle_http {response HttpResponse  -> String:
-    if response is:
-        Success(code, body) => return [: Success [code]: [body]]
-        Redirect(url) => return [: Redirect to [url]]
-        ClientError(code, message) => return [: Client error [code]: [message]]
-        ServerError(code, message) => return [: Server error [code]: [message]]
-    ;
+    if response {
+        case Success(code, body): return [: Success [code]: [body]]
+        case Redirect(url): return [: Redirect to [url]]
+        case ClientError(code, message): return [: Client error [code]: [message]]
+        case ServerError(code, message): return [: Server error [code]: [message]]
+    }
 }
 
 handle_event {event Event  -> String:
-    if event is:
-        Click(x, y) => return [: Click at ([x], [y])]
-        KeyPress(key, ctrl, shift, alt) => return [: Key: [key] ctrl=[ctrl] shift=[shift] alt=[alt]]
-        Scroll(delta) => return [: Scroll: [delta]]
-        Resize(width, height) => return [: Resize: [width]x[height]]
-    ;
+    if event {
+        case Click(x, y): return [: Click at ([x], [y])]
+        case KeyPress(key, ctrl, shift, alt): return [: Key: [key] ctrl=[ctrl] shift=[shift] alt=[alt]]
+        case Scroll(delta): return [: Scroll: [delta]]
+        case Resize(width, height): return [: Resize: [width]x[height]]
+    }
 }
 
 -- Relational patterns
 compare_to_ten {value I32  -> String:
-    if value is:
-        < 10 => return "less than ten"
-        10 => return "exactly ten"
-        > 10 => return "greater than ten"
-        else => return "impossible"
-    ;
+    if value {
+        case < 10: return "less than ten"
+        case 10: return "exactly ten"
+        case > 10: return "greater than ten"
+        else: return "impossible"
+    }
 }
 
 grade_score {score I32  -> String:
-    if score is:
-        < 0 => return "invalid"
-        < 60 => return "F"
-        < 70 => return "D"
-        < 80 => return "C"
-        < 90 => return "B"
-        <= 100 => return "A"
-        > 100 => return "invalid"
-        else => return "unknown"
-    ;
+    if score {
+        case < 0: return "invalid"
+        case < 60: return "F"
+        case < 70: return "D"
+        case < 80: return "C"
+        case < 90: return "B"
+        case <= 100: return "A"
+        case > 100: return "invalid"
+        else: return "unknown"
+    }
 }
 
 categorize_code {value I32  -> String:
-    if value is:
-        < 10 => return "before-ten"
-        < 20 => return "ten-to-nineteen"
-        < 26 => return "twenty-to-twenty-five"
-        26 => return "exactly-twenty-six"
-        else => return "after-twenty-six"
-    ;
+    if value {
+        case < 10: return "before-ten"
+        case < 20: return "ten-to-nineteen"
+        case < 26: return "twenty-to-twenty-five"
+        case 26: return "exactly-twenty-six"
+        else: return "after-twenty-six"
+    }
 }
 
 -- Nested match expressions
 nested_match {outer I32, inner I32  -> String:
-    if outer is:
-        < 5 =>
-            if inner is:
-                < 5 => return "outer-small inner-small"
-                5 => return "outer-small inner-five"
-                else => return "outer-small inner-large"
-            ;
-        10 =>
-            if inner is:
-                < 5 => return "outer-ten inner-small"
-                5 => return "outer-ten inner-five"
-                else => return "outer-ten inner-large"
-            ;
-        else =>
-            if inner is:
-                < 5 => return "outer-other inner-small"
-                else => return "outer-other inner-other"
-            ;
-    ;
+    if outer {
+        case < 5:
+            if inner {
+                case < 5: return "outer-small inner-small"
+                case 5: return "outer-small inner-five"
+                else: return "outer-small inner-large"
+            }
+        case 10:
+            if inner {
+                case < 5: return "outer-ten inner-small"
+                case 5: return "outer-ten inner-five"
+                else: return "outer-ten inner-large"
+            }
+        else:
+            if inner {
+                case < 5: return "outer-other inner-small"
+                else: return "outer-other inner-other"
+            }
+    }
 }
 
 -- Large match (20+ arms)
 large_match {value I32  -> String:
-    if value is:
-        0 => return "zero"
-        1 => return "one"
-        2 => return "two"
-        3 => return "three"
-        4 => return "four"
-        5 => return "five"
-        6 => return "six"
-        7 => return "seven"
-        8 => return "eight"
-        9 => return "nine"
-        10 => return "ten"
-        11 => return "eleven"
-        12 => return "twelve"
-        13 => return "thirteen"
-        14 => return "fourteen"
-        15 => return "fifteen"
-        16 => return "sixteen"
-        17 => return "seventeen"
-        18 => return "eighteen"
-        19 => return "nineteen"
-        20 => return "twenty"
-        else => return "other"
-    ;
+    if value {
+        case 0: return "zero"
+        case 1: return "one"
+        case 2: return "two"
+        case 3: return "three"
+        case 4: return "four"
+        case 5: return "five"
+        case 6: return "six"
+        case 7: return "seven"
+        case 8: return "eight"
+        case 9: return "nine"
+        case 10: return "ten"
+        case 11: return "eleven"
+        case 12: return "twelve"
+        case 13: return "thirteen"
+        case 14: return "fourteen"
+        case 15: return "fifteen"
+        case 16: return "sixteen"
+        case 17: return "seventeen"
+        case 18: return "eighteen"
+        case 19: return "nineteen"
+        case 20: return "twenty"
+        else: return "other"
+    }
 }
 
 -- Payload capture with nested scalar classification
 guarded_payload {opt Optional  -> String:
-    if opt is:
-        NoneVariant => return "no value"
-        Some(value) =>
-            if value is:
-                < 0 => return "negative value"
-                0 => return "zero value"
-                < 100 => return "small positive"
-                else => return "large positive"
-            ;
-    ;
+    if opt {
+        case NoneVariant: return "no value"
+        case Some(value):
+            if value {
+                case < 0: return "negative value"
+                case 0: return "zero value"
+                case < 100: return "small positive"
+                else: return "large positive"
+            }
+    }
 }
 
 guarded_http {response HttpResponse  -> String:
-    if response is:
-        Success(code, body) =>
-            if code is:
-                < 200 => return "info"
-                < 300 => return "success"
-                else => return "success"
-            ;
-        Redirect(url) => return "redirect"
-        ClientError(code, message) =>
-            if code is:
-                400 => return "bad request"
-                404 => return "not found"
-                else => return "client error"
-            ;
-        ServerError(code, message) =>
-            if code is:
-                500 => return "internal error"
-                else => return "server error"
-            ;
-    ;
+    if response {
+        case Success(code, body):
+            if code {
+                case < 200: return "info"
+                case < 300: return "success"
+                else: return "success"
+            }
+        case Redirect(url): return "redirect"
+        case ClientError(code, message):
+            if code {
+                case 400: return "bad request"
+                case 404: return "not found"
+                else: return "client error"
+            }
+        case ServerError(code, message):
+            if code {
+                case 500: return "internal error"
+                else: return "server error"
+            }
+    }
 }
 
 -- Mixed patterns in sequence
@@ -326,11 +326,11 @@ process_all {status Status, priority Priority, result Result  -> String:
 
 -- Option present-value capture
 capture_whole {value I32?  -> String:
-    if value is:
-        |captured| if captured < 0 => return [: Negative: [captured]]
-        |captured| => return [: Non-negative: [captured]]
-        none => return "None"
-    ;
+    if value {
+        case |captured| if captured < 0: return [: Negative: [captured]]
+        case |captured|: return [: Non-negative: [captured]]
+        case none: return "None"
+    }
 }
 
 -- Multiple choice match sequence
@@ -339,10 +339,10 @@ match_sequence {  -> String:
 
     statuses = [Status::Pending, Status::Running, Status::Completed, Status::Failed]
 
-    loop statuses |s|:
+    loop statuses |s| {
         str = handle_status(s)
         ~result = [: [result][str]; ]
-    ;
+    }
 
     return result
 }

@@ -11,9 +11,9 @@ TaskResult ::
 ;
 
 format_task {t TaskResult  -> String:
-    if t is:
-        Success(value, label) => return "ok"
-        Failure(reason, code) => return "err"
-        Pending => return "pending"
-    ;
+    if t {
+        case Success(value, label): return "ok"
+        case Failure(reason, code): return "err"
+        case Pending: return "pending"
+    }
 }

@@ -1,0 +1,33 @@
+State :: Ready, Idle;
+
+choose #{n I32 -> I32: return n + 1}
+selected #I32 = if {
+    case false: then choose(9)
+    case true:
+        { then choose(4) }
+    else: then 11
+}
+
+run {item I32?, enabled Bool, count I32, left State, right State -> I32:
+    total ~= 0
+    if {
+        case enabled and count is 0: ~total = 10
+        else:
+    }
+    loop left is (right) {
+        ~total = total + 100
+        break
+    }
+    loop item is |value| if value > 0 {
+        { ~total = total + value
+          break }
+    }
+    loop {
+        { ~total = total + 2
+          break }
+    }
+    return total
+}
+
+select = run(3, true, 0, State::Ready, State::Ready)
+~[:[selected]/[select]/[run(none, false, 1, State::Idle, State::Ready)]]

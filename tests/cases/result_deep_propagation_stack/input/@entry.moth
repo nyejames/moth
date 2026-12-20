@@ -17,9 +17,9 @@ level_a {  -> String, Error!:
     return level_b()!
 }
 
-result = level_a() catch:
+result = level_a() catch {
 
     then "deep_fallback"
 
-;
+}
 io.line([: [result]])

@@ -5,7 +5,7 @@ end I32 = 3
 zero_step I32 = 0
 count ~= 0
 $fast_math
-loop start to & end by zero_step |value|:
+loop start through end by zero_step |value| {
     ~count += 1
-;
+}
 ~[:count=[count]]

@@ -10,22 +10,22 @@ ordinary_statement {value I32  -> I32:
 
 $fast_math
 dead_boundary_skipped {value I32  -> I32:
-    parsed I32 = totalish(value) catch |err|:
+    parsed I32 = totalish(value) catch |err| {
         $safe_math
         inner I32 = value + 1
     then 0
-    ;
+    }
     return parsed
 }
 
 $fast_math
 nested_statement_after_guard {limit I32  -> I32:
     seen ~= 0
-    loop 0 to limit:
+    loop 0 to limit {
         $safe_math
         marker = 1
         ~seen = seen
-    ;
+    }
     return seen
 }
 

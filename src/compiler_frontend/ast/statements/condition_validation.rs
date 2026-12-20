@@ -4,14 +4,12 @@
 //! WHY: `if`, match guards, and conditional `loop` headers should all emit the same
 //! typed diagnostic payload so that error messages and suggestions are consistent.
 
-use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
 use crate::compiler_frontend::compiler_messages::{TypeMismatchContext, ValueReceiverContext};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 /// Stage-local result for condition-type validation helpers.
 type ConditionValidationResult = Result<(), DiagnosticDraft>;
@@ -46,7 +44,7 @@ pub(crate) fn ensure_if_statement_condition(
     ensure_boolean_condition(condition, condition.span(), type_environment)
 }
 
-/// Validate `<pattern> if <guard> =>` guard type with match-specific diagnostics.
+/// Validate `case pattern if guard:` guard type with match-specific diagnostics.
 pub(crate) fn ensure_match_guard_condition(
     condition: ExpressionView<'_>,
     type_environment: &TypeEnvironment,
@@ -60,17 +58,4 @@ pub(crate) fn ensure_loop_condition(
     type_environment: &TypeEnvironment,
 ) -> ConditionValidationResult {
     ensure_boolean_condition(condition, condition.span(), type_environment)
-}
-
-/// Return whether the token after `if` is a boundary rather than a condition.
-pub(crate) fn if_condition_is_missing(token_stream: &AstCursor) -> bool {
-    matches!(
-        token_stream.current_tag(),
-        TokenTag::COLON
-            | TokenTag::THEN
-            | TokenTag::ELSE
-            | TokenTag::NEWLINE
-            | TokenTag::END
-            | TokenTag::EOF
-    )
 }

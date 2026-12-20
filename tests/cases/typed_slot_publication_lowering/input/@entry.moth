@@ -67,9 +67,9 @@ bump {count ~I32 -> I32:
 }
 
 fallible_fill {fail Bool -> I32, Error!:
-    if fail:
+    if fail {
         return! Error("fill failed", 1)
-    ;
+    }
     return 5
 }
 

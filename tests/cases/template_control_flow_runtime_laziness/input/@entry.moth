@@ -16,8 +16,8 @@ render_fallible {should_render Bool  -> String, Error!:
     ]
 }
 
-inactive_result = render_fallible(false) catch:
+inactive_result = render_fallible(false) catch {
     then "caught inactive branch"
-;
+}
 
 ~[:template_control_flow_runtime_laziness [selected_result] [inactive_result]]

@@ -10,10 +10,10 @@ read_u64 {value U64  -> String:
     return cast value
 }
 read_outcome {value Outcome of U64  -> String:
-    return if value is:
-        Some(value as payload) => then read_u64(payload)
-        Empty => then "missing"
-    ;
+    return if value {
+        case Some(value as payload): then read_u64(payload)
+        case Empty: then "missing"
+    }
 }
 
 empty = Outcome::Empty

@@ -4,8 +4,8 @@ failing {value I32  -> I32:
 
 $export
 probe {value I32  -> I32:
-    loop false:
+    loop false {
         marker I32 = failing(value)
-    ;
+    }
     return 0
 }

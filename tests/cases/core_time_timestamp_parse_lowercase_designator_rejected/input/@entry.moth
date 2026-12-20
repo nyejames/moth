@@ -7,9 +7,9 @@ parse {  -> I32, Error!:
 
 -- Lowercase designator is rejected
 code ~U32 = 0
-ignored = parse() catch |err|:
+ignored = parse() catch |err| {
     ~code = copy err.code
     then 0
-;
+}
 
 ~[: timestamp_parse_grammar_lowercase_designator code=[code]]

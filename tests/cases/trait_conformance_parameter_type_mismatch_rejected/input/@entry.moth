@@ -1,5 +1,5 @@
 FORMATTER must:
-    format |This, value I32| -> String
+    format {This, value I32 -> String}
 ;
 
 Label = |

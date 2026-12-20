@@ -2,9 +2,9 @@
 -- diagnostic. A local catch cannot turn it into a fallback value.
 
 CountBox = |
-    count I32 = cast "not an integer" catch:
+    count I32 = cast "not an integer" catch {
         then 0
-    ,
+    },
 |
 
 value = CountBox()

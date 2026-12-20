@@ -1325,8 +1325,6 @@ pub enum InvalidChoiceVariantReason {
 ///      stacked closer must be removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidScopeLayoutReason {
-    /// A second semicolon-terminated scope opened on the same physical line as an active one.
-    NestedScopeOpenerOnLine,
     /// A multiline scope's closer shares its line with authored code other than its opener.
     MultilineCloserAfterCode,
     /// Authored code follows a scope closer on the same physical line.
@@ -1345,14 +1343,11 @@ pub enum InvalidScopeLayoutReason {
 pub enum SourceScopeConstruct {
     /// A named callable implementation opened by `{`.
     FunctionBody,
-    /// An `if` body opened by its header `:`.
     IfBlock,
-    /// A `loop` body opened by its header `:`.
     LoopBlock,
-    /// A `catch` handler opened by its header `:`.
     CatchHandler,
-    /// A match body opened by the `is:` of its header.
     MatchBlock,
+    PlainScope,
     /// A choice declaration opened by `::`.
     ChoiceDeclaration,
     /// A trait declaration opened by its `must:` colon.
@@ -1418,11 +1413,16 @@ pub enum InvalidControlFlowStatementReason {
     ContinueOutsideLoop,
     ReturnOutsideFunction,
     ReturnBangOutsideErrorFunction,
-    ExpectedColonAfterCondition,
     ExpectedConditionAfterIf,
     CaseRequiredBeforeElse,
     DuplicateElseArm,
-    ExpectedFatArrow,
+    ExpectedOpeningBraceAfterCondition,
+    ExpectedCaseOrWhenAfterIf,
+    OrderedDecisionMissingElse,
+    ReadinessSelectionAsValue,
+    WhenArmRequiresSubjectlessIf,
+    SiblingNeedsNewLine,
+    ExpectedChannelOffer,
     InlineValueIfMultiline,
     InlineValueIfElseThen,
     ValueIfMissingElse,
@@ -1702,10 +1702,9 @@ pub enum NonExhaustiveMatchReason {
 pub enum InvalidFallibleHandlingReason {
     CatchOutsideBoundary,
     ExpectedCatchBlockOrHandler,
-    ExpectedCatchHandlerOpeningPipe,
     ExpectedCatchHandlerIdentifier,
     ExpectedCatchHandlerClosingPipe,
-    ExpectedCatchHandlerColon,
+    ExpectedCatchHandlerOpeningBrace,
     EmptyCatchHandlerBinding,
     MultipleCatchHandlerBindings,
     FallbackValuesForErrorOnlyResult,
@@ -1816,11 +1815,7 @@ impl InvalidFallibleHandlingReason {
             }
 
             InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler => {
-                "Expected `:` or `|err|:` catch-block syntax after `catch`."
-            }
-
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe => {
-                "Expected `|` to start the catch handler binding."
+                "Use `catch { ... }`, `catch |err| { ... }` or an inline `then` fallback."
             }
 
             InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier => {
@@ -1831,16 +1826,16 @@ impl InvalidFallibleHandlingReason {
                 "Expected `|` after the catch handler identifier."
             }
 
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerColon => {
-                "Expected ':' to start the catch handler scope."
+            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace => {
+                "Expected `{` or `then` after the catch binding."
             }
 
             InvalidFallibleHandlingReason::EmptyCatchHandlerBinding => {
-                "`catch ||:` is invalid. Use `catch:` when the error value is unused."
+                "`catch || { ... }` is invalid. Use `catch { ... }` when the error value is unused."
             }
 
             InvalidFallibleHandlingReason::MultipleCatchHandlerBindings => {
-                "`catch` accepts one optional error binding. Use `catch |err|:`."
+                "`catch` accepts one optional error binding. Use `catch |err| { ... }`."
             }
 
             InvalidFallibleHandlingReason::FallbackValuesForErrorOnlyResult => {
@@ -1974,7 +1969,6 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstFunctionExecutionUnsupported,
     ConstCallInConstBodyLocal,
     ConstCallInConstBodyDirective,
-    ModuleConstantValueBlock,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,
     ConstHardSafetyLimitExceeded,
@@ -2223,10 +2217,9 @@ pub enum DeferredFeatureReason {
     ChoiceVariantDefaultValue,
     GenericReceiverMethod,
     DeclaredRegion,
-    CheckedBlock,
-    AsyncBlock,
     RuntimeAnonymousRecord,
     CallbackSlot,
+    Channels,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
@@ -2333,8 +2326,9 @@ pub enum NamespaceTypeValueMisuseKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidMatchArmReason {
-    SemicolonDelimiter,
-    InvalidArrow,
+    ExpectedArmColon,
+    MixedCaseAndWhen,
+    ArmAfterElse,
     ArmMustStartNewLine,
     ExpectedArmHeader,
     MissingBody,
@@ -2347,8 +2341,8 @@ pub enum InvalidMatchGuardReason {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidLoopHeaderReason {
-    EmptyHeader,
-    MissingColon,
+    MissingOpeningBrace,
+    RemovedInclusiveRangeMarker,
     MissingClosingPipe,
     MalformedBindingPipes,
     MissingSourceBeforeBindings,

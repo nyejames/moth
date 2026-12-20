@@ -69,25 +69,25 @@ recover_here {divisor I32 -> String:
 
 return_ordinary {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [source_once(~counters).length(), 12 // divisor] catch: return counters + 6;
+    values [I32] = [source_once(~counters).length(), 12 // divisor] catch { return counters + 6 }
     return values.length()
 }
 
 return_spread {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [..source_once(~counters), 12 // divisor] catch: return counters + 6;
+    values [I32] = [..source_once(~counters), 12 // divisor] catch { return counters + 6 }
     return values.length()
 }
 
 return_colon {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [:[source_once(~counters).length()][12 // divisor]] catch: return counters + 6;
+    values [I32] = [:[source_once(~counters).length()][12 // divisor]] catch { return counters + 6 }
     return values.length()
 }
 
 return_text {index I32 -> String:
     choices [I32] = [1]
-    picked String = ([:[choices.get(index)]]) catch: return "fallback";
+    picked String = ([:[choices.get(index)]]) catch { return "fallback" }
     return picked
 }
 

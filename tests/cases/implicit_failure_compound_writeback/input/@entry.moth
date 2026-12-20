@@ -20,15 +20,15 @@ safe_adjust {extra U8  -> U8, Error!:
 }
 kept U8 = 100
 code ~U32 = 0
-recovered = safe_bump(kept) catch |overflow_error|:
+recovered = safe_bump(kept) catch |overflow_error| {
     ~code = copy overflow_error.code
     then kept
-;
+}
 exact = safe_bump(20) catch then 0
 rhs_code ~U32 = 0
-adjusted = safe_adjust(10) catch |writeback_error|:
+adjusted = safe_adjust(10) catch |writeback_error| {
     ~rhs_code = copy writeback_error.code
     then 250
-;
+}
 
 ~[: compound write-back code=[code] recovered=[recovered] exact=[exact] rhs=[rhs_code] adjusted=[adjusted]]

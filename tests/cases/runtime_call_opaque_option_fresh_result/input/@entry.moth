@@ -5,12 +5,12 @@ fresh_link {seed I32  -> Link:
 }
 
 fresh_wrap_option {maybe [I32]?, retain Bool  -> Link:
-    if retain:
-        if maybe is |present|:
+    if retain {
+        if maybe is |present| {
             -- A fresh allocation behind a call keeps this exit outside the exact plan.
             return fresh_link(present.length())
-        ;
-    ;
+        }
+    }
     return Link([2, 3])
 }
 

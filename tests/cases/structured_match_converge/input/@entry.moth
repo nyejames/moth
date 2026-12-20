@@ -2,12 +2,12 @@
 
 classify {n I32  -> String:
     label ~= ""
-    if n is:
-        0 => ~label = "zero"
-        1 => ~label = "one"
-        2 => ~label = "two"
-        else => ~label = "many"
-    ;
+    if n {
+        case 0: ~label = "zero"
+        case 1: ~label = "one"
+        case 2: ~label = "two"
+        else: ~label = "many"
+    }
     return label
 }
 

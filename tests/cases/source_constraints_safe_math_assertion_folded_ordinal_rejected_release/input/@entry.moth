@@ -7,9 +7,9 @@ always_false {  -> Bool:
 
 $fast_math $safe_math
 asserted_ordinal {limit I32  -> I32:
-    loop 0 to limit |value, index|:
+    loop 0 to limit |value, index| {
         assert(always_false())
-    ;
+    }
     return 0
 }
 

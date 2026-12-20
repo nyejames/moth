@@ -182,7 +182,7 @@ fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_s
     let package_source = format!(
         "$config\n{default_line}\n@builder/test/warnpkg value\n$export\nrun {{  -> I32:\n    return 1\n}}\n"
     );
-    let warning_package_source = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n";
+    let warning_package_source = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n";
     let consumer_source = "@builder/test/broken run\nvalue = run()\n";
 
     for (entry_mode, direct_file) in [("ordinary direct file", true), ("directory", false)] {
@@ -958,7 +958,7 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
     .expect("should write diagnosed source package");
     fs::write(
         warning_package.join("@package.moth"),
-        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n",
     )
     .expect("should write successful warning package");
 
@@ -1727,7 +1727,7 @@ fn pruned_fallback_map_leaves_no_runtime_map_demand() {
     // publication. Its map literal and `.length` must leave no map demand in the link facts.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "value = 1 + 2 catch:\n    fallback_map = [1 = 2]\n    then fallback_map.length\n;\n~[: value=[value]]\n",
+            "value = 1 + 2 catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n~[: value=[value]]\n",
         ),
     );
 
@@ -1755,7 +1755,7 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
             "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
-         value = risky(1) catch:\n    fallback_map = [1 = 2]\n    then fallback_map.length\n;\n\
+         value = risky(1) catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n\
          ~[: value=[value]]\n",
         ),
     );
@@ -1863,8 +1863,8 @@ fn static_if_duplicate_identity_request_publishes_one_canonical_sidecar() {
          identity type T {value T  -> T:\n    return value\n}\n\n\
          read_u64 {value U64  -> U64:\n    return value\n}\n\n\
          result ~U64 = 0\n\
-         if enabled:\n    inactive = identity(1)\n    ~result = read_u64(inactive)\n\
-         else\n    first = identity(2)\n    second = identity(3)\n    ~result = read_u64(first)\n    ~result = read_u64(second)\n;\n\
+         if enabled {\n    inactive = identity(1)\n    ~result = read_u64(inactive)\n\
+         else:\n    first = identity(2)\n    second = identity(3)\n    ~result = read_u64(first)\n    ~result = read_u64(second)\n}\n\
          ~[: result=[result]]\n",
     )
     .expect("should write page");
@@ -1978,8 +1978,8 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
          peek type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
          make_outer type T {value T  -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n}\n\n\
          active ~I32 = 0\n\
-         if enabled:\n    ~active = make_outer(1).packet.peek()\n\
-         else\n    ~active = make_outer(2).packet.get()\n;\n\
+         if enabled {\n    ~active = make_outer(1).packet.peek()\n\
+         else:\n    ~active = make_outer(2).packet.get()\n}\n\
          ~[: value=[active]]\n",
     )
     .expect("should write page");
@@ -2219,7 +2219,7 @@ html #= ()\n",
     )
     .expect("should write config");
     let package_source = format!(
-        "{inner_name} type U {{text String, result U  -> U:\n    return result\n}}\n\n$export\n{function_name} type T {{{parameter_name} T  -> I32:\n    if \"one\" is:\n        \"one\" => return 1\n        \"one\" => return 1\n        else => return 1\n    ;\n    return {inner_name}({parameter_name}, 1)\n}}\n",
+        "{inner_name} type U {{text String, result U  -> U:\n    return result\n}}\n\n$export\n{function_name} type T {{{parameter_name} T  -> I32:\n    if \"one\" {{\n        case \"one\": return 1\n        case \"one\": return 1\n        else: return 1\n    }}\n    return {inner_name}({parameter_name}, 1)\n}}\n",
     );
     let project_source =
         format!("@builder/test/pkg {function_name}\nvalue I32 = {function_name}(1)\n");
@@ -2671,19 +2671,19 @@ fn requester_public_receiver_evidence_preserves_independent_declaration_bounds()
         source_root.join("provider/@mod.moth"),
         r#"$export
 LEFT_TEXT must:
-    left_text |This| -> String
+    left_text {This -> String}
 ;
 $export
 RIGHT_TEXT must:
-    right_text |This| -> String
+    right_text {This -> String}
 ;
 $export
 FIRST_TEXT must:
-    first_text |This| -> String
+    first_text {This -> String}
 ;
 $export
 SECOND_TEXT must:
-    second_text |This| -> String
+    second_text {This -> String}
 ;
 
 $export
@@ -3816,7 +3816,7 @@ fn source_package_warning_staged_by_frontend_outcome() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n",
     )
     .expect("should write warning package facade");
 
@@ -3940,7 +3940,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     .expect("should write config");
 
     let project_text = "project_snapshot = 1\n";
-    let package_text = "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n}\n";
+    let package_text = "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n";
     fs::write(project_source_root.join("@entry.moth"), project_text)
         .expect("should write project entry module");
     fs::write(package_root.join("@package.moth"), package_text)
@@ -3993,7 +3993,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     let rendered = render_compilation_result_html(&result, &project_root);
 
     assert!(
-        rendered.contains("&quot;one&quot; =&gt; ~result = &quot;one&quot;"),
+        rendered.contains("case &quot;one&quot;: ~result = &quot;one&quot;"),
         "the package warning should render the package snapshot: {rendered}"
     );
     assert!(
@@ -4734,7 +4734,7 @@ fn registered_package_generic_folds_a_routed_const_import_across_modules() {
 #[test]
 fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let package_source = "$export\ndecorate #{label String  -> String:\n    output ~= 0\n    loop 0 to 2 |BadName|:\n        ~output += 1\n    ;\n    return [: [label] [output] ]\n}\n";
+    let package_source = "$export\ndecorate #{label String  -> String:\n    output ~= 0\n    loop 0 to 2 |BadName| {\n        ~output += 1\n    }\n    return [: [label] [output] ]\n}\n";
     let entry = "@builder/test/warnpkg decorate\nvalue #String = decorate(\"x\")\n~[:[value]]\n";
     // The package root sits beside the project root, not below it. A package below the project
     // root is also discovered as a project-local support module, and that second authored copy
@@ -5611,7 +5611,7 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
     .expect("should write project entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nspin #{  -> I32:\n    loop true:\n    ;\n    return 0\n}\n",
+        "$export\nspin #{  -> I32:\n    loop true {\n    }\n    return 0\n}\n",
     )
     .expect("should write spinning package");
 
@@ -5712,9 +5712,9 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
             "$export @forms\n\
              burn #{{value I32  -> I32:\n\
                  total ~= 0\n\
-                 loop 0 to {BURN_ITERATIONS} |index|:\n\
+                 loop 0 to {BURN_ITERATIONS} |index| {{\n\
                      ~total += index\n\
-                 ;\n\
+                 }}\n\
                  return total + value\n\
              }}\n"
         ),

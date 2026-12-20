@@ -7,12 +7,13 @@
 
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_until;
+use crate::compiler_frontend::ast::expressions::parse_expression::create_complete_expression_until;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
@@ -45,7 +46,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, names_declarations, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, InvalidMatchArmReason, InvalidMatchPatternReason, ValueReceiverContext,
+    DeferredFeatureReason, InvalidMatchPatternReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -58,17 +59,6 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::CastTargetContext;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
-
-/// Parsed pattern header shared by full match arms and single-predicate value `if`.
-///
-/// WHAT: carries the normalized pattern plus any arm-local scope introduced by
-/// captures.
-/// WHY: inline `if value is Pattern then ... else ...` must use the same pattern
-/// parser as full match arms without manufacturing a temporary `=>` body.
-pub(crate) struct ParsedSinglePredicatePattern {
-    pub(crate) pattern: DeferredArmPattern,
-    pub(crate) arm_scope: ScopeContext,
-}
 
 /// Header facts needed by the caller that owns arm-body parsing.
 pub(crate) struct ParsedMatchArmHeader {
@@ -90,6 +80,17 @@ struct ParsedMatchPatternHeader {
     arm_scope: ScopeContext,
 }
 
+/// Only a mandatory directive inside the guard can suspend this header. Preserve the
+/// normalised pattern and the guard's exact capture scope across that wait.
+pub(crate) struct GuardWait {
+    pattern: DeferredArmPattern,
+    matched_choice_variant: Option<StringId>,
+    pattern_span: Option<SourceSpan>,
+    arm_scope: ScopeContext<()>,
+    guard_scope: ScopeContext<()>,
+    position: usize,
+}
+
 /// Two-lane result for all match-header parsing functions.
 ///
 /// WHAT: preserves authored match diagnostics and retained-token infrastructure failures.
@@ -97,14 +98,8 @@ struct ParsedMatchPatternHeader {
 /// so an invalid retained table must reach the module boundary as `InfrastructureFailure`.
 type MatchHeaderResult<T> = Result<T, ExpressionParseError>;
 
-/// Parse a scrutinee expression that stops at the top-level `is` token.
-///
-/// WHAT: shared two-lane expression parse used by statement, template and value
-/// receivers before they consume `is`; the position owns its complete fragment, so a
-/// numeric-dependent scrutinee comes back as a retained statement expression.
-/// WHY: sharing the top-level `is` boundary gives every consumer the same retained-fragment
-///      contract. A scrutinee with pending numeric origins preserves authored syntax until the
-///      body root selects its type.
+/// Parse a tentative scrutinee up to the top-level `is`. Keep literal recipes unresolved:
+/// when `is` is equality, its peer operand can still select the literal's numeric type.
 pub(crate) fn parse_scrutinee_until_is(
     token_stream: &mut AstCursor,
     scope_context: &ScopeContext,
@@ -128,9 +123,11 @@ pub(crate) fn parse_scrutinee_until_is(
         string_table,
         path_fork,
     })
-    .with_numeric_deferral_owner();
+    .with_numeric_deferral_owner()
+    .with_retained_pending_numeric_fragment();
 
-    match create_expression_until(input, &[TokenTag::IS]).map(|expression| expression.id()) {
+    match create_complete_expression_until(input, &[TokenTag::IS]).map(|expression| expression.id())
+    {
         Ok(expression) => {
             expression_builder
                 .view(expression)?
@@ -231,34 +228,76 @@ pub(crate) fn parse_match_arm_header(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> MatchHeaderResult<ParsedMatchArmHeader> {
+    let resumed =
+        match_context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Guard(_)));
+    let (header, guard_scope) = if let Some(DirectiveFrame::Guard(saved)) = resumed {
+        token_stream.set_position(saved.position)?;
+        (
+            ParsedMatchPatternHeader {
+                pattern: saved.pattern,
+                matched_choice_variant: saved.matched_choice_variant,
+                pattern_span: saved.pattern_span,
+                arm_scope: saved.arm_scope.resume(match_context),
+            },
+            Some(saved.guard_scope.resume(match_context)),
+        )
+    } else {
+        let header = parse_match_pattern_header(
+            subject,
+            token_stream,
+            match_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+        reject_invalid_pattern_suffix(token_stream)?;
+        (header, None)
+    };
     let ParsedMatchPatternHeader {
         pattern,
         matched_choice_variant,
         pattern_span,
         arm_scope,
-    } = parse_match_pattern_header(
-        subject,
-        token_stream,
-        match_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-
-    reject_invalid_pattern_suffix(token_stream)?;
-
-    let guard = parse_match_guard(
-        token_stream,
-        &arm_scope,
-        type_interner,
-        expression_builder,
-        const_values,
-        guard_end_tokens,
-        string_table,
-        path_fork,
-    )?;
+    } = header;
+    let guard = if token_stream.current_tag() == TokenTag::IF {
+        let position = token_stream.position();
+        token_stream.advance();
+        token_stream.skip_newlines();
+        let guard_scope = match guard_scope {
+            Some(scope) => scope,
+            None => {
+                arm_scope.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?
+            }
+        };
+        match parse_match_guard(
+            token_stream,
+            &guard_scope,
+            type_interner,
+            expression_builder,
+            const_values,
+            guard_end_tokens,
+            string_table,
+            path_fork,
+        ) {
+            Ok(guard) => Some(guard),
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::Guard(Box::new(GuardWait {
+                    pattern,
+                    matched_choice_variant,
+                    pattern_span,
+                    arm_scope: arm_scope.suspend(),
+                    guard_scope: guard_scope.suspend(),
+                    position,
+                })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
 
     Ok(ParsedMatchArmHeader {
         pattern,
@@ -269,59 +308,11 @@ pub(crate) fn parse_match_arm_header(
     })
 }
 
-/// Parse one pattern after `if <scrutinee> is` for value-producing single-predicate `if`.
-///
-/// WHAT: reuses the same pattern resolution as full match arms, including choice
-/// variant qualification and capture scope construction, and leaves the body
-/// delimiter (`then` or `:`) for the caller.
-/// WHY: inline and block single-predicate value `if` must not resolve variant
-/// names as ordinary values; full match parsing is the owner of that semantics. A pending numeric
-/// subject returns its authored pattern draft (`Retained`) so the value-block owner can
-/// materialise it at the selected subject.
+/// Parse a guard in read-only capture scope. Retain its complete Bool expression for body-root
+/// completion when numeric origins are still being selected.
 #[allow(
     clippy::too_many_arguments,
-    reason = "single-predicate header parsing threads the subject, token stream, match scope, mutable interner/builder/constant/string/path state as separate borrows"
-)]
-pub(crate) fn parse_single_predicate_match_pattern(
-    subject: &MatchSubject,
-    token_stream: &mut AstCursor,
-    match_context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> MatchHeaderResult<ParsedSinglePredicatePattern> {
-    let parsed = parse_match_pattern_header(
-        subject,
-        token_stream,
-        match_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-
-    // Colon starts the block body of a single-predicate value match.
-    if token_stream.current_tag() != TokenTag::COLON {
-        reject_invalid_pattern_suffix(token_stream)?;
-    }
-
-    Ok(ParsedSinglePredicatePattern {
-        pattern: parsed.pattern,
-        arm_scope: parsed.arm_scope,
-    })
-}
-/// Parse one arm guard, retaining its authored fragment when it needs body-root completion.
-///
-/// WHAT: a guard that builds now is validated as `Bool` immediately; a guard referencing a pending
-///       numeric origin keeps its complete fragment with a `Bool` receiving expectation.
-/// WHY: the guard position is a boolean predicate, so completion evaluates the retained fragment
-///      in that exact receiver and re-applies the same guard validation.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "guard parsing keeps the token stream, match scope, mutable interner/builder/constant/string/path state, and guard terminators as separate borrows"
+    reason = "guard parsing shares expression state and an explicit host delimiter"
 )]
 fn parse_match_guard(
     token_stream: &mut AstCursor,
@@ -332,21 +323,12 @@ fn parse_match_guard(
     guard_end_tokens: &[TokenTag],
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> MatchHeaderResult<Option<StatementExpression>> {
-    if token_stream.current_tag() != TokenTag::IF {
-        return Ok(None);
-    }
-
-    token_stream.advance();
-    token_stream.skip_newlines();
-
+) -> MatchHeaderResult<StatementExpression> {
     let mut guard_type = ExpectedType::Infer;
-    let guard_context =
-        match_context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?;
     let mut cast_target_context = CastTargetContext::None;
     let input = ExpressionParseInput::until(ExpressionParseResources {
         token_stream,
-        scope_context: &guard_context,
+        scope_context: match_context,
         type_interner,
         expression_builder,
         const_values,
@@ -358,24 +340,24 @@ fn parse_match_guard(
     })
     .with_numeric_deferral_owner();
 
-    match create_expression_until(input, guard_end_tokens).map(|expression| expression.id()) {
+    match create_complete_expression_until(input, guard_end_tokens)
+        .map(|expression| expression.id())
+    {
         Ok(guard_expression) => {
             ensure_match_guard_condition(
                 expression_builder.view(guard_expression)?,
                 type_interner.environment(),
             )?;
-            Ok(Some(StatementExpression::Built(guard_expression)))
+            Ok(StatementExpression::Built(guard_expression))
         }
         Err(error @ ExpressionParseError::NumericDeferral(_)) => {
             let deferral = error.take_numeric_deferral("a match arm guard")?;
-            Ok(Some(StatementExpression::Retained(
-                deferred_numeric_expression(
-                    deferral.items,
-                    ExpectedType::Known(type_interner.environment().builtins().bool),
-                    deferral.value_mode,
-                    deferral.span,
-                    deferral.suffix,
-                ),
+            Ok(StatementExpression::Retained(deferred_numeric_expression(
+                deferral.items,
+                ExpectedType::Known(type_interner.environment().builtins().bool),
+                deferral.value_mode,
+                deferral.span,
+                deferral.suffix,
             )))
         }
         Err(other) => Err(other),
@@ -586,13 +568,6 @@ fn reject_invalid_pattern_suffix(token_stream: &AstCursor) -> MatchHeaderResult<
         .into());
     }
 
-    if token_stream.current_tag() == TokenTag::ARROW {
-        return Err(choices_control_flow::invalid_match_arm(
-            InvalidMatchArmReason::InvalidArrow,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
     Ok(())
 }
 

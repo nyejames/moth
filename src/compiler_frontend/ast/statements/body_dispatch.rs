@@ -8,12 +8,13 @@ use crate::ast_log;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_function_failure_facts;
 use crate::compiler_frontend::ast::module_ast::scope_context::EnclosingCallableOwner;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BodyDraft, NumericContinuation, StatementExpression,
+    BodyDraft, DeferredBody, DeferredConstruct, NumericContinuation, StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::asserts::parse_assert_statement;
 use crate::compiler_frontend::ast::statements::body_expr_stmt::push_statement_expression;
@@ -25,14 +26,10 @@ use crate::compiler_frontend::ast::statements::branching::create_branch;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::declared_regions::classify_deferred_declared_region_header;
 use crate::compiler_frontend::ast::statements::diagnostics::{
-    UnexpectedScopeCloseContext, last_child_closer_span, scope_closer_layout_error,
+    UnexpectedScopeCloseContext, last_child_closer_span, same_line_scope_sibling, scope_opening_at,
     unexpected_scope_close, unexpected_statement_token,
 };
 use crate::compiler_frontend::ast::statements::loops::create_loop;
-use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_colon_separated_arm_header, same_line_match_arm_anchor,
-    token_index_starts_match_arm_header,
-};
 use crate::compiler_frontend::ast::statements::multi_bind::{
     MultiBindStatement, parse_multi_bind_statement,
 };
@@ -55,10 +52,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, names_declarations, templates, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, DiagnosticBag, InvalidAssignmentTargetReason,
-    InvalidControlFlowStatementReason, InvalidFallibleHandlingReason, InvalidMatchArmReason,
-    InvalidStandaloneStatementReason, InvalidTemplateDirectiveReason, ReservedNameOwner,
-    SourceScopeConstruct,
+    DiagnosticBag, InvalidAssignmentTargetReason, InvalidControlFlowStatementReason,
+    InvalidFallibleHandlingReason, InvalidStandaloneStatementReason,
+    InvalidTemplateDirectiveReason, SourceScopeConstruct,
 };
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
@@ -68,10 +64,10 @@ use crate::compiler_frontend::style_directives::{
 };
 use crate::compiler_frontend::symbols::identifier_policy;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::syntax_errors::statement_position::check_statement_common_mistake;
 use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
-use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 
@@ -202,47 +198,6 @@ fn parse_statement_template(
     }
 }
 
-/// The signature colon that encloses a captured function body's statements.
-///
-/// WHAT: reads the canonical token immediately before the body's first token.
-/// WHY: header capture returns the body as a half-open range that begins after the signature `:`,
-///      so that colon is the still-open opener for the body's first nested opener. Entry start is
-///      segmented and owns no enclosing scope, so only `Function` bodies resolve one. An empty body
-///      holds no opener to compare. A body that begins its own token store is re-parsed from
-///      generated or synthetic body text, so it has no authored enclosing opener either.
-fn function_signature_opening(
-    token_stream: &AstCursor,
-) -> Result<Option<ScopeOpening>, ExpressionParseError> {
-    let Some(opener_index) = token_stream
-        .current()
-        .and_then(|first| first.index().index().checked_sub(1))
-        .and_then(TokenIndex::try_from_index)
-    else {
-        return Ok(None);
-    };
-    let opener = token_stream
-        .canonical_token_ref_at(opener_index)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "a captured function body could not read its signature colon",
-            )
-        })?;
-    if opener.tag() != TokenTag::COLON {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "a captured function body did not begin after its signature colon",
-        )
-        .into());
-    }
-    Ok(Some(ScopeOpening {
-        site: opener.index(),
-        opener: opener.index(),
-        label_span: opener.source_span(),
-        construct: SourceScopeConstruct::FunctionBody,
-    }))
-}
-
 /// Builds the typed wrong-target diagnostic for a source directive in a nested position.
 ///
 /// WHAT: a known `$config` token is never a statement or block-value entry, so every statement
@@ -267,10 +222,6 @@ pub(crate) fn source_directive_wrong_target_error(
         Some(token_stream.current_span()),
     )
     .into())
-}
-
-fn reserved_keyword_as_name_error(keyword: StringId, span: Option<SourceSpan>) -> DiagnosticDraft {
-    names_declarations::reserved_name_collision(keyword, ReservedNameOwner::Keyword, span)
 }
 
 /// Returns the reserved-name diagnostic when an unmatched keyword writes a binding.
@@ -313,7 +264,10 @@ fn logical_line_has_assignment(token_stream: &AstCursor) -> bool {
     let mut index = token_stream.position();
     while let Some(token) = token_stream.token_ref_at(index) {
         let tag = token.tag();
-        if matches!(tag, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF) {
+        if matches!(
+            tag,
+            TokenTag::NEWLINE | TokenTag::CLOSE_CURLY | TokenTag::EOF
+        ) {
             break;
         }
         if depth.is_top_level() && tag.is_assignment_operator() {
@@ -323,28 +277,6 @@ fn logical_line_has_assignment(token_stream: &AstCursor) -> bool {
         index += 1;
     }
     false
-}
-
-/// Produce a diagnostic for a deferred block keyword (`checked`, `async`).
-///
-/// If the keyword is followed by an assignment operator, treats it as an attempt to use the
-/// keyword as a variable name and reports a reserved-name error instead.
-fn deferred_block_error(
-    token_stream: &AstCursor,
-    string_table: &mut StringTable,
-    keyword: &str,
-    reason: DeferredFeatureReason,
-) -> DiagnosticDraft {
-    let span = Some(token_stream.current_span());
-    let next_is_assignment = token_stream
-        .peek_next_tag()
-        .is_some_and(|tag| tag.is_assignment_operator());
-    if next_is_assignment {
-        let keyword_id = string_table.intern(keyword);
-        return reserved_keyword_as_name_error(keyword_id, span);
-    }
-
-    names_declarations::deferred_feature_reason(reason, span)
 }
 
 /// Recognize only a named place followed by an assignment operator. A method call
@@ -455,14 +387,20 @@ fn finish_pending_statement_constraints(
         });
 }
 
+/// A mandatory declaration operand can suspend one statement. Earlier statements and their
+/// lexical bindings stay in this frame; only the interrupted statement resumes its own parser.
+pub(crate) struct StatementBodyFrame {
+    pub(in crate::compiler_frontend::ast) scope: ScopeContext<()>,
+    statement_position: usize,
+    draft: BodyDraft,
+    constraints: Option<PendingStatementConstraints>,
+    warnings: DiagnosticBag,
+}
+
 /// Parse the statements of one function, entry or nested block body.
 ///
-/// `body_opening` is the effective opening site of an authored block body: the colon that opened
-/// it, or the `else`/`=>` token that introduces a terminal branch. End of file inside such a body
-/// is a missing `;` and is rejected with a label on that opener. `None` marks a body whose end of
-/// file is not a missing closer: the compiler-owned entry start, function bodies whose token range
-/// is already balanced by header capture, and match arms whose range ends with the enclosing
-/// match's own report.
+/// The opening site diagnoses a missing closing brace. Entry roots, bounded callable bodies
+/// and match arms whose enclosing match owns the closing brace do not require that site.
 #[allow(
     clippy::too_many_arguments,
     reason = "function body keeps stream, scope, warnings and mutable parse resources apart"
@@ -478,40 +416,151 @@ pub(crate) fn parse_function_body_statements(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<ParsedBody> {
-    // Header capture balances the callable's `}`. The signature colon remains the layout anchor
-    // for Alpha controls and is the canonical token immediately before the captured body.
-    if body_opening.is_none() && context.kind == ContextKind::Function {
-        context.enclosing_opener = function_signature_opening(token_stream)?;
-        token_stream.record_callable_closer();
+    let (mut draft, mut constraints, mut body_warnings) =
+        if let Some(DirectiveFrame::StatementBody(frame)) =
+            context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::StatementBody(_)))
+        {
+            let StatementBodyFrame {
+                scope,
+                statement_position,
+                draft,
+                constraints,
+                warnings,
+            } = *frame;
+            context = scope.resume(&context);
+            token_stream.set_position(statement_position)?;
+            (draft, constraints, warnings)
+        } else {
+            (BodyDraft::new(), None, DiagnosticBag::new())
+        };
+    let mut statement_position = token_stream.position();
+    let statements = parse_body_draft(
+        token_stream,
+        &mut context,
+        body_opening,
+        &mut draft,
+        &mut constraints,
+        &mut statement_position,
+        &mut body_warnings,
+        StatementTemplateResources {
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        },
+    );
+    if let Err(ExpressionParseError::DirectiveOperand(mut wait)) = statements {
+        wait.frames.push(DirectiveFrame::StatementBody(Box::new(
+            StatementBodyFrame {
+                scope: context.suspend(),
+                statement_position,
+                draft,
+                constraints,
+                warnings: body_warnings,
+            },
+        )));
+        return Err(ExpressionParseError::DirectiveOperand(wait));
+    }
+    warnings.append(body_warnings);
+    statements?;
+
+    if let Some(pending) = constraints.take() {
+        finish_pending_statement_constraints(&mut context, token_stream, pending);
+    }
+    warnings.extend(context.take_emitted_warnings());
+    if !context.is_numeric_body_root() {
+        return Ok(ParsedBody::Draft(draft));
     }
 
-    // Authored statement order for this body, including every position whose statement could not
-    // finish until the body root had selected each numeric origin's single static type.
-    let mut draft = BodyDraft::new();
-    // A constraint run attaches to exactly the next statement. `directive_just_attached` marks the
-    // one loop iteration that parses that statement, so the reset below runs only on the
-    // following iteration, after the whole statement subtree has been parsed.
-    let mut pending_statement_constraints: Option<PendingStatementConstraints> = None;
-    let mut directive_just_attached = false;
+    let completed = complete_numeric_body(
+        draft,
+        &context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    );
 
+    // Chained numeric decisions can emit warnings after the draft parses, even on failure.
+    warnings.extend(context.take_emitted_warnings());
+    let body_nodes = completed?;
+
+    // Only completed callable bodies prove infallibility. Branch/loop bodies and unresolved
+    // recursive edges cannot close the callee's failure contract on their own.
+    if context
+        .enclosing_callable
+        .as_deref()
+        .is_some_and(|contract| {
+            contract.owner == EnclosingCallableOwner::Function && contract.error_type.is_none()
+        })
+        && context.active_generic_type_context().is_none()
+        && let Some(functions) = &context.known_infallible_functions
+    {
+        let facts = pending_function_failure_facts(
+            &body_nodes,
+            &context.template_ir_store.borrow(),
+            &*expression_builder,
+        )?;
+        if !facts.body.summary.has_pending_implicit()
+            && facts.body.summary.summary.first_typed.is_none()
+            && facts.assertion_message_calls.is_empty()
+        {
+            functions.borrow_mut().insert(context.scope);
+        }
+    }
+
+    Ok(ParsedBody::Complete(body_nodes))
+}
+
+/// Dispatch statements into the saved draft. Record the active statement before entering a
+/// child parser so a mandatory operand can suspend at the corresponding source boundary.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the draft and lexical control state resume independently of compiler services"
+)]
+fn parse_body_draft(
+    token_stream: &mut AstCursor,
+    context: &mut ScopeContext,
+    body_opening: Option<ScopeOpening>,
+    draft: &mut BodyDraft,
+    pending_statement_constraints: &mut Option<PendingStatementConstraints>,
+    statement_position: &mut usize,
+    warnings: &mut DiagnosticBag,
+    resources: StatementTemplateResources<'_, '_>,
+) -> StatementDispatchResult<()> {
+    let StatementTemplateResources {
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = resources;
+    // Constraints already attached to a suspended statement remain active while it resumes.
+    let mut directive_just_attached = pending_statement_constraints.is_some();
     while token_stream.position() < token_stream.length() {
+        *statement_position = token_stream.position();
         // The iteration right after attachment parses the annotated statement itself; the
         // following iteration is the first one allowed to close the attachment.
         if directive_just_attached {
             directive_just_attached = false;
         } else if let Some(pending) = pending_statement_constraints.take() {
-            finish_pending_statement_constraints(&mut context, token_stream, pending);
+            finish_pending_statement_constraints(context, token_stream, pending);
         }
 
         let current_tag = token_stream.current_tag();
 
         ast_log!("Parsing Token: ", #current_tag);
 
+        if let Some(diagnostic) = same_line_scope_sibling(token_stream) {
+            return Err(diagnostic.into());
+        }
+
         if current_tag == TokenTag::STYLE_DIRECTIVE {
-            let in_match_arm = context.kind == ContextKind::MatchArm;
             let attachment = parse_statement_source_directive_run(
                 token_stream,
-                &mut context,
+                context,
                 SourceOperandFoldResources {
                     type_interner,
                     expression_builder,
@@ -520,16 +569,17 @@ pub(crate) fn parse_function_body_statements(
                     path_fork,
                 },
                 |cursor| {
-                    in_match_arm
-                        && (token_index_starts_match_arm_header(cursor, cursor.position())
-                            || current_token_starts_colon_separated_arm_header(cursor))
+                    matches!(
+                        cursor.current_tag(),
+                        TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE
+                    )
                 },
             )?;
             if !attachment.constraints.is_empty() {
                 let enclosing = context.source_constraints();
                 let effective = enclosing.union(attachment.constraints);
                 context.set_source_constraints(effective);
-                pending_statement_constraints = Some(PendingStatementConstraints {
+                *pending_statement_constraints = Some(PendingStatementConstraints {
                     enclosing,
                     effective,
                     start_span: attachment.target_span,
@@ -547,16 +597,13 @@ pub(crate) fn parse_function_body_statements(
             && context.kind == ContextKind::Module
             && token_stream.peek_next_tag() == Some(TokenTag::TEMPLATE_HEAD)
             && token_stream.previous().is_none_or(|token| {
-                matches!(
-                    token.tag(),
-                    TokenTag::MODULE_START | TokenTag::NEWLINE | TokenTag::END
-                )
+                matches!(token.tag(), TokenTag::MODULE_START | TokenTag::NEWLINE)
             })
         {
             token_stream.advance();
             let receiving = check_entry_bracket(
                 token_stream,
-                &context,
+                context,
                 type_interner,
                 expression_builder,
                 const_values,
@@ -566,7 +613,7 @@ pub(crate) fn parse_function_body_statements(
             let fragment_span = Some(token_stream.current_span());
             let template = parse_statement_template(
                 token_stream,
-                &context,
+                context,
                 StatementTemplateResources {
                     type_interner,
                     expression_builder,
@@ -587,30 +634,20 @@ pub(crate) fn parse_function_body_statements(
             continue;
         }
 
-        // Match-arm bodies end when the next line-initial arm header or `else` is reached.
-        // Same-line accidental second arms are rejected here before statement dispatch.
-        if context.kind == ContextKind::MatchArm {
-            if token_index_starts_match_arm_header(token_stream, token_stream.position()) {
-                break;
-            }
+        if let Some(operator) = super::channels::send_operator(token_stream)? {
+            token_stream.set_position(operator)?;
+            return Err(super::channels::channel_operation(token_stream, false));
+        }
 
-            // A `name:` header is either a declared region or an arm that used the wrong
-            // separator. This scan cannot tell them apart, and a match body accepts `=>` only,
-            // so stop here and let the match parser name the missing arm separator.
-            if current_token_starts_colon_separated_arm_header(token_stream) {
-                break;
-            }
-
-            if token_stream.current_tag() != TokenTag::ELSE
-                && let Some(arm_anchor) = same_line_match_arm_anchor(token_stream)
-            {
-                return Err(statement_dispatch_error(
-                    choices_control_flow::invalid_match_arm(
-                        InvalidMatchArmReason::ArmMustStartNewLine,
-                        Some(arm_anchor),
-                    ),
-                ));
-            }
+        // Arm owners consume their own markers and diagnose misplaced siblings.
+        if matches!(
+            context.kind,
+            ContextKind::MatchArm | ContextKind::Branch | ContextKind::CatchHandler
+        ) && matches!(
+            current_tag,
+            TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE
+        ) {
+            break;
         }
 
         if let Some(diagnostic) = classify_deferred_declared_region_header(token_stream) {
@@ -622,7 +659,7 @@ pub(crate) fn parse_function_body_statements(
             && token_stream.peek_next_tag() == Some(TokenTag::SYMBOL)
             && let Some(multi_bind) = parse_multi_bind_statement(
                 token_stream,
-                &mut context,
+                context,
                 type_interner,
                 expression_builder,
                 const_values,
@@ -646,8 +683,8 @@ pub(crate) fn parse_function_body_statements(
             // Symbol statements (declarations, assignments, calls)
             TokenTag::SYMBOL => parse_symbol_statement(
                 token_stream,
-                &mut draft,
-                &mut context,
+                draft,
+                context,
                 type_interner,
                 expression_builder,
                 const_values,
@@ -657,8 +694,8 @@ pub(crate) fn parse_function_body_statements(
 
             TokenTag::THIS => parse_this_statement(
                 token_stream,
-                &mut draft,
-                &mut context,
+                draft,
+                context,
                 type_interner,
                 expression_builder,
                 const_values,
@@ -671,8 +708,8 @@ pub(crate) fn parse_function_body_statements(
                 if token_stream.current_tag() == TokenTag::THIS {
                     parse_this_statement(
                         token_stream,
-                        &mut draft,
-                        &mut context,
+                        draft,
+                        context,
                         type_interner,
                         expression_builder,
                         const_values,
@@ -682,8 +719,8 @@ pub(crate) fn parse_function_body_statements(
                 } else {
                     parse_symbol_statement(
                         token_stream,
-                        &mut draft,
-                        &mut context,
+                        draft,
+                        context,
                         type_interner,
                         expression_builder,
                         const_values,
@@ -703,25 +740,62 @@ pub(crate) fn parse_function_body_statements(
                 .into());
             }
 
-            // Deferred keyword-led semantic scopes
-            TokenTag::CHECKED => {
-                return Err(statement_dispatch_error(deferred_block_error(
+            TokenTag::OPEN_CURLY => {
+                let opening = scope_opening_at(
                     token_stream,
-                    &mut *string_table,
-                    "checked",
-                    DeferredFeatureReason::CheckedBlock,
-                )));
+                    token_stream.position(),
+                    SourceScopeConstruct::PlainScope,
+                )?;
+                token_stream.advance();
+                let child = match context.suspended_statement_scope() {
+                    Some(saved) => saved,
+                    None => context.new_child_control_flow(
+                        ContextKind::PlainScope,
+                        string_table,
+                        path_fork,
+                    )?,
+                };
+                let scope = child.scope;
+                let parsed = parse_function_body_statements(
+                    token_stream,
+                    child,
+                    Some(opening),
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    warnings,
+                    string_table,
+                    path_fork,
+                )?;
+                token_stream.advance();
+                let span = opening.label_span;
+                let body = match parsed {
+                    ParsedBody::Draft(inner) if inner.has_pending() => {
+                        let pending = context.register_numeric_continuation(
+                            NumericContinuation::Construct(Box::new(DeferredConstruct::Scope {
+                                body: DeferredBody {
+                                    draft: inner,
+                                    scope,
+                                },
+                                span,
+                            })),
+                        )?;
+                        draft.push_pending(pending);
+                        continue;
+                    }
+                    ParsedBody::Draft(inner) => inner.into_nodes_for_host("a plain scope")?,
+                    ParsedBody::Complete(nodes) => nodes,
+                };
+                draft.push_node(AstNode {
+                    kind: NodeKind::LexicalScope { body },
+                    span: Some(span),
+                    scope,
+                });
             }
 
-            TokenTag::ASYNC => {
-                return Err(statement_dispatch_error(deferred_block_error(
-                    token_stream,
-                    &mut *string_table,
-                    "async",
-                    DeferredFeatureReason::AsyncBlock,
-                )));
+            TokenTag::CHANNEL_SEND | TokenTag::CHANNEL_RECEIVE => {
+                return Err(super::channels::channel_operation(token_stream, true));
             }
-
             // Control flow
             TokenTag::LOOP => {
                 token_stream.advance();
@@ -735,7 +809,7 @@ pub(crate) fn parse_function_body_statements(
                     warnings,
                     string_table,
                     path_fork,
-                    &mut draft,
+                    draft,
                 )?;
             }
 
@@ -745,28 +819,23 @@ pub(crate) fn parse_function_body_statements(
                 create_branch(
                     token_stream,
                     context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
-                    &context.kind,
                     type_interner,
                     expression_builder,
                     const_values,
                     warnings,
                     string_table,
                     path_fork,
-                    &mut draft,
+                    draft,
                 )?;
             }
 
             TokenTag::ELSE => {
-                if context.kind == ContextKind::Branch || context.kind == ContextKind::MatchArm {
-                    break;
-                } else {
-                    return Err(statement_dispatch_error(
-                        choices_control_flow::invalid_control_flow_statement(
-                            InvalidControlFlowStatementReason::ElseOutsideIfOrMatch,
-                            Some(token_stream.current_span()),
-                        ),
-                    ));
-                }
+                return Err(statement_dispatch_error(
+                    choices_control_flow::invalid_control_flow_statement(
+                        InvalidControlFlowStatementReason::ElseOutsideIfOrMatch,
+                        Some(token_stream.current_span()),
+                    ),
+                ));
             }
 
             // Whitespace
@@ -778,8 +847,8 @@ pub(crate) fn parse_function_body_statements(
             TokenTag::ASSERT => {
                 parse_assert_statement(
                     token_stream,
-                    &mut draft,
-                    &context,
+                    draft,
+                    context,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -791,8 +860,8 @@ pub(crate) fn parse_function_body_statements(
             TokenTag::RETURN | TokenTag::RETURN_BANG => {
                 parse_return_statement(
                     token_stream,
-                    &mut draft,
-                    &context,
+                    draft,
+                    context,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -888,7 +957,7 @@ pub(crate) fn parse_function_body_statements(
                 // path with no continuation.
                 let values = parse_retained_produced_values(ProducedValuesParseInput {
                     token_stream,
-                    context: &context,
+                    context,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -938,44 +1007,25 @@ pub(crate) fn parse_function_body_statements(
                 }
             }
 
-            // Scope terminators
-            TokenTag::END => match context.kind {
-                ContextKind::Expression => {
-                    return Err(statement_dispatch_error(unexpected_scope_close(
-                        UnexpectedScopeCloseContext::Expression,
-                        token_stream,
-                    )));
-                }
-
-                ContextKind::Template | ContextKind::ConstTemplate => {
-                    return Err(statement_dispatch_error(unexpected_scope_close(
-                        UnexpectedScopeCloseContext::Template,
-                        token_stream,
-                    )));
-                }
-
-                // Neither an entry nor the outermost function body is closed by `;`.
-                ContextKind::Module | ContextKind::Function => {
-                    return Err(statement_dispatch_error(unexpected_scope_close(
-                        UnexpectedScopeCloseContext::TopLevel,
-                        token_stream,
-                    )));
-                }
-
-                ContextKind::MatchArm => break,
-
-                // Every other body kind consumes its own `;`, so this is the one owner of that
-                // closer's placement and trailing content.
-                _ => {
-                    if let Some(opening) = body_opening
-                        && let Some(diagnostic) = scope_closer_layout_error(token_stream, opening)
-                    {
-                        return Err(statement_dispatch_error(diagnostic));
+            // The caller owns the closer. A root callable is already bounded by its header.
+            TokenTag::CLOSE_CURLY
+                if body_opening.is_some() || context.kind == ContextKind::MatchArm =>
+            {
+                break;
+            }
+            TokenTag::END => {
+                let position = match context.kind {
+                    ContextKind::Expression => UnexpectedScopeCloseContext::Expression,
+                    ContextKind::Template | ContextKind::ConstTemplate => {
+                        UnexpectedScopeCloseContext::Template
                     }
-                    token_stream.advance();
-                    break;
-                }
-            },
+                    _ => UnexpectedScopeCloseContext::TopLevel,
+                };
+                return Err(statement_dispatch_error(unexpected_scope_close(
+                    position,
+                    token_stream,
+                )));
+            }
 
             // Header parsing owns each line-start direct `[...]` fragment as page or builder-slot
             // metadata, and runtime fragments are marked with `~` and handled above. Any template
@@ -986,7 +1036,7 @@ pub(crate) fn parse_function_body_statements(
                 let template_span = Some(token_stream.current_span());
                 parse_statement_template(
                     token_stream,
-                    &context,
+                    context,
                     StatementTemplateResources {
                         type_interner,
                         expression_builder,
@@ -1007,12 +1057,7 @@ pub(crate) fn parse_function_body_statements(
 
             // End of file
             TokenTag::EOF => {
-                // An authored block body closes with `;`. Reaching the file end inside one means
-                // that block was never closed, so the statements before it must not publish as if
-                // the body had ended normally.
                 if let Some(opening) = body_opening {
-                    // The last `;` after this opener closed the innermost child scope. It is
-                    // exact here because this body is the innermost open scope at end of file.
                     let inner_closer = last_child_closer_span(token_stream, opening.opener);
                     return Err(statement_dispatch_error(
                         token_lexical::unclosed_source_scope(
@@ -1038,8 +1083,8 @@ pub(crate) fn parse_function_body_statements(
                 // and a numeric-dependent statement records its retained continuation there.
                 push_statement_expression(
                     token_stream,
-                    &mut draft,
-                    &context,
+                    draft,
+                    context,
                     type_interner,
                     expression_builder,
                     const_values,
@@ -1078,62 +1123,5 @@ pub(crate) fn parse_function_body_statements(
         }
     }
 
-    // A constraint attached to the body's final statement must still record its boundary when the
-    // loop ends without another iteration.
-    if let Some(pending) = pending_statement_constraints.take() {
-        finish_pending_statement_constraints(&mut context, token_stream, pending);
-    }
-
-    // Numeric-dependent statements complete here for an independent body root: it is the only
-    // owner of the body's construction state, and no later stage may observe a pending origin,
-    // recipe or suspended statement. A nested body shares its enclosing root's domain, so it
-    // returns its authored-order draft and the enclosing construct resumes it.
-    warnings.extend(context.take_emitted_warnings());
-    if !context.is_numeric_body_root() {
-        return Ok(ParsedBody::Draft(draft));
-    }
-
-    let completed = complete_numeric_body(
-        draft,
-        &context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    );
-
-    // Completion may emit trailing diagnostics from resumed positions (for example a retained
-    // match arm whose duplicate value only existed after the subject type was selected). They
-    // belong to the same root context and follow the parse-time warnings above, and a failing
-    // completion must still deliver the warnings emitted before its error.
-    warnings.extend(context.take_emitted_warnings());
-
-    let body_nodes = completed?;
-
-    // Only completed callable bodies prove infallibility. Branch/loop bodies and unresolved
-    // recursive edges cannot close the callee's failure contract on their own.
-    if context
-        .enclosing_callable
-        .as_deref()
-        .is_some_and(|contract| {
-            contract.owner == EnclosingCallableOwner::Function && contract.error_type.is_none()
-        })
-        && context.active_generic_type_context().is_none()
-        && let Some(functions) = &context.known_infallible_functions
-    {
-        let facts = pending_function_failure_facts(
-            &body_nodes,
-            &context.template_ir_store.borrow(),
-            &*expression_builder,
-        )?;
-        if !facts.body.summary.has_pending_implicit()
-            && facts.body.summary.summary.first_typed.is_none()
-            && facts.assertion_message_calls.is_empty()
-        {
-            functions.borrow_mut().insert(context.scope);
-        }
-    }
-
-    Ok(ParsedBody::Complete(body_nodes))
+    Ok(())
 }

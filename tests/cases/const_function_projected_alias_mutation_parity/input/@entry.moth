@@ -108,23 +108,23 @@ logic_detaches #{  -> I32:
     flag = flags.get(0) catch then true
     answer = flag and true
     removed = ~flags.remove(0) catch then true
-    if answer or removed:
+    if answer or removed {
         return 1
-    ;
+    }
     return 2
 }
 
 iteration_cells #{  -> I32:
     first ~= [0]
     second ~= [0]
-    loop 0 to 2 |index|:
+    loop 0 to 2 |index| {
         local ~= [1]
-        if index is 0:
+        if index is 0 {
             ~first = local
-        else
+        else:
             ~second = local
-        ;
-    ;
+        }
+    }
     ~first.push(2)
     return first.length() * 10 + second.length()
 }

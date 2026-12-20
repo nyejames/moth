@@ -25,9 +25,9 @@ render_structs_and_collections {  -> String:
 
     empty_len = empty.length()
     numbers_len = numbers.length()
-    first_name = names.get(0) catch:
+    first_name = names.get(0) catch {
         then "none"
-    ;
+    }
     matrix_rows = matrix.length()
 
     return [:structs_and_collections p1=[p1.x]-[p1.y] person=[person.name]-[person.age] p2=[p2.x]-[p2.y] lens=[empty_len]-[numbers_len]-[matrix_rows] first_name=[first_name]]

@@ -520,9 +520,9 @@ extra {priya ~Holder, rob ~Holder :
     ~rob.n = 29
 }
 conditional {priya ~Holder, rob ~Holder, run Bool :
-    if run:
+    if run {
         writer(~priya, ~rob)
-    ;
+    }
 }
 mixed {priya ~Holder, rob ~Holder, marker ~Marker :
     mixed_writer(~priya, ~rob, ~marker)
@@ -1108,8 +1108,8 @@ replace {pair ~Pair :
     ~pair.left.n = 23
 }
 stop {  -> !:
-    loop true:
-    ;
+    loop true {
+    }
 }
 failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
     replace(~pair)
@@ -1464,16 +1464,16 @@ fn assert_replacement_and_result(
 const PENDING_ALIAS_STASH: &str = r#"
 stash {flag Bool, delay Bool, target ~Holder, child [I32]  -> Holder?:
     writer ~= [0]
-    if flag:
+    if flag {
         missing ~= pick()?
         ~writer = missing.items
-    else
-        if delay:
+    else:
+        if delay {
             ~writer = [1]
-        else
+        else:
             ~writer = [2]
-        ;
-    ;
+        }
+    }
     ~writer = target.items
     ~writer = child
     return target
@@ -3008,7 +3008,7 @@ fn sparse_forward_skips_unrelated_diamonds() {
     source.push_str(&format!("\nchoose {{{params} :\n"));
     for i in 0..DIAMONDS {
         source.push_str(&format!(
-            "    if take_{i}:\n        ~target_{i}.items = [2, 3]\n    ;\n"
+            "    if take_{i} {{\n        ~target_{i}.items = [2, 3]\n    }}\n"
         ));
     }
     source.push_str("}\n");
@@ -3052,12 +3052,12 @@ fn sparse_compaction_preserves_the_join_before_visibility_narrowing() {
         r#"
 Holder = |items [I32]|
 choose {target ~Holder, take Bool, step Bool, hidden I32, entry_only I32, incoming [I32] :
-    if take:
+    if take {
         ~target.items = incoming
-    ;
-    if step:
+    }
+    if step {
         ignored = 0
-    ;
+    }
 }
 "#,
     );
@@ -3242,12 +3242,12 @@ nothing {  -> Box?:
 
 stash {flag Bool, box ~Box, incoming [I32]  -> [I32]:
     writer ~= [0]
-    if flag:
+    if flag {
         maybe = nothing()
-        if maybe is |found|:
+        if maybe is |found| {
             ~writer = found.items
-        ;
-    ;
+        }
+    }
     ~writer = box.items
     ~writer = incoming
     size = writer.length()
@@ -3306,17 +3306,17 @@ immediate {value I32  -> I32:
 }
 
 fallible {ok Bool, value I32  -> I32, Error!:
-    if ok:
+    if ok {
         return value
-    ;
+    }
     return! Error("failure")
 }
 
 stop {dest ~I32, value ~I32  -> !:
     ~dest = value
-    loop true:
+    loop true {
         io.line([:[dest]])
-    ;
+    }
 }
 "#,
     );
@@ -3382,9 +3382,9 @@ fn terminating_call_uses_executed_retention_without_a_lane() {
     let leaf = r#"
 link_forever {dest ~I32, value ~I32  -> !:
     ~dest = value
-    loop true:
+    loop true {
         io.line([:[dest]])
-    ;
+    }
 }
 "#;
     let forward = r#"
@@ -3509,9 +3509,9 @@ return_operand {value ~I32  -> I32:
 Holder = |field I32|
 write_forever {dest ~Holder, value I32  -> !:
     ~dest.field = value
-    loop true:
+    loop true {
         io.line([:[dest.field]])
-    ;
+    }
 }
 retarget {stale ~Holder, executed ~Holder, value I32  -> !:
     ~stale = executed
@@ -3575,9 +3575,9 @@ token {{  -> I32:
 }}
 save_forever {{saved ~Saved, incoming ~{ty}  -> !:
     ~saved.payload = Outer(Inner({inner}), {token})
-    loop true:
+    loop true {{
         io.line([:[saved.payload.inner.items{saved}]])
-    ;
+    }}
 }}
 outer {{  -> !:
     saved ~= Saved(Outer(Inner({initial}), 0))
@@ -3648,21 +3648,21 @@ Item = |value I32|
 Good = |value I32|
 Bad = |value I32|
 gate {value Item, permit ~I32  -> I32!:
-    if permit is 0:
+    if permit is 0 {
         return! permit
-    ;
+    }
     return
 }
 stop {  -> !:
-    loop true:
+    loop true {
         io.line("bottom")
-    ;
+    }
 }
 relay {a Item, b Item, permit ~I32, good ~Good, bad ~Bad  -> Item:
-    gate(a, ~permit) catch:
+    gate(a, ~permit) catch {
         ~bad.value = 2
         return b
-    ;
+    }
     ~good.value = 1
     stop()
 }

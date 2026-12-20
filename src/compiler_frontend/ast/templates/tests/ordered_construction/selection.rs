@@ -213,25 +213,149 @@ fn retained_casts_use_the_selected_call_result_in_required_templates() {
 }
 
 #[test]
-fn module_constant_rejects_value_blocks_before_entering_either_arm() {
+fn module_constant_value_blocks_execute_only_selected_paths() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
-        for declaration in [
-            "out #String = if true then [:x[label()]] else \"other\"",
-            "out #String = if false then \"other\" else [:x[label()]]",
-            "out #String = if true then \"other\" else false",
-            "value #I32 = 0\nout #= if value is:\n    0 => then \"x\"\n    else => then \"other\"\n;",
+        for (initializer, expected, calls) in [
+            ("if gate(3) then divide(4) else divide(0)", 3, 2),
+            (
+                "if gate(3) {\n    n I32 = divide(4)\n    then divide(n)\nelse:\n    then divide(0)\n}",
+                4,
+                3,
+            ),
+            (
+                "if divide(3) {\n    case 4 if gate(1): then divide(4)\n    case 4: then divide(0)\n    else: then 0\n}",
+                3,
+                3,
+            ),
+            (
+                "if {\n    case gate(12): then divide(0)\n    case gate(3): then divide(4)\n    case gate(0): then 0\n    else: then divide(0)\n}",
+                3,
+                3,
+            ),
+            (
+                "if item {\n    case none: then divide(0)\n    case |number|: then divide(number)\n}",
+                4,
+                1,
+            ),
         ] {
-            let source = format!("{methods}label #{{-> String: return \"K\"}}\n{declaration}\n");
-            let failure = parse_single_file_ast_diagnostic(&source);
-            assert_eq!(ast_error_count(&failure), 1, "{source}");
-            let diagnostic = assert_ast_diagnostic(
-                &failure,
-                "MOTH-RULE-0053",
-                Some("compile_time_evaluation_error.module_constant_value_block"),
+            let source = format!(
+                "{methods}divide #{{n I32 -> I32: return 12 // n}}\n\
+                 gate #{{n I32 -> Bool: return n < 4}}\n\
+                 item #I32? = 3\n\
+                 out #= {initializer}\nresult = out\n"
             );
-            assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "if", 2);
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_eq!(folded_result_i32(&ast), i32_value(expected), "{source}");
+            assert_eq!(
+                ast.const_values.execution_meter().borrow().entered_calls,
+                calls,
+                "{source}"
+            );
         }
     }
+}
+
+#[test]
+fn module_constant_value_blocks_validate_inactive_arms() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        for initializer in [
+            "if true then 1 else \"wrong\"",
+            "if 1 {\n    case 1: then 1\n    else: then \"wrong\"\n}",
+            "if {\n    case true: then 1\n    case false: then \"wrong\"\n    else: then 2\n}",
+        ] {
+            let source = format!("{methods}out #I32 = {initializer}\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_eq!(ast_error_count(&failure), 1, "{source}");
+            let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+            assert_inline_span_at_marker(
+                ast_error_primary_span(diagnostic),
+                &source,
+                "\"wrong\"",
+                "\"wrong\"".len(),
+            );
+        }
+    }
+}
+
+#[test]
+fn module_constant_value_blocks_fold_selected_map_members() {
+    let source = "key #String = \"visible\"\n\
+        value #I32 = 42\n\
+        out #[String = I32] = if true {\n\
+            then [key = value]\n\
+        else:\n\
+            then [=]\n\
+        }\n\
+        result = out\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::Map(entries) = folded_result(&ast) else {
+        panic!("expected one folded map");
+    };
+    let [entry] = entries.as_slice() else {
+        panic!("expected one selected map entry");
+    };
+    assert!(matches!(ast.const_values.payload(entry.key),
+        Some(ConstValuePayload::String(ConstStringValue::Text(text))) if strings.resolve(*text) == "visible"));
+    assert_i32_items(&ast.const_values, &[entry.value], &[42]);
+}
+
+#[test]
+fn module_constant_value_blocks_reject_keys_that_collide_during_execution() {
+    let source = "key #{-> I32: return 1}\n\
+        out #[I32 = I32] = if true then [key() = 10, 1 = 20] else [=]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0033",
+        Some("invalid_map_literal.duplicate_known_key"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "1 = 20", 1);
+}
+
+#[test]
+fn module_constant_value_blocks_prepare_templates_with_live_and_nested_bindings() {
+    let source = "gate #{-> Bool: return true}\n\
+        id #{text String -> String: return text}\n\
+        words #[String] = [\"a\"]\n\
+        out #String = if true {\n\
+            enabled Bool = gate()\n\
+            disabled Bool = not enabled\n\
+            items [I32] = [1]\n\
+            then [if enabled and items.length() > 0:[loop disabled:no][loop words |s|:[id([:x[s]])]]]\n\
+        else:\n\
+            then [loop words |s|:[id([:y[s]])]]\n\
+        }\n\
+        result = out\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected a folded string");
+    };
+    assert_eq!(strings.resolve(*text), "xa");
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+}
+
+#[test]
+fn module_constant_preserves_branch_progress_across_directive_waits() {
+    let source = "Record = |value I32|\n\
+        gate #{-> Bool: return true}\n\
+        out #I32 = if gate() {\n\
+            $todo Record(3).note()\n\
+            first [I32] = [[:[10][from key = [Record(3).first_value()]]]:]\n\
+            {\n\
+                second [I32] = [[:[20][from key = [Record(5).second_value()]]]:]\n\
+                then first.length() + second.length()\n\
+            }\n\
+        else:\n\
+            then 0\n\
+        }\n\
+        first_value #{this Record -> I32: return this.value}\n\
+        second_value #{this Record -> I32: return this.value}\n\
+        note #{this Record -> String: return \"checked\"}\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(4));
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 4);
 }
 
 #[test]

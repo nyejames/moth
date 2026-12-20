@@ -19,12 +19,12 @@ render_complex_borrowing {  -> String:
     name_ref4 = name_ref3
 
     scope_msg ~= [:no branch]
-    if user_active:
+    if user_active {
         local_name_ref = name_ref4
         local_score_ref = user_score
         ~scope_msg = [:[local_name_ref] has score [local_score_ref]]
         ~user_score = user_score + 10
-    ;
+    }
 
     final_name = name_ref1
     final_score = user_score

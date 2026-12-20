@@ -209,8 +209,8 @@ impl<'scope> PreparationWalk<'scope> {
             // parent loop is assembled. Check those uses in the lexical scope.
             slot_captures: source_scope
                 .into_iter()
-                .flat_map(ScopeContext::slot_loop_bindings)
-                .map(|(id, span)| (id, Some(span)))
+                .flat_map(ScopeContext::template_loop_bindings)
+                .filter(|(_, slot_header)| slot_header.is_some())
                 .collect(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
@@ -1165,6 +1165,7 @@ impl PreparationWalk<'_> {
             required_casts: deferred,
             typed_operations: role.presence_only
                 || prepared.is_some()
+                || deferred && !nested_template_binding_paths.is_empty()
                 || ordered && self.source_scope.is_some_and(ScopeContext::is_const_body),
         };
         let mut nested_facts = PreparationFacts::const_value();
@@ -1356,11 +1357,13 @@ impl PreparationWalk<'_> {
                     self.expressions.view(*condition)?,
                     self.const_values,
                 );
-                // A pending call has a typed Bool before it has a value. The selected
-                // fold reports a true conditional loop after the callee executes.
+                // Calls and live bindings have a typed Bool before they have a value.
+                // The selected fold diagnoses a true loop after resolving the condition.
                 let pending_condition = condition_value.is_none()
                     && facts.const_evaluable
-                    && self.has_required_call_site(view, *condition, role)?;
+                    && (self.mode == TemplatePreparationMode::ConstRequired
+                        && !loop_binding_paths.is_empty()
+                        || self.has_required_call_site(view, *condition, role)?);
                 let diagnostic = match condition_value {
                     None if pending_condition => None,
                     Some(false) => None,

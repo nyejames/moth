@@ -62,7 +62,7 @@ run {id String  -> String, Error!:
     return "expanded_canvas_ok"
 }
 
-result = run("game") catch:
+result = run("game") catch {
     then "expanded_canvas_error"
-;
+}
 io.line([: [result]])

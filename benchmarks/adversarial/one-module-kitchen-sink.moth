@@ -34,7 +34,7 @@ Status ::
 
 -- Trait
 DESCRIBED must:
-    describe |This| -> String
+    describe {This -> String}
 ;
 
 -- Receiver methods (one trait method name per file, so Point owns describe)
@@ -86,34 +86,34 @@ slot_shell #= [:
 title_insert #= [in title: Kitchen Sink]
 
 status_badge {status Status  -> String:
-    if status is:
-        Pending => return [: <span>pending</span>]
-        Running => return [: <span>running</span>]
-        Done(label) => return [: <span>[label]</span>]
-        Failed(code) => return [: <span>error [code]</span>]
-    ;
+    if status {
+        case Pending: return [: <span>pending</span>]
+        case Running: return [: <span>running</span>]
+        case Done(label): return [: <span>[label]</span>]
+        case Failed(code): return [: <span>error [code]</span>]
+    }
     return "unknown"
 }
 
 -- Collection and map helpers
 build_points {  -> [Point]:
     points ~[Point] = []
-    loop 0 to 8 |i|:
+    loop 0 to 8 |i| {
         x = i / 1
         y = x * x
         ~points.push(Point(x, y))
-    ;
+    }
     return points
 }
 
 score_total {scores ~[String = I32]  -> I32:
     map_size = scores.length
-    removed = ~scores.remove("key-0") catch:
+    removed = ~scores.remove("key-0") catch {
         then 0
-    ;
-    value = scores.get("key-1") catch:
+    }
+    value = scores.get("key-1") catch {
         then 0
-    ;
+    }
     return map_size * 10 + value + removed
 }
 
@@ -157,9 +157,9 @@ run_kitchen_sink { :
 
     -- Collections and maps
     points = build_points()
-    first_point = points.get(0) catch:
+    first_point = points.get(0) catch {
         then Point(0.0, 0.0)
-    ;
+    }
     measure_sum = first_point.measure()
     scores ~[String = I32] = ["key-0" = 0, "key-1" = 10, "key-2" = 20, "key-3" = 30]
     total = score_total(~scores)
@@ -177,9 +177,9 @@ run_kitchen_sink { :
 
     -- Render plan churn via repeated composition
     output ~= [: <div>]
-    loop 0 to 5 |i|:
+    loop 0 to 5 |i| {
         ~output = [: [output]<p>line [i]</p>]
-    ;
+    }
     ~output = [: [output]</div>]
     io.line([: [output] ])
 

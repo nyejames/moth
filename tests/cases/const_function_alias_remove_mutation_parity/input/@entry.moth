@@ -6,9 +6,9 @@ Removed = |
 remove_case #{  -> Removed:
     values ~= [1, 2]
     writer ~= values
-    removed = ~writer.remove(0) catch:
+    removed = ~writer.remove(0) catch {
         then 0
-    ;
+    }
     return Removed(
         length = values.length(),
         removed = removed,
@@ -18,9 +18,9 @@ remove_case #{  -> Removed:
 runtime_remove {  -> Removed:
     values ~= [1, 2]
     writer ~= values
-    removed = ~writer.remove(0) catch:
+    removed = ~writer.remove(0) catch {
         then 0
-    ;
+    }
     return Removed(
         length = values.length(),
         removed = removed,
@@ -50,20 +50,20 @@ runtime_detached {  -> I32:
 const_shrinking #{  -> I32:
     values ~= [1, 2, 3]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
         removed = ~values.remove(0) catch then 0
-    ;
+    }
     return visits * 10 + values.length()
 }
 
 runtime_shrinking {  -> I32:
     values ~= [1, 2, 3]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
         removed = ~values.remove(0) catch then 0
-    ;
+    }
     return visits * 10 + values.length()
 }
 

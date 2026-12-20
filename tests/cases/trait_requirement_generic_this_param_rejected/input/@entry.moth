@@ -3,5 +3,5 @@ Box type T = |
 |
 
 WRAPPER must:
-    wrap |This, values Box of This|
+    wrap {This, values Box of This}
 ;

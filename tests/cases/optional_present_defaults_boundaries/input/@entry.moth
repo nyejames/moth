@@ -2,11 +2,11 @@
 guest #= "guest"
 
 show_optional {value String?  -> String:
-    description = if value is:
-        none => then "ABSENT"
-        "" => then "EMPTY"
-        |text| => then text
-    ;
+    description = if value {
+        case none: then "ABSENT"
+        case "": then "EMPTY"
+        case |text|: then text
+    }
     return description
 }
 
@@ -44,10 +44,10 @@ label {this NamedProfile, greeting String? = guest  -> String:
 }
 
 format_optional_u8 {value U8?  -> String:
-    text String = if value is:
-        none => then "ABSENT"
-        |payload| => then cast payload
-    ;
+    text String = if value {
+        case none: then "ABSENT"
+        case |payload|: then cast payload
+    }
     return text
 }
 
@@ -56,10 +56,10 @@ render_u8 {value U8? = 255  -> String:
 }
 
 format_optional_dec {value Dec2?  -> String:
-    text String = if value is:
-        none => then "ABSENT"
-        |payload| => then cast payload
-    ;
+    text String = if value {
+        case none: then "ABSENT"
+        case |payload|: then cast payload
+    }
     return text
 }
 

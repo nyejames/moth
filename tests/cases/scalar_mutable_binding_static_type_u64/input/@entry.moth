@@ -12,10 +12,10 @@ limit U64 = 10
 count ~= 1
 ~count += step
 before_text = receive_u64(count)
-if steady:
+if steady {
     ~count = copy limit
     ~count += step
-;
+}
 after_text = receive_u64(count)
 
 ~[:scalar mutable binding before=[before_text] after=[after_text]]

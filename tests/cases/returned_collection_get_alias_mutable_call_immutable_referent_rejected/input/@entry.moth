@@ -13,9 +13,9 @@ overwrite {rows [[I32]]  -> I32:
     pair ~= Pair(first = data)
     writer ~[I32] = [0]
     ~writer = pair.first
-    ~writer = first(rows) catch:
+    ~writer = first(rows) catch {
         then [7]
-    ;
+    }
     ~writer.push(4)
     return rows.length()
 }

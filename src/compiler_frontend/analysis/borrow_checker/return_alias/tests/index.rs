@@ -69,9 +69,9 @@ fn a_unique_ordinary_entry_writer_needs_no_use_site_index() {
         r#"
 relay {take Bool  -> I32:
     before ~= 7
-    if take:
+    if take {
         return before
-    ;
+    }
     return before
 }
 "#,
@@ -109,9 +109,9 @@ fn reaching_writer_respects_the_use_position_and_invoke_arm() {
     let fixture = ResultFixture::new(
         r#"
 gate {fail Bool  -> I32, Error!:
-    if fail:
+    if fail {
         return! Error("no result")
-    ;
+    }
     return 9
 }
 
@@ -244,9 +244,9 @@ fn reaching_writer_keeps_map_members_and_intrinsic_results_on_their_own_edges() 
         r#"
 relay {scores [String = I32]  -> I32:
     present = scores.contains("key")
-    if present:
+    if present {
         return scores.get("key") catch then 0
-    ;
+    }
     return 0
 }
 "#,
@@ -316,7 +316,7 @@ fn demanded_writer_frontier_ignores_independent_diamonds() {
         for i in 0..width {
             writeln!(
                 source,
-                "    if b{i}:\n        noise{i} ~= 0\n        ~noise{i} = {i}\n    ;"
+                "    if b{i} {{\n        noise{i} ~= 0\n        ~noise{i} = {i}\n    }}"
             )
             .unwrap();
         }
@@ -384,11 +384,11 @@ fn branch_writers_feed_the_result_and_projected_store() {
 Cell = |item I32|
 relay {take Bool, left I32, right I32, holder ~Cell  -> I32:
     chosen ~= 0
-    if take:
+    if take {
         ~chosen = left
-    else
+    else:
         ~chosen = right
-    ;
+    }
     ~holder.item = chosen
     return chosen
 }
@@ -463,7 +463,7 @@ fn independently_varying_stores_keep_one_transfer_support_per_diamond() {
             ));
             writeln!(
                 body,
-                "    if choose{i}:\n        ~holder{i}.field = left{i}\n    else\n        ~holder{i}.field = right{i}\n    ;"
+                "    if choose{i} {{\n        ~holder{i}.field = left{i}\n    else:\n        ~holder{i}.field = right{i}\n    }}"
             )
             .unwrap();
         }
@@ -508,12 +508,12 @@ fn reaching_writer_frontier_closes_a_loop_carried_writer() {
         r#"
 relay {take Bool, value ~I32  -> I32:
     again ~= 0
-    loop again < 1:
-        if take:
+    loop again < 1 {
+        if take {
             ~value = 7
-        ;
+        }
         ~again = 1
-    ;
+    }
     return value
 }
 "#,
@@ -555,11 +555,11 @@ fn nested_store_reaches_both_branch_installed_holders() {
 Item = |text String|
 Holder = |item Item|
 relay {take Bool, holder ~Holder, left ~Item, right ~Item, marker String :
-    if take:
+    if take {
         ~holder.item = left
-    else
+    else:
         ~holder.item = right
-    ;
+    }
     ~holder.item.text = marker
 }
 "#,
@@ -583,11 +583,11 @@ Item = |text String|
 Holder = |item Item|
 relay {holder ~Holder, incoming ~Item, marker String :
     again ~= 0
-    loop again < 1:
+    loop again < 1 {
         ~holder.item = incoming
         ~holder.item.text = marker
         ~again = 1
-    ;
+    }
 }
 "#,
     );
@@ -630,11 +630,11 @@ Holder = |item Item|
 Outer = |inner Holder|
 relay {outer ~Outer, incoming ~Item, marker String :
     again ~= 0
-    loop again < 1:
+    loop again < 1 {
         ~outer.inner.item.text = marker
         ~outer.inner.item = incoming
         ~again = 1
-    ;
+    }
 }
 "#,
     );
@@ -694,20 +694,20 @@ LeftHolder = |items [I32]|
 RightHolder = |items [Bool]|
 
 independent {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
-    if a:
+    if a {
         ~left.items = xs
-    ;
-    if b:
+    }
+    if b {
         ~right.items = ys
-    ;
+    }
     return left.items, right.items
 }
 
 coupled {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
-    if a:
+    if a {
         ~left.items = xs
         ~right.items = ys
-    ;
+    }
     return left.items, right.items
 }
 
@@ -811,13 +811,13 @@ pending {  -> I32:
 }
 
 choose {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
-    if take_left:
+    if take_left {
         ~left.items = [1]
         result = pending()
-    ;
-    if take_right:
+    }
+    if take_right {
         ~right.items = [2]
-    ;
+    }
 }
 "#;
     let fixture = ResultFixture::new(source);
@@ -845,9 +845,9 @@ choose {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
 fn sparse_recursive_revisits_count_snapshot_rows_only_once() {
     let source = r#"
 recur {take Bool, value I32  -> I32:
-    if take:
+    if take {
         return value
-    ;
+    }
     return recur(true, value)
 }
 "#;
@@ -871,9 +871,9 @@ ordinary {value I32  -> I32:
 }
 
 fallible {take Bool  -> I32, Error!:
-    if take:
+    if take {
         return 1
-    ;
+    }
     return! Error("no result")
 }
 
@@ -1434,11 +1434,11 @@ store {holder ~Holder, item String :
 }
 
 relay {holder ~Holder, left String, right String, choose Bool  -> Pack:
-    if choose:
+    if choose {
         store(~holder, left)
-    else
+    else:
         store(~holder, right)
-    ;
+    }
     return provide(holder.item)
 }
 "#,
@@ -1561,9 +1561,9 @@ Pack = |item String, items [String]|
 $export
 provide {branch Bool, dst ~I32, left String, right String, spare String  -> Pack, Pack, String, I32!:
     ~dst = 17
-    if branch:
+    if branch {
         return Pack(left, [left]), Pack(right, [right]), spare
-    ;
+    }
     return Pack(right, [right]), Pack(left, [left]), spare
 }
 "#,
@@ -1572,28 +1572,28 @@ provide {branch Bool, dst ~I32, left String, right String, spare String  -> Pack
 @donor Pack, provide
 relay {branch Bool, prefix ~Bool, dst ~I32, spare String, right String, left String  -> Pack, Pack, String, I32!:
     ~prefix = true
-    a, b, c = provide(branch, ~dst, left, right, spare) catch:
+    a, b, c = provide(branch, ~dst, left, right, spare) catch {
         return! 1
-    ;
+    }
     return a, b, c
 }
 
 projected {branch Bool, dst ~I32, spare String, right String, left String  -> String, [String], String, I32!:
-    a, b, c = provide(branch, ~dst, left, right, spare) catch:
+    a, b, c = provide(branch, ~dst, left, right, spare) catch {
         return! 1
-    ;
+    }
     return a.item, b.items, c
 }
 
 loop_carried {branch Bool, holder ~Pack, dst ~I32, left String, right String, spare String  -> String, I32!:
     again ~= 0
-    loop again < 1:
-        a, b, c = provide(branch, ~dst, left, right, spare) catch:
+    loop again < 1 {
+        a, b, c = provide(branch, ~dst, left, right, spare) catch {
             return! 1
-        ;
+        }
         ~holder.item = a.item
         ~again = 1
-    ;
+    }
     return holder.item
 }
 "#,

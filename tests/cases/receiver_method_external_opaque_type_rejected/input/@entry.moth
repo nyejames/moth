@@ -1,7 +1,7 @@
 @core/time Duration, duration_from_seconds
 
 DURATION_LABEL must:
-    label |This| -> String
+    label {This -> String}
 ;
 
 label {this Duration  -> String:

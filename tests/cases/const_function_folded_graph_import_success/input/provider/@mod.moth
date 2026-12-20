@@ -21,10 +21,10 @@ private_distinct #= make_distinct()
 $export
 read_private #{shared Bool  -> [[I32]]:
     -- Resolve the private constants in the retained body's own declaration scope.
-    if shared:
+    if shared {
         selected_shared #= private_shared
         return selected_shared
-    ;
+    }
     selected_distinct #= private_distinct
     return selected_distinct
 }

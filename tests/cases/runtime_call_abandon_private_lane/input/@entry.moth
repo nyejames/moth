@@ -9,10 +9,10 @@ later {value I32  -> I32:
 
 probe {value I32  -> I32:
     slot ~= 2
-    result = outer(~slot, later(value)) catch:
+    result = outer(~slot, later(value)) catch {
         ~slot = 3
         then 0
-    ;
+    }
     return slot
 }
 

@@ -162,7 +162,7 @@ fn preparation_rejects_malformed_and_reserved_names_in_schema_shapes() {
     let invalid_schemas = vec![
         (
             "reserved root field",
-            Schema::record(vec![Field::required("__LoOp", SchemaType::I32)]),
+            Schema::record(vec![Field::required("_WHEN", SchemaType::I32)]),
         ),
         (
             "fixed-width nominal name",
@@ -333,12 +333,12 @@ fn defaults_reject_reserved_names_with_the_invalid_default_projection() {
             Value::Choice {
                 qualifier: None,
                 variant: "Payload".into(),
-                fields: vec![("none".into(), Value::I32(1))],
+                fields: vec![("_Case".into(), Value::I32(1))],
             },
             vec![
                 PathSegment::Field("choice".into()),
                 PathSegment::Variant("Payload".into()),
-                PathSegment::Field("none".into()),
+                PathSegment::Field("_Case".into()),
             ],
         ),
     ];

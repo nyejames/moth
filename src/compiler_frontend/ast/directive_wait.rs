@@ -20,19 +20,39 @@ pub(crate) enum DirectiveFrame {
     Parameter(usize, Vec<PathId>),
     LoopScope(Box<ScopeContext<()>>),
     LoopPrefix(Box<super::statements::loop_headers::LoopPrefix>),
+    Predicate(Box<super::statements::if_headers::PredicateWait>),
+    Guard(Box<super::statements::match_headers::GuardWait>),
+    Decision(Box<super::statements::branching::DecisionWait>),
+    ValueDecision(Box<super::statements::value_production::receiver::ValueDecisionWait>),
+    InlineBranches(Box<super::statements::value_production::receiver::InlineBranchWait>),
     Expression(Box<ExpressionFrame>),
     Postfix {
         position: usize,
         receiver: super::expressions::expression_store::ExprId,
         span: Option<crate::compiler_frontend::source::SourceSpan>,
+        access: super::field_access::PostfixChainAccess,
         usage: super::field_access::StoredTemplateUse,
     },
     Arguments(Box<ArgumentFrame>),
     Collection(usize, Box<super::statements::collections::CollectionBuild>),
     Map(usize, Box<super::statements::collections::MapBuild>),
+    InitializerTemplate(Box<ScopeContext<()>>),
     Template(Box<TemplateFrame>),
     Head(Box<HeadFrame>),
     Body(Box<BodyFrame>),
+    StatementBody(Box<super::statements::body_dispatch::StatementBodyFrame>),
+    CatchHandler(Box<super::statements::fallible_handling::CatchHandlerFrame>),
+    InlineCatchHandler(Box<super::statements::fallible_handling::InlineCatchHandlerFrame>),
+    CatchExpression(Box<super::statements::fallible_handling::CatchExpressionFrame>),
+    RetainedCatchExpression(
+        Box<super::expressions::parse_expression::RetainedCatchExpressionFrame>,
+    ),
+    StatementLoop(Box<super::statements::loops::StatementLoopFrame>),
+    ProducedValues(Box<super::statements::value_production::parse_values::ProducedValuesFrame>),
+    LocalConstant(OwnedExpr, usize),
+    LocalDeclaration(Box<super::statements::declarations::LocalDeclarationFrame>),
+    SourceDirectiveOperand(OwnedExpr),
+    SourceDirectiveRun(Box<crate::compiler_frontend::style_directives::SourceDirectiveRunFrame>),
 }
 
 pub(crate) struct DirectiveWait {
@@ -41,7 +61,43 @@ pub(crate) struct DirectiveWait {
     pub(super) frames: Vec<DirectiveFrame>,
 }
 
+impl DirectiveWait {
+    pub(in crate::compiler_frontend) fn for_operand(
+        callees: Vec<PathId>,
+        operand: DirectiveFrame,
+    ) -> super::expressions::error::ExpressionParseError {
+        super::expressions::error::ExpressionParseError::DirectiveOperand(Box::new(Self {
+            scope: None,
+            callees,
+            frames: vec![operand],
+        }))
+    }
+
+    pub(in crate::compiler_frontend) fn retain_source_run(
+        &mut self,
+        run: crate::compiler_frontend::style_directives::SourceDirectiveRunFrame,
+    ) {
+        self.frames
+            .push(DirectiveFrame::SourceDirectiveRun(Box::new(run)));
+    }
+}
+
 impl DirectiveFrame {
+    /// Add the caller's state only when a nested mandatory directive has suspended.
+    pub(super) fn retain<T>(
+        result: Result<T, super::expressions::error::ExpressionParseError>,
+        frame: impl FnOnce() -> Self,
+    ) -> Result<T, super::expressions::error::ExpressionParseError> {
+        use super::expressions::error::ExpressionParseError;
+        match result {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(frame());
+                Err(ExpressionParseError::DirectiveOperand(wait))
+            }
+            result => result,
+        }
+    }
+
     pub(super) fn wrong_owner() -> InfrastructureFailure {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -51,6 +107,15 @@ impl DirectiveFrame {
 }
 
 impl ScopeContext {
+    /// A plain scope has no parsed header to retain besides the body's lexical identity.
+    pub(super) fn suspended_statement_scope(&self) -> Option<ScopeContext> {
+        let frames = self.directive_resume.as_ref()?.borrow();
+        match frames.last()? {
+            DirectiveFrame::StatementBody(frame) => Some(frame.scope.resume(self)),
+            _ => None,
+        }
+    }
+
     /// Only the interrupted declaration and its lexical children see the stack.
     /// Detaching their tables before yielding also drops this handle.
     pub(super) fn resume_directive(
@@ -67,7 +132,7 @@ impl ScopeContext {
         self.directive_resume.as_ref()?.borrow_mut().pop()
     }
 
-    pub(super) fn directive_frame_if(
+    pub(in crate::compiler_frontend) fn directive_frame_if(
         &self,
         accepts: impl FnOnce(&DirectiveFrame) -> bool,
     ) -> Option<DirectiveFrame> {

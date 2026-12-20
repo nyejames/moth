@@ -4,10 +4,10 @@ Status ::
 ;
 
 score_for {status Status  -> I32:
-    score = if status is Unknown:
+    score = if status is Unknown {
         then 1
-    else
+    else:
         then 0
-    ;
+    }
     return score
 }

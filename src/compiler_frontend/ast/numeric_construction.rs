@@ -1291,6 +1291,10 @@ pub(crate) struct DeferredBody {
 /// A nested construct retained until its retained bodies complete.
 #[derive(Debug)]
 pub(crate) enum DeferredConstruct {
+    Scope {
+        body: DeferredBody,
+        span: SourceSpan,
+    },
     If(Box<DeferredIf>),
     Match(Box<DeferredMatch>),
     Loop(Box<DeferredLoop>),

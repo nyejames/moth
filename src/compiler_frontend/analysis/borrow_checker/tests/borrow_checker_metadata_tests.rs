@@ -226,9 +226,9 @@ fn i7_partial_block_remap_preserves_relay_schema_with_indexed_recursive_helper()
     let mut fixture = PreparedHirFixture::new(
         r#"Holder = |tag I32|
 helper {choose Bool  -> I32:
-    if choose:
+    if choose {
         return 7
-    ;
+    }
     return helper(choose)
 }
 gate {left Holder, right Holder :
@@ -461,7 +461,7 @@ fn dependency_ready_exact_work_extracts_acyclic_bodies_once_and_revisits_a_cycle
         "top {  -> I32:\n    return middle()\n}\n\
          middle {  -> I32:\n    return leaf()\n}\n\
          leaf {  -> I32:\n    return 7\n}\n\
-         left {choose Bool  -> I32:\n    if choose:\n        return 1\n    ;\n    return right(choose)\n}\n\
+         left {choose Bool  -> I32:\n    if choose {\n        return 1\n    }\n    return right(choose)\n}\n\
          right {choose Bool  -> I32:\n    return left(choose)\n}\n",
     );
     let mut report = seed(&fixture);
@@ -496,7 +496,7 @@ fn generated_result_delivery_keeps_the_solved_caller_schema() {
          Outer = |inner Inner|\n\
          provider {value Outer  -> I32:\n    return value.inner.item\n}\n\
          relay {value Outer, fallback Bool  -> I32:\n\
-             if fallback:\n        return 0\n    ;\n    return provider(value)\n}\n\
+             if fallback {\n        return 0\n    }\n    return provider(value)\n}\n\
          caller {value Outer, fallback Bool  -> I32:\n    return relay(value, fallback)\n}\n",
     );
     let provider = function(&fixture, "provider");
@@ -946,7 +946,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         let stamp = if scheduled { "marker()" } else { "5" };
         let gate_result = if invoke { " -> I32!" } else { "" };
         let gate_body = if invoke {
-            "    if slot is 0:\n        return! slot\n    ;\n"
+            "    if slot is 0 {\n        return! slot\n    }\n"
         } else {
             ""
         };
@@ -2116,15 +2116,15 @@ fn i7_second_varying_store_changes_replay_with_fixed_schema_on_invoke() {
         r#"
 Holder = |item I32|
 provider {left ~Holder, right ~Holder, a I32, b I32  -> I32!:
-    if a is 0:
+    if a is 0 {
         return! a
-    ;
+    }
     return
 }
 relay {left ~Holder, right ~Holder, a I32, b I32  -> I32, I32, I32!:
-    provider(~left, ~right, a, b) catch:
+    provider(~left, ~right, a, b) catch {
         return! a
-    ;
+    }
     return left.item, right.item
 }
 "#,
@@ -2470,15 +2470,15 @@ fn assert_store_replay_orders(source: &str, invoke: bool) {
 fn i7_recursive_requeue_cannot_drop_a_nonbottom_alternative() {
     let fixture = PreparedHirFixture::new(
         r#"left {first I32, second I32, choose Bool  -> I32:
-    if choose:
+    if choose {
         return first
-    ;
+    }
     return right(first, second, choose)
 }
 right {first I32, second I32, choose Bool  -> I32:
-    if choose:
+    if choose {
         return second
-    ;
+    }
     return left(first, second, choose)
 }
 "#,
@@ -2823,7 +2823,7 @@ fn field_updates_with_and_without_a_loop_have_no_role_demand() {
         "Leaf = |item I32|\nf {metric ~Leaf :\n    ~metric.item = metric.item + 1\n}\n",
         "Box = |items [I32]|\nf {metric ~Box :\n    ~metric.items = [1]\n}\n",
         "Leaf = |item I32|\nf {metric ~Leaf, limit I32 :\n\
-             loop metric.item < limit:\n        ~metric.item = metric.item + 1\n    ;\n}\n",
+             loop metric.item < limit {\n        ~metric.item = metric.item + 1\n    }\n}\n",
     ] {
         let (fixture, report) = stabilized(source);
         assert!(
@@ -3418,7 +3418,7 @@ fn i7_indexed_guard_only_call_gates_the_downstream_store_and_result() {
         let stamp = if scheduled { "marker()" } else { "5" };
         let gate_result = if invoke { " -> I32!" } else { "" };
         let gate_body = if invoke {
-            "    if stamp is 0:\n        return! stamp\n    ;\n"
+            "    if stamp is 0 {\n        return! stamp\n    }\n"
         } else {
             ""
         };

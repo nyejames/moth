@@ -1,7 +1,7 @@
 unsupported #{values [I32]  -> I32:
-    loop values by 2 |item|:
+    loop values by 2 |item| {
         return item
-    ;
+    }
     return 0
 }
 

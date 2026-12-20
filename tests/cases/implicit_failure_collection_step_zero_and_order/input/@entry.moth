@@ -22,26 +22,26 @@ step_from {wanted I32, log ~String  -> I32:
 }
 
 walk {wanted I32, log ~String, visited ~I32, seen ~String  -> I32, Error!:
-    loop source_items(~log)! by step_from(wanted, ~log) |item, index|:
+    loop source_items(~log)! by step_from(wanted, ~log) |item, index| {
         ~visited += 1
         ~seen = [:[seen]([item],[index])]
-    ;
+    }
     return visited
 }
 
 walk_empty {log ~String, visited ~I32  -> I32, Error!:
-    loop source_empty(~log)! by step_from(0, ~log) |item, index|:
+    loop source_empty(~log)! by step_from(0, ~log) |item, index| {
         ~visited += 1
-    ;
+    }
     return visited
 }
 
 -- A failure-only source keeps its log separate so the empty step log proves the
 -- step was never evaluated after the source failed.
 walk_broken {source_log ~String, step_log ~String, visited ~I32  -> I32, Error!:
-    loop source_broken(~source_log)! by step_from(2, ~step_log) |item, index|:
+    loop source_broken(~source_log)! by step_from(2, ~step_log) |item, index| {
         ~visited += 1
-    ;
+    }
     return visited
 }
 
@@ -54,18 +54,18 @@ zero_log ~= ""
 zero_seen ~= ""
 zero_visits ~= 0
 zero_report ~= ""
-zero = walk(0, ~zero_log, ~zero_visits, ~zero_seen) catch |err|:
+zero = walk(0, ~zero_log, ~zero_visits, ~zero_seen) catch |err| {
     ~zero_report = [: [err.code] [err.message]]
     then -1
-;
+}
 
 empty_log ~= ""
 empty_visits ~= 0
 empty_code ~U32 = 0
-empty = walk_empty(~empty_log, ~empty_visits) catch |err|:
+empty = walk_empty(~empty_log, ~empty_visits) catch |err| {
     ~empty_code = copy err.code
     then -1
-;
+}
 
 broken_source_log ~= ""
 broken_step_log ~= ""

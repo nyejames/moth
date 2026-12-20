@@ -121,10 +121,8 @@ fn parse_trait_contract(source: &str) -> FunctionSignatureSyntax {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
-        &token_stream,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-    ));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,
@@ -153,7 +151,7 @@ fn function_never_return_contract_is_a_whole_contract() {
 
 #[test]
 fn trait_requirement_never_return_contract_is_parsed_without_a_body() {
-    let signature = parse_trait_contract("fn || -> !");
+    let signature = parse_trait_contract("fn { -> !}");
 
     assert!(signature.parameters.is_empty());
     assert!(
@@ -249,7 +247,7 @@ fn trait_never_with_optional_suffix_is_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let token_stream = stream_positioned_at_open_bracket(
-        "fn || -> !?",
+        "fn { -> !?}",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -258,10 +256,8 @@ fn trait_never_with_optional_suffix_is_rejected() {
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
     let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
-        &token_stream,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-    ));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let failure = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,
@@ -511,7 +507,7 @@ fn callback_nesting_limit_rejects_the_first_excess_opener() {
 #[test]
 fn callback_default_keeps_group_closer_and_catch_capture_pipes() {
     let signature = parse_function_contract(
-        "f {callback {x I32 = (cast \"4\") catch |failure|:\n then 4\n , extra String = [:text]}, later I32: }",
+        "f {callback {x I32 = (cast \"4\") catch |failure| {\n then 4\n }, extra String = [:text]}, later I32: }",
     );
     let slot = callback(&signature.parameters[0]);
     assert_eq!(slot.parameters.len(), 2);

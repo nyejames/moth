@@ -277,30 +277,30 @@ bump_int_wrapper {wrapper ~Wrap of I32 :
 
 -- Choice helper functions
 is_flex {mode LayoutMode  -> Bool:
-    if mode is LayoutMode::Flex:
+    if mode is LayoutMode::Flex {
         return true
-    ;
+    }
     return false
 }
 
 is_visible {state Visibility  -> Bool:
-    if state is Visibility::Visible:
+    if state is Visibility::Visible {
         return true
-    ;
+    }
     return false
 }
 
 is_scroll {overflow Overflow  -> Bool:
-    if overflow is Overflow::Scroll:
+    if overflow is Overflow::Scroll {
         return true
-    ;
+    }
     return false
 }
 
 is_pointer {cursor Cursor  -> Bool:
-    if cursor is Cursor::Pointer:
+    if cursor is Cursor::Pointer {
         return true
-    ;
+    }
     return false
 }
 

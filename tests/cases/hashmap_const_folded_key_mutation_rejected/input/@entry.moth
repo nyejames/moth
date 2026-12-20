@@ -4,8 +4,8 @@ named #[String = I32] = ["Huw" = 4]
 run {-> Bool:
     key ~= "Rob"
     table ~= copy named
-    ~table.set(key, 5) catch:
-    ;
+    ~table.set(key, 5) catch {
+    }
     ~key.push('!')
     return table.contains("Rob")
 }

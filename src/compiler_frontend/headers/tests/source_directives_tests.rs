@@ -618,15 +618,15 @@ fn export_operands_inside_retained_ranges_are_consumed() {
     let sources = [
         "render {  -> String:\n    $export @docs.mtf\n    return \"x\"\n}\n",
         "render {  -> String:\n    $export @missing symbol\n    return \"x\"\n}\n",
-        "render {  -> String:\n    if true:\n        $export @missing symbol\n        return \"x\"\n    ;\n    return \"y\"\n}\n",
+        "render {  -> String:\n    if true {\n        $export @missing symbol\n        return \"x\"\n    }\n    return \"y\"\n}\n",
         "load #{  -> Bool:\n    $export @helper value\n    return true\n}\n",
-        "count #I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n;\n",
-        "load {value I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n  -> I32:\n    return value\n}\n",
+        "count #I32 = cast \"0\" catch {\n    $export @missing extra\n    then 0\n}\n",
+        "load {value I32 = cast \"0\" catch {\n    $export @missing extra\n    then 0\n  }\n  -> I32:\n    return value\n}\n",
         "helper #= 1\n\nrender {  -> String:\n    return $export @helper value\n}\n",
         "render {  -> String:\n    return ($export @missing symbol)\n}\n",
-        "classify {value I32  -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        2 => return 2\n    ;\n}\n",
-        "classify {value I32  -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        next:\n    ;\n}\n",
-        "render {flag Bool  -> String:\n    if flag: return \"yes\" else $export @forms;\n    return \"no\"\n}\n",
+        "classify {value I32  -> I32:\n    if value {\n        case 1: return 1\n        $export @forms\n        case 2: return 2\n    }\n}\n",
+        "classify {value I32  -> I32:\n    if value {\n        case 1: return 1\n        $export @forms\n        case 2\n    }\n}\n",
+        "render {flag Bool  -> String:\n    if flag { return \"yes\"\n    else: $export @forms\n    }\n    return \"no\"\n}\n",
         "render {  -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n}\n",
         "render {  -> String:\n    $export\n    return \"x\"\n}\n",
         "load {  -> Bool:\n    $doc \"first\"$export @forms\n    return true\n}\n",
@@ -650,7 +650,7 @@ fn export_operands_inside_retained_ranges_are_consumed() {
 
 #[test]
 fn export_operand_inside_the_entry_start_body_is_consumed() {
-    let source = "value = 1\n\nif value is 1:\n    $export @docs.mtf\n    value = 2\n;\n";
+    let source = "value = 1\n\nif value is 1 {\n    $export @docs.mtf\n    value = 2\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file_with_fork(
         source,
@@ -812,7 +812,7 @@ fn export_modifier_marks_every_eligible_declaration_kind_public() {
 $export\nButton = | label String |\n\n\
 $export\nStatus :: Ready, Failed;\n\n\
 $export\nUserId as I32\n\n\
-$export\nDISPLAY must:\n    show |This| -> String\n;\n\n\
+$export\nDISPLAY must:\n    show {This -> String}\n;\n\n\
 $export\ninferred #= 1\n\n\
 $export\ntyped #I32 = 2\n";
     let headers = expect_header_success(
@@ -873,8 +873,8 @@ $export\ntyped #I32 = 2\n";
 #[test]
 fn export_modifier_rejects_conformance_and_incompatibility() {
     let cases = [
-        "DISPLAY must:\n    show |This| -> String\n;\n\nBox = | x I32 |\n\n$export\nBox must DISPLAY\n",
-        "DISPLAY must:\n    show |This| -> String\n;\n\nOTHER must:\n    other |This| -> String\n;\n\nBox = | x I32 |\n\n$export\nDISPLAY must not OTHER\n",
+        "DISPLAY must:\n    show {This -> String}\n;\n\nBox = | x I32 |\n\n$export\nBox must DISPLAY\n",
+        "DISPLAY must:\n    show {This -> String}\n;\n\nOTHER must:\n    other {This -> String}\n;\n\nBox = | x I32 |\n\n$export\nDISPLAY must not OTHER\n",
     ];
 
     for source in cases {
@@ -1543,7 +1543,7 @@ fn routed_export_keeps_existing_target_eligibility() {
         "the receiver declaration owns the rejection span"
     );
 
-    let conformance = "DISPLAY must:\n    show |This| -> String\n;\n\nBox = | x I32 |\n\n$export @forms\nBox must DISPLAY\n";
+    let conformance = "DISPLAY must:\n    show {This -> String}\n;\n\nBox = | x I32 |\n\n$export @forms\nBox must DISPLAY\n";
     let diagnostics = export_route_diagnostics(conformance);
     let diagnostic =
         assert_directive_reason(&diagnostics, InvalidTemplateDirectiveCode::WrongTarget);
@@ -1842,7 +1842,7 @@ fn constraint_modifiers_reject_non_function_headers() {
         "$fast_math\nButton = | label String |\n",
         "$safe_math\nStatus :: Ready, Failed;\n",
         "$infallible\nUserId as I32\n",
-        "$fast_math\nDISPLAY must:\n    show |This| -> String\n;\n",
+        "$fast_math\nDISPLAY must:\n    show {This -> String}\n;\n",
         "$safe_math\ninferred #= 1\n",
         "$infallible\ntyped #I32 = 2\n",
         "$fast_math\n[if true: hello]\n",

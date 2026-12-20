@@ -3,10 +3,10 @@
 enabled #= true
 value ~= 0
 
-if enabled:
+if enabled {
     ~value = 1
-else
+else:
     ~value = "still type checked"
-;
+}
 
 ~[: [value]]

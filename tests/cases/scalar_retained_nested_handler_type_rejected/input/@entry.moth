@@ -19,11 +19,11 @@ failing {value I32  -> I32, Error!:
 
 nested_handler {flag Bool, fallback I32  -> I32:
     pending = 1
-    return failing(pending) + 10 catch:
-        if flag:
+    return failing(pending) + 10 catch {
+        if flag {
             then fallback
-        else
+        else:
             then "wrong"
-        ;
-    ;
+        }
+    }
 }

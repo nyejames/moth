@@ -5,10 +5,10 @@ missing_reading {  -> U16?:
 probe = missing_reading()
 render_none {probe U16?  -> String:
     state ~= "unexpected"
-    if probe is:
-        |value| => ~state = [:some [value]]
-        none => ~state = "none"
-    ;
+    if probe {
+        case |value|: ~state = [:some [value]]
+        case none: ~state = "none"
+    }
     return [:fixed width option none=[state]]
 }
 

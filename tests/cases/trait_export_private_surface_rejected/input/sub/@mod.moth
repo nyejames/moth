@@ -2,5 +2,5 @@
 
 $export
 PUBLIC_TRAIT must:
-    expose |This, value PrivateType| -> String
+    expose {This, value PrivateType -> String}
 ;

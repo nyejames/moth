@@ -35,63 +35,63 @@ update #{value I32  -> I32:
 }
 
 choose #{flag Bool  -> I32, I32:
-    return if flag:
+    return if flag {
         first, second = pair(1)
         then first, second
-    else
+    else:
         then 7, 8
-    ;
+    }
 }
 
 pick #{value I32  -> I32:
-    low, high = if value is:
-        0 => then 0, 0
-        < 0 =>
+    low, high = if value {
+        case 0: then 0, 0
+        case < 0:
             below, above = pair(value)
             then below, above
-        else => then value, value * 2
-    ;
+        else: then value, value * 2
+    }
     return low * 100 + high
 }
 
 pick_option #{value I32?  -> I32:
-    result = if value is:
-        |present| => then present + 1
-        none => then -1
-    ;
+    result = if value {
+        case |present|: then present + 1
+        case none: then -1
+    }
     return result
 }
 
 loop_sum #{limit I32  -> I32:
     total ~= 0
-    loop 0 to limit |index|:
+    loop 0 to limit |index| {
         left, right = pair(index)
         ~total = total + left * right
-    ;
+    }
     return total
 }
 
 single #{flag Bool  -> I32:
     value = if flag then 1 else 2
     total ~= 10
-    ~total = if flag:
+    ~total = if flag {
         then total + value
-    else
+    else:
         return -1
-    ;
+    }
     return total
 }
 
 first_even #{limit I32  -> I32:
     found ~= -1
-    loop 0 to limit |index|:
-        ~found = if index // 2 * 2 is index and index > 0:
+    loop 0 to limit |index| {
+        ~found = if index // 2 * 2 is index and index > 0 {
             then index
-        else
+        else:
             continue
-        ;
+        }
         break
-    ;
+    }
     return found
 }
 

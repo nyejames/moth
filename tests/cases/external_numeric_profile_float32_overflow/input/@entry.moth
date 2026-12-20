@@ -6,17 +6,17 @@
 
 checked_float {  -> I32, Error!:
     value = overflow_float()
-    if value > 0.0:
+    if value > 0.0 {
         return 1
-    ;
+    }
     return 0
 }
 
 code ~U32 = 0
-ignored = checked_float() catch |err|:
+ignored = checked_float() catch |err| {
     ~code = copy err.code
     then 0
-;
+}
 io.line([: external_native_float32 overflow-code=[code]])
 
 -- Raw host payloads are classified after the guard. The classification observes accepted
@@ -24,37 +24,37 @@ io.line([: external_native_float32 overflow-code=[code]])
 -- binary32 subnormal and an accepted signed zero.
 raw_code {selector U32  -> U32, Error!:
     value = raw_float(selector)
-    if value is 1.5:
+    if value is 1.5 {
         return 1
-    ;
-    if value is 0.1:
+    }
+    if value is 0.1 {
         return 2
-    ;
-    if value is 0.0:
+    }
+    if value is 0.0 {
         return 3
-    ;
-    if value > 0.0:
+    }
+    if value > 0.0 {
         return 4
-    ;
-    if value < 0.0:
+    }
+    if value < 0.0 {
         return 5
-    ;
+    }
     return 6
 }
 
 raw_class {selector U32  -> U32:
-    classified = raw_code(selector) catch:
+    classified = raw_code(selector) catch {
         then 0
-    ;
+    }
     return classified
 }
 
 raw_failure {selector U32  -> U32:
     failure ~U32 = 0
-    ignored = raw_code(selector) catch |err|:
+    ignored = raw_code(selector) catch |err| {
         ~failure = copy err.code
         then 0
-    ;
+    }
     return failure
 }
 
@@ -92,35 +92,35 @@ fallible_probe {selector U32  -> F32, Error!:
 
 fallible_nan_code ~U32 = 0
 fallible_ok_code ~U32 = 0
-fallible_nan_value = fallible_probe(6) catch |err|:
+fallible_nan_value = fallible_probe(6) catch |err| {
     ~fallible_nan_code = copy err.code
     then 0.0
-;
-fallible_ok_value = fallible_probe(1) catch |err|:
+}
+fallible_ok_value = fallible_probe(1) catch |err| {
     ~fallible_ok_code = copy err.code
     then 0.0
-;
+}
 fallible_ok_positive = fallible_ok_value > 0.0
 
 error_code ~U32 = 0
 error_message ~= ""
-error_value = fallible_probe(9) catch |err|:
+error_value = fallible_probe(9) catch |err| {
     ~error_code = copy err.code
     ~error_message = copy err.message
     then 0.0
-;
+}
 
 forwarded_code ~U32 = 0
-forwarded_value = forward_raw(1) catch |err|:
+forwarded_value = forward_raw(1) catch |err| {
     ~forwarded_code = copy err.code
     then 0.0
-;
+}
 forwarded_positive = forwarded_value > 0.0
 forwarded_overflow_code ~U32 = 0
-forwarded_overflow_value = forward_raw(4) catch |err|:
+forwarded_overflow_value = forward_raw(4) catch |err| {
     ~forwarded_overflow_code = copy err.code
     then 0.0
-;
+}
 
 host_calls U32 = raw_float_calls()
 selectors_used U32 = selector_calls

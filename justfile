@@ -56,7 +56,7 @@ clippy:
 # Broader coverage is named explicitly rather than hidden inside ordinary `cargo clippy`.
 # The manifest's shared warning policy applies here and to direct commands alike.
 clippy-features:
-    cargo clippy --workspace --all-targets --features moth/timers,moth/detailed_timers,moth/benchmark_counters,moth/data_layout_memory_probe,moth/show_tokens,moth/show_headers,moth/show_ast,moth/show_eval,moth/show_hir,moth/show_codegen,moth/show_borrow_checker,moth/checked_blocks,moth/async_blocks,moth/test_compiler_bug,moth-cli/timers,moth-cli/detailed_timers,moth-cli/benchmark_counters,moth-cli/data_layout_memory_probe,moth-cli/show_tokens,moth-cli/show_headers,moth-cli/show_ast,moth-cli/show_eval,moth-cli/show_hir,moth-cli/show_codegen,moth-cli/show_borrow_checker,moth-cli/checked_blocks,moth-cli/async_blocks,moth-cli/test_compiler_bug
+    cargo clippy --workspace --all-targets --features moth/timers,moth/detailed_timers,moth/benchmark_counters,moth/data_layout_memory_probe,moth/show_tokens,moth/show_headers,moth/show_ast,moth/show_eval,moth/show_hir,moth/show_codegen,moth/show_borrow_checker,moth/test_compiler_bug,moth-cli/timers,moth-cli/detailed_timers,moth-cli/benchmark_counters,moth-cli/data_layout_memory_probe,moth-cli/show_tokens,moth-cli/show_headers,moth-cli/show_ast,moth-cli/show_eval,moth-cli/show_hir,moth-cli/show_codegen,moth-cli/show_borrow_checker,moth-cli/test_compiler_bug
 
 validate-unit-tests:
     cargo test --workspace --quiet -- --format terse

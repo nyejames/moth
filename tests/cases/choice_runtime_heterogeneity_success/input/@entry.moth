@@ -12,10 +12,10 @@ Renderable ::
 ;
 
 render {item Renderable  -> String:
-    if item is:
-        LabelItem(value as label) => return label.text
-        ButtonItem(value as button) => return button.text
-    ;
+    if item {
+        case LabelItem(value as label): return label.text
+        case ButtonItem(value as button): return button.text
+    }
 }
 
 first = Renderable::LabelItem(Label("label"))

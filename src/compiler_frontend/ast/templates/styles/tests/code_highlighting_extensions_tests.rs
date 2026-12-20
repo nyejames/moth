@@ -189,14 +189,14 @@ fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
 }
 
 #[test]
-fn moth_highlighter_keeps_catch_handlers_in_code_until_their_terminator() {
+fn moth_highlighter_keeps_braced_catch_handlers_in_the_bracket_head() {
     let highlighted = highlight_code_html(
-        "scores = [\"key\" = read() catch |err|:\n\
-             if true:\nthen 1\n;\nthen 0\n;\n\
-         : catch then if 123]",
+        "preview = [read() catch |err| {\n\
+             if true { then 1\nelse: then 0 }\n\
+         }: catch then if 123]",
         CodeLanguage::Moth,
     );
-    for word in ["catch", "if", "then"] {
+    for word in ["catch", "if", "else", "then"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")));
     }
     assert!(highlighted.contains("<span class='moth-code-number'>0</span>"));

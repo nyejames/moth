@@ -4,10 +4,10 @@ Status ::
 ;
 
 handle_status {status Status  -> String:
-    if status is:
-        Pending => return "pending"
-        Running => return "running"
-    ;
+    if status {
+        case Pending: return "pending"
+        case Running: return "running"
+    }
 }
 
 run { :

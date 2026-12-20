@@ -162,7 +162,6 @@ pub(super) fn parse_trait_declaration(
                     body_opening_span,
                     closer_index,
                     closer_span,
-                    None,
                 ) {
                     return Err(HeaderParseFailure::Diagnostic(diagnostic));
                 }
@@ -223,7 +222,7 @@ fn parse_trait_requirement(
 
     if cursor
         .current()
-        .is_none_or(|token| token.tag() != TokenTag::TYPE_PARAMETER_BRACKET)
+        .is_none_or(|token| token.tag() != TokenTag::OPEN_CURLY)
     {
         return Err(HeaderParseFailure::Diagnostic(
             token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),

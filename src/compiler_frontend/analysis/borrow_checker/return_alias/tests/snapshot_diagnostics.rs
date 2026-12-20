@@ -21,10 +21,10 @@ together {a Tag, b Tag :
     return
 }
 choose {a Tag, b Tag, flag Bool  -> I32, Error!:
-    if flag:
+    if flag {
         separate(a, b)
         return 7
-    ;
+    }
     together(a, b)
     return! Error("same tag")
 }
@@ -39,15 +39,15 @@ probe {first Bool, flag Bool  -> I32:
     one = Tag(1)
     two = Tag(2)
     pair ~= Pair(1, 2)
-    if first:
+    if first {
         result = choose(one, two, flag) catch then 0
         update(~pair.left, ~pair.left)
         return result
-    ;
-    result = choose(one, one, flag) catch:
+    }
+    result = choose(one, one, flag) catch {
         update_and_read(~pair.left, pair.left)
         return pair.left
-    ;
+    }
     return result
 }
 "#;

@@ -3,10 +3,10 @@ Status :: Ready, Busy;
 status Status = Status::Ready
 label ~= "unset"
 
-if status is:
-    Ready => ~label = "ready"
-    Busy => ~label = "busy"
-;
+if status {
+    case Ready: ~label = "ready"
+    case Busy: ~label = "busy"
+}
 
 suffix ~= "-done"
 result String = [:[label][ suffix]]

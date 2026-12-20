@@ -1,9 +1,9 @@
 Pair = |left [I32], right [I32]|
 
 choose {flag Bool, first ~Pair, second ~Pair  -> Pair:
-    if flag:
+    if flag {
         return first
-    ;
+    }
     return second
 }
 

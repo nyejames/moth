@@ -40,10 +40,10 @@ ordinary #{-> I32:
 
 repeated #{-> I32:
     pairs ~[[I32]] = []
-    loop 0 to 2 |i|:
+    loop 0 to 2 |i| {
         holder #= Outer()
         ~pairs.push(holder.inner.data)
-    ;
+    }
     return observe(pairs)
 }
 

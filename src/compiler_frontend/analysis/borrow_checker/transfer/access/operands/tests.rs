@@ -98,7 +98,7 @@ value = observe({first}, replace_then_fail(~{later})) catch then 0
         );
     }
     let disjoint = source("~", "~pair.left", "pair.right")
-        .replace("catch then 0", "catch:\n    ~pair.left = 8\n    then 0\n;");
+        .replace("catch then 0", "catch {\n    ~pair.left = 8\n    then 0\n}");
     check_source(&disjoint)
         .expect("the catch may write a place after the outer scope is abandoned");
 }
@@ -121,17 +121,17 @@ observe {{target {formal}I32, amount I32  -> I32:
     return target + amount
 }}
 later {{flag Bool  -> I32, Error!:
-    if flag:
+    if flag {{
         return! Error("later")
-    ;
+    }}
     return 1
 }}
 probe {{flag Bool  -> I32:
     pair ~= Pair(2, 4)
-    result = observe({actual}, later(flag)) catch:
+    result = observe({actual}, later(flag)) catch {{
         ~pair.left = 8
         then 0
-    ;
+    }}
     return result
 }}
 "#
@@ -493,10 +493,10 @@ fail {{items [I32]  -> I32, Failure!:\n\
 }}\n\
 probe {{  -> I32:\n\
     child ~= [1]\n\
-    result = fail(child) catch |err|:\n\
+    result = fail(child) catch |err| {{\n\
         ~child.push(2)\n\
         return err.items.length()\n\
-    ;\n\
+    }}\n\
     return result\n\
 }}"
         )

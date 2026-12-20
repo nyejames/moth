@@ -1186,7 +1186,7 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
     );
     parse_single_file_ast(concat!(
         "items = [\"a\" = 1]\n",
-        "item = items.get(\"a\") catch:\nthen 0\n;\n",
+        "item = items.get(\"a\") catch {\nthen 0\n}\n",
         "~[:[item]]\n",
     ));
 }

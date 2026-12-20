@@ -179,6 +179,16 @@ pub(super) fn parse_identifier_or_call(
         );
     }
 
+    if context.is_pending_initializer_local(identifier) {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                Some(identifier),
+                Some(token_stream.current_span()),
+            ),
+        ));
+    }
+
     // ------------------------------------
     //  Namespace record access
     // ------------------------------------

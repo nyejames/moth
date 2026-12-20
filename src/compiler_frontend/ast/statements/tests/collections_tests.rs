@@ -605,12 +605,12 @@ fn empty_root_brackets_report_the_string_contract_and_repair() {
 }
 
 #[test]
-fn block_catch_owns_its_map_value_colon_and_terminator() {
+fn block_catch_braces_keep_the_following_map_entry() {
     let (ast, _, _) = parse_single_file_ast(concat!(
         "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
-        "items = [\"a\" = read() catch |err|:\n",
-        "    if true:\n        io.line([: [err.message]])\n    ;\n",
-        "    fallback = 0\n    then fallback\n;\n, \"b\" = 2]\n",
+        "items = [\"a\" = read() catch |err| {\n",
+        "    if true {\n        io.line([: [err.message]])\n    }\n",
+        "    fallback = 0\n    then fallback\n}, \"b\" = 2]\n",
     ));
     let body = start_function_body(&ast);
     let NodeKind::VariableDeclaration(items) = &body[0].kind else {
@@ -625,7 +625,7 @@ fn block_catch_owns_its_map_value_colon_and_terminator() {
 
     let failed = parse_single_file_ast_diagnostic(concat!(
         "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
-        "items = [\"a\" = read() catch:\n    then 0\n;\n: text]\n",
+        "items = [\"a\" = read() catch {\n    then 0\n}\n: text]\n",
     ));
     assert_ast_diagnostic(
         &failed,
@@ -636,7 +636,7 @@ fn block_catch_owns_its_map_value_colon_and_terminator() {
 
 #[test]
 fn map_value_catch_requires_a_value_after_then() {
-    for handler in ["catch then]", "catch:\n    then]\n;\n"] {
+    for handler in ["catch then]", "catch {\n    then\n}]"] {
         let source = format!(
             "read {{ -> I32, Error!:\n    return! Error(\"missing\")\n}}\n\
              items = [\"a\" = read() {handler}\n"
@@ -654,7 +654,7 @@ fn map_value_catch_requires_a_value_after_then() {
 fn block_catch_in_a_collection_reports_the_receiving_boundary() {
     let source = concat!(
         "read { -> String, Error!:\n    return! Error(\"missing\")\n}\n",
-        "items = [read() catch:\n    then \"]\"\n;\n]\n",
+        "items = [read() catch {\n    then \"]\"\n}\n]\n",
     );
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
@@ -1094,7 +1094,7 @@ fn rejects_statement_terminator_in_bracket_entries() {
 #[test]
 fn parses_collection_get_with_fallback_handler_and_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "read_or_default {values [I32], idx I32  -> I32:\n    return values.get(idx) catch:\n        then 0\n    ;\n}\n\nread_with_handler {values [I32], idx I32  -> I32:\n    return values.get(idx) catch |err|:\n        io.line([: [err.message]])\n        then 0\n    ;\n}\n\nforward_read {values [I32], idx I32  -> I32, Error!:\n    return values.get(idx)!\n}\n",
+        "read_or_default {values [I32], idx I32  -> I32:\n    return values.get(idx) catch {\n        then 0\n    }\n}\n\nread_with_handler {values [I32], idx I32  -> I32:\n    return values.get(idx) catch |err| {\n        io.line([: [err.message]])\n        then 0\n    }\n}\n\nforward_read {values [I32], idx I32  -> I32, Error!:\n    return values.get(idx)!\n}\n",
     );
 
     let fallback_body = function_body_by_name(&ast, &path_fork, &string_table, "read_or_default");
@@ -1136,7 +1136,7 @@ fn parses_collection_get_with_fallback_handler_and_propagation() {
 #[test]
 fn parses_collection_mutators_and_length_calls() {
     let (ast, _, _) = parse_single_file_ast(
-        "values ~= [1, 2, 3]\n~values.set(1, 9) catch:\n;\n~values.push(4)\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
+        "values ~= [1, 2, 3]\n~values.set(1, 9) catch {\n}\n~values.push(4)\nremoved = ~values.remove(2) catch {\n    then 0\n}\nsize = values.length()\n",
     );
     let body = start_function_body(&ast);
 
@@ -1189,7 +1189,7 @@ fn parses_collection_mutators_and_length_calls() {
 #[test]
 fn parses_collection_mutators_with_explicit_receiver_tilde_prefix() {
     let (ast, _, _) = parse_single_file_ast(
-        "values ~= [1, 2, 3]\n~values.push(4)\n~values.set(1, 9) catch:\n;\nremoved = ~values.remove(2) catch:\n    then 0\n;\nsize = values.length()\n",
+        "values ~= [1, 2, 3]\n~values.push(4)\n~values.set(1, 9) catch {\n}\nremoved = ~values.remove(2) catch {\n    then 0\n}\nsize = values.length()\n",
     );
     let body = start_function_body(&ast);
 
@@ -1256,7 +1256,7 @@ fn rejects_unhandled_fixed_collection_push_result() {
 #[test]
 fn rejects_catch_handler_on_growable_collection_push() {
     let diagnostic =
-        parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\n~values.push(4) catch:\n;\n");
+        parse_single_file_ast_diagnostic("values ~= [1, 2, 3]\n~values.push(4) catch {\n}\n");
 
     assert_ast_diagnostic(
         &diagnostic,
@@ -1284,7 +1284,7 @@ fn rejects_propagation_on_growable_collection_push() {
 
 #[test]
 fn parses_fixed_collection_push_with_fallback_handler() {
-    let (ast, _, _) = parse_single_file_ast("items ~[2 I32] = [1, 2]\n~items.push(3) catch:\n;\n");
+    let (ast, _, _) = parse_single_file_ast("items ~[2 I32] = [1, 2]\n~items.push(3) catch {\n}\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(push_expr) = &body[1].kind else {
@@ -1322,9 +1322,9 @@ fn parses_fixed_collection_push_postfix_propagation() {
 fn rejects_fixed_collection_push_fallback_value() {
     let diagnostic = parse_single_file_ast_diagnostic(
         "items ~[2 I32] = [1, 2]
-~items.push(3) catch:
+~items.push(3) catch {
     then 0
-;
+}
 ",
     );
 
@@ -1358,7 +1358,7 @@ fn rejects_mutating_collection_method_without_explicit_receiver_tilde() {
 #[test]
 fn rejects_explicit_receiver_tilde_for_collection_get_and_length() {
     let get_diagnostic = parse_single_file_ast_diagnostic(
-        "values ~= [1, 2, 3]\nvalue = ~values.get(0) catch:\n    then 0\n;\n",
+        "values ~= [1, 2, 3]\nvalue = ~values.get(0) catch {\n    then 0\n}\n",
     );
     assert_ast_diagnostic(
         &get_diagnostic,
@@ -1516,7 +1516,7 @@ fn rejects_unhandled_collection_set_result() {
 #[test]
 fn rejects_collection_set_fallback_value() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "values ~= [1, 2, 3]\n~values.set(0, 9) catch:\n    then 0\n;\n",
+        "values ~= [1, 2, 3]\n~values.set(0, 9) catch {\n    then 0\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -1908,7 +1908,7 @@ fn handled_map_builtin_op(ast: &Ast, expression: ExprId) -> MapBuiltinOp {
 #[test]
 fn parses_map_get_with_catch_handler() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.get(\"Ada\") catch:\n    then 0\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.get(\"Ada\") catch {\n    then 0\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -1962,7 +1962,7 @@ fn parses_map_contains() {
 #[test]
 fn parses_map_set_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7) catch:\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7) catch {\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -1976,7 +1976,7 @@ fn parses_map_set_with_mutable_receiver() {
 #[test]
 fn parses_map_remove_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nremoved = ~scores.remove(\"Ada\") catch:\n    then 0\n;\n",
+        "scores ~[String = I32] = [\"Ada\" = 10]\nremoved = ~scores.remove(\"Ada\") catch {\n    then 0\n}\n",
     );
     let body = start_function_body(&ast);
 

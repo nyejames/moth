@@ -396,16 +396,16 @@ fn effect_classifier_respects_function_and_loop_control_boundaries() {
 fn parser_rejects_value_block_before_outer_loop_control_can_reach_assertion_message() {
     let source = r#"
 check {  -> String:
-    loop true:
-        assert(true, if true:
+    loop true {
+        assert(true, if true {
             break
             then "unreachable"
-        else
+        else:
             then "message"
-        ;
+        }
         )
         break
-    ;
+    }
     return "done"
 }
 "#;

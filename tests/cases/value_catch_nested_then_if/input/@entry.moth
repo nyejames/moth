@@ -3,14 +3,14 @@ parse_number {text String  -> I32, Error!:
 }
 
 recover {use_zero Bool  -> I32:
-    value = parse_number("bad") catch |err|:
+    value = parse_number("bad") catch |err| {
         io.line([: [err.message]])
-        if use_zero:
+        if use_zero {
             then 0
-        else
+        else:
             then 1
-        ;
-    ;
+        }
+    }
     return value
 }
 

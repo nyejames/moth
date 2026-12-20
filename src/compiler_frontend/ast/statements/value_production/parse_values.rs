@@ -8,6 +8,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
@@ -65,12 +66,19 @@ pub(crate) fn is_missing_produced_value_boundary(tag: TokenTag) -> bool {
         tag,
         TokenTag::ELSE
             | TokenTag::EOF
-            | TokenTag::END
+            | TokenTag::CASE
+            | TokenTag::WHEN
             | TokenTag::COMMA
             | TokenTag::CLOSE_PARENTHESIS
             | TokenTag::CLOSE_CURLY
             | TokenTag::TEMPLATE_CLOSE
     )
+}
+
+/// Completed receiving slots are not parsed again if a later slot's directive waits.
+pub(crate) struct ProducedValuesFrame {
+    values: Vec<StatementExpression>,
+    position: usize,
 }
 
 /// Parses a fixed number of `then` fallback values for their authored receiving contract.
@@ -100,9 +108,18 @@ pub(crate) fn parse_retained_produced_values(
     let slot_expected_types = target.slot_expected_types();
     let arity = target.expected_value_count();
     let expression_context = context.new_child_expression(vec![]);
-    let mut values = Vec::with_capacity(arity);
+    let mut values = if let Some(DirectiveFrame::ProducedValues(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::ProducedValues(_)))
+    {
+        token_stream.set_position(frame.position)?;
+        frame.values
+    } else {
+        Vec::with_capacity(arity)
+    };
 
-    for index in 0..arity {
+    while values.len() < arity {
+        let index = values.len();
+        let position = token_stream.position();
         let known_slot_type = slot_expected_types.get(index).copied().flatten();
         let mut expected_type = match known_slot_type {
             Some(slot_type_id) => {
@@ -150,6 +167,12 @@ pub(crate) fn parse_retained_produced_values(
             .map(|expression| expression.id())
         {
             Ok(expression) => StatementExpression::Built(expression),
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::ProducedValues(Box::new(
+                    ProducedValuesFrame { values, position },
+                )));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
             Err(error) => {
                 let deferral = error.take_numeric_deferral(
                     "a fallback value of a value-producing statement whose receiving site is not \

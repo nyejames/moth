@@ -12,8 +12,8 @@ run {  -> String, Error!:
     return "ok"
 }
 
-result = run() catch:
+result = run() catch {
     then "error"
-;
+}
 
 io.line([:opaque_handle_forwarding_through_user_function [result]])

@@ -8,11 +8,11 @@ probe {flag Bool  -> I32:
     child ~= parent
     other ~= [2]
     view ~= [9]
-    if flag:
+    if flag {
         ~view = child
-    else
+    else:
         ~view = other
-    ;
+    }
     n = view.length()
     ~child.push(2)
     return n

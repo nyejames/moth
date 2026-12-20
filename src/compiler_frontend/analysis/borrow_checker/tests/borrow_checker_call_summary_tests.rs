@@ -203,9 +203,9 @@ io.line([:[items.length()]])
 fn may_preserve_requires_entry_payload() {
     let source = r#"Box = |items [I32]|
 maybe_replace_then_push {replace Bool, right ~Box :
-    if replace:
+    if replace {
         ~right.items = [9]
-    ;
+    }
     ~right.items.push(1)
 }
 probe {replace Bool :
@@ -228,9 +228,9 @@ push {right ~Box :
 probe {replace Bool :
     items = [0]
     box ~= Box(items)
-    if replace:
+    if replace {
         ~box.items = [9]
-    ;
+    }
     push(~box)
     io.line([:[items.length()]])
 }
@@ -251,9 +251,9 @@ probe {separate Bool :
     original = [0]
     holder ~= Inner(original)
     pair ~= Pair(holder, holder)
-    if separate:
+    if separate {
         ~pair.right = Inner([4])
-    ;
+    }
     update(~pair)
     io.line([:[original.length()]])
 }
@@ -316,9 +316,9 @@ fn terminal_write_requires_authority_on_forwarding() {
     let source = r#"Box = |items [I32]|
 push_forever {right ~Box  -> !:
     ~right.items.push(5)
-    loop true:
+    loop true {
         io.line("busy")
-    ;
+    }
 }
 forward_forever {right ~Box  -> !:
     push_forever(~right)
@@ -934,9 +934,9 @@ fn mutable_alias_acquisition_rejects_read_only_source_places() {
 }"#,
         r#"reader {  -> I32:
     total ~= 0
-    loop 1 to 3 |value, ordinal|:
+    loop 1 to 3 |value, ordinal| {
         ~total = ordinal
-    ;
+    }
     return total
 }"#,
     ] {
@@ -965,9 +965,9 @@ read_join {condition Bool  -> I32:
     slot ~= 0
     candidate ~= 0
     ~candidate = identity(original)
-    if condition:
+    if condition {
         ~candidate = slot
-    ;
+    }
     writer ~= candidate
     return writer
 }"#;
@@ -1117,22 +1117,22 @@ fn projected_alias_write_at_join_publishes_parameter_mutation() {
 shape {flag Bool, pair ~Pair :
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = pair.first
-    ;
+    }
     ~writer = 6
 }
 
 control {flag Bool, pair ~Pair  -> I32:
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = cell
-    ;
+    }
     ~writer = 6
     return pair.first
 }"#;
@@ -1194,8 +1194,8 @@ wrapper {value ~Pair :
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
     let source = r#"mutate {scores ~[String = String], key String, value String :
-~scores.set(key, value) catch:
-;
+~scores.set(key, value) catch {
+}
 }"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -1344,12 +1344,12 @@ fn path_dependent_optional_call_records_transfer_or_borrow_without_invalidating_
 }
 
 optional_transfer {flag Bool, op_name String :
-if flag:
+if flag {
     inspect(op_name)
-else
+else:
     inspect(op_name)
     retained = op_name
-;
+}
 sentinel = 0
 }
 "#;
@@ -2317,9 +2317,9 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         (
             "possibly populated map",
             r#"boxes ~[String = Pair] = [=]
-if populate:
+if populate {
     ~boxes.set("k", Pair([false]))!
-;"#,
+}"#,
             r#"~boxes.remove("k")!"#,
             true,
         ),
@@ -4475,9 +4475,9 @@ fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler(
                   numeric_result = trigger + 2147483647\n\
                   return value\n}\n\
                   recover {fallback String, success String, trigger I32  -> String:\n\
-                  return load(success, trigger) catch:\n\
+                  return load(success, trigger) catch {\n\
                       return fallback\n\
-                  ;\n}\n";
+                  }\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -4550,9 +4550,9 @@ fresh_cast {value ~I32  -> U8:
 }
 
 maybe_reference {value String, trigger I32  -> String, Error!:
-    if trigger is 0:
+    if trigger is 0 {
         return! Error("missing")
-    ;
+    }
     return value
 }
 
@@ -4909,11 +4909,11 @@ saved = pack(score, 3)
             r#"{declarations}
 probe {{  -> I32:
     scores ~{initial}
-    score = scores.get("k") catch:
+    score = scores.get("k") catch {{
         fallback = 0
         {commands}
         return {observation}
-    ;
+    }}
     return score
 }}
 "#
@@ -4944,7 +4944,7 @@ probe {{replace Bool  -> I32:
     check_place_access_source(&replacement("store(~saved, 0)"))
         .expect("a definite replacement kills the old scalar carrier");
     assert_lookup_conflict(
-        &replacement("if replace:\n        store(~saved, 0)\n    ;"),
+        &replacement("if replace {\n        store(~saved, 0)\n    }"),
         clear,
     );
 }
@@ -5077,10 +5077,10 @@ forward {{scores [String = I32]  -> I32, Error!:
     return lookup(scores)!
 }}
 probe {{scores ~[String = I32]  -> I32:
-    value = forward(scores) catch:
+    value = forward(scores) catch {{
         ~scores.clear()
         return 0
-    ;
+    }}
     {success_before}
     seen = value
     io.line([:[seen]])
@@ -5259,10 +5259,10 @@ probe {{ready Bool  -> I32:
     src ~Scores = ["k" = 7]
     score = src.get("k") catch then 0
     dst ~Scores = ["old" = score]
-    status = refill(~dst, score, ready) catch:
+    status = refill(~dst, score, ready) catch {{
         ~src.clear()
         return dst.get("old") catch then 0
-    ;
+    }}
     {success_clear}
     return dst.get("k") catch then status
 }}
@@ -5270,8 +5270,8 @@ probe {{ready Bool  -> I32:
         )
     };
     for body in [
-        "if ready:\n        ~dst.set(\"k\", item)!\n        return 1\n    ;\n    return! Error(\"skipped refill\")",
-        "if ready is false:\n        return! Error(\"skipped refill\")\n    ;\n    ~dst.set(\"k\", item)!\n    return 1",
+        "if ready {\n        ~dst.set(\"k\", item)!\n        return 1\n    }\n    return! Error(\"skipped refill\")",
+        "if ready is false {\n        return! Error(\"skipped refill\")\n    }\n    ~dst.set(\"k\", item)!\n    return 1",
     ] {
         assert_lookup_conflict(
             &fixture(body, "~src.clear()"),
@@ -5307,7 +5307,7 @@ fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
         ("    return n\n", [true, false]),
         ("    return! Error(\"no\")\n", [false, true]),
         (
-            "    if n is 0:\n        return! Error(\"no\")\n    ;\n    return n\n",
+            "    if n is 0 {\n        return! Error(\"no\")\n    }\n    return n\n",
             [true, true],
         ),
         ("    return later(n)!\n", [false, false]),
@@ -5319,10 +5319,10 @@ fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
 later {{n I32  -> I32, Error!:
 {body}}}
 probe {{slot ~I32, n I32  -> I32:
-    result = observe(~slot, later(n)) catch:
+    result = observe(~slot, later(n)) catch {{
         ~slot = 3
         then 0
-    ;
+    }}
     ~slot = 4
     return result
 }}

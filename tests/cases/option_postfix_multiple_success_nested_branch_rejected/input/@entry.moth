@@ -3,9 +3,9 @@ find_name {  -> String?:
 }
 
 display_pair {present Bool  -> String?, String?:
-    if present:
+    if present {
         name = find_name()?
         return name, "guest"
-    ;
+    }
     return none, none
 }

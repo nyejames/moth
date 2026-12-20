@@ -266,11 +266,11 @@ fn catch_outward_handler_failure_drops_abandoned_argument_and_handler_local() {
     let source = "fresh {  -> String:\nreturn \"argument\"\n}\n\
                   combine {text String, count I32  -> String:\nreturn text\n}\n\
                   probe {trigger I32  -> String, Error!:\n\
-                  return combine(fresh(), trigger + 2147483647) catch:\n\
+                  return combine(fresh(), trigger + 2147483647) catch {\n\
                       handler_local = \"handler\"\n\
                       count = trigger + 2147483647\n\
                       then handler_local\n\
-                  ;\n}\n";
+                  }\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);

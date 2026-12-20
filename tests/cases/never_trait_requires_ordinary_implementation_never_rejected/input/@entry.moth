@@ -1,5 +1,5 @@
 IDENTITY must:
-    identify |This| -> I32
+    identify {This -> I32}
 ;
 
 Thing = |

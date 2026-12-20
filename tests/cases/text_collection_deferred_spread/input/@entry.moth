@@ -13,8 +13,8 @@ output #String = [..asset:/root/[length]]
 edit_prefix #{source String -> String:
     first = source.get(0) catch then '?'
     edited ~= copy source
-    ~edited.set(0, 'Z') catch:
-    ;
+    ~edited.set(0, 'Z') catch {
+    }
     return [:[first]/[edited]]
 }
 prefix #String = ['Q', ..asset]

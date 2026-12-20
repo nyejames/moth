@@ -682,7 +682,7 @@ fn same_file_generic_calls_emit_requests_without_eager_function_bodies() {
 fn generic_receiver_diagnostic_retains_exact_multibyte_member_span() {
     let source = "prefix String = \"é\"\n\
 DISPLAY_TEXT must:\n\
-    display |This| -> String\n\
+    display {This -> String}\n\
 ;\n\
 Plain = |\n\
     text String,\n\
@@ -755,7 +755,7 @@ consume {enabled Bool = runtime() :\n\
 #[test]
 fn fallible_generic_calls_remain_request_only() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "raise type E {err E  -> E!:\n    return! err\n}\n\nrecover {  -> String:\n    raise(Error(\"boom\")) catch |err|:\n        return err.message\n    ;\n    return \"unreachable\"\n}\n\nvalue = recover()\n",
+        "raise type E {err E  -> E!:\n    return! err\n}\n\nrecover {  -> String:\n    raise(Error(\"boom\")) catch |err| {\n        return err.message\n    }\n    return \"unreachable\"\n}\n\nvalue = recover()\n",
     )
     .expect("fallible generic call should emit a deferred request");
 
@@ -920,9 +920,9 @@ describe type T {value T  -> String:
 }
 
 value = 1
-if false:
+if false {
     assert(true, describe(value))
-;
+}
 ";
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(source)
         .expect("inactive assertions should still finish numeric and generic validation");
@@ -996,7 +996,7 @@ fn dynamic_assertion_retains_generic_message_requests() {
 #[test]
 fn static_if_discards_inactive_generic_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nidentity type T {value T  -> T:\n    return value\n}\n\nactive ~= 0\ninactive ~= \"\"\nif enabled:\n    ~active = 1\nelse\n    ~inactive = identity(\"inactive\")\n;\n",
+        "enabled #= true\nidentity type T {value T  -> T:\n    return value\n}\n\nactive ~= 0\ninactive ~= \"\"\nif enabled {\n    ~active = 1\nelse:\n    ~inactive = identity(\"inactive\")\n}\n",
     )
     .expect("both static-if branches should remain frontend-valid");
 
@@ -1009,7 +1009,7 @@ fn static_if_discards_inactive_generic_requests() {
 #[test]
 fn static_if_keeps_active_duplicate_after_inactive_first_request() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= false\nidentity type T {value T  -> T:\n    return value\n}\n\nvalue ~= 0\nif enabled:\n    ~value = identity(1)\nelse\n    ~value = identity(2)\n;\n",
+        "enabled #= false\nidentity type T {value T  -> T:\n    return value\n}\n\nvalue ~= 0\nif enabled {\n    ~value = identity(1)\nelse:\n    ~value = identity(2)\n}\n",
     )
     .expect("both duplicate generic calls should remain frontend-valid");
 
@@ -1023,7 +1023,7 @@ fn static_if_keeps_active_duplicate_after_inactive_first_request() {
 #[test]
 fn generic_template_terminality_uses_static_module_constant_selection() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nchoose type T {value T  -> T:\n    if enabled:\n        return value\n    ;\n}\n\nselected = choose(7)\n",
+        "enabled #= true\nchoose type T {value T  -> T:\n    if enabled {\n        return value\n    }\n}\n\nselected = choose(7)\n",
     )
     .expect("generic template terminality should consume its specialised validated body");
 
@@ -1262,7 +1262,7 @@ fn prefixed_write_keeps_value_if_receiving_context() {
 #[test]
 fn prefixed_write_preserves_catch_target_unavailability() {
     assert_function_diagnostic(
-        "can_error {  -> I32, Error!:\n    return 1\n}\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch:\n        ~value = 2\n        then 0\n    ;\n    return value\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch {\n        ~value = 2\n        then 0\n    }\n    return value\n}\n",
         "MOTH-RULE-0044",
         Some("invalid_assignment_target.unavailable_in_catch_recovery"),
     );
@@ -1342,7 +1342,7 @@ fn regular_division_return_type_mismatch_is_reported() {
 #[test]
 fn parses_result_fallback_call_in_expression_position() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    return can_error(value) catch:\n        then \"fallback\"\n    ;\n}\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    return can_error(value) catch {\n        then \"fallback\"\n    }\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -1504,11 +1504,11 @@ fn newline_between_is_and_option_capture_is_not_committed_at_inline_receiver() {
 fn parses_block_option_present_capture_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "display {maybe_name String?  -> String:\n\
-         name = if maybe_name is |name|:\n\
+         name = if maybe_name is |name| {\n\
              then name\n\
-         else\n\
+         else:\n\
              then \"guest\"\n\
-         ;\n\
+         }\n\
          return name\n\
      }\n",
     );
@@ -1552,11 +1552,11 @@ fn parses_block_option_present_capture_receiver_as_value_match() {
 fn newline_between_is_and_option_capture_is_not_committed_at_block_receiver() {
     let failure = parse_single_file_ast_diagnostic(
         "display {maybe_name String?  -> String:\n\
-             name = if maybe_name is\n|name|:\n\
+             name = if maybe_name is\n|name| {\n\
                  then name\n\
-             else\n\
+             else:\n\
                  then \"guest\"\n\
-             ;\n\
+             }\n\
              return name\n\
          }\n",
     );
@@ -1573,11 +1573,11 @@ fn parses_block_choice_predicate_receiver_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Status :: Ready, Waiting;\n\
      score_for {status Status  -> I32:\n\
-         score = if status is Ready:\n\
+         score = if status is Ready {\n\
              then 1\n\
-         else\n\
+         else:\n\
              then 0\n\
-         ;\n\
+         }\n\
          return score\n\
      }\n",
     );
@@ -1660,11 +1660,11 @@ fn parses_inferred_multi_bind_block_choice_payload_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Response :: Complete, Failed | message String |;\n\
      label_for {response Response  -> String, I32:\n\
-         text, code = if response is Failed(message):\n\
+         text, code = if response is Failed(message) {\n\
              then message, 1\n\
-         else\n\
+         else:\n\
              then \"complete\", 0\n\
-         ;\n\
+         }\n\
          return text, code\n\
      }\n",
     );
@@ -1732,7 +1732,7 @@ fn parses_option_equality_receiver_as_bool_value_if() {
 #[test]
 fn parses_catch_handler_with_fallback_scope_in_declaration_rhs() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.message]])\n        then \"fallback\"\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err| {\n        io.line([: [err.message]])\n        then \"fallback\"\n    }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");

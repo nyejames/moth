@@ -60,9 +60,9 @@ pair_label = describe_pair(holder.pair, ~index)
 box_label = describe_box(holder.box, holder.amount)
 compact_label = describe_box(compact.box, compact.amount)
 int_pair_label = describe_int_pair(int_pair, "number")
-choice_label = if choice is:
-    Present(box, amount) => then [: [box.value]:[amount]]
-    Missing => then "missing"
-;
+choice_label = if choice {
+    case Present(box, amount): then [: [box.value]:[amount]]
+    case Missing: then "missing"
+}
 
 ~[: generic-type-application-member-separator [second]|[pair_label]|[box_label]|[compact_label]|[int_pair_label]|[choice_label]]

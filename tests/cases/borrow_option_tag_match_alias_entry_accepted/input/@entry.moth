@@ -3,10 +3,10 @@ make {holder ~Link  -> Link?:
     return holder
 }
 probe {holder ~Link :
-    if make(~holder) is:
-        none => io.line("absent")
-        else => io.line("present")
-    ;
+    if make(~holder) {
+        case none: io.line("absent")
+        else: io.line("present")
+    }
     fresh ~= Link([2])
     ~holder = fresh
 }

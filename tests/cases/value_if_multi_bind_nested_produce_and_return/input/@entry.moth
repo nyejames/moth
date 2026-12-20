@@ -1,13 +1,13 @@
 get_values {ready Bool, use_fallback Bool  -> String, I32:
-    first, second I32 = if ready:
-        if use_fallback:
+    first, second I32 = if ready {
+        if use_fallback {
             then "fallback", 1
-        else
+        else:
             return "returned", 0
-        ;
-    else
+        }
+    else:
         then "waiting", 2
-    ;
+    }
 
     return first, second
 }

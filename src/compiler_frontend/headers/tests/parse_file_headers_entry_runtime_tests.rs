@@ -43,13 +43,36 @@ fn entry_runtime_fragment_count_accumulates_across_multiple_runtime_templates() 
 #[test]
 fn entry_runtime_fragment_count_ignores_assigned_templates() {
     let headers = parse_single_file_headers(
-        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
+        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\nif grouped\n    is values {\n    { local #= 1 }\n    [:this nested statement is not a page fragment]\n}\n[:direct const fragment]\n~[:direct runtime fragment]\n",
     );
 
     assert_eq!(
         headers.entry_runtime_fragment_count, 1,
-        "only the direct top-level template should count as an entry runtime fragment"
+        "only the direct top-level runtime template should count as an entry runtime fragment"
     );
+    assert_eq!(headers.const_fragment_count, 1);
+    assert!(
+        headers
+            .headers
+            .iter()
+            .all(|header| !matches!(header.kind, HeaderKind::Constant { .. })),
+        "the nested local constant belongs to the entry body"
+    );
+}
+
+#[test]
+fn range_loop_continuation_cannot_register_its_operand_as_a_header() {
+    let (headers, strings) = parse_single_file_headers_with_table(
+        "limit #= 5\n\
+         loop 0 to\n\
+             limit {}\n\
+         loop 0 through\n\
+             limit {}\n\
+         loop 0 to 3 by\n\
+             limit {}\n\
+         next {:}\n",
+    );
+    assert_eq!(declared_header_names(&headers, &strings), ["limit", "next"]);
 }
 
 #[test]
@@ -318,15 +341,10 @@ fn non_entry_runtime_fragment_pair_reports_the_role_restriction() {
     );
 }
 
-/// A declaration-shaped token after a closer on the same line stays entry-body syntax.
-///
-/// WHAT: `if x: a(); Status :: A;` must not register `Status` as a top-level choice header.
-/// WHY: the closer ends a scope, not a statement boundary. Treating `END` as a declaration
-///      boundary would hide the authored trailing content from AST and accept two constructs on
-///      one physical line.
+/// A closer does not allow a same-line sibling to escape the entry parser's layout check.
 #[test]
 fn declaration_shaped_tokens_after_a_closer_stay_in_the_entry_body() {
-    let source = "if x: a(); Status :: A;\n";
+    let source = "if x { a() } Status :: A;\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source);
 
     assert!(

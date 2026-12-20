@@ -34,10 +34,10 @@ CodeChoice ::
 ;
 
 describe_code {chosen CodeChoice  -> String:
-    if chosen is:
-        Filled(code) => return receive_u64(code)
-        Empty => return "empty"
-    ;
+    if chosen {
+        case Filled(code): return receive_u64(code)
+        case Empty: return "empty"
+    }
 }
 
 step_count ~U32 = 0

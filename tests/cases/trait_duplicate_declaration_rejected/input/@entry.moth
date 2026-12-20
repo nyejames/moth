@@ -1,7 +1,7 @@
 RENDERABLE must:
-    render |This| -> String
+    render {This -> String}
 ;
 
 RENDERABLE must:
-    format |This| -> String
+    format {This -> String}
 ;

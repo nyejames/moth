@@ -22,43 +22,43 @@ Item = |
 -- Collection churn: build, mutate, and collapse.
 run_collection_churn {  -> I32:
     items ~[I32] = []
-    loop 0 to 50 |i|:
+    loop 0 to 50 |i| {
         ~items.push(i * 2)
-    ;
+    }
 
     -- Remove stored indices in source order. Later indices may shift, which keeps
     -- the fallible recovery path active without turning the fixture into a
     -- diagnostic case.
     to_remove ~[I32] = []
-    loop items |value, index|:
-        if value % 10 is 0:
+    loop items |value, index| {
+        if value % 10 is 0 {
             ~to_remove.push(index)
-        ;
-    ;
+        }
+    }
 
-    loop to_remove |index|:
-        removed = ~items.remove(index) catch:
+    loop to_remove |index| {
+        removed = ~items.remove(index) catch {
             then 0
-        ;
-    ;
+        }
+    }
 
     -- Sum remaining items.
     total ~= 0
-    loop items |value|:
+    loop items |value| {
         ~total = total + value
-    ;
+    }
     return total
 }
 
 -- Map churn helper: reads and removes on a borrowed mutable map.
 map_read_remove {scores ~[String = I32]  -> I32:
     initial_size = scores.length
-    removed_beta = ~scores.remove("beta") catch:
+    removed_beta = ~scores.remove("beta") catch {
         then 0
-    ;
-    gamma = scores.get("gamma") catch:
+    }
+    gamma = scores.get("gamma") catch {
         then 0
-    ;
+    }
     return initial_size + removed_beta + gamma
 }
 
@@ -71,16 +71,16 @@ map_clear {scores ~[String = I32]  -> I32:
 -- Map churn: build a mutable map and exercise read/remove/clear.
 run_map_churn {  -> I32:
     scores ~[String = I32] = [=]
-    ~scores.set("alpha", 1) catch:
-    ;
-    ~scores.set("beta", 2) catch:
-    ;
-    ~scores.set("gamma", 3) catch:
-    ;
-    ~scores.set("delta", 4) catch:
-    ;
-    ~scores.set("epsilon", 5) catch:
-    ;
+    ~scores.set("alpha", 1) catch {
+    }
+    ~scores.set("beta", 2) catch {
+    }
+    ~scores.set("gamma", 3) catch {
+    }
+    ~scores.set("delta", 4) catch {
+    }
+    ~scores.set("epsilon", 5) catch {
+    }
     read_sum = map_read_remove(~scores)
     final_size = map_clear(~scores)
     return read_sum + final_size
@@ -101,17 +101,17 @@ run_borrow_churn {  -> String:
 -- Struct collection with mutable receiver churn.
 run_struct_collection_churn {  -> I32:
     counters ~[Counter] = []
-    loop 0 to 20 |i|:
+    loop 0 to 20 |i| {
         ~counters.push(Counter(i))
-    ;
+    }
 
     total ~= 0
-    loop counters |counter|:
+    loop counters |counter| {
         fresh ~= Counter(counter.value)
         ~fresh.increment()
         ~fresh.add(1)
         ~total = total + fresh.value
-    ;
+    }
     return total
 }
 

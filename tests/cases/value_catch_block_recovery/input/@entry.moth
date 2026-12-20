@@ -3,9 +3,9 @@ parse_number {text String  -> I32, Error!:
 }
 
 recover {  -> I32:
-    value = parse_number("bad") catch:
+    value = parse_number("bad") catch {
         then 0
-    ;
+    }
     return value
 }
 

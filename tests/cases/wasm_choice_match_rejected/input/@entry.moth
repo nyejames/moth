@@ -4,10 +4,10 @@ AlertLevel ::
 ;
 
 format_level {level AlertLevel  -> String:
-    if level is:
-        Ok => return "ok"
-        Watch => return "watch"
-    ;
+    if level {
+        case Ok: return "ok"
+        case Watch: return "watch"
+    }
 }
 
 message = format_level(AlertLevel::Watch)

@@ -3,10 +3,10 @@
 Response :: Err | message Label |, Success;
 
 use_choice {r Response  -> String:
-    if r is:
-        Success => return "ok"
-        Response::Err(message) => return "err"
-    ;
+    if r {
+        case Success: return "ok"
+        case Response::Err(message): return "err"
+    }
 }
 
 label = use_choice(Response::Success)

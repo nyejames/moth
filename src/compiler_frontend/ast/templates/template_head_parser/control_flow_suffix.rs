@@ -12,12 +12,15 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::field_access::project_explicit_const_record_field;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredArmPattern, StatementExpression,
+    DeferredArmPattern, PendingOptionPattern, StatementExpression,
 };
-use crate::compiler_frontend::ast::statements::if_headers::{ParsedIfHeader, parse_if_header};
+use crate::compiler_frontend::ast::statements::if_headers::{
+    ParsedPredicateHeader, PredicateReceiver, parse_predicate,
+};
 use crate::compiler_frontend::ast::statements::loop_headers::{
     ParsedLoopHeader, ParsedRangeHeader, parse_loop_header_cursor, parse_slot_loop_bindings_cursor,
 };
+use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -88,12 +91,18 @@ pub(crate) fn parse_if_suffix(
         .into());
     }
 
-    let parsed_header = parse_if_header(
+    let parsed_header = parse_predicate(
         token_stream,
         context,
         type_interner,
         expression_builder,
         const_values,
+        &[
+            TokenTag::START_TEMPLATE_BODY,
+            TokenTag::TEMPLATE_CLOSE,
+            TokenTag::COMMA,
+        ],
+        PredicateReceiver::Template,
         string_table,
         path_fork,
     )?;
@@ -101,7 +110,7 @@ pub(crate) fn parse_if_suffix(
     ensure_suffix_ends_at_body_start(token_stream)?;
     token_stream.advance(); // consume `:`
     let (mut condition, mut then_context) = match parsed_header {
-        ParsedIfHeader::BoolCondition { condition } => {
+        ParsedPredicateHeader::Bool(condition) => {
             let then_context =
                 context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
             (
@@ -120,17 +129,34 @@ pub(crate) fn parse_if_suffix(
             )
         }
 
-        ParsedIfHeader::OptionPresentCapture {
-            scrutinee,
-            pattern,
-            then_context,
-        } => {
-            let then_context = then_context.new_child_control_flow(
+        ParsedPredicateHeader::Pattern(predicate) => {
+            // The retained TIR selector has one option payload binding, not a general
+            // guard or tagged capture plan. Keep those pattern forms in ordinary code.
+            if predicate.guard.is_some()
+                || !matches!(
+                    predicate.pattern,
+                    DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture { .. })
+                        | DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(
+                            _
+                        ))
+                )
+            {
+                return Err(with_token_span(
+                    token_stream,
+                    marker_span,
+                    templates::invalid_template_structure(
+                        InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported,
+                        None,
+                    ),
+                )
+                .into());
+            }
+            let then_context = predicate.arm_scope.new_child_control_flow(
                 ContextKind::Branch,
                 string_table,
                 path_fork,
             )?;
-            let selector = match (scrutinee, pattern) {
+            let selector = match (predicate.scrutinee, predicate.pattern) {
                 (StatementExpression::Built(scrutinee), DeferredArmPattern::Ready(pattern)) => {
                     TemplateBranchSelectorDraft::Concrete(
                         TemplateBranchSelector::OptionPresentCapture {
@@ -155,27 +181,6 @@ pub(crate) fn parse_if_suffix(
                 }
             };
             (selector, then_context)
-        }
-
-        ParsedIfHeader::MatchStyle { scrutinee } => {
-            // The subject travels as a statement continuation, so its authored span is the span of
-            // whichever shape it holds; a template head has no match-style body to host it.
-            let scrutinee_span = match &scrutinee {
-                StatementExpression::Built(expression) => {
-                    expression_builder.view(*expression)?.span()
-                }
-                StatementExpression::Retained(deferred) => deferred.span,
-            };
-
-            return Err(with_token_span(
-                token_stream,
-                marker_span,
-                templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported,
-                    scrutinee_span,
-                ),
-            )
-            .into());
         }
     };
 
@@ -326,8 +331,14 @@ pub(crate) fn parse_loop_suffix(
         )?;
         (ParsedTemplateLoopHeader::Slot(slot_header), body_context)
     } else {
+        let required_template = matches!(
+            validation_mode,
+            TemplateControlFlowValidationMode::ConstRequired
+        )
+        .then(|| SourceSpan::new(token_stream.source_id(), marker_span));
         let (parsed_header, body_context) = parse_loop_header_cursor(
             &mut window,
+            required_template,
             header_context,
             type_interner,
             expression_builder,
@@ -503,9 +514,9 @@ pub(crate) fn parse_loop_suffix(
     }
 
     let span = SourceSpan::new(token_stream.source_id(), marker_span);
-    if let TemplateLoopHeaderDraft::SlotCollection { bindings, .. } = &header {
-        body_context.enter_slot_loop(bindings, span);
-    }
+    body_context.enter_template_loop(
+        matches!(&header, TemplateLoopHeaderDraft::SlotCollection { .. }).then_some(span),
+    );
 
     Ok(TemplateBodyParseMode::Loop(Box::new(
         TemplateLoopBodyParseInput {

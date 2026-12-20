@@ -4,10 +4,10 @@ Status ::
 ;
 
 label_for {status Status  -> String:
-    label = if status is:
-        Ready => then "ready"
-        else => then "other"
-    ;
+    label = if status {
+        case Ready: then "ready"
+        else: then "other"
+    }
 
     return label
 }

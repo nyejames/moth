@@ -5,9 +5,9 @@ $export
 Pair type T = |left T, right T|
 
 select type T {flag Bool, a T, b T, spare T  -> Pair of T:
-    if flag:
+    if flag {
         return Pair(a, spare)
-    ;
+    }
     return Pair(spare, b)
 }
 

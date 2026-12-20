@@ -2,7 +2,7 @@ Response :: Err | message String |, Success;
 
 e = Response::Err("bad")
 other = e
-if other is:
-    Success => io.line("ok")
-    Err(message) => io.line("err")
-;
+if other {
+    case Success: io.line("ok")
+    case Err(message): io.line("err")
+}

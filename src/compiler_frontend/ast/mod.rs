@@ -40,7 +40,7 @@ pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
-mod directive_wait;
+pub(in crate::compiler_frontend) mod directive_wait;
 pub(crate) mod file_value_resolution;
 mod fixed_capacity;
 pub(crate) mod generic_bounds;
@@ -107,6 +107,7 @@ pub(crate) mod statements {
     pub(crate) mod body_return;
     pub(crate) mod body_symbol;
     pub(crate) mod branching;
+    pub(crate) mod channels;
     pub(crate) mod collections;
     pub(crate) mod condition_validation;
     pub(crate) mod control_flow_exits;

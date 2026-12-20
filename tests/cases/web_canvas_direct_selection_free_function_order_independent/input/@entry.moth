@@ -7,7 +7,7 @@ run {id String  -> String, Error!:
     return "order_independent_ok"
 }
 
-result = run("game") catch:
+result = run("game") catch {
     then "error"
-;
+}
 io.line([: [result]])

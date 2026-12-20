@@ -4,19 +4,19 @@
 
 -- Traits with distinct method names so multiple types can conform in one file.
 DESCRIBED must:
-    describe |This| -> String
+    describe {This -> String}
 ;
 
 MEASURED must:
-    measure |This| -> F64
+    measure {This -> F64}
 ;
 
 NAMED must:
-    item_name |This| -> String
+    item_name {This -> String}
 ;
 
 RENDERED must:
-    render_text |This| -> String
+    render_text {This -> String}
 ;
 
 -- Concrete types
@@ -103,10 +103,10 @@ Status ::
 ;
 
 status_label {status Status  -> String:
-    if status is:
-        Pending => return "pending"
-        Active(label) => return label
-    ;
+    if status {
+        case Pending: return "pending"
+        case Active(label): return label
+    }
     return "unknown"
 }
 

@@ -13,9 +13,9 @@ greet {name String  -> String:
 }
 
 factorial {n I32  -> I32:
-    if n <= 1:
+    if n <= 1 {
         return 1
-    ;
+    }
     return n * factorial(n - 1)
 }
 

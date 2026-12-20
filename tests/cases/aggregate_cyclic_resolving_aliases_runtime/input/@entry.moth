@@ -20,11 +20,11 @@ render_copy {  -> String, Error!:
 
 render_multi {  -> String, Error!:
     values ~= [1]
-    alias, count = if true:
+    alias, count = if true {
         then copy values, 0
-    else
+    else:
         then copy values, 1
-    ;
+    }
     ~values.push(alias.get(0)! + 1)
     first = values.get(0)!
     second = values.get(1)!

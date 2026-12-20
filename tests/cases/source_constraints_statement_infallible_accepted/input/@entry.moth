@@ -15,12 +15,12 @@ outside_trap {left I32, right I32  -> I32:
 }
 
 dead_handler_skipped {value I32, divisor I32  -> I32:
-    parsed I32 = totalish(value) catch |err|:
+    parsed I32 = totalish(value) catch |err| {
         $infallible
         inner I32 = value // divisor
         return inner
     then 0
-    ;
+    }
     return parsed
 }
 

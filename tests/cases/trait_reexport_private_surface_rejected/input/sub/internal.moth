@@ -3,5 +3,5 @@ PrivateData = |
 |
 
 DISPLAYABLE must:
-    display |This| -> PrivateData
+    display {This -> PrivateData}
 ;

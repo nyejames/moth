@@ -40,9 +40,9 @@ use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
+use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenRange, TokenTag};
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, TokenFactView, collect_body_local_binding_names,
+    BodyLocalBindings, InitializerReference, TokenFactView, collect_body_local_bindings,
     collect_cursor_symbol_references, collect_scanned_symbol_references,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -348,33 +348,47 @@ pub(crate) fn add_constant_initializer_dependencies(
             .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
 
         let fragment = matches!(header.kind, HeaderKind::ConstTemplate { .. });
-        let initializer_refs = match &mut header.kind {
-            HeaderKind::Constant { declaration, .. } => &declaration.initializer_references[..],
-            HeaderKind::Function { signature, .. } if current_is_const_function => {
-                let source_id = *module_symbols
-                    .source_ids_by_source
-                    .get(&current_source_file)
-                    .ok_or_else(|| {
+        let mut initializer_locals = BodyLocalBindings::default();
+        let initializer_refs =
+            match &mut header.kind {
+                HeaderKind::Constant { declaration, .. } => {
+                    if let Some(range) = declaration.initializer_range
+                        && !declaration.initializer_references.is_empty()
+                        && let Some(owner) = source_token_owners.get(&range.source())
+                    {
+                        initializer_locals =
+                            collect_initializer_locals(owner.tokens_ref(), range, string_table)
+                                .map_err(|error| {
+                                    HeaderPreparationFailure::Infrastructure(error.into())
+                                })?;
+                    }
+                    &declaration.initializer_references[..]
+                }
+                HeaderKind::Function { signature, .. } if current_is_const_function => {
+                    let source_id = *module_symbols
+                        .source_ids_by_source
+                        .get(&current_source_file)
+                        .ok_or_else(|| {
+                            HeaderPreparationFailure::Infrastructure(
+                                InfrastructureFailure::internal(
+                                    CompilerStage::HeaderParsing,
+                                    "const function body header has no prepared source identity",
+                                )
+                                .into(),
+                            )
+                        })?;
+                    let owner = source_token_owners.get(&source_id).ok_or_else(|| {
                         HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
                                 CompilerStage::HeaderParsing,
-                                "const function body header has no prepared source identity",
+                                "const function body header has no canonical token owner",
                             )
                             .into(),
                         )
                     })?;
-                let owner = source_token_owners.get(&source_id).ok_or_else(|| {
-                    HeaderPreparationFailure::Infrastructure(
-                        InfrastructureFailure::internal(
-                            CompilerStage::HeaderParsing,
-                            "const function body header has no canonical token owner",
-                        )
-                        .into(),
-                    )
-                })?;
-                let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
-                    .map_err(|error| {
-                        HeaderPreparationFailure::Infrastructure(
+                    let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
+                        .map_err(|error| {
+                            HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
                                 CompilerStage::HeaderParsing,
                                 format!(
@@ -383,79 +397,77 @@ pub(crate) fn add_constant_initializer_dependencies(
                             )
                             .into(),
                         )
-                    })?;
-                const_body_references = collect_scanned_symbol_references(view, source_id);
-                // Parameter and local names belong to the callable's body scope. The shallow
-                // token scan cannot resolve them, so exclude them here before they can create an
-                // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
-                // so a body-local spelling cannot be a top-level reference.
-                let mut local_names = collect_body_local_binding_names(view, string_table)
-                    .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
-                let parameter_names: FxHashSet<StringId> = signature
-                    .parameters
-                    .iter()
-                    .filter_map(|parameter| path_fork.component(parameter.id))
-                    .collect();
-                local_names.extend(parameter_names.iter().copied());
-                const_body_references.retain(|reference| !local_names.contains(&reference.name));
-                // Const callable defaults are needed during this walk. Other defaults use the
-                // later signature or nominal field completion path; a constructor that supplies
-                // a field does not make that field's default a dependency on the nominal type.
-                for parameter in &signature.parameters {
-                    parameter.visit_dependencies(&mut |dependency| {
-                        if let SignatureDependency::Default(default) = dependency {
-                            let references = collect_const_parameter_default_references(
-                                default,
-                                owner.tokens_ref(),
-                            )
-                            .map_err(|error| {
-                                HeaderPreparationFailure::Infrastructure(error.into())
-                            })?;
-                            const_body_references.extend(
-                                references
-                                    .into_iter()
-                                    .filter(|reference| !parameter_names.contains(&reference.name)),
+                        })?;
+                    const_body_references = collect_scanned_symbol_references(view, source_id);
+                    // Parameter and local names belong to the callable's body scope. The shallow
+                    // token scan cannot resolve them, so exclude them here before they can create an
+                    // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
+                    // so a body-local spelling cannot be a top-level reference.
+                    let mut locals = collect_body_local_bindings(view, string_table)
+                        .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+                    let parameter_names: FxHashSet<StringId> = signature
+                        .parameters
+                        .iter()
+                        .filter_map(|parameter| path_fork.component(parameter.id))
+                        .collect();
+                    locals.names.extend(parameter_names.iter().copied());
+                    const_body_references.retain(|reference| !locals.filters_reference(reference));
+                    // Const callable defaults are needed during this walk. Other defaults use the
+                    // later signature or nominal field completion path; a constructor that supplies
+                    // a field does not make that field's default a dependency on the nominal type.
+                    for parameter in &signature.parameters {
+                        parameter.visit_dependencies(&mut |dependency| {
+                            if let SignatureDependency::Default(default) = dependency {
+                                let references = collect_const_parameter_default_references(
+                                    default,
+                                    owner.tokens_ref(),
+                                )
+                                .map_err(|error| {
+                                    HeaderPreparationFailure::Infrastructure(error.into())
+                                })?;
+                                const_body_references.extend(references.into_iter().filter(
+                                    |reference| !parameter_names.contains(&reference.name),
+                                ));
+                            }
+                            Ok::<_, HeaderPreparationFailure>(())
+                        })?;
+                    }
+                    const_body_references.as_slice()
+                }
+
+                HeaderKind::ConstTemplate { control_references } => control_references.as_slice(),
+
+                HeaderKind::TypeAlias { target } => {
+                    bind_local_type_uses(
+                        target,
+                        visibility,
+                        module_symbols,
+                        &mut capacity_slots,
+                        true,
+                    );
+                    &[]
+                }
+
+                HeaderKind::Struct {
+                    generic_parameters,
+                    fields,
+                } if generic_parameters.is_empty() => {
+                    for field in fields {
+                        field.visit_type_annotations_mut(&mut |annotation| {
+                            bind_local_type_uses(
+                                annotation,
+                                visibility,
+                                module_symbols,
+                                &mut capacity_slots,
+                                true,
                             );
-                        }
-                        Ok::<_, HeaderPreparationFailure>(())
-                    })?;
+                        });
+                    }
+                    &[]
                 }
-                const_body_references.as_slice()
-            }
 
-            HeaderKind::ConstTemplate { control_references } => control_references.as_slice(),
-
-            HeaderKind::TypeAlias { target } => {
-                bind_local_type_uses(
-                    target,
-                    visibility,
-                    module_symbols,
-                    &mut capacity_slots,
-                    true,
-                );
-                &[]
-            }
-
-            HeaderKind::Struct {
-                generic_parameters,
-                fields,
-            } if generic_parameters.is_empty() => {
-                for field in fields {
-                    field.visit_type_annotations_mut(&mut |annotation| {
-                        bind_local_type_uses(
-                            annotation,
-                            visibility,
-                            module_symbols,
-                            &mut capacity_slots,
-                            true,
-                        );
-                    });
-                }
-                &[]
-            }
-
-            _ => &[],
-        };
+                _ => &[],
+            };
 
         let current_path = header.declaration_path;
         // Signature capacities keep their established source-order rule even on a const
@@ -464,6 +476,7 @@ pub(crate) fn add_constant_initializer_dependencies(
         let mut capacity_slots = capacity_slots.drain(..);
         let all_refs = initializer_refs
             .iter()
+            .filter(|reference| !initializer_locals.filters_reference(reference))
             .map(|reference| (reference, current_is_const_function, None))
             .chain(
                 header
@@ -675,6 +688,26 @@ pub(crate) fn add_constant_initializer_dependencies(
     }
 
     Ok(report)
+}
+
+/// Only a closed control at the initializer root introduces statement scopes. Do not assign
+/// edges to authored local bindings or captures, but retain references in every arm.
+fn collect_initializer_locals(
+    tokens: &SourceTokens,
+    range: TokenRange,
+    string_table: &mut StringTable,
+) -> Result<BodyLocalBindings, InfrastructureFailure> {
+    let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            format!("constant initializer range could not be viewed: {error:?}"),
+        )
+    })?;
+    if view.get(0).is_some_and(|token| token.tag == TokenTag::IF) {
+        collect_body_local_bindings(view, string_table)
+    } else {
+        Ok(BodyLocalBindings::default())
+    }
 }
 
 /// Scan the same logical tokens AST sees, including defaults with physical line breaks.

@@ -1,13 +1,12 @@
 entry = "."
 
-# A loop body in the entry start must close with `;`. Without it, the following `continue` must not
-# be pulled into the loop; the report names the loop block on its opening colon.
+# A missing `}` must not pull a following `continue` into the entry loop.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This `loop` block is never closed. Add `;` on its own line after its body."]
+message_contains = ["This `loop` block is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
@@ -20,4 +19,4 @@ column = 9
 occurrence = 1
 path = "input/@entry.moth"
 line = 2
-column = 15
+column = 16

@@ -1,7 +1,7 @@
 parse {text String  -> Bool:
-    value Bool = cast text catch:
+    value Bool = cast text catch {
         then false
-    ;
+    }
 
     return value
 }

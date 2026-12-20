@@ -75,9 +75,9 @@ draw {  -> String, Error!:
     return "drawn"
 }
 
-status = draw() catch:
+status = draw() catch {
     then "unavailable"
-;
+}
 
 io.line([: [status]])
 "#,

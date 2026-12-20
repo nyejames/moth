@@ -3,59 +3,59 @@
 
 success_sum #{  -> I32:
     values = [3, 4, 5]
-    return values.get(0) + 1 catch:
+    return values.get(0) + 1 catch {
         then 7
-    ;
+    }
 }
 
 success_product #{  -> I32:
     values = [3, 4, 5]
-    return values.get(1) * 2 catch:
+    return values.get(1) * 2 catch {
         then 9
-    ;
+    }
 }
 
 success_nested #{  -> I32:
     values = [3, 4, 5]
-    return values.get(values.length() - 1) + values.get(0) catch:
+    return values.get(values.length() - 1) + values.get(0) catch {
         then 1
-    ;
+    }
 }
 
 success_binding #{  -> I32:
     values = [3, 4, 5]
-    x = values.get(1) * 2 catch:
+    x = values.get(1) * 2 catch {
         then 9
-    ;
+    }
     return x
 }
 
 failure_sum #{  -> I32:
     values = [3, 4, 5]
-    return values.get(9) + 1 catch:
+    return values.get(9) + 1 catch {
         then 7
-    ;
+    }
 }
 
 failure_product #{  -> I32:
     values = [3, 4, 5]
-    return values.get(9) * 2 catch:
+    return values.get(9) * 2 catch {
         then 9
-    ;
+    }
 }
 
 failure_nested #{  -> I32:
     values = [3, 4, 5]
-    return values.get(values.length()) + values.get(0) catch:
+    return values.get(values.length()) + values.get(0) catch {
         then 1
-    ;
+    }
 }
 
 failure_binding #{  -> I32:
     values = [3, 4, 5]
-    x = values.get(9) * 2 catch:
+    x = values.get(9) * 2 catch {
         then 9
-    ;
+    }
     return x
 }
 

@@ -1,11 +1,11 @@
 -- An inferred local receives one value, even inside a function with two
 -- success results.
 describe {count I32  -> String, I32:
-    label = if count > 2:
+    label = if count > 2 {
         then "many", count
-    else
+    else:
         then "few", 0
-    ;
+    }
     return label, count
 }
 

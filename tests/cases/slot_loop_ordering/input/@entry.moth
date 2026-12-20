@@ -99,18 +99,18 @@ guard_payload_probe {-> String:
 
 -- First failure follows authored argument order.
 failure_probe {-> String:
-    first = [cells:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err|:
+    first = [cells:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err| {
         then [:[err.message]]
-    ;
-    second = [cells:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
+    }
+    second = [cells:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err| {
         then [:[err.message]]
-    ;
-    first_local = [cells_local:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err|:
+    }
+    first_local = [cells_local:[fail_arg("cell")][in style:[fail_arg("style")]]] catch |err| {
         then [:[err.message]]
-    ;
-    second_local = [cells_local:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err|:
+    }
+    second_local = [cells_local:[in style:[fail_arg("style")]][fail_arg("cell")]] catch |err| {
         then [:[err.message]]
-    ;
+    }
     return [:[first]|[second]|[first_local]|[second_local]]
 }
 

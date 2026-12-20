@@ -1,14 +1,12 @@
-//! Catch fallible-handler parsing helpers.
+//! Block and inline catch handlers, including scoped bindings and retained fallback values.
 //!
-//! WHAT: parses `catch:` no-binding handlers and `catch |err|:` binding handlers, preserving
-//! `then` value-production statements inside value-producing handler bodies.
-//! WHY: call and expression fallible handling share identical catch-handler syntax and validation,
-//! so this module removes duplicated parser paths.
+//! A handler owns its `then` target but shares the enclosing callable's exits and numeric domain.
 
 use std::convert::Infallible;
 
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, DeclarationValue, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand,
@@ -38,9 +36,7 @@ use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitSummary, analyze_control_flow_exits,
 };
-use crate::compiler_frontend::ast::statements::diagnostics::{
-    nested_scope_opener_error, scope_opening_at,
-};
+use crate::compiler_frontend::ast::statements::diagnostics::scope_opening_at;
 use crate::compiler_frontend::ast::statements::value_production::completeness::{
     visit_authored_then_values_mut, visit_reachable_then_values,
 };
@@ -67,15 +63,13 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::value_mode::ValueMode;
 
-use super::parser::{
-    ProducerCatchOutcome, complete_catch_failure_fact, completed_catch_attachment,
-    producer_catch_site, wrap_catch_expression,
-};
+use super::parser::{complete_catch_failure_fact, resolved_catch_site, wrap_catch_expression};
 use super::validation::{
     validate_catch_fallible_handler_binding, validate_catch_fallible_handler_conflict,
     validate_catch_fallible_handler_value_requirement,
@@ -281,7 +275,6 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
                 services.context,
                 services.type_interner,
                 services.expression_builder,
-                services.const_values,
                 services.string_table,
                 catch_span,
             )?
@@ -665,7 +658,7 @@ impl FallbackWalk<'_> {
         }
     }
 
-    /// Applies a retained `if` or `match`'s every branch and unions their exits.
+    /// Applies a retained scope or branching construct and summarises its exits.
     ///
     /// WHY: every branch is applied, so a later branch's exact type reaches its slot too. A
     ///      deferred loop is not walked, so its body's completion, breaks and continuations are
@@ -677,6 +670,7 @@ impl FallbackWalk<'_> {
         state: &mut NumericConstructionState,
     ) -> ControlFlowExitSummary {
         match construct {
+            DeferredConstruct::Scope { body, .. } => self.visit_deferred_body(body, state),
             DeferredConstruct::If(deferred_if) => {
                 let then_exits = self.visit_deferred_body(&deferred_if.then_body, state);
                 let else_exits = match &deferred_if.else_body {
@@ -928,42 +922,19 @@ fn validate_completed_handler_then_values(
     })
 }
 
-/// Derives the catch site of a protected value that only resolved at the body root.
-///
-/// WHAT: a carried value keeps its recovery representation; any other completed value derives the
-///       compatible producer and success slots its completed-expression parse derives.
-/// WHY: a retained protected value skips the parse-time site derivation, so completion must run
-///      exactly the derivation the authored site would have run.
-fn resolved_catch_site(
-    expression: OwnedExpr,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    catch_span: Option<SourceSpan>,
-) -> Result<(OwnedExpr, TypeId, Vec<TypeId>), ExpressionParseError> {
-    match producer_catch_site(expression, expression_builder)? {
-        ProducerCatchOutcome::Producer(mut producer) => {
-            producer.validate_recovery(
-                expression_builder,
-                context,
-                type_interner.environment(),
-                string_table,
-                catch_span,
-            )?;
-            producer.recovery(expression_builder)
-        }
-        ProducerCatchOutcome::NoErrorChannel(expression) => completed_catch_attachment(
-            expression,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            catch_span,
-        ),
-    }
+/// The catch owns its opener and binding while the statement parser retains the body and scope.
+pub(crate) struct CatchHandlerFrame {
+    opening: ScopeOpening,
+    error: Option<CatchErrorBinding>,
+    handler_scope: PathId,
+}
+
+/// Inline recovery has no statement-body frame to retain its lexical scope.
+pub(crate) struct InlineCatchHandlerFrame {
+    scope: ScopeContext<()>,
+    position: usize,
+    then_span: Option<SourceSpan>,
+    error: Option<CatchErrorBinding>,
 }
 
 /// The authored `|name|` of a catch handler, before the handler scope exists.
@@ -972,20 +943,14 @@ struct ParsedCatchErrorBinding {
     span: Option<SourceSpan>,
 }
 
-/// Parses a `catch |err|:` handler with an explicit error binding.
-///
-/// WHAT: consumes the `|identifier|` binding syntax and the subsequent handler body,
-/// validates the binding name, and produces a typed handler outcome.
-/// WHY: expression and call fallible handling both use this entrypoint when the user
-/// supplies an error variable, and a handler body that retained numeric continuations must
-/// travel to the body root rather than resolve here.
+/// Parses the optional binding once, then chooses block or inline recovery.
 #[allow(
     clippy::too_many_arguments,
     reason = "catch handler keeps stream, scope, site, warnings and mutable parse resources apart"
 )]
-pub(crate) fn parse_catch_fallible_handler_typed(
+pub(super) fn parse_catch_handler(
     token_stream: &mut AstCursor,
-    context: &ScopeContext,
+    context: ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -1000,56 +965,94 @@ pub(crate) fn parse_catch_fallible_handler_typed(
         None => &mut local_handler_warnings,
     };
 
-    let error_binding =
-        parse_catch_error_binding(token_stream, context, &site, warnings, string_table)?;
+    if let Some(DirectiveFrame::CatchHandler(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::CatchHandler(_)))
+    {
+        return finish_catch_handler_body(
+            token_stream,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            site,
+            *frame,
+            warnings,
+            string_table,
+            path_fork,
+        );
+    }
+    if let Some(DirectiveFrame::InlineCatchHandler(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::InlineCatchHandler(_)))
+    {
+        token_stream.set_position(frame.position)?;
+        return finish_inline_catch_handler_body(
+            token_stream,
+            frame.scope.resume(&context),
+            type_interner,
+            expression_builder,
+            const_values,
+            frame.then_span,
+            frame.error,
+            string_table,
+            path_fork,
+        );
+    }
 
-    parse_catch_fallible_handler_body(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        site,
-        Some(error_binding),
-        warnings,
-        string_table,
-        path_fork,
-    )
-}
-
-/// Parses a `catch:` handler without an error binding.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "catch without binding shares the typed catch entrypoint shape while keeping parse resources separate"
-)]
-pub(crate) fn parse_catch_without_error_binding_typed(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: CatchFallibleHandlerSite<'_>,
-    warnings: Option<&mut DiagnosticBag>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedCatchHandler, ExpressionParseError> {
-    let mut local_handler_warnings = DiagnosticBag::new();
-    let warnings = match warnings {
-        Some(warnings) => warnings,
-        None => &mut local_handler_warnings,
+    let error = if token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
+        Some(parse_catch_error_binding(
+            token_stream,
+            &context,
+            &site,
+            warnings,
+            string_table,
+        )?)
+    } else {
+        None
     };
-    parse_catch_fallible_handler_body(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        site,
-        None,
-        warnings,
-        string_table,
-        path_fork,
-    )
+
+    match token_stream.current_tag() {
+        TokenTag::OPEN_CURLY => parse_catch_fallible_handler_body(
+            token_stream,
+            &context,
+            type_interner,
+            expression_builder,
+            const_values,
+            site,
+            error,
+            warnings,
+            string_table,
+            path_fork,
+        ),
+        TokenTag::THEN => parse_inline_catch_handler_body(
+            token_stream,
+            &context,
+            type_interner,
+            expression_builder,
+            const_values,
+            site,
+            error,
+            string_table,
+            path_fork,
+        ),
+        tag => {
+            let span = Some(token_stream.current_span());
+            // Look beyond the line break only to diagnose a split inline handler. A brace on
+            // the next line does not belong to this catch.
+            let then_on_later_line = tag == TokenTag::NEWLINE
+                && (token_stream.position() + 1..token_stream.length())
+                    .map_while(|position| token_stream.token_ref_at(position))
+                    .find(|token| token.tag() != TokenTag::NEWLINE)
+                    .is_some_and(|token| token.tag() == TokenTag::THEN);
+            let reason = if then_on_later_line {
+                InvalidFallibleHandlingReason::InlineCatchMultiline
+            } else if error.is_some() {
+                InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace
+            } else {
+                InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler
+            };
+            Err(choices_control_flow::invalid_fallible_handling(reason, span).into())
+        }
+    }
 }
 
 /// Parses the `|identifier|` error binding inside a catch handler.
@@ -1063,14 +1066,6 @@ fn parse_catch_error_binding(
     warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
 ) -> Result<ParsedCatchErrorBinding, ExpressionParseError> {
-    if token_stream.current_tag() != TokenTag::TYPE_PARAMETER_BRACKET {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
     token_stream.advance();
 
     if token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
@@ -1191,11 +1186,7 @@ fn bind_catch_error(
     Ok(CatchErrorBinding { error_binding })
 }
 
-/// Parses the colon and statement body of a catch handler.
-///
-/// WHAT: validates the leading colon, sets up a child control-flow context with the
-/// error variable bound, parses the handler body, and validates value-production requirements.
-/// WHY: this is the shared backend for both binding and no-binding catch handlers.
+/// Parses a braced body with its own bindings and value-production target.
 #[allow(
     clippy::too_many_arguments,
     reason = "catch body parsing keeps the token stream, scope, mutable interner/string/path state, handler site, and error binding as separate borrows"
@@ -1212,26 +1203,14 @@ fn parse_catch_fallible_handler_body(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedCatchHandler, ExpressionParseError> {
-    if token_stream.current_tag() != TokenTag::COLON {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerColon,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
     let opening = scope_opening_at(
         token_stream,
         token_stream.position(),
         SourceScopeConstruct::CatchHandler,
     )?;
-    if let Some(diagnostic) = nested_scope_opener_error(token_stream, context, opening) {
-        return Err(diagnostic.into());
-    }
 
     let mut handler_context =
         context.new_child_control_flow(ContextKind::CatchHandler, string_table, path_fork)?;
-    handler_context.enclosing_opener = Some(opening);
     // Even an error-only catch owns its zero success slots. A `then` must diagnose that
     // contract rather than target an enclosing value block or report a crossed boundary. A
     // pending contract parses against its declared arity of inferred slots, and an unresolved
@@ -1242,17 +1221,47 @@ fn parse_catch_fallible_handler_body(
         .map(|parsed| bind_catch_error(&mut handler_context, &parsed, site.error_return, path_fork))
         .transpose()?;
 
-    let handler_scope = handler_context.scope;
-
-    // A block catch closes with `;` like any other block, so its colon labels the missing closer
-    // when the file ends inside the handler.
+    let frame = CatchHandlerFrame {
+        opening,
+        error,
+        handler_scope: handler_context.scope,
+    };
     token_stream.advance();
+    finish_catch_handler_body(
+        token_stream,
+        handler_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        site,
+        frame,
+        warnings,
+        string_table,
+        path_fork,
+    )
+}
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "fresh and resumed catch bodies share the same closer and completeness checks"
+)]
+fn finish_catch_handler_body(
+    token_stream: &mut AstCursor,
+    handler_context: ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    site: CatchFallibleHandlerSite<'_>,
+    frame: CatchHandlerFrame,
+    warnings: &mut DiagnosticBag,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ParsedCatchHandler, ExpressionParseError> {
     let mut body_warnings = DiagnosticBag::new();
     let parsed_body_result = function_body_to_ast(
         token_stream,
         handler_context,
-        Some(opening),
+        Some(frame.opening),
         type_interner,
         expression_builder,
         const_values,
@@ -1261,7 +1270,29 @@ fn parse_catch_fallible_handler_body(
         path_fork,
     );
     warnings.append(body_warnings);
-    let parsed_body = parsed_body_result?;
+    let parsed_body = match parsed_body_result {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::CatchHandler(Box::new(frame)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
+    let CatchHandlerFrame {
+        opening,
+        error,
+        handler_scope,
+    } = frame;
+    if token_stream.current_tag() != TokenTag::CLOSE_CURLY {
+        return Err(token_lexical::unclosed_source_scope(
+            opening.construct,
+            Some(token_stream.current_span()),
+            opening.label_span,
+            None,
+        )
+        .into());
+    }
+    token_stream.advance();
 
     // A handler body shares the enclosing body root's numeric domain, so its parse returns the
     // authored-order draft. A draft that retained no numeric continuation converts straight to
@@ -1307,78 +1338,7 @@ fn parse_catch_fallible_handler_body(
     Ok(handler_outcome)
 }
 
-/// Parses inline `catch then ...` recovery without an error binding.
-///
-/// WHAT: builds the same one-node handler body as block-form `catch: then ... ;`.
-/// WHY: inline catch is only sugar at receiving sites; keeping the body as `ThenValue`
-/// lets AST/HIR reuse the value-block catch path without catch-specific fallback fields.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "inline catch keeps stream, scope, site and mutable parse resources apart"
-)]
-pub(super) fn parse_inline_catch_without_error_binding_typed(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: CatchFallibleHandlerSite<'_>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedCatchHandler, ExpressionParseError> {
-    parse_inline_catch_handler_body(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        site,
-        None,
-        string_table,
-        path_fork,
-    )
-}
-
-/// Parses inline `catch |err| then ...` recovery with an error binding.
-///
-/// WHAT: validates and binds `err`, then parses the single inline produced-value list.
-/// WHY: the inline shorthand must preserve the same scoping and conflict rules as
-/// block-form catch handlers.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "inline catch keeps stream, scope, site, warnings and mutable parse resources apart"
-)]
-pub(super) fn parse_inline_catch_fallible_handler_typed(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: CatchFallibleHandlerSite<'_>,
-    warnings: Option<&mut DiagnosticBag>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedCatchHandler, ExpressionParseError> {
-    let mut local_handler_warnings = DiagnosticBag::new();
-    let warnings = match warnings {
-        Some(warnings) => warnings,
-        None => &mut local_handler_warnings,
-    };
-    let error_binding =
-        parse_catch_error_binding(token_stream, context, &site, warnings, string_table)?;
-
-    parse_inline_catch_handler_body(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        site,
-        Some(error_binding),
-        string_table,
-        path_fork,
-    )
-}
+/// Inline recovery builds a single `then` in the same handler representation as a block.
 #[allow(
     clippy::too_many_arguments,
     reason = "inline catch body keeps stream, scope, site, error binding and mutable parse resources apart"
@@ -1394,22 +1354,6 @@ fn parse_inline_catch_handler_body(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedCatchHandler, ExpressionParseError> {
-    if token_stream.current_tag() == TokenTag::NEWLINE {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::InlineCatchMultiline,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    if token_stream.current_tag() != TokenTag::THEN {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
     // A known-empty contract keeps the ordinary error-only fallback diagnostic; an unresolved
     // contract defers that decision to completion, where the resolved site decides it.
     if !site.value_required
@@ -1446,28 +1390,70 @@ fn parse_inline_catch_handler_body(
 
     let mut handler_context =
         context.new_child_control_flow(ContextKind::CatchHandler, string_table, path_fork)?;
-    let active_target = site.success_contract.handler_target();
-    handler_context.active_value_target = Some(active_target.clone());
+    handler_context.active_value_target = Some(site.success_contract.handler_target());
 
     let error = error
         .map(|parsed| bind_catch_error(&mut handler_context, &parsed, site.error_return, path_fork))
         .transpose()?;
 
-    // The target owns the receiving contract, one entry per produced value (a known site's resolved
-    // slots, a provisional site's single `None`); every fallback parses through the owning producer,
-    // so a numeric-dependent one raises its deferral and stays retained while concrete values
-    // materialise eagerly at the contract's slots.
-    let slot_expected_types = active_target.slot_expected_types();
+    finish_inline_catch_handler_body(
+        token_stream,
+        handler_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        then_span,
+        error,
+        string_table,
+        path_fork,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "fresh and resumed inline catches share one value-list completion"
+)]
+fn finish_inline_catch_handler_body(
+    token_stream: &mut AstCursor,
+    handler_context: ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    then_span: Option<SourceSpan>,
+    error: Option<CatchErrorBinding>,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ParsedCatchHandler, ExpressionParseError> {
+    // Both fresh and resumed inline handlers carry the receiving target set above.
+    let active_target = handler_context
+        .active_value_target
+        .as_ref()
+        .expect("inline catch owns a value-production target");
+    let position = token_stream.position();
     let values = parse_retained_produced_values(ProducedValuesParseInput {
         token_stream,
         context: &handler_context,
         type_interner,
         expression_builder,
         const_values,
-        target: &active_target,
+        target: active_target,
         string_table,
         path_fork,
-    })?;
+    });
+    let values = match values {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            let frame = InlineCatchHandlerFrame {
+                scope: handler_context.suspend(),
+                position,
+                then_span,
+                error,
+            };
+            wait.frames
+                .push(DirectiveFrame::InlineCatchHandler(Box::new(frame)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
 
     if token_stream.current_tag() == TokenTag::CATCH {
         return Err(choices_control_flow::invalid_fallible_handling(
@@ -1509,7 +1495,7 @@ fn parse_inline_catch_handler_body(
     let continuation = handler_context.register_numeric_continuation(
         NumericContinuation::ThenValue(ThenValueContinuation {
             values: values.into_iter().map(ThenValueSlot::Pending).collect(),
-            slot_expected_types,
+            slot_expected_types: active_target.slot_expected_types(),
             receiver_kind: active_target.receiver_kind,
             span: then_span,
             scope: handler_context.scope,

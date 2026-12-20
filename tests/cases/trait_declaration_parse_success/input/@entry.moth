@@ -1,5 +1,5 @@
 DISPLAYABLE must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 io.line("trait declaration parsed")

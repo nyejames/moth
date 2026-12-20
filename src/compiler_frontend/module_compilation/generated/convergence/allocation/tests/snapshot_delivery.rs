@@ -64,9 +64,9 @@ Holder = |tag I32|
 Other = |tag I32|
 Pair = |left Holder, right Holder|
 choose {a Holder, b Holder, c Holder, d Holder  -> Holder:
-    if a.tag is 0:
+    if a.tag is 0 {
         return d
-    ;
+    }
     return a
 }
 writer {a Holder, b Holder, c Holder, d Holder  -> Holder:
@@ -834,11 +834,11 @@ fn snapshot_witness_generated_diagnostics() {
 const QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
 put {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool, tag I32 :
-    if choose_a:
+    if choose_a {
         ~h.items = a
-    else
+    else:
         ~h.items = b
-    ;
+    }
 }
 relay {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool :
     put(~h, a, b, c, d, choose_a, 0)
@@ -858,11 +858,11 @@ probe {  -> I32:
 const SHORT_QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
 put {h ~Holder, a [I32], b [I32], choose_a Bool, tag I32 :
-    if choose_a:
+    if choose_a {
         ~h.items = a
-    else
+    else:
         ~h.items = b
-    ;
+    }
 }
 relay {h ~Holder, a [I32], b [I32], choose_a Bool :
     put(~h, a, b, choose_a, 0)
@@ -879,13 +879,13 @@ probe {  -> I32:
 const NESTED_QUOTIENT_SOURCE: &str = r#"
 Holder = |items [I32]|
 put {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
-    if first:
+    if first {
         ~h.items = a
         ~k.items = c
-    else
+    else:
         ~h.items = b
         ~k.items = a
-    ;
+    }
 }
 relay {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
     put(~h, ~k, a, b, c, d, first)

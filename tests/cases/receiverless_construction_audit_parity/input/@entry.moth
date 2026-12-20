@@ -143,16 +143,16 @@ runtime_late { -> [I64]:
 }
 Failure = | detail I32 |
 load {n I32 -> I32, Failure!:
-    if n is 1:
+    if n is 1 {
         return! Failure(42)
-    ;
+    }
     return n
 }
 recover_template { -> I32:
     seed = 1
-    values = [:[load(seed)]] catch |err|:
+    values = [:[load(seed)]] catch |err| {
         then [err.detail]
-    ;
+    }
     return values.get(0) catch then 0
 }
 loop_runtime {end I32 -> [[I32]]:
@@ -170,27 +170,27 @@ wide_total = keep_i64(widths) + keep_i64(runtime_widths())
 late_total = keep_i64(late) + keep_i64(runtime_late())
 control_size = keep_u64(spread_control)
 ready_load {selected Bool -> I32, Failure!:
-    if selected:
+    if selected {
         return! Failure(43)
-    ;
+    }
     return 7
 }
 load_fixed {v I32 -> I32, Failure!:
-    if v is 7:
+    if v is 7 {
         return! Failure(42)
-    ;
+    }
     return v
 }
 ready_flag {selected Bool -> Bool, Failure!:
-    if selected:
+    if selected {
         return! Failure(44)
-    ;
+    }
     return true
 }
 retained_flag {n I32 -> Bool, Failure!:
-    if n is 3:
+    if n is 3 {
         return! Failure(45)
-    ;
+    }
     return true
 }
 range_extent {n I32 -> I32, Failure!:
@@ -219,9 +219,9 @@ pre_char #= ['x', .."prefix", demo_card:[5]]
 post_char #= [.."prefix", 'x', demo_card:[5]]
 wrapped_control {selected Bool -> String:
     result = [:[.."prefix", demo_card, if selected:[5]]]
-    if result is "":
+    if result is "" {
         return "empty"
-    ;
+    }
     return result
 }
 open_siblings #{ -> [I64]:

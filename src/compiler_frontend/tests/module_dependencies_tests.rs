@@ -251,9 +251,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         source: concat!(
             "imports #I32 = reader([1])\n",
             "reader #{values [I32]  -> I32:\n",
-            "    loop values |imports|:\n",
+            "    loop values |imports| {\n",
             "        return imports\n",
-            "    ;\n",
+            "    }\n",
             "    return 0\n",
             "}\n",
         ),
@@ -320,9 +320,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    Failed | value I32 |,\n",
             ";\n",
             "holder #{status Status  -> I32:\n",
-            "    if status is:\n",
-            "        Failed(value as captured) => return captured\n",
-            "    ;\n",
+            "    if status {\n",
+            "        case Failed(value as captured): return captured\n",
+            "    }\n",
             "    return 0\n",
             "}\n",
             "value #I32 = 1\n",
@@ -336,9 +336,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    Failed | value I32 |,\n",
             ";\n",
             "holder #{status Status  -> I32:\n",
-            "    if status is:\n",
-            "        Failed(value as captured) if positive(threshold) => return captured\n",
-            "    ;\n",
+            "    if status {\n",
+            "        case Failed(value as captured) if positive(threshold): return captured\n",
+            "    }\n",
             "    return 0\n",
             "}\n",
             "threshold #I32 = 1\n",
@@ -1263,7 +1263,7 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
                 "src/traits.moth",
                 "@types Message\n\
                  DISPLAYABLE must:\n\
-                     display |This| -> Message\n\
+                     display {This -> Message}\n\
                  ;\n",
             ),
             ("src/types.moth", "Message = | text String |\n"),
@@ -1306,7 +1306,7 @@ fn trait_conformance_references_do_not_create_dependency_sort_edges() {
             (
                 "src/traits.moth",
                 "DISPLAYABLE must:\n\
-                     display |This| -> String\n\
+                     display {This -> String}\n\
                  ;\n",
             ),
         ],

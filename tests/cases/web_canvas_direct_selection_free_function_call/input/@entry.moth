@@ -7,7 +7,7 @@ run {id String  -> String, Error!:
     return "free_function_ok"
 }
 
-result = run("game") catch:
+result = run("game") catch {
     then "error"
-;
+}
 io.line([: [result]])

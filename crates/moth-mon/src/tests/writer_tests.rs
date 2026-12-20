@@ -617,7 +617,9 @@ fn fixed_width_and_byte_map_keys_emit_in_insertion_order() {
 #[test]
 fn encoding_rejects_reserved_names_in_programmatic_values() {
     let record_schema = schema(vec![Field::required("value", SchemaType::I32)]);
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "case", "_When", "through", "_U64", "dec01", "dec257", "true", "false", "none",
+    ] {
         let error = encode_document(
             &Value::Record(vec![(name.into(), Value::I32(1))]),
             &record_schema,

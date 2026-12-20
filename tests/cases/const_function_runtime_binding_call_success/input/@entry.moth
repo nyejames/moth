@@ -13,13 +13,13 @@ read {  -> I32:
 }
 
 result ~= 0
-if is_positive(square(3)):
+if is_positive(square(3)) {
     ~result = runtime_binding + read()
-;
+}
 
 total ~I32 = 0
-loop to square(2) |index|:
+loop to square(2) |index| {
     ~total = total + index
-;
+}
 
 ~[: binding=[runtime_binding] call=[read()] branch=[result] loop=[total] ]

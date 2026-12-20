@@ -34,27 +34,27 @@ overflowing_chain {value I16  -> I32, Error!:
 }
 
 calls ~I32 = 0
-ok_result = proven_total_then_failure(~calls, 1.25, 4) catch |ok_failure|:
+ok_result = proven_total_then_failure(~calls, 1.25, 4) catch |ok_failure| {
     then -1.0
-;
+}
 fail_code ~U32 = 0
-failed_result = proven_total_then_failure(~calls, 1.25, 0) catch |failed_failure|:
+failed_result = proven_total_then_failure(~calls, 1.25, 0) catch |failed_failure| {
     ~fail_code = copy failed_failure.code
     then -1.0
-;
-seeded_positive = seeded_chain(1000) catch:
+}
+seeded_positive = seeded_chain(1000) catch {
     then 0
-;
-seeded_negative = seeded_chain(-32768) catch:
+}
+seeded_negative = seeded_chain(-32768) catch {
     then 0
-;
-overflow_ok = overflowing_chain(0) catch:
+}
+overflow_ok = overflowing_chain(0) catch {
     then 0
-;
+}
 overflow_code ~U32 = 0
-overflow_failed = overflowing_chain(32767) catch |overflow_error|:
+overflow_failed = overflowing_chain(32767) catch |overflow_error| {
     ~overflow_code = copy overflow_error.code
     then 0
-;
+}
 
 ~[:dead edges ok=[ok_result] failed=[failed_result] code=[fail_code] calls=[calls] seeded=[seeded_positive]/[seeded_negative] overflow=[overflow_ok]/[overflow_failed] overflow-code=[overflow_code]]

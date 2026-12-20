@@ -9,9 +9,9 @@ Person = |
 value ~= Person("Alice", 30)
 result ~= ""
 
-if value is:
-    < 5 => ~result = "bad"
-    else => ~result = "fallback"
-;
+if value {
+    case < 5: ~result = "bad"
+    else: ~result = "fallback"
+}
 
 ~[:should_not_reach=[result]]

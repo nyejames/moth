@@ -96,22 +96,20 @@ fn reports_stray_comma_in_function_body() {
 
 #[test]
 fn reports_an_isolated_top_level_closer_after_an_inline_scope() {
-    // The inline `if` is closed by its own `;`, so the line-initial `;` closes nothing and keeps
-    // the top-level unmatched-closer identity rather than becoming a stacked-closer layout error.
-    let source = "if true: io.line(\"x\");\n;\n";
+    let source = "if true { io.line(\"x\") }\n}\n";
     let failure = assert_failure(
         source,
         "MOTH-SYNTAX-0030",
-        "invalid_statement_position.unexpected_scope_close_at_top_level",
+        "invalid_statement_position.unexpected_close_curly",
     );
     let diagnostic = first_ast_error_view(&failure);
     assert_eq!(
         ast_error_primary_span(diagnostic),
-        Some(LayoutSite::nth(";", 1).span_in(source))
+        Some(LayoutSite::nth("}", 1).span_in(source))
     );
     assert!(
         ast_error_label_spans(diagnostic).is_empty(),
-        "an isolated top-level `;` has no open scope to label"
+        "an isolated top-level `}}` has no open scope to label"
     );
 }
 
@@ -120,12 +118,12 @@ fn reports_invalid_match_pattern_forms_as_permanent_rule_errors() {
     let cases = [
         InvalidMatchPatternCase {
             name: "scalar wildcard arm",
-            source: "value = 1\nif value is:\n    _ => io.line([: [\"one\"]])\n;\n",
+            source: "value = 1\nif value {\n    case _: io.line([: [\"one\"]])\n}\n",
             expected_reason: InvalidMatchPatternReason::WildcardNotSupported,
         },
         InvalidMatchPatternCase {
             name: "choice payload wildcard capture",
-            source: "Result :: Ok, Err | message String |;\n\nresult = Result::Err(\"bad\")\nif result is:\n    Err(_) => io.line([: [\"err\"]])\n;\n",
+            source: "Result :: Ok, Err | message String |;\n\nresult = Result::Err(\"bad\")\nif result {\n    case Err(_): io.line([: [\"err\"]])\n}\n",
             expected_reason: InvalidMatchPatternReason::WildcardNotSupported,
         },
     ];
@@ -159,45 +157,52 @@ fn reports_unclosed_source_scopes_with_their_construct() {
     let cases = [
         UnclosedSourceScopeCase {
             name: "entry if",
-            source: "ready ~= false\nif ready:\n    io.line(\"hidden\")\n",
+            source: "ready ~= false\nif ready {\n    io.line(\"hidden\")\n",
             construct: SourceScopeConstruct::IfBlock,
             reason_key: "unclosed_source_scope.if_block",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
         },
         UnclosedSourceScopeCase {
             name: "entry loop",
-            source: "count ~= 0\nloop count < 3:\n    ~count += 1\n",
+            source: "count ~= 0\nloop count < 3 {\n    ~count += 1\n",
             construct: SourceScopeConstruct::LoopBlock,
             reason_key: "unclosed_source_scope.loop_block",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
+        },
+        UnclosedSourceScopeCase {
+            name: "loop with item and ordinal",
+            source: "loop 0 through 5 |value, ordinal| {\n    io.line([:[value][ordinal]])\n",
+            construct: SourceScopeConstruct::LoopBlock,
+            reason_key: "unclosed_source_scope.loop_block",
+            opener: LayoutSite::first("{"),
         },
         UnclosedSourceScopeCase {
             name: "entry catch",
-            source: "values ~= [1, 2]\n~values.set(0, 8) catch:\n",
+            source: "values ~= [1, 2]\n~values.set(0, 8) catch {\n",
             construct: SourceScopeConstruct::CatchHandler,
             reason_key: "unclosed_source_scope.catch_handler",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
         },
         UnclosedSourceScopeCase {
             name: "match",
-            source: "value = 1\nif value is:\n    1 => io.line(\"one\")\n",
+            source: "value = 1\nif value {\n    case 1: io.line(\"one\")\n",
             construct: SourceScopeConstruct::MatchBlock,
             reason_key: "unclosed_source_scope.match_block",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
         },
         UnclosedSourceScopeCase {
             name: "value-producing if",
-            source: "ready ~= true\nvalue = if ready:\n    then 1\n",
+            source: "ready ~= true\nvalue = if ready {\n    then 1\n",
             construct: SourceScopeConstruct::IfBlock,
             reason_key: "unclosed_source_scope.if_block",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
         },
         UnclosedSourceScopeCase {
             name: "value-producing match",
-            source: "value = 1\nresult = if value is:\n    1 => then \"one\"\n",
+            source: "value = 1\nresult = if value {\n    case 1: then \"one\"\n",
             construct: SourceScopeConstruct::MatchBlock,
             reason_key: "unclosed_source_scope.match_block",
-            opener: LayoutSite::first(":"),
+            opener: LayoutSite::first("{"),
         },
     ];
 
@@ -216,7 +221,7 @@ fn reports_unclosed_source_scopes_with_their_construct() {
 
 #[test]
 fn labels_the_child_closer_that_left_an_entry_scope_open() {
-    let source = "ready ~= false\nif ready:\n    if ready:\n        io.line(\"x\")\n    ;\n";
+    let source = "ready ~= false\nif ready {\n    if ready {\n        io.line(\"x\")\n    }\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -234,16 +239,16 @@ fn labels_the_child_closer_that_left_an_entry_scope_open() {
     assert_eq!(
         ast_error_label_spans(diagnostic),
         vec![
-            Some(LayoutSite::first(":").span_in(source)),
-            Some(LayoutSite::first(";").span_in(source)),
+            Some(LayoutSite::first("{").span_in(source)),
+            Some(LayoutSite::first("}").span_in(source)),
         ],
-        "the report should label the outer opener and the `;` that closed its child"
+        "the report should label the outer opener and the `}}` that closed its child"
     );
 }
 
 #[test]
 fn labels_the_child_closer_after_a_later_closerless_statement() {
-    let source = "ready ~= false\nvalues ~= [1, 2]\n~values.set(0, 8) catch:\n    if ready:\n        io.line(\"x\")\n    ;\n    io.line(\"after\")\n";
+    let source = "ready ~= false\nvalues ~= [1, 2]\n~values.set(0, 8) catch {\n    if ready {\n        io.line(\"x\")\n    }\n    io.line(\"after\")\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -261,8 +266,8 @@ fn labels_the_child_closer_after_a_later_closerless_statement() {
     assert_eq!(
         ast_error_label_spans(diagnostic),
         vec![
-            Some(LayoutSite::first(":").span_in(source)),
-            Some(LayoutSite::first(";").span_in(source)),
+            Some(LayoutSite::first("{").span_in(source)),
+            Some(LayoutSite::first("}").span_in(source)),
         ],
         "a later closerless statement must not discard the recorded child closer"
     );
@@ -270,7 +275,7 @@ fn labels_the_child_closer_after_a_later_closerless_statement() {
 
 #[test]
 fn labels_the_last_child_closer_before_match_eof() {
-    let source = "value = 1\nif value is:\n    1 =>\n        if true:\n            io.line(\"x\")\n        ;\n";
+    let source = "value = 1\nif value {\n    case 1:\n        if true {\n            io.line(\"x\")\n        }\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -288,16 +293,16 @@ fn labels_the_last_child_closer_before_match_eof() {
     assert_eq!(
         ast_error_label_spans(diagnostic),
         vec![
-            Some(LayoutSite::first(":").span_in(source)),
-            Some(LayoutSite::first(";").span_in(source)),
+            Some(LayoutSite::first("{").span_in(source)),
+            Some(LayoutSite::first("}").span_in(source)),
         ],
-        "the report should label the match opener and the `;` that closed its arm's child"
+        "the report should label the match opener and the `}}` that closed its arm's child"
     );
 }
 
 #[test]
 fn labels_the_last_child_closer_from_an_else_body() {
-    let source = "ready ~= true\nif ready:\n    if ready:\n        io.line(\"x\")\n    ;\nelse\n    io.line(\"y\")\n";
+    let source = "ready ~= true\nif ready {\n    if ready {\n        io.line(\"x\")\n    }\nelse:\n    io.line(\"y\")\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -315,10 +320,10 @@ fn labels_the_last_child_closer_from_an_else_body() {
     assert_eq!(
         ast_error_label_spans(diagnostic),
         vec![
-            Some(LayoutSite::first(":").span_in(source)),
-            Some(LayoutSite::first(";").span_in(source)),
+            Some(LayoutSite::first("{").span_in(source)),
+            Some(LayoutSite::first("}").span_in(source)),
         ],
-        "the else-body report should label the `;` that closed the earlier branch's child"
+        "the else-body report should label the `}}` that closed the earlier branch's child"
     );
 }
 
@@ -649,14 +654,19 @@ fn child_bracket_labels_its_own_call_and_preserves_following_bodies() {
 }
 
 #[test]
-fn diagnostic_recovery_independent_bodies() {
+fn diagnostic_recovery_continues_after_a_body_with_a_malformed_case() {
     let source = "\
 take {value I32  -> I32:
     return value
 }
 
-first {  -> I32:
-    return missing
+first {value I32 -> I32:
+    if value {
+        case 0: return 0 -- café
+        case -1
+        case 2: return 2
+        else: return 1
+    }
 }
 
 second {  -> I32:
@@ -669,12 +679,20 @@ valid {  -> I32:
 ";
     let result = parse_single_file_ast_diagnostic(source);
 
-    // A failed body must not hide an independent error in a later body, and its own failure must
-    // not cascade into the call that supplies a well-formed signature.
+    // The malformed arm cannot borrow the next arm's colon. Recovery crosses the failed callable
+    // body, not the remainder of its match.
+    assert_ast_diagnostic(
+        &result,
+        "MOTH-SYNTAX-0028",
+        Some("invalid_match_arm.expected_arm_colon"),
+    );
     assert_primary_errors(
         &result,
         &[
-            ("MOTH-RULE-0034", expected_source_span(source, "missing")),
+            (
+                "MOTH-SYNTAX-0028",
+                expected_source_span_after(source, "case -1", "case"),
+            ),
             ("MOTH-TYPE-0001", expected_source_span(source, "\"text\"")),
         ],
     );
@@ -1051,7 +1069,7 @@ fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies(
     let function_head = "f {first {nested {}}, second {}, third {}: }\n";
     let local_record = "\
 f {:
-    Local = |first {nested {x I32 = (cast \"4\") catch |failure|: then 4}}, second {}, third {}|
+    Local = |first {nested {x I32 = (cast \"4\") catch |failure| { then 4 }}}, second {}, third {}|
 }
 ";
     for source in [function_head, local_record] {

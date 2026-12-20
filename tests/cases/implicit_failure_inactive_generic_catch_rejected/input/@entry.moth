@@ -5,9 +5,9 @@ identity type T {value T  -> T:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         return identity(value) catch then 0
-    ;
+    }
     return value
 }
 

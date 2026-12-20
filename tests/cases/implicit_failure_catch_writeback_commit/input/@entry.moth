@@ -7,12 +7,12 @@ update {target ~U8, amount U8  -> U8:
 failed ~U8 = 200
 old ~U8 = 0
 code ~U32 = 0
-recovered = update(~failed, 20) catch |err|:
+recovered = update(~failed, 20) catch |err| {
     ~code = copy err.code
     ~old = copy failed
     ~failed = 7
     then copy failed
-;
+}
 
 succeeded ~U8 = 200
 exact = update(~succeeded, 10) catch then 0

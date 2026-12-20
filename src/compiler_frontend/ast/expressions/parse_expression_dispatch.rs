@@ -40,8 +40,8 @@ use crate::ast_log;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_types::CastHandling;
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
-    grouped_evaluation_expected, parse_postfix_chain_expression,
+    ParsedPostfixExpression, PostfixChainAccess, ReceiverAccessMode, RetainedOperandInput,
+    StoredTemplateUse, grouped_evaluation_expected, parse_postfix_chain_expression,
     project_explicit_const_record_field, retain_operand_call_propagation,
     retain_operand_handling_suffix, retain_pending_operand_member_access,
 };
@@ -56,8 +56,8 @@ use crate::compiler_frontend::ast::statements::collections::{
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
     parse_cast_catch_handling_suffix, parse_fallible_handling_suffix_for_expression,
+    resume_catch_expression,
 };
-use crate::compiler_frontend::ast::statements::match_arm_boundaries::token_index_starts_match_arm_header;
 use crate::compiler_frontend::ast::templates::pending_declarations::HeadDeclarations;
 use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -265,18 +265,13 @@ fn unexpected_token_at_current(
 
 /// A postfix or operator inside or outside transparent groups consumes an
 /// independent operand. The result receiver cannot type that operand.
-fn bracket_ends_expression(
-    token_stream: &AstCursor<'_>,
-    close: usize,
-    groups: usize,
-    match_arm_boundary: bool,
-) -> bool {
+fn bracket_ends_expression(token_stream: &AstCursor<'_>, close: usize, groups: usize) -> bool {
     let (after, complete) = token_stream.after_transparent_groups(close + 1, groups);
     if !complete {
         return false;
     }
     let next = token_stream.after_newlines(after);
-    if next != after && !next_line_continues_expression(token_stream, next, match_arm_boundary) {
+    if next != after && !next_line_continues_expression(token_stream, next) {
         return true;
     }
     !typed_suffix_follows(token_stream, next - token_stream.position())
@@ -566,6 +561,38 @@ pub(super) fn push_expression_operand_with_span(
         ParsedPostfixExpression::Value(operand_input.operand)
     };
 
+    push_parsed_postfix_operand(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        expression,
+        allow_boundary_catch,
+        operand_input.stored_template_use,
+        expression_after_postfix,
+        path_fork,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a resumed postfix chain rejoins the ordinary operand and suffix path"
+)]
+fn push_parsed_postfix_operand(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    expression: &mut Vec<ExpressionRpnItem>,
+    allow_boundary_catch: bool,
+    stored_template_use: StoredTemplateUse,
+    expression_after_postfix: ParsedPostfixExpression,
+    path_fork: &mut PathInternerFork,
+) -> Result<(), ExpressionParseError> {
     // A retained receiver call takes its authored operand position as one pending item; the
     // enclosing fragment either completes where it was parsed (when its own receiving boundary
     // can) or defers to the body root with this item in place, so the call resumes exactly once.
@@ -592,7 +619,7 @@ pub(super) fn push_expression_operand_with_span(
         string_table,
         expression,
         allow_boundary_catch,
-        operand_input.stored_template_use,
+        stored_template_use,
         expression_after_postfix,
         path_fork,
     )
@@ -699,12 +726,31 @@ pub(super) fn dispatch_expression_token(
         position,
         receiver,
         span,
+        access,
         usage,
     }) = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Postfix { .. }))
     {
         token_stream.set_position(position)?;
         let operand = state.expression_builder.own(receiver);
-        push_expression_operand_with_span(
+        let mutable_receiver = access.mode == ReceiverAccessMode::Mutable;
+        let postfix = parse_postfix_chain_expression(
+            token_stream,
+            operand,
+            span,
+            access,
+            state.allow_boundary_catch,
+            usage,
+            context,
+            type_interner,
+            state.expression_builder,
+            state.const_values,
+            string_table,
+            path_fork,
+        )?;
+        if mutable_receiver && let ParsedPostfixExpression::Terminating(never_call) = &postfix {
+            return Err(never_call.used_as_value_diagnostic().into());
+        }
+        push_parsed_postfix_operand(
             token_stream,
             context,
             type_interner,
@@ -713,11 +759,8 @@ pub(super) fn dispatch_expression_token(
             string_table,
             state.expression,
             state.allow_boundary_catch,
-            ExpressionOperandInput {
-                operand,
-                wrapper_span: span,
-                stored_template_use: usage,
-            },
+            usage,
+            postfix,
             path_fork,
         )?;
         return Ok(ExpressionTokenStep::Continue);
@@ -780,17 +823,11 @@ fn dispatch_non_group_expression_token(
             TokenTag::AND => Operator::And,
             TokenTag::OR => Operator::Or,
             TokenTag::EXCLUSIVE_RANGE => Operator::Range,
-            TokenTag::IS => {
-                return dispatch_is_token(
-                    token,
-                    token_stream,
-                    context,
-                    type_interner,
-                    state,
-                    string_table,
-                    path_fork,
-                );
+            TokenTag::IS if token_stream.peek_next_tag() == Some(TokenTag::NOT) => {
+                token_stream.advance();
+                Operator::NotEqual
             }
+            TokenTag::IS => Operator::Equality,
             _ => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -819,7 +856,23 @@ fn dispatch_non_group_expression_token(
             Ok(ExpressionTokenStep::Break)
         }
 
+        TokenTag::CHANNEL_RECEIVE | TokenTag::CHANNEL_SEND
+            if token == TokenTag::CHANNEL_RECEIVE
+                || !frame_is_empty(state.expression, state.group_frames) =>
+        {
+            Err(
+                crate::compiler_frontend::ast::statements::channels::channel_operation(
+                    token_stream,
+                    false,
+                ),
+            )
+        }
+        TokenTag::OPEN_CURLY if !frame_is_empty(state.expression, state.group_frames) => {
+            Ok(ExpressionTokenStep::Break)
+        }
         TokenTag::CLOSE_CURLY
+        | TokenTag::CASE
+        | TokenTag::WHEN
         | TokenTag::COMMA
         | TokenTag::EOF
         | TokenTag::TEMPLATE_CLOSE
@@ -855,7 +908,7 @@ fn dispatch_non_group_expression_token(
             Err(unexpected_token_at_current(token_stream, token, string_table)?.into())
         }
 
-        TokenTag::NEWLINE => Ok(dispatch_newline(token_stream, context, state)),
+        TokenTag::NEWLINE => Ok(dispatch_newline(token_stream, state)),
 
         TokenTag::SYMBOL | TokenTag::THIS => {
             parse_identifier_or_call(
@@ -1037,12 +1090,7 @@ fn dispatch_non_group_expression_token(
                         .construction_receiver
                         .or(state.expected_type.known_type_id())
                     && let Some(close) = head.closing_position
-                    && bracket_ends_expression(
-                        token_stream,
-                        close,
-                        groups,
-                        context.match_arm_boundary,
-                    )
+                    && bracket_ends_expression(token_stream, close, groups)
                 {
                     expected = ExpectedType::Known(receiver);
                 }
@@ -1979,7 +2027,6 @@ fn newline_continues_expression(
     token_stream: &AstCursor,
     previous_tag: TokenTag,
     consume_closing_parenthesis: bool,
-    match_arm_boundary: bool,
 ) -> bool {
     // An incomplete expression carries its own continuation, and inside a consumed
     // parenthesis list newlines never end the expression at all.
@@ -1987,29 +2034,19 @@ fn newline_continues_expression(
         return true;
     }
 
-    // Look past the newline run without moving the caller's cursor: a match-arm header owns
-    // the next line, while a leading operator or call continues the expression.
+    // Only a leading continuation token can join the next logical line.
     let next_index = token_stream.after_newlines(token_stream.position());
-    next_line_continues_expression(token_stream, next_index, match_arm_boundary)
+    next_line_continues_expression(token_stream, next_index)
 }
 
-fn next_line_continues_expression(
-    token_stream: &AstCursor<'_>,
-    next_index: usize,
-    match_arm_boundary: bool,
-) -> bool {
-    // A token that cannot continue the expression needs no arm scan. For a leading
-    // operator or call that could continue it, a new match arm still takes precedence.
-    token_stream.token_ref_at(next_index).is_some_and(|token| {
-        token.tag().continues_expression()
-            && !(match_arm_boundary
-                && token_index_starts_match_arm_header(token_stream, next_index))
-    })
+fn next_line_continues_expression(token_stream: &AstCursor<'_>, next_index: usize) -> bool {
+    token_stream
+        .token_ref_at(next_index)
+        .is_some_and(|token| token.tag().continues_expression())
 }
 
 fn dispatch_newline(
     token_stream: &mut AstCursor,
-    context: &ScopeContext,
     state: &mut ExpressionDispatchState<'_>,
 ) -> ExpressionTokenStep {
     let previous_tag = token_stream
@@ -2020,7 +2057,6 @@ fn dispatch_newline(
         token_stream,
         previous_tag,
         state.consume_closing_parenthesis,
-        context.match_arm_boundary,
     ) {
         token_stream.skip_newlines();
         return ExpressionTokenStep::Continue;
@@ -2030,67 +2066,7 @@ fn dispatch_newline(
     ExpressionTokenStep::Break
 }
 
-fn dispatch_is_token(
-    token: TokenTag,
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    state: &mut ExpressionDispatchState<'_>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ExpressionTokenStep, ExpressionParseError> {
-    let operator = match token_stream.peek_next_tag() {
-        // `is not` → inequality operator.
-        Some(TokenTag::NOT) => {
-            token_stream.advance();
-            Operator::NotEqual
-        }
-
-        // `is:` → type guard in a match arm. The left side must be one operand: the whole fragment
-        // at the root, or the innermost group's single operand.
-        Some(TokenTag::COLON) => {
-            let items = frame_items(state.expression, state.group_frames);
-            let single_item_or_group = items.len() <= 1
-                || (items
-                    .last()
-                    .is_some_and(ExpressionRpnItem::is_operand_shape)
-                    && trailing_operand_start(items)? == Some(0));
-            if !single_item_or_group {
-                return Err(unexpected_token_at_current(token_stream, token, string_table)?.into());
-            }
-
-            // Inside a group the `is` belongs to the enclosing expression. The group closes as one
-            // operand, and the parent's `is:` return evaluates it.
-            if state.in_group() {
-                return Ok(ExpressionTokenStep::Break);
-            }
-
-            let value = evaluate_expression(
-                context,
-                std::mem::take(state.expression),
-                type_interner,
-                &mut *state.expression_builder,
-                &mut *state.const_values,
-                state.expected_type,
-                state.mismatch_context,
-                state.value_mode,
-                string_table,
-                path_fork,
-            )?;
-            return Ok(ExpressionTokenStep::Return(value));
-        }
-
-        // Bare `is` → equality operator.
-        _ => Operator::Equality,
-    };
-    Ok(advance_with_operator(
-        state.expression,
-        token_stream,
-        operator,
-    ))
-}
-
-/// Parses an explicit `cast` or `cast ... catch:` expression at a typed boundary.
+/// Parses an explicit `cast` or `cast ... catch { ... }` expression at a typed boundary.
 ///
 /// WHAT: validates that `cast` starts the expression and that the boundary supplied a target
 ///      destination, parses the operand and any handling suffix, resolves evidence when the
@@ -2112,6 +2088,21 @@ fn parse_cast_expression(
     // `cast` is only valid as the leading token of an expression at an explicit boundary.
     if !frame_is_empty(state.expression, state.group_frames) {
         return Err(unexpected_token_at_current(token_stream, token, string_table)?.into());
+    }
+
+    if let Some(recovered) = resume_catch_expression(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )? {
+        state
+            .expression
+            .push(ExpressionRpnItem::Operand(recovered.id()));
+        return Ok(ExpressionTokenStep::Continue);
     }
 
     let cast_span = Some(token_stream.current_span());
@@ -2295,7 +2286,14 @@ fn parse_cast_operand_expression(
             // terminator, at an argument separator, or at a newline that does not continue the
             // expression. Scanning past that boundary would treat a later statement's `catch`
             // as this cast's suffix and swallow every statement in between.
-            if matches!(tag, TokenTag::END | TokenTag::COMMA) {
+            if matches!(
+                tag,
+                TokenTag::END
+                    | TokenTag::COMMA
+                    | TokenTag::CASE
+                    | TokenTag::WHEN
+                    | TokenTag::OPEN_CURLY
+            ) {
                 break;
             }
             if tag == TokenTag::NEWLINE {
@@ -2307,7 +2305,6 @@ fn parse_cast_operand_expression(
                     token_stream,
                     previous_tag,
                     consume_closing_parenthesis,
-                    context.match_arm_boundary,
                 ) {
                     break;
                 }

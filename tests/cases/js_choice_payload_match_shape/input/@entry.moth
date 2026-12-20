@@ -10,8 +10,8 @@ Response ::
 ;
 
 r = Response::Pending(3, message = "waiting")
-if r is:
-    Success => io.line("done")
-    Err(message) => io.line([: [message]])
-    Pending(retry_count, message) => io.line([: [retry_count] [message]])
-;
+if r {
+    case Success: io.line("done")
+    case Err(message): io.line([: [message]])
+    case Pending(retry_count, message): io.line([: [retry_count] [message]])
+}

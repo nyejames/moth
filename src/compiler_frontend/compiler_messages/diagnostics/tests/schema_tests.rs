@@ -536,12 +536,6 @@ fn output_folder_collision_rendering_preserves_both_authored_spellings() {
 fn invalid_scope_layout_pins_codes_reason_keys_and_messages() {
     let cases = [
         (
-            InvalidScopeLayoutReason::NestedScopeOpenerOnLine,
-            1,
-            "invalid_scope_layout.nested_scope_opener_on_line",
-            "Move the nested scope opener to a new line. Each scope that a `;` closes opens on its own physical line.",
-        ),
-        (
             InvalidScopeLayoutReason::MultilineCloserAfterCode,
             2,
             "invalid_scope_layout.multiline_closer_after_code",
@@ -607,22 +601,22 @@ fn unclosed_source_scope_pins_constructs_reason_keys_and_messages() {
         (
             SourceScopeConstruct::IfBlock,
             "unclosed_source_scope.if_block",
-            "This `if` block is never closed. Add `;` on its own line after its body.",
+            "This `if` block is never closed. Add `}` after its body.",
         ),
         (
             SourceScopeConstruct::LoopBlock,
             "unclosed_source_scope.loop_block",
-            "This `loop` block is never closed. Add `;` on its own line after its body.",
+            "This `loop` block is never closed. Add `}` after its body.",
         ),
         (
             SourceScopeConstruct::CatchHandler,
             "unclosed_source_scope.catch_handler",
-            "This `catch` block is never closed. Add `;` on its own line after its body.",
+            "This `catch` block is never closed. Add `}` after its body.",
         ),
         (
             SourceScopeConstruct::MatchBlock,
             "unclosed_source_scope.match_block",
-            "This match block is never closed. Add `;` on its own line after its body.",
+            "This match block is never closed. Add `}` after its body.",
         ),
         (
             SourceScopeConstruct::ChoiceDeclaration,

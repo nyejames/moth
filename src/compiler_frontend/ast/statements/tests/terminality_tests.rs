@@ -441,7 +441,7 @@ fn never_body_accepts_folded_false_assert() {
 #[test]
 fn never_body_accepts_unbroken_true_loop() {
     let diagnostic = validate_parsed_function(
-        "stop {  -> !:\n    loop true:\n        assert(true, \"keep going\")\n    ;\n}\n",
+        "stop {  -> !:\n    loop true {\n        assert(true, \"keep going\")\n    }\n}\n",
         "stop",
     );
 
@@ -466,7 +466,7 @@ fn never_body_rejects_dynamic_assert() {
 #[test]
 fn never_body_rejects_reachable_break() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop {  -> !:\n    loop true:\n        break\n    ;\n}\n",
+        "stop {  -> !:\n    loop true {\n        break\n    }\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -492,7 +492,7 @@ fn never_body_rejects_error_propagation_to_caller() {
 #[test]
 fn never_body_rejects_option_propagation_to_caller() {
     let failure = parse_single_file_ast_diagnostic(
-        "maybe {flag Bool  -> I32?:\n    if flag:\n        return 1\n    ;\n    return none\n}\n\nstop {  -> !:\n    value = maybe(true)?\n    assert(false, \"stop\")\n}\n",
+        "maybe {flag Bool  -> I32?:\n    if flag {\n        return 1\n    }\n    return none\n}\n\nstop {  -> !:\n    value = maybe(true)?\n    assert(false, \"stop\")\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -505,7 +505,7 @@ fn never_body_rejects_option_propagation_to_caller() {
 #[test]
 fn never_body_rejects_a_completing_branch() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop {flag Bool  -> !:\n    if flag:\n        assert(false, \"stop\")\n    else\n        assert(true, \"keep going\")\n    ;\n}\n",
+        "stop {flag Bool  -> !:\n    if flag {\n        assert(false, \"stop\")\n    else:\n        assert(true, \"keep going\")\n    }\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -518,7 +518,7 @@ fn never_body_rejects_a_completing_branch() {
 #[test]
 fn never_body_accepts_nested_inner_break_inside_an_outer_true_loop() {
     let diagnostic = validate_parsed_function(
-        "stop {  -> !:\n    loop true:\n        loop true:\n            break\n        ;\n        assert(false, \"stop\")\n    ;\n}\n",
+        "stop {  -> !:\n    loop true {\n        loop true {\n            break\n        }\n        assert(false, \"stop\")\n    }\n}\n",
         "stop",
     );
 
@@ -531,7 +531,7 @@ fn never_body_accepts_nested_inner_break_inside_an_outer_true_loop() {
 #[test]
 fn never_body_rejects_hidden_return_in_value_if() {
     let failure = parse_single_file_ast_diagnostic(
-        "stop {condition Bool  -> !:\n    value = if condition:\n        then 1\n    else\n        return\n    ;\n    assert(false, \"stop\")\n}\n",
+        "stop {condition Bool  -> !:\n    value = if condition {\n        then 1\n    else:\n        return\n    }\n    assert(false, \"stop\")\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -603,7 +603,7 @@ fn unannotated_function_that_returns_is_accepted() {
 #[test]
 fn unannotated_normalised_true_loop_is_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "serve { :\n    loop true:\n        assert(true, \"keep going\")\n    ;\n}\n",
+        "serve { :\n    loop true {\n        assert(true, \"keep going\")\n    }\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -616,7 +616,7 @@ fn unannotated_normalised_true_loop_is_rejected() {
 #[test]
 fn unannotated_diverging_branches_are_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "serve {flag Bool :\n    if flag:\n        assert(false, \"left\")\n    else\n        assert(false, \"right\")\n    ;\n}\n",
+        "serve {flag Bool :\n    if flag {\n        assert(false, \"left\")\n    else:\n        assert(false, \"right\")\n    }\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -639,7 +639,7 @@ fn unannotated_return_only_function_is_accepted() {
 #[test]
 fn loop_true_with_hidden_catch_break_may_fall_through() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> I32:\n    loop true:\n        fail() catch:\n            break\n        ;\n    ;\n    return 1\n}\n",
+        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> I32:\n    loop true {\n        fail() catch {\n            break\n        }\n    }\n    return 1\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
     let diagnostic = validate_function_body_terminality(
@@ -917,7 +917,7 @@ fn recursion_after_independent_divergence_is_accepted() {
 #[test]
 fn recursion_inside_a_true_loop_is_accepted() {
     let diagnostic =
-        parse_single_file_ast_result("stop {  -> !:\n    loop true:\n        stop()\n    ;\n}\n");
+        parse_single_file_ast_result("stop {  -> !:\n    loop true {\n        stop()\n    }\n}\n");
 
     assert!(
         diagnostic.is_ok(),

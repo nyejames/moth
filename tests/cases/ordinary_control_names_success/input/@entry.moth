@@ -1,0 +1,9 @@
+select {yield I32 -> I32: return yield + 1}
+
+checked ~= 0
+{
+    async = 41
+    ~checked = select(async)
+}
+
+io.line([:ordinary control names result=[checked]])

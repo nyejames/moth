@@ -16,24 +16,24 @@ parse_negative_offset {  -> Timestamp, Error!:
 }
 
 -- A numeric offset converts to the UTC instant; fraction digits beyond the third truncate
-ts = parse() catch |parse_err|:
+ts = parse() catch |parse_err| {
     then timestamp_from_unix_milliseconds(0.0)
-;
+}
 millis = unix_milliseconds(ts)
-iso = to_iso_string(ts) catch |render_err|:
+iso = to_iso_string(ts) catch |render_err| {
     then "unrenderable"
-;
+}
 
-truncated = parse_truncating() catch |truncate_err|:
+truncated = parse_truncating() catch |truncate_err| {
     then timestamp_from_unix_milliseconds(0.0)
-;
+}
 truncated_millis = unix_milliseconds(truncated)
 
-negative_offset = parse_negative_offset() catch |offset_err|:
+negative_offset = parse_negative_offset() catch |offset_err| {
     then timestamp_from_unix_milliseconds(0.0)
-;
-negative_offset_iso = to_iso_string(negative_offset) catch |negative_render_err|:
+}
+negative_offset_iso = to_iso_string(negative_offset) catch |negative_render_err| {
     then "unrenderable"
-;
+}
 
 ~[: timestamp_parse_offset_and_fraction millis=[millis] iso=[iso] truncated=[truncated_millis] negative_offset=[negative_offset_iso]]

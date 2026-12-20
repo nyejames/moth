@@ -1,5 +1,5 @@
 INT_LABEL must:
-    label |This| -> String
+    label {This -> String}
 ;
 
 label {this I32  -> String:

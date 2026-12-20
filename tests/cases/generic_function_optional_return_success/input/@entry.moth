@@ -4,8 +4,8 @@ keep type T {value T  -> T?:
 
 maybe_name String? = keep("Ana")
 
-if maybe_name is "Ana":
+if maybe_name is "Ana" {
     io.line("optional generic ok")
-else
+else:
     io.line("optional generic failed")
-;
+}

@@ -8,10 +8,10 @@ right {  -> I32:
 }
 
 compare {  -> Bool:
-    result = left() is right() catch:
+    result = left() is right() catch {
         ignored = discarded_float(5)
         then false
-    ;
+    }
     return result
 }
 

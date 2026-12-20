@@ -215,13 +215,11 @@ fn code_formatter_wraps_an_opaque_only_body() {
 #[test]
 fn moth_highlighter_uses_final_syntax_word_roles() {
     let highlighted = highlight_code_html(
-        "if case into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String string _string Char None True False async yield checked block group region",
+        "if case when into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String string _string Char None True False async yield checked block group region",
         CodeLanguage::Moth,
     );
 
-    for word in [
-        "if", "case", "into", "select", "through", "return", "assert",
-    ] {
+    for word in ["if", "case", "when", "into", "through", "return", "assert"] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")),
             "expected keyword span for {word:?} in: {highlighted}"
@@ -231,7 +229,9 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         !highlighted.contains("<span class='moth-code-keyword'>import</span>"),
         "import must remain an ordinary identifier: {highlighted}"
     );
-    for word in ["async", "yield", "checked", "block", "group", "region"] {
+    for word in [
+        "async", "yield", "checked", "select", "block", "group", "region",
+    ] {
         assert!(
             !highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")),
             "{word} must remain an ordinary identifier: {highlighted}"
@@ -262,7 +262,7 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         );
     }
 
-    for word in ["async", "yield", "checked"] {
+    for word in ["async", "yield", "checked", "select"] {
         let call = highlight_code_html(&format!("{word}()"), CodeLanguage::Moth);
         assert!(call.contains(&format!("<span class='moth-code-function'>{word}</span>")));
     }

@@ -1,6 +1,4 @@
 use super::*;
-use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 
 #[test]
 fn braced_signature_after_a_parameter_comma_rejects_parenthesized_parameters() {
@@ -109,7 +107,7 @@ fn trait_requirement_reports_missing_return_type_after_arrow_colon() {
     // `MissingTraitRequirementReturnType`, which never tells a bodyless requirement to add
     // the function-body `:` terminator. The diagnostic points at the first missing-type
     // boundary after the arrow, not at the requirement name or `This` receiver.
-    let source = "DISPLAYABLE must:\n    display |This| -> :\n;\n";
+    let source = "DISPLAYABLE must:\n    display {This -> :}\n;\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
@@ -137,15 +135,15 @@ fn trait_requirement_reports_missing_return_type_after_arrow_colon() {
 }
 
 #[test]
-fn trait_requirement_reports_missing_return_type_after_arrow_newline() {
-    // A newline after `->` is also a missing-return-type boundary for a trait requirement.
+fn trait_requirement_reports_missing_return_type_after_arrow_before_closer() {
+    // A newline inside the head is whitespace; the closer is the missing type boundary.
     // The requirement-specific reason is used so the guidance never suggests the function
     // body `:` terminator.
-    let source = "DISPLAYABLE must:\n    display |This| ->\n;\n";
+    let source = "DISPLAYABLE must:\n    display {This ->\n    }\n;\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "a trait requirement arrow followed by a newline must fail"
+        "a trait requirement arrow followed by a closer must fail"
     );
     let errors = expect_header_error(result, "expected parse errors");
 
@@ -162,8 +160,8 @@ fn trait_requirement_reports_missing_return_type_after_arrow_newline() {
         .expect("expected MissingTraitRequirementReturnType");
     assert_eq!(
         diagnostic_primary_span(diagnostic),
-        Some(source_span_for(source, "\n", 1)),
-        "missing return type should point at the authored newline boundary",
+        Some(source_span_for(source, "}", 0)),
+        "missing return type should point at the authored closing brace",
     );
 }
 
@@ -196,51 +194,11 @@ fn duplicate_top_level_function_names_error_during_header_parsing() {
 
 #[test]
 fn duplicate_header_detection_ignores_qualified_match_arms() {
-    let mut string_table = StringTable::new();
-    let status = string_table.intern("Status");
-    let ready = string_table.intern("Ready");
-    let write = string_table.intern("write");
-    let span = LocalSpan::source_start();
-
-    let mut builder = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT);
-    builder
-        .push_symbol(TokenTag::SYMBOL, status, span)
-        .expect("status symbol fixture should build");
-    builder
-        .push_static(TokenTag::DOUBLE_COLON, span)
-        .expect("double-colon fixture token should build");
-    builder
-        .push_symbol(TokenTag::SYMBOL, ready, span)
-        .expect("ready symbol fixture should build");
-    builder
-        .push_static(TokenTag::FAT_ARROW, span)
-        .expect("fat-arrow fixture token should build");
-    builder
-        .push_symbol(TokenTag::SYMBOL, write, span)
-        .expect("write symbol fixture should build");
-    builder
-        .push_static(TokenTag::EOF, span)
-        .expect("EOF fixture token should build");
-    let owner = builder
-        .finish()
-        .expect("canonical source-token fixture should build");
-    let range = owner
-        .full_range()
-        .expect("canonical source-token fixture should expose a full range");
-    let mut cursor = AstCursor::from_source_tokens(&owner, range)
-        .expect("canonical source-token fixture should expose an AST cursor");
-    cursor
-        .set_position(1)
-        .expect("qualified match-arm cursor position should fit");
-    assert_eq!(cursor.current_tag(), TokenTag::DOUBLE_COLON);
-
-    assert!(
-        !super::super::super::top_level_classifier::classify_symbol_statement_start_at_source(
-            &owner,
-            cursor.position(),
-        )
-        .starts_header_declaration(),
-        "qualified match arms in the entry body are not choice declarations"
+    let source = "Status :: Ready, Busy;\nif status {\n    case Status::Ready: update()\n    case Status::Busy: report()\n}\nnext {:}\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    assert_eq!(
+        declared_header_names(&headers, &strings),
+        ["Status", "next"]
     );
 }
 
@@ -426,7 +384,7 @@ fn header_parsing_rejects_keyword_shadow_constant_name() {
 
 #[test]
 fn trait_declarations_using_must_parse_as_trait_headers() {
-    let headers = parse_single_file_headers("DISPLAYABLE must:\n    display |This| -> String\n;\n");
+    let headers = parse_single_file_headers("DISPLAYABLE must:\n    display {This -> String}\n;\n");
 
     assert!(
         headers

@@ -200,7 +200,9 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [parse_chain.rs](src/compiler_frontend/ast/field_access/parse_chain.rs): resolved reference uses and storage rejection for open wrappers and named inserts.
 - [statements](src/compiler_frontend/ast/statements/): bodies, declarations, returns, loops, matches, catch, value production, Never calls.
     - [body_symbol.rs](src/compiler_frontend/ast/statements/body_symbol.rs): declaration/update routing, explicit whole-place write prefixes and existing-place assignment diagnostics.
-    - [fallible_handling/catch_handler.rs](src/compiler_frontend/ast/statements/fallible_handling/catch_handler.rs): shared `catch:` and `catch |err|:` handler parsing with `then` value-production bodies.
+    - [fallible_handling/catch_handler.rs](src/compiler_frontend/ast/statements/fallible_handling/catch_handler.rs): shared `catch { ... }` and `catch |err| { ... }` handler parsing with `then` value-production bodies.
+    - [branching.rs](src/compiler_frontend/ast/statements/branching.rs): binary, ordered and subject decisions with shared braced arm boundaries.
+    - [channels.rs](src/compiler_frontend/ast/statements/channels.rs): readiness offers, lexical receive bindings and the channel capability diagnostic.
     - [control_flow_exits.rs](src/compiler_frontend/ast/statements/control_flow_exits.rs): AST-owned exit analysis for fall-through, value production, caller return, divergence and loop-local exits.
     - [terminality.rs](src/compiler_frontend/ast/statements/terminality.rs): function terminality policy, declared-Never and unannotated-divergence body validation, and the shared Never proof-cycle check used by module and generated-instance proofs.
     - [never_call.rs](src/compiler_frontend/ast/statements/never_call.rs): standalone-only Never call placement.

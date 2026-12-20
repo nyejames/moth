@@ -16,7 +16,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstAttemptCounters, ConstExecutionMeter, ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls_in_scope;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
@@ -500,7 +500,8 @@ pub(crate) fn resolve_fold_bindings_in_expression(
         )
         && has_deferred_required_call(resolved.expression, fold_context.expression_builder, scope)?
     {
-        resolved.expression = complete_required_const_calls(
+        resolved.expression = complete_required_const_calls_in_scope(
+            &fold_context.bindings,
             scope,
             fold_context.expression_builder.own(resolved.expression),
             types,

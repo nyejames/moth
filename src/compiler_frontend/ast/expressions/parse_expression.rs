@@ -23,6 +23,7 @@ use super::parse_expression_input::{
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::field_access::{
     DeferredCallReceiver, GenericSuccessSlots, RetainedOperandContinuation, RetainedPostfixStep,
     RetainedTerminalCall, StoredTemplateUse, retained_operand_numeric_origin_shape,
@@ -39,8 +40,8 @@ use crate::compiler_frontend::ast::numeric_known_shape::{KnownShapeId, register_
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     EXPRESSION_STAGE, FallibleSuccessContract, constrain_protected_by_fallbacks,
     parse_completed_expression_catch, parse_fallible_handling_suffix_for_expression,
-    parse_fragment_handling_suffix, raw_protected_result_shape, retain_pending_catch_handler,
-    token_stream_starts_typed_propagation_suffix,
+    parse_fragment_handling_suffix, raw_protected_result_shape, resume_catch_expression,
+    retain_pending_catch_handler, token_stream_starts_typed_propagation_suffix,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -140,6 +141,12 @@ fn create_parsed_expression(
 
     // Keep the authored terminator until recovery has selected its expression.
     let skip_trailing_newlines = input.trailing_policy.skip_trailing_newlines;
+    if let Some(expression) = resume_expression_catch(&mut input)? {
+        if skip_trailing_newlines {
+            input.token_stream.skip_newlines();
+        }
+        return Ok(ParsedStatementExpression::Value(expression));
+    }
     input.trailing_policy.skip_trailing_newlines = false;
     let mut nodes = match collect_expression_fragment(&mut input)? {
         ExpressionFragment::Value(value) => {
@@ -163,6 +170,29 @@ fn create_parsed_expression(
 
     finish_collected_fragment(input, nodes, skip_trailing_newlines)
         .map(ParsedStatementExpression::Value)
+}
+
+fn resume_expression_catch(
+    input: &mut ExpressionParseInput<'_, '_, '_>,
+) -> Result<Option<OwnedExpr>, ExpressionParseError> {
+    if let Some(DirectiveFrame::RetainedCatchExpression(frame)) = input
+        .scope_context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedCatchExpression(_)))
+    {
+        input.token_stream.set_position(frame.position)?;
+        let deferral = finish_retained_fragment_catch(input, *frame)?;
+        return Err(ExpressionParseError::NumericDeferral(Box::new(deferral)));
+    }
+
+    resume_catch_expression(
+        input.token_stream,
+        input.scope_context,
+        input.type_interner,
+        input.expression_builder,
+        input.const_values,
+        input.string_table,
+        input.path_fork,
+    )
 }
 
 /// Only the enclosing ordinary expression knows all its mandatory operands.
@@ -252,7 +282,8 @@ fn finish_collected_fragment(
         // the catch is authored, so the handler travels with the fragment and the body root
         // rebuilds the pair through the owning catch constructor.
         if input.token_stream.current_tag() == TokenTag::CATCH {
-            return Err(retain_pending_fragment_catch(&mut input, nodes)?);
+            let deferral = retain_pending_fragment_catch(&mut input, nodes)?;
+            return Err(ExpressionParseError::NumericDeferral(Box::new(deferral)));
         }
         let suffix = consume_deferred_expression_suffix(input.token_stream)?;
         let span = extract_expression_span(input.expression_builder, &nodes)?;
@@ -313,15 +344,10 @@ pub(crate) enum ExpressionParseSeed {
     Fragment(DeferredNumericExpression),
 }
 
-/// Bounded seeded resume: parse the remaining tokens in `[start, stop)` after a scrutinee prefix.
-///
-/// WHAT: locates the stop-token window exactly like `create_expression_until`, narrows the cursor
-///       to it, pre-appends the seed (completed ID as one operand, or retained fragment items in
-///       order), then collects/evaluates the combined fragment through the shared pipeline.
-/// WHY: ordinary single-predicate subjects resume the central parser after classification, so the
-///      subject parse registers forward producers and generic requests exactly once. The bounded
-///      window keeps the `THEN`/`COLON` terminator for the receiver grammar.
-pub(crate) fn create_expression_until_with_seed(
+/// Parse the entire suffix window after an already parsed subject. A seeded predicate retains
+/// the same whole-window contract as an unseeded one; an unrelated token before the delimiter
+/// cannot be discarded just because the subject already produced a value.
+pub(crate) fn create_complete_expression_until_with_seed(
     input: ExpressionParseInput<'_, '_, '_>,
     stop_tokens: &[TokenTag],
     seed: ExpressionParseSeed,
@@ -458,9 +484,6 @@ fn create_expression_until_with_seeded_items_inner(
         )
         .into());
     }
-    // An empty remainder means the scrutinee already spans the whole condition (e.g. a bare
-    // `is`-less subject is impossible here — the seed stopped at `is` — but a defensive empty
-    // window must not fabricate an empty fragment).
     let previous_limit = input.token_stream.set_limit(end_index)?;
     let mut inner_input = ExpressionParseInput::new(
         ExpressionParseResources {
@@ -488,18 +511,19 @@ fn create_expression_until_with_seeded_items_inner(
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
     inner_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     let mut collected = seed_items;
-    let early = collect_expression_fragment_into(&mut inner_input, &mut collected)?;
-    // A lone `is:` guard evaluates the seeded scrutinee alone and returns it; the receiver
-    // grammar still owns the stop token.
-    if let Some(value) = early {
-        input.token_stream.restore_limit(previous_limit);
-        input.token_stream.set_position(end_index)?;
-        return Ok(value);
-    }
-    let result = finish_collected_fragment(inner_input, collected, true);
-    input.token_stream.restore_limit(previous_limit);
-    input.token_stream.set_position(end_index)?;
-    result
+    let result = match collect_expression_fragment_into(&mut inner_input, &mut collected) {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => finish_collected_fragment(inner_input, collected, true),
+        Err(error) => Err(error),
+    };
+    finish_bounded_window(
+        input.token_stream,
+        input.string_table,
+        previous_limit,
+        end_index,
+        WindowCompletion::RequireWholeWindow,
+        result,
+    )
 }
 
 /// Register a retained fragment's exact receiving constraint on the origin it uses directly.
@@ -638,24 +662,55 @@ fn receiver_operand_shape(
 fn retain_pending_fragment_catch(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     items: Vec<ExpressionRpnItem>,
-) -> Result<ExpressionParseError, ExpressionParseError> {
+) -> Result<NumericDeferral, ExpressionParseError> {
     let catch_span = Some(input.token_stream.current_span());
     let fragment_span = extract_expression_span(input.expression_builder, &items)?;
     let (fragment_success, error_return) =
         fragment_fallible_site(input.expression_builder, &items, input.scope_context)?;
+    let fragment = RetainedCatchExpressionFrame {
+        position: input.token_stream.position(),
+        items,
+        expected: *input.expected_type,
+        fragment_success,
+        error_return,
+        fragment_span,
+        catch_span,
+    };
+    finish_retained_fragment_catch(input, fragment)
+}
+
+/// The pending protected fragment keeps its authored syntax and receiving evidence while
+/// its catch body waits for a mandatory declaration.
+pub(crate) struct RetainedCatchExpressionFrame {
+    position: usize,
+    items: Vec<ExpressionRpnItem>,
+    expected: ExpectedType,
+    fragment_success: FragmentSuccess,
+    error_return: Option<GenericErrorReturn>,
+    fragment_span: Option<SourceSpan>,
+    catch_span: Option<SourceSpan>,
+}
+
+fn finish_retained_fragment_catch(
+    input: &mut ExpressionParseInput<'_, '_, '_>,
+    frame: RetainedCatchExpressionFrame,
+) -> Result<NumericDeferral, ExpressionParseError> {
+    let expected = frame.expected;
+    let fragment_span = frame.fragment_span;
+    let catch_span = frame.catch_span;
     // An authored destination is the protected value's exact type, so it is the immediate receiving
     // type of the handler's single slot. It applies to a fragment with no resolved contract and to a
     // single-slot generic call whose arity is fixed while its slot types resolve at completion; a
     // later consumer of the value never supplies it.
-    let destination_type_id = match &fragment_success {
+    let destination_type_id = match &frame.fragment_success {
         FragmentSuccess::Unresolved | FragmentSuccess::Pending { slot_count: 1 } => {
-            input.expected_type.literal_destination_type_id()
+            expected.literal_destination_type_id()
         }
         _ => None,
     };
     let success_contract = match destination_type_id.as_ref() {
         Some(type_id) => FallibleSuccessContract::Known(std::slice::from_ref(type_id)),
-        None => fragment_success.contract(),
+        None => frame.fragment_success.contract(),
     };
     // The authored catch is recovery for the assignment (or mutation) whose right-hand side this
     // fragment belongs to: the ordinary `catch` entry activates the pending target names before
@@ -671,7 +726,7 @@ fn retain_pending_fragment_catch(
         input.expression_builder,
         input.const_values,
         success_contract,
-        error_return,
+        frame.error_return,
         true,
         true,
         fragment_span.or(catch_span),
@@ -680,7 +735,15 @@ fn retain_pending_fragment_catch(
         None,
         input.string_table,
         input.path_fork,
-    )?;
+    );
+    let suffix = match suffix {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::RetainedCatchExpression(Box::new(frame)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
     let Some(suffix) = suffix else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -689,15 +752,15 @@ fn retain_pending_fragment_catch(
         .into());
     };
     let protected_shape = raw_protected_result_shape(
-        &items,
-        *input.expected_type,
+        &frame.items,
+        expected,
         input.scope_context,
         input.type_interner.environment_mut_for_derived_types(),
         input.expression_builder,
     )?;
     let handled = deferred_numeric_expression(
-        items,
-        *input.expected_type,
+        frame.items,
+        expected,
         input.value_mode.to_owned(),
         fragment_span,
         DeferredExpressionSuffix::None,
@@ -720,19 +783,17 @@ fn retain_pending_fragment_catch(
         input.expression_builder,
         input.const_values,
     );
-    Ok(ExpressionParseError::NumericDeferral(Box::new(
-        NumericDeferral {
-            items: vec![ExpressionRpnItem::PendingNumericExpression {
-                expression: Box::new(DeferredExpression::CatchHandler(Box::new(payload))),
-                span: catch_span,
-            }],
-            expected: *input.expected_type,
-            value_mode: input.value_mode.to_owned(),
-            span: fragment_span.or(catch_span),
-            suffix: DeferredExpressionSuffix::None,
-            complete_fragment: input.numeric_deferral_owner,
-        },
-    )))
+    Ok(NumericDeferral {
+        items: vec![ExpressionRpnItem::PendingNumericExpression {
+            expression: Box::new(DeferredExpression::CatchHandler(Box::new(payload))),
+            span: catch_span,
+        }],
+        expected,
+        value_mode: input.value_mode.to_owned(),
+        span: fragment_span.or(catch_span),
+        suffix: DeferredExpressionSuffix::None,
+        complete_fragment: input.numeric_deferral_owner,
+    })
 }
 
 /// The owned success contract of a retained fragment, read back through `contract` for the
@@ -1297,7 +1358,6 @@ fn collect_expression_fragment_into(
     // deferred groups into one RPN stream, resolves the final type, and folds constants.
     let root_allow_boundary_catch = input.trailing_policy.allow_boundary_catch;
     let mut next_number_negative = false;
-    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     let mut group_frames: Vec<GroupFrame> = Vec::new();
     if let Some(saved) = input.scope_context.directive_frame() {
         let DirectiveFrame::Expression(frame) = saved else {
@@ -1648,38 +1708,44 @@ fn create_expression_until_with_policy(
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
 
     let result = create_expression_with_trailing_newline_policy(inner_input);
+    finish_bounded_window(
+        input.token_stream,
+        input.string_table,
+        previous_limit,
+        end_index,
+        completion,
+        result,
+    )
+}
 
-    // A retained numeric deferral leaves its trailing newlines for the body root, so the window's
-    // ownership check compares against the first authored token after those newlines.
-    let owns_window = match &result {
-        Ok(_) => true,
-        Err(ExpressionParseError::NumericDeferral(deferral)) => deferral.complete_fragment,
-        Err(_) => false,
+/// Restore the caller's view on every outcome, including a suspended operand. A complete
+/// numeric deferral owns its syntax like a finished expression but can leave trailing newlines.
+fn finish_bounded_window(
+    token_stream: &mut AstCursor,
+    string_table: &mut StringTable,
+    previous_limit: usize,
+    end_index: usize,
+    completion: WindowCompletion,
+    result: Result<OwnedExpr, ExpressionParseError>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let leftover = if completion == WindowCompletion::RequireWholeWindow
+        && match &result {
+            Ok(_) => true,
+            Err(ExpressionParseError::NumericDeferral(deferral)) => deferral.complete_fragment,
+            Err(_) => false,
+        } {
+        token_stream.after_newlines(token_stream.position())
+    } else {
+        end_index
     };
-    let mut leftover = input.token_stream.position();
-    while input
-        .token_stream
-        .token_ref_at(leftover)
-        .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
-    {
-        leftover = leftover.saturating_add(1);
-    }
+    token_stream.restore_limit(previous_limit);
+    token_stream.set_position(end_index)?;
 
-    // Restore the full stream and position the cursor on the stop token.
-    // `input` was never moved, only its fields were reborrowed for `inner_input`,
-    // so the token stream reference is still available here.
-    input.token_stream.restore_limit(previous_limit);
-    input.token_stream.set_position(end_index)?;
-
-    // A whole-window parse owns every authored token. When the fragment stopped early, name the
-    // token it stopped on instead of dropping it with the window.
-    if completion == WindowCompletion::RequireWholeWindow && owns_window && leftover < end_index {
-        input.token_stream.set_position(leftover)?;
-        let found = input
-            .token_stream
-            .current_diagnostic_token(input.string_table);
-        let span = input.token_stream.current_span();
-        input.token_stream.set_position(end_index)?;
+    if leftover < end_index {
+        token_stream.set_position(leftover)?;
+        let found = token_stream.current_diagnostic_token(string_table);
+        let span = token_stream.current_span();
+        token_stream.set_position(end_index)?;
         let found = found.map_err(|error| {
             InfrastructureFailure::malformed_token_projection(
                 "bounded expression unconsumed token",

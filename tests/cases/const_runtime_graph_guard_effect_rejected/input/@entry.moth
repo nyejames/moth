@@ -9,10 +9,10 @@ effect {value Duo  -> Bool:
 }
 judge {subject I32  -> I32:
     out ~= 0
-    if subject is:
-        1 if effect(make()) => ~out = 2
-        else => ~out = 4
-    ;
+    if subject {
+        case 1 if effect(make()): ~out = 2
+        else: ~out = 4
+    }
     return out
 }
 ~[:[judge(1)]]

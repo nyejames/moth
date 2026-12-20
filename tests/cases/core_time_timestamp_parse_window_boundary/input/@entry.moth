@@ -14,27 +14,27 @@ parse_past_last {  -> I32, Error!:
     return 0
 }
 
-first = parse_first() catch |first_err|:
+first = parse_first() catch |first_err| {
     then timestamp_from_unix_milliseconds(0.0)
-;
+}
 
-last = parse_last() catch |last_err|:
+last = parse_last() catch |last_err| {
     then timestamp_from_unix_milliseconds(0.0)
-;
+}
 
 -- Both endpoints render back to the text they were parsed from
-first_iso = to_iso_string(first) catch |first_render_err|:
+first_iso = to_iso_string(first) catch |first_render_err| {
     then "unrenderable"
-;
+}
 
-last_iso = to_iso_string(last) catch |last_render_err|:
+last_iso = to_iso_string(last) catch |last_render_err| {
     then "unrenderable"
-;
+}
 
 past_code ~U32 = 0
-ignored = parse_past_last() catch |past_err|:
+ignored = parse_past_last() catch |past_err| {
     ~past_code = copy past_err.code
     then 0
-;
+}
 
 ~[: window first=[unix_milliseconds(first)] last=[unix_milliseconds(last)] first_iso=[first_iso] last_iso=[last_iso] past_code=[past_code]]

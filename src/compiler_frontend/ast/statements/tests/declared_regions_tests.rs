@@ -1,9 +1,6 @@
 //! Deferred declared-region statement classification tests.
 //!
-//! WHAT: verifies the reserved `identifier:` header, focused `_:` rejection and ordinary
-//!       `block`, `group` and `region` identifier policy.
-//! WHY: declared-region headers must be classified before ordinary symbol use or declaration parsing while
-//!      the retained compiler-generated lexical-scope node remains unreachable from source.
+//! Keeps the retained region refusal distinct from ordinary names and plain scopes.
 
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::tests::ast_fixture_support::{
@@ -24,44 +21,35 @@ fn assert_declared_region_is_deferred(source: &str) {
 
 #[test]
 fn reserves_declared_region_header_before_declaration_dispatch() {
-    assert_declared_region_is_deferred("request:\n    value = 1\n;\n");
+    assert_declared_region_is_deferred("request:\n");
 }
 
 #[test]
-fn callable_default_leaves_a_nested_declared_region_to_statement_parsing() {
+fn callable_default_retains_the_deferred_region_inside_catch() {
     assert_declared_region_is_deferred(
-        "draw {value I32 = cast \"4\"\n\
-         catch:\n\
-             scratch:\n\
-                 value = 1\n\
-             ;\n\
-             then 4\n\
-         ;\n\
-         -> I32: return value}\n",
+        "draw {value I32 = cast \"4\" catch {\n    scratch:\n    then 4\n} -> I32: return value}\n",
     );
 }
 
 #[test]
-fn callable_body_does_not_claim_a_regions_missing_closer_before_its_diagnostic() {
-    assert_declared_region_is_deferred(
-        "run {:\n    if true:\n        scratch:\n            value = 1\n    ;\n}\n",
-    );
+fn callable_body_retains_the_deferred_region_inside_a_branch() {
+    assert_declared_region_is_deferred("run {:\n    if true {\n        scratch:\n    }\n}\n");
 }
 
 #[test]
 fn reserves_existing_local_name_as_declared_region_header() {
-    assert_declared_region_is_deferred("request = 1\nrequest:\n    value = 2\n;\n");
+    assert_declared_region_is_deferred("request = 1\nrequest:\n");
 }
 
 #[test]
 fn underscore_prefixed_name_uses_the_declared_region_path() {
-    assert_declared_region_is_deferred("_request:\n    value = 1\n;\n");
+    assert_declared_region_is_deferred("_request:\n");
 }
 
 #[test]
 fn ordinary_identifier_spellings_use_the_declared_region_path() {
     for name in ["block", "group", "region"] {
-        assert_declared_region_is_deferred(&format!("{name}:\n    value = 1\n;\n"));
+        assert_declared_region_is_deferred(&format!("{name}:\n"));
     }
 }
 
@@ -72,7 +60,7 @@ fn colon_type_shape_still_uses_the_declared_region_path() {
 
 #[test]
 fn rejects_exact_anonymous_declared_region_spelling() {
-    let failure = parse_single_file_ast_diagnostic("_:\n    value = 1\n;\n");
+    let failure = parse_single_file_ast_diagnostic("_:\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0030",
@@ -112,13 +100,17 @@ fn typed_declaration_is_not_a_declared_region_header() {
 }
 
 #[test]
-fn executable_source_cannot_emit_internal_lexical_scope_node() {
-    let (ast, _, _) =
-        parse_single_file_ast("condition ~= true\nif condition:\n    value = 1\n;\n\nafter = 2\n");
-    let body = start_function_body(&ast);
-
-    assert!(
-        body.iter()
-            .all(|node| !matches!(node.kind, NodeKind::LexicalScope { .. }))
+fn plain_scope_keeps_its_bindings_local() {
+    let (ast, _, _) = parse_single_file_ast(
+        "{\n    value = 1\n    io.line([: [value]])\n}\nvalue = 2\nio.line([: [value]])\n",
     );
+    let body = start_function_body(&ast);
+    let NodeKind::LexicalScope { body: scope, .. } = &body[0].kind else {
+        panic!("the authored braces retain a lexical scope");
+    };
+    assert!(matches!(scope[0].kind, NodeKind::VariableDeclaration(_)));
+    assert!(matches!(body[1].kind, NodeKind::VariableDeclaration(_)));
+
+    let failure = parse_single_file_ast_diagnostic("{ local = 1 }\nio.line([: [local]])\n");
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0034", None);
 }

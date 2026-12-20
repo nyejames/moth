@@ -1400,7 +1400,8 @@ fn enter_expression<'a>(
         recovers,
     };
     match operation {
-        ExpressionOperationView::Call(call) => {
+        operation @ (ExpressionOperationView::Call(call)
+        | ExpressionOperationView::MethodCall { call, .. }) => {
             let handling = call.handling();
             if state.classifies_exits()
                 && handling.is_some_and(|handling| {
@@ -1415,15 +1416,23 @@ fn enter_expression<'a>(
                 && handling.is_some_and(|handling| {
                     matches!(handling.handling, FallibleExpressionHandling::Recover)
                 });
+            let receiver = match operation {
+                ExpressionOperationView::MethodCall { receiver, .. } => {
+                    Some(visit_child(receiver, ChildRelation::Early))
+                }
+                _ => None,
+            };
             open_expression_frame(
                 template_ir_store,
                 state,
                 steps,
                 exit(recovers),
                 relation,
-                call.arguments()
-                    .iter()
-                    .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
+                receiver.into_iter().chain(
+                    call.arguments()
+                        .iter()
+                        .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
+                ),
             )?;
             Ok(None)
         }
@@ -1501,21 +1510,6 @@ fn enter_expression<'a>(
                 exit(false),
                 relation,
                 [visit_child(operand, ChildRelation::Tail)],
-            )?;
-            Ok(None)
-        }
-        ExpressionOperationView::MethodCall { receiver, call } => {
-            open_expression_frame(
-                template_ir_store,
-                state,
-                steps,
-                exit(false),
-                relation,
-                std::iter::once(visit_child(receiver, ChildRelation::Early)).chain(
-                    call.arguments()
-                        .iter()
-                        .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
-                ),
             )?;
             Ok(None)
         }
@@ -2310,6 +2304,9 @@ fn classify_node_sequence(
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
 ) -> Result<Option<EnclosingExitEffect>, InfrastructureFailure> {
+    // A protected value can contain another handler. Its statements can transfer control
+    // directly; only authored postfix operators conflict with the enclosing catch.
+    let classifies_statement_exits = matches!(state.purpose, TraversalPurpose::AssertionMessage);
     let mut summary = ControlFlowExitSummary::FALLS_THROUGH;
     for (index, node) in nodes.iter().enumerate() {
         // Authored-dead tails cannot contribute executable failure facts in any build profile.
@@ -2328,15 +2325,15 @@ fn classify_node_sequence(
             break;
         }
         let effect = match &node.kind {
-            NodeKind::Return(values) if !state.classifies_exits() => {
+            NodeKind::Return(values) if !classifies_statement_exits => {
                 classify_expressions(values, template_ir_store, state)?
             }
-            NodeKind::ReturnError(value) if !state.classifies_exits() => classify_expression(
+            NodeKind::ReturnError(value) if !classifies_statement_exits => classify_expression(
                 state.expression_builder.view(*value)?,
                 template_ir_store,
                 state,
             )?,
-            NodeKind::Break | NodeKind::Continue if !state.classifies_exits() => None,
+            NodeKind::Break | NodeKind::Continue if !classifies_statement_exits => None,
             NodeKind::Return(_) => Some(EnclosingExitEffect::FunctionReturn(node.span)),
             NodeKind::ReturnError(_) => Some(EnclosingExitEffect::ErrorReturn(node.span)),
             // The call itself has no enclosing exit effect, but evaluating its receiver and

@@ -332,9 +332,9 @@ observe_effect {pair ~Pair, value I32  -> I32:
             source,
             r#"{observer} {{  -> PrefixView:
     markers = [11]
-    mark = markers.get(0) catch:
+    mark = markers.get(0) catch {{
         return PrefixView(Box(0), Box(0))
-    ;
+    }}
     left ~= Holder(Box(mark))
     right ~= Holder(Box(12))
     pair ~= Pair(left, {second})
@@ -623,9 +623,9 @@ probe {  -> I32:
             relay,
             r#"{name} {{  -> ReceiptView:
     items = [Box(5)]
-    prior = items.get(0) catch:
+    prior = items.get(0) catch {{
         return ReceiptView(Box(0), Box(0), FlagBox(false), FlagBox(false), Box(0))
-    ;
+    }}
     left ~= Holder(prior, FlagBox(false), prior)
     apart ~= Holder(Box(2), FlagBox(true), Box(6))
     pair ~= Pair(left, {right})
@@ -1174,8 +1174,8 @@ replace {pair ~Pair :
     ~pair.left.f = Box(23)
 }
 stop {  -> !:
-    loop true:
-    ;
+    loop true {
+    }
 }
 failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
     replace(~pair)

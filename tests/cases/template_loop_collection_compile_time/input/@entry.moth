@@ -1,6 +1,12 @@
 @lib items, first, last, enabled
 @lib as library
 
+identity #{text String -> String: return text}
+words #[String] = ["a", "b"]
+caption #String = [loop words |word|:[identity([:x[word]])]]
+stride #[I32] = [loop [5, 6, 7] by 2 |item|:[item]]
+[:captured=[caption];[loop stride |item|:stride=[item];]]
+
 minimum #I64 = -9223372036854775808
 back_two #I32 = -2
 pair #[I32] = [5, 6]
@@ -32,4 +38,10 @@ render_named_step {  -> String:
     return value
 }
 
+render_literal_step {-> String:
+    local #String = [loop [9, 8, 7] by 2 |item|:local=[item];]
+    return local
+}
+
 ~[:[render_named_step()]]
+~[:[render_literal_step()]]

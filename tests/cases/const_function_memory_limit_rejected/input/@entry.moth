@@ -1,8 +1,8 @@
 build #{limit I32  -> [I32]:
     items ~[I32] = []
-    loop 0 to limit:
+    loop 0 to limit {
         ~items.push(0)
-    ;
+    }
     return items
 }
 

@@ -1,7 +1,7 @@
 @shapes Label
 
 DESCRIBE must:
-    describe |This, tag Label| -> String
+    describe {This, tag Label -> String}
 ;
 
 Badge = |

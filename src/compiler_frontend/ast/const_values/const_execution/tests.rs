@@ -233,6 +233,7 @@ fn source_folded_results_decode_in_order_and_single_result_stays_bare() {
                 ..services
             },
             call,
+            &[],
         )
         .expect("publish source call results");
         let view = services.builder.view(folded).expect("published expression");
@@ -1079,6 +1080,7 @@ fn unrelated_expression_discovery_does_not_consume_the_execution_meter() {
             path_fork: &paths,
         },
         expression,
+        &[],
     )
     .expect("an ordinary expression with no const call is not const-execution work");
     assert_eq!(rewritten, expression);

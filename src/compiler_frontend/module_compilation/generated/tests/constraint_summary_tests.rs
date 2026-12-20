@@ -109,9 +109,9 @@ fn a_fast_range_guard_without_authored_arithmetic_is_fast_and_traps() {
     let frontend = compile_success(
         "$fast_math\n\
          sweep {step I64  -> I32:\n\
-             loop 0 to 3 by step |item|:\n\
+             loop 0 to 3 by step |item| {\n\
                  marker = item\n\
-             ;\n\
+             }\n\
              return 0\n\
          }\n\
          result = sweep(1)\n\
@@ -187,15 +187,15 @@ fn calls_propagate_fast_use_transitively_and_through_recursion() {
              return middle()\n\
          }\n\
          ping {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return pong(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          pong {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return ping(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = top()\n\
@@ -222,15 +222,15 @@ fn mutual_recursion_with_fast_evidence_reaches_both_cycles() {
     let frontend = compile_success(
         "$fast_math\n\
          alpha {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return beta(value - 1)\n\
-             ;\n\
+             }\n\
              return 1 + 2\n\
          }\n\
          beta {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return alpha(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = alpha(2)\n\
@@ -328,9 +328,9 @@ fn a_caught_ordinary_error_with_a_total_handler_does_not_fail() {
 fn a_catch_handler_that_returns_the_error_marks_the_summary_as_failing() {
     let frontend = compile_success(
         "recover {left I32, right I32  -> I32, Error!:\n\
-             value = left // right catch |error|:\n\
+             value = left // right catch |error| {\n\
                  return! error\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = recover(10, 2) catch then 0\n\
@@ -397,10 +397,10 @@ fn an_exhaustive_choice_match_stays_trap_free() {
              Waiting,\n\
          ;\n\
          pick {status Status  -> I32:\n\
-             if status is:\n\
-                 Ready => return 1\n\
-                 Waiting => return 2\n\
-             ;\n\
+             if status {\n\
+                 case Ready: return 1\n\
+                 case Waiting: return 2\n\
+             }\n\
          }\n\
          result = pick(Status::Ready)\n\
          ~[: result=[result]]\n",
@@ -582,9 +582,9 @@ fn a_fast_callee_called_only_from_a_pruned_handler_still_counts_as_fast_use() {
              return 1 + 2\n\
          }\n\
          probe {value I32  -> I32:\n\
-             result = value // 2 catch |error|:\n\
+             result = value // 2 catch |error| {\n\
                  return witness()\n\
-             ;\n\
+             }\n\
              return result\n\
          }\n\
          answer = probe(10)\n\
@@ -607,9 +607,9 @@ fn a_fast_callee_in_an_unrouted_handler_root_block_still_counts_as_fast_use() {
     // root block; the comparison itself is ordinary code.
     let frontend = compile_success(
         "probe {value I32  -> Bool:\n\
-             result = calm(value) < calm(1) catch |error|:\n\
+             result = calm(value) < calm(1) catch |error| {\n\
                  return witness(value, 1)\n\
-             ;\n\
+             }\n\
              return result\n\
          }\n\
          calm {value I32  -> I32:\n\

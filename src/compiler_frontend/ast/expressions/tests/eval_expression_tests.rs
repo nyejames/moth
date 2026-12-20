@@ -1902,9 +1902,9 @@ fn closer_layout_defers_to_a_missing_right_operand() {
     // closer must leave that report to the expression parser, and a later invalid function closer
     // must not replace a missing operand inside an earlier block.
     let sources = [
-        "if true:\n    value = 1 + ;\n",
+        "if true {\n    value = 1 + }\n",
         "run { :\n    value = 1 + }\n",
-        "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
+        "run { :\n    if true {\n        value = 1 +\n    }\n    y = 2}\n",
     ];
 
     for source in sources {
@@ -1951,7 +1951,7 @@ fn closer_layout_defers_to_prefix_operand_errors() {
             "cast",
         ),
         (
-            "if true:\n    x = true not;\n",
+            "if true {\n    x = true not }\n",
             "MOTH-SYNTAX-0023",
             Some("invalid_expression.not_after_operand"),
             "not",

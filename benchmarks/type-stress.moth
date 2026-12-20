@@ -238,15 +238,15 @@ is_adult {this Person  -> Bool:
 }
 
 get_age_bucket {this Person  -> String:
-    if this.age < 13:
+    if this.age < 13 {
         return "child"
-    ;
-    if this.age < 20:
+    }
+    if this.age < 20 {
         return "teen"
-    ;
-    if this.age < 65:
+    }
+    if this.age < 65 {
         return "adult"
-    ;
+    }
     return "senior"
 }
 
@@ -289,16 +289,16 @@ add_item {this ~Container, item I32 :
 
 get_sum {this Container  -> I32:
     total ~= 0
-    loop this.items |item|:
+    loop this.items |item| {
         ~total = total + item
-    ;
+    }
     return total
 }
 
 get_average {this Container  -> F64:
-    if this.count is 0:
+    if this.count is 0 {
         return 0.0
-    ;
+    }
     sum = this.get_sum()
     return sum / this.count
 }
@@ -308,13 +308,13 @@ NestedContainer = |
 |
 
 add_to_first {this ~NestedContainer, value I32 :
-    found = this.containers.get(0) catch:
+    found = this.containers.get(0) catch {
         then Container([0], 0)
-    ;
+    }
     first ~= copy found
     ~first.add_item(value)
-    ~this.containers.set(0, first) catch:
-    ;
+    ~this.containers.set(0, first) catch {
+    }
 }
 
 -- Struct constructor patterns
@@ -369,11 +369,11 @@ NodeLookup = |
 |
 
 find_node {this NodeLookup, id I32  -> Node?:
-    loop this.nodes |node|:
-        if node.id is id:
+    loop this.nodes |node| {
+        if node.id is id {
             return node
-        ;
-    ;
+        }
+    }
     return none
 }
 
@@ -388,11 +388,11 @@ EdgeLookup = |
 
 find_edges_from {this EdgeLookup, from_id I32  -> [Edge]:
     result ~[Edge] = []
-    loop this.edges |edge|:
-        if edge.from_id is from_id:
+    loop this.edges |edge| {
+        if edge.from_id is from_id {
             ~result.push(edge)
-        ;
-    ;
+        }
+    }
     return result
 }
 

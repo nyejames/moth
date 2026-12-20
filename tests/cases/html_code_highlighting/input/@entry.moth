@@ -75,8 +75,8 @@
             "ready" >> writer
         }
 
-        select {
-            case incoming = << reader:
+        if {
+            when incoming = << reader:
                 handle(incoming)
             else:
                 io.line("nothing ready")

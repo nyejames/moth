@@ -1,0 +1,3 @@
+if {
+    when result = << reader: { result I32 = 1 }
+}

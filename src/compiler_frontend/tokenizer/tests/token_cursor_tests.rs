@@ -55,7 +55,7 @@ fn cursor_observes_half_open_boundaries_and_stable_eof() {
 
     assert_eq!(cursor.position(), start);
     assert!(!cursor.is_at_end());
-    assert_eq!(cursor.peek().unwrap().index().raw(), 0);
+    assert_eq!(cursor.current().unwrap().index().raw(), 0);
     assert_eq!(cursor.peek_next().unwrap().index().raw(), 1);
     assert_eq!(cursor.advance().unwrap().index().raw(), 0);
     assert!(!cursor.is_eof());
@@ -145,7 +145,7 @@ fn segmented_cursor_matches_contiguous_and_respects_segment_boundaries() {
     );
     assert_eq!(segmented.advance().unwrap().index().raw(), 1);
     assert_eq!(segmented.range(), segments[1]);
-    assert_eq!(segmented.peek().unwrap().index().raw(), 2);
+    assert_eq!(segmented.current().unwrap().index().raw(), 2);
 
     let segmented_indexes = {
         let mut segmented_all = view.cursor().expect("segmented cursor should construct");
@@ -401,7 +401,7 @@ fn segmented_cursor_exhaustion_and_nested_ranges_are_bounded() {
     );
     while cursor.advance().is_some() {}
     assert!(cursor.is_at_end());
-    assert!(cursor.peek().is_none());
+    assert!(cursor.current().is_none());
     assert_eq!(
         cursor.range(),
         token_range(source, 3, 3),

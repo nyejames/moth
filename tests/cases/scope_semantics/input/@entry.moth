@@ -3,31 +3,31 @@
 
 -- Simple conditional scope
 condition = true
-if condition:
+if condition {
     result = 42
-else
+else:
     result = 0
-;
+}
 
 -- Nested scopes
 outer_condition = true
 inner_condition = false
 
-if outer_condition:
+if outer_condition {
     nested_result ~= 3
-    if inner_condition:
+    if inner_condition {
         ~nested_result = 1
-    else
+    else:
         ~nested_result = 2
-    ;
+    }
     final_result = nested_result
-else
+else:
     final_result = 0
-;
+}
 
 -- Variable scoping within blocks
 global_var = 100
-if true:
+if true {
     local_var = 50
     scoped_result = global_var + local_var
-;
+}

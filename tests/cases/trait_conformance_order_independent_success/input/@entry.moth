@@ -5,7 +5,7 @@ render {this Widget  -> String:
 }
 
 LOCAL_RENDER must:
-    render |This| -> String
+    render {This -> String}
 ;
 
 Widget = |

@@ -6,11 +6,8 @@
 
 use crate::compiler_frontend::declaration_syntax::type_syntax::builtin_scalar_type_name_for_tag;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use crate::compiler_frontend::tokenizer::line_scanning::{
-    find_top_level_fat_arrow_on_line_in_scanned_tokens, tag_continues_into_next_line,
-};
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRef, TokenTag};
-use crate::compiler_frontend::utilities::token_scan::TokenFactView;
+use crate::compiler_frontend::utilities::token_scan::{TokenFactView, logical_line_continues};
 
 pub(super) enum HeaderFileItem {
     Symbol(StringId),
@@ -102,52 +99,30 @@ pub(super) fn classify_current_item_ref(
     current: TokenRef<'_>,
     follower: Option<TokenRef<'_>>,
 ) -> HeaderFileItem {
-    let current_index = current.index().index();
-    let item = classify_tagged_item(
+    classify_tagged_item(
         current.tag(),
         current.string_id(),
         follower.map(|token| token.tag()),
-        statement_boundary_at_source(canonical, current_index),
-    );
-    // A bracket at the start of a physical line can still be the operand of the
-    // previous line. Leave that operand in the retained runtime body.
-    if matches!(
-        item,
-        HeaderFileItem::DirectBracketFragment | HeaderFileItem::RuntimeBracketFragment
-    ) && (0..current_index)
+        statement_boundary_at_source(canonical, current),
+    )
+}
+
+/// A closer does not itself start a new statement. Only a source boundary or a
+/// non-continuing newline can put a declaration or page fragment in the root lane.
+fn statement_boundary_at_source(canonical: &SourceTokens, current: TokenRef<'_>) -> bool {
+    let mut preceding = (0..current.index().index())
         .rev()
         .filter_map(TokenIndex::try_from_index)
         .filter_map(|index| canonical.token(index).ok())
-        .map(TokenRef::tag)
-        .find(|tag| *tag != TokenTag::NEWLINE)
-        .is_some_and(tag_continues_into_next_line)
-    {
-        return HeaderFileItem::StartBodyToken;
+        .map(TokenRef::tag);
+    match preceding.next() {
+        None | Some(TokenTag::MODULE_START) => true,
+        Some(TokenTag::NEWLINE) => {
+            let previous = preceding.find(|tag| *tag != TokenTag::NEWLINE);
+            !logical_line_continues(previous, Some(current.tag()))
+        }
+        _ => false,
     }
-    item
-}
-
-/// Statement-boundary test for one source-owned token index.
-///
-/// WHAT: reports whether the token before `current_index` is a file or physical-line boundary
-///       (`ModuleStart`/`Newline`) or absent at the start of the source.
-/// WHY: the outer walk keeps its source-token index while reading boundary facts from canonical
-///      shapes/spans. A `;` alone is not a boundary: another declaration or statement on the same
-///      physical line as a closer is invalid layout, and classifying it as a header would hide
-///      the authored trailing content from AST. A closer that really ends its line has a
-///      `NEWLINE` after it in this token stream.
-fn statement_boundary_at_source(canonical: &SourceTokens, current_index: usize) -> bool {
-    let Some(previous) = current_index.checked_sub(1) else {
-        return true;
-    };
-    let Some(previous_index) = TokenIndex::try_from_index(previous) else {
-        return true;
-    };
-    let Ok(previous_token) = canonical.token(previous_index) else {
-        return true;
-    };
-    let tag = previous_token.tag();
-    tag == TokenTag::MODULE_START || tag == TokenTag::NEWLINE
 }
 
 /// Classification of the token following a top-level symbol name.
@@ -192,8 +167,7 @@ pub(crate) fn classify_symbol_statement_start_at_source(
 
 /// Tag-based follower classification over short-lived indexed facts.
 ///
-/// WHAT: classifies the token after an already-read symbol over short-lived indexed
-///       facts, preserving match-arm/choice disambiguation and declaration kinds.
+/// WHAT: classifies the token after an already-read symbol over short-lived indexed facts.
 /// WHY: indexed views read only the follower and its bounded lookahead instead of
 ///      retaining a second indexed copy per query.
 pub(crate) fn classify_symbol_statement_start_at_scanned(
@@ -203,12 +177,6 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
     let Some(follower) = tokens.get(follower_index) else {
         return SymbolStatementStart::Other;
     };
-
-    if follower.tag == TokenTag::DOUBLE_COLON
-        && find_top_level_fat_arrow_on_line_in_scanned_tokens(tokens, follower_index).is_some()
-    {
-        return SymbolStatementStart::Other;
-    }
 
     match follower.tag {
         TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,

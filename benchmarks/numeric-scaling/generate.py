@@ -56,7 +56,7 @@ def fixture(shape, size):
     elif shape == "safety-pruning":
         lines += ["identity type T {value T  -> T:", "    return value", "}", "safety { :", "    captured U64 = 7"]
         for i in range(size):
-            lines += [f"    result_{i} U64 = 1 + 2 catch |failure_{i}|:", f"        fallback_{i} = identity(captured)", f"        message_{i} = failure_{i}.message", f"        then fallback_{i}", "    ;"]
+            lines += [f"    result_{i} U64 = 1 + 2 catch |failure_{i}| {{", f"        fallback_{i} = identity(captured)", f"        message_{i} = failure_{i}.message", f"        then fallback_{i}", "    }"]
         lines += ["}"]
     elif shape == "mutable-cycles":
         lines += ["cycles {concrete I64 :"]

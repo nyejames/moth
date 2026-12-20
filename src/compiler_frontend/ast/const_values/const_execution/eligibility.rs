@@ -15,7 +15,7 @@ use super::{
 };
 use crate::compiler_frontend::ast::ast_nodes::MultiBindTargetKind;
 use crate::compiler_frontend::ast::const_eval::{
-    FoldRequirement, const_cast_policy, registered_external_const_eval_op,
+    ConstantFoldError, FoldRequirement, const_cast_policy, registered_external_const_eval_op,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -23,11 +23,14 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
-use crate::compiler_frontend::ast::templates::tir::{TirView, walk_tir_view_expression_payloads};
+use crate::compiler_frontend::ast::templates::tir::{
+    TemplatePreparationMode, TemplatePreparationOutcome, TirView,
+    prepare_tir_view_with_source_scope_and_bindings, walk_tir_view_expression_payloads,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, types_borrows_targets,
+    choices_control_flow, templates, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticPlace, InvalidMutableAccessReason,
@@ -189,6 +192,13 @@ fn collect_receiver_roots(receiver: &ValueReceiver, roots: &mut FxHashSet<PathId
     }
 }
 
+/// A declaration may construct folded map data without granting map operations to const bodies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConstBodyKind {
+    Function,
+    Initializer,
+}
+
 /// Validate every typed expression in a const body and every expression-owned catch handler.
 ///
 /// WHAT: checks typed operations and body-local references, including effective TIR sites.
@@ -196,10 +206,11 @@ fn collect_receiver_roots(receiver: &ValueReceiver, roots: &mut FxHashSet<PathId
 /// WHY: expression handlers are prepared here, then executed only when their operation fails.
 ///      Declaration preparation must still prove the whole authored body is representable, or an
 ///      uncalled const function can carry unsupported statements that only fail after a call.
-pub(crate) fn validate_const_body_expressions(
+pub(super) fn validate_const_body_expressions(
     executable: &mut ConstFunctionExecutable,
     expressions: &AstExpressionBuilder,
     references: ConstBodyReferenceScope<'_>,
+    kind: ConstBodyKind,
 ) -> Result<(), ConstBodyPreparationError> {
     let mut local_roots: FxHashSet<PathId> = executable
         .parameters
@@ -213,6 +224,7 @@ pub(crate) fn validate_const_body_expressions(
     collect_instruction_expression_roots(&executable.instructions, expressions, &mut roots)?;
     let mut visited = FxHashSet::default();
     let mut seen_callees = FxHashSet::default();
+    let mut initializer_bound_paths = Vec::new();
     while let Some((root, in_tir)) = roots
         .pop_front()
         .map(|root| (root, false))
@@ -234,6 +246,8 @@ pub(crate) fn validate_const_body_expressions(
         })?;
         if let ConstExpressionSafety::Unsupported(operation) =
             classify_const_expression(view.operation())
+            && !(kind == ConstBodyKind::Initializer
+                && matches!(view.operation(), ExpressionOperationView::Map(_)))
         {
             return Err(ConstBodyPreparationError::Unsupported(ConstBodyRejection {
                 operation,
@@ -275,6 +289,47 @@ pub(crate) fn validate_const_body_expressions(
             let reference = template.tir_reference;
             let tir_view = TirView::new(&store, reference.root, reference.phase, reference.context)
                 .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?;
+            if kind == ConstBodyKind::Initializer && !in_tir {
+                // Nested template values are prepared by their enclosing TIR with its lexical
+                // loop and capture bindings. Only an independent value starts at frame roots.
+                if initializer_bound_paths.len() != local_roots.len() {
+                    // Catch handler bindings join the roots when its owning expression is read.
+                    initializer_bound_paths.clear();
+                    initializer_bound_paths.extend(local_roots.iter().copied());
+                }
+                let preparation = prepare_tir_view_with_source_scope_and_bindings(
+                    &tir_view,
+                    expressions,
+                    references.constants,
+                    TemplatePreparationMode::ConstRequired,
+                    references.scope,
+                    &initializer_bound_paths,
+                    None,
+                )
+                .map_err(|error| match ConstantFoldError::from(error) {
+                    ConstantFoldError::Diagnostic(diagnostic)
+                    | ConstantFoldError::NumericFailure(diagnostic) => {
+                        ConstBodyPreparationError::Diagnostic(diagnostic)
+                    }
+                    ConstantFoldError::Budget(exhaustion) => {
+                        ConstBodyPreparationError::Diagnostic(exhaustion.into_diagnostic())
+                    }
+                    ConstantFoldError::Infrastructure(error) => {
+                        ConstBodyPreparationError::Infrastructure(error)
+                    }
+                })?;
+                if let Some(helper) = preparation.stored_template_kind() {
+                    return Err(ConstBodyPreparationError::Diagnostic(
+                        templates::invalid_template_structure(helper.escape_reason(), view.span()),
+                    ));
+                }
+                if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable) {
+                    return Err(ConstBodyPreparationError::Unsupported(ConstBodyRejection {
+                        operation: labels::RUNTIME_TEMPLATE,
+                        span: view.span(),
+                    }));
+                }
+            }
             walk_tir_view_expression_payloads(&tir_view, expressions, &mut |site| {
                 tir_roots.push_back(site.id());
                 Ok(())

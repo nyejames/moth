@@ -1,10 +1,10 @@
 clamp {value I32, minimum I32, maximum I32  -> I32:
-    if value < minimum:
+    if value < minimum {
         return minimum
-    ;
-    if value > maximum:
+    }
+    if value > maximum {
         return maximum
-    ;
+    }
     return value
 }
 

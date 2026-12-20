@@ -38,23 +38,23 @@ fast_float {left F64, right F64  -> F64:
 $fast_math $infallible
 fast_range {limit I32  -> I32:
     seen ~= 0
-    loop 0 to limit:
+    loop 0 to limit {
         ~seen = seen
-    ;
+    }
     return seen
 }
 
 fallible_helper {value I32  -> I32, Error!:
-    if value < 0:
+    if value < 0 {
         return! Error("negative")
-    ;
+    }
     return value
 }
 
 $infallible
 fallible_fallback {value I32  -> I32, Error!:
-    result I32 = fallible_helper(value) catch |error|:
+    result I32 = fallible_helper(value) catch |error| {
         return fallible_helper(value)!
-    ;
+    }
     return result
 }

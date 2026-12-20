@@ -238,46 +238,60 @@ impl ScopeArena {
     }
 }
 
-/// A nested template expression can finish before its enclosing loop has a
-/// TIR node. Keep the lexical binding identities until that node takes over.
-struct SlotLoopScope {
-    paths: [Option<PathId>; 2],
-    header: SourceSpan,
-    outer: Option<Rc<SlotLoopScope>>,
+/// Record only the frame that introduced a loop. Captures themselves already live in
+/// that frame and pending numeric bindings can be upgraded before a nested call resumes.
+#[derive(Clone, Copy)]
+enum TemplateLoopScope {
+    Ordinary,
+    Slot(SourceSpan),
 }
 
 impl ScopeContext {
-    pub(crate) fn enter_slot_loop(
-        &mut self,
-        bindings: &crate::compiler_frontend::ast::ast_nodes::LoopBindings,
-        header: SourceSpan,
-    ) {
+    pub(crate) fn enter_template_loop(&mut self, slot_header: Option<SourceSpan>) {
         let mut arena = self.arena.borrow_mut();
         let frame = arena.frame_mut(self.current_frame_id);
-        frame.slot_loop = Some(Rc::new(SlotLoopScope {
-            paths: [
-                bindings.item.as_ref().map(|item| item.id),
-                bindings.index.as_ref().map(|index| index.id),
-            ],
-            header,
-            outer: frame.slot_loop.take(),
-        }));
+        if !frame.local_declarations.is_empty() {
+            frame.template_loop = Some((
+                slot_header.map_or(TemplateLoopScope::Ordinary, TemplateLoopScope::Slot),
+                frame.local_declarations.len(),
+            ));
+        }
     }
 
-    pub(crate) fn slot_loop_bindings(&self) -> impl Iterator<Item = (PathId, SourceSpan)> {
-        let active = self
-            .arena
-            .borrow()
-            .frame(self.current_frame_id)
-            .slot_loop
-            .clone();
-        std::iter::successors(active, |scope| scope.outer.clone()).flat_map(|scope| {
-            let header = scope.header;
-            scope
-                .paths
-                .into_iter()
-                .flatten()
-                .map(move |id| (id, header))
+    pub(crate) fn template_loop_bindings(
+        &self,
+    ) -> impl Iterator<Item = (PathId, Option<SourceSpan>)> + '_ {
+        let arena = self.arena.borrow();
+        let mut frame_id = Some(self.current_frame_id);
+        let mut index = 0;
+        std::iter::from_fn(move || {
+            loop {
+                let frame = arena.frame(frame_id?);
+                if let Some((kind, count)) = frame.template_loop
+                    && index < count
+                {
+                    let local = &frame.local_declarations[index];
+                    index += 1;
+                    let path = match &local.slot {
+                        LocalDeclarationSlot::Ready(declaration) => declaration.id,
+                        LocalDeclarationSlot::Pending { binding, domain }
+                            if *domain == self.numeric_domain_id() =>
+                        {
+                            self.numeric_state().binding(*binding).path
+                        }
+                        LocalDeclarationSlot::Pending { .. } => continue,
+                    };
+                    return Some((
+                        path,
+                        match kind {
+                            TemplateLoopScope::Ordinary => None,
+                            TemplateLoopScope::Slot(span) => Some(span),
+                        },
+                    ));
+                }
+                frame_id = frame.parent;
+                index = 0;
+            }
         })
     }
 }
@@ -353,7 +367,7 @@ pub(crate) struct ScopeFrame {
     /// Module constants live in the top-level `ResolvedConstantSet`; this path-keyed set owns only
     pub(crate) explicit_compile_time_constant_declarations: Option<Rc<FxHashSet<PathId>>>,
 
-    slot_loop: Option<Rc<SlotLoopScope>>,
+    template_loop: Option<(TemplateLoopScope, usize)>,
 
     /// Parent frame holding visible ancestor declarations.
     parent: Option<ScopeFrameId>,
@@ -374,7 +388,7 @@ impl ScopeFrame {
             local_declarations: Vec::with_capacity(declarations_capacity),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
-            slot_loop: None,
+            template_loop: None,
             parent: None,
             parent_len: 0,
             depth: 0,
@@ -390,7 +404,7 @@ impl ScopeFrame {
             local_declarations: Vec::new(),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
-            slot_loop: source.slot_loop.clone(),
+            template_loop: None,
             parent: Some(parent),
             parent_len: source.local_declarations.len() as u32,
             depth: source.depth + 1,

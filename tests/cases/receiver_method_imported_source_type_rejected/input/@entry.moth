@@ -1,7 +1,7 @@
 @models Label
 
 LABEL_TEXT must:
-    text |This| -> String
+    text {This -> String}
 ;
 
 text {this Label  -> String:

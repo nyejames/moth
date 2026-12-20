@@ -3,9 +3,9 @@
 value ~= true
 result ~= ""
 
-if value is:
-    < false => ~result = "bad"
-    else => ~result = "fallback"
-;
+if value {
+    case < false: ~result = "bad"
+    else: ~result = "fallback"
+}
 
 ~[:should_not_reach=[result]]

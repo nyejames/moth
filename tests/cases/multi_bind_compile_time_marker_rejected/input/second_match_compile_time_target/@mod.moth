@@ -1,8 +1,8 @@
 run { :
     flag = true
-    name, count #I32 = if flag is:
-        true => then "a", 1
-        else => then "b", 2
-    ;
+    name, count #I32 = if flag {
+        case true: then "a", 1
+        else: then "b", 2
+    }
     io.line([: [name] [count]])
 }

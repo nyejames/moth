@@ -50,9 +50,9 @@ render_card {card PublicCard  -> PublicText:
 
 $export
 render_card_or_error {card PublicCard, fail Bool  -> PublicText, Error!:
-    if fail:
+    if fail {
         return! Error("render failed")
-    ;
+    }
 
     return render_card(card)
 }

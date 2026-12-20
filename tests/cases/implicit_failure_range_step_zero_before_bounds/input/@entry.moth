@@ -5,9 +5,9 @@
 
 walk {start I32, end I32, step I32  -> I32, Error!:
     seen ~= 0
-    loop start to end by step |value|:
+    loop start to end by step |value| {
         ~seen = seen + 1
-    ;
+    }
     return seen
 }
 
@@ -15,20 +15,20 @@ descending = walk(10, 0, -3) catch then -1
 positive_wrong_direction = walk(10, 0, 3) catch then -1
 minimum_step = walk(10, 0, -2147483648) catch then -1
 zero_code ~U32 = 0
-zero_wrong_direction = walk(10, 0, 0) catch |zero_error|:
+zero_wrong_direction = walk(10, 0, 0) catch |zero_error| {
     ~zero_code = copy zero_error.code
     then -1
-;
+}
 equal_code ~U32 = 0
-zero_equal_bounds = walk(5, 5, 0) catch |equal_error|:
+zero_equal_bounds = walk(5, 5, 0) catch |equal_error| {
     ~equal_code = copy equal_error.code
     then -1
-;
+}
 ascending_code ~U32 = 0
-zero_ascending = walk(0, 10, 0) catch |ascending_error|:
+zero_ascending = walk(0, 10, 0) catch |ascending_error| {
     ~ascending_code = copy ascending_error.code
     then -1
-;
+}
 
 assert(descending is 4)
 assert(positive_wrong_direction is 0)

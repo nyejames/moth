@@ -1,0 +1,5 @@
+-- A return arrow cannot separate an arm header from its body.
+value = 1
+if value {
+    case 1 -> io.line("one")
+}

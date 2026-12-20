@@ -191,13 +191,13 @@ fn warning_capacity_failure_marks_check_completion_as_failed() {
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"hello\" => ~result = \"one\"
-    \"hello\" => ~result = \"two\"
-    \"hello\" => ~result = \"three\"
-    \"hello\" => ~result = \"four\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"hello\": ~result = \"one\"
+    case \"hello\": ~result = \"two\"
+    case \"hello\": ~result = \"three\"
+    case \"hello\": ~result = \"four\"
+    else: ~result = \"other\"
+}
 
 ~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
@@ -937,7 +937,7 @@ fn check_retains_source_package_warning() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return 1\n}\n",
+        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return 1\n}\n",
     )
     .expect("should write warning package root");
 
@@ -976,11 +976,11 @@ fn check_retains_source_package_warning() {
 fn check_freezes_project_local_generic_warning_identity() {
     let source = "\
 choose_generic type T {value T  -> I32:
-    if \"one\" is:
-        \"one\" => return 1
-        \"one\" => return 1
-        else => return 1
-    ;
+    if \"one\" {
+        case \"one\": return 1
+        case \"one\": return 1
+        else: return 1
+    }
     return 1
 }
 
@@ -1209,13 +1209,13 @@ fn check_and_build_frontends_produce_identical_diagnostics_and_check_writes_no_a
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"hello\" => ~result = \"one\"
-    \"hello\" => ~result = \"two\"
-    \"hello\" => ~result = \"three\"
-    \"hello\" => ~result = \"four\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"hello\": ~result = \"one\"
+    case \"hello\": ~result = \"two\"
+    case \"hello\": ~result = \"three\"
+    case \"hello\": ~result = \"four\"
+    else: ~result = \"other\"
+}
 
 ~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
@@ -1756,11 +1756,11 @@ fn check_source_on_budgeted_thread(source: String) -> (Vec<String>, usize) {
 fn nested_conditional_source(depth: usize) -> String {
     let mut source = String::from("nested {seed I32  -> I32:\n");
     for level in 1..=depth {
-        source.push_str(&format!("{}if seed > 0:\n", "    ".repeat(level)));
+        source.push_str(&format!("{}if seed > 0 {{\n", "    ".repeat(level)));
     }
     source.push_str(&format!("{}return seed\n", "    ".repeat(depth + 1)));
     for level in (1..=depth).rev() {
-        source.push_str(&format!("{};\n", "    ".repeat(level)));
+        source.push_str(&format!("{}}}\n", "    ".repeat(level)));
     }
     source.push_str("    return seed\n}\n\nio.line([:[nested(1)]])\n");
     source
@@ -2015,13 +2015,13 @@ fn diagnostic_stop_metadata_preserves_failure_lanes() {
 warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
-    if value is:
-        \"hello\" => ~result = \"one\"
-        \"hello\" => ~result = \"two\"
-        \"hello\" => ~result = \"three\"
-        \"hello\" => ~result = \"four\"
-        else => ~result = \"other\"
-    ;
+    if value {
+        case \"hello\": ~result = \"one\"
+        case \"hello\": ~result = \"two\"
+        case \"hello\": ~result = \"three\"
+        case \"hello\": ~result = \"four\"
+        else: ~result = \"other\"
+    }
     return 0
 }
 first {  -> I32:
@@ -2117,13 +2117,13 @@ third {  -> I32:
 warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
-    if value is:
-        \"hello\" => ~result = \"one\"
-        \"hello\" => ~result = \"two\"
-        \"hello\" => ~result = \"three\"
-        \"hello\" => ~result = \"four\"
-        else => ~result = \"other\"
-    ;
+    if value {
+        case \"hello\": ~result = \"one\"
+        case \"hello\": ~result = \"two\"
+        case \"hello\": ~result = \"three\"
+        case \"hello\": ~result = \"four\"
+        else: ~result = \"other\"
+    }
     return 0
 }
 ";

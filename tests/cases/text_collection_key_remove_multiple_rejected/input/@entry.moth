@@ -3,9 +3,9 @@ run {seed String -> String:
     key = [..seed]
     graph = Graph(key, [key = 1, "other" = 2])
     owned ~= copy graph
-    gone = ~owned.table.remove("other") catch:
+    gone = ~owned.table.remove("other") catch {
         return "failed"
-    ;
+    }
     ~owned.text.push('!')
     return [:[gone]/[owned.table.contains(seed)]/[owned.text]]
 }

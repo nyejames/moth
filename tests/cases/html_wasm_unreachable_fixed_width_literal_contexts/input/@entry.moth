@@ -102,11 +102,11 @@ hide_if { :
 }
 
 hide_if_multi { :
-    a U8, b U16 = if true:
+    a U8, b U16 = if true {
         then 1, 2
-    else
+    else:
         then 3, 4
-    ;
+    }
 }
 
 hide_paren { :

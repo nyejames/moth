@@ -3,8 +3,8 @@ wrap type T {value T  -> T?:
 }
 origin = wrap(1)
 label String = if origin is
-    none:
+    none {
     then "none"
-else
+else:
     then "present"
-;
+}

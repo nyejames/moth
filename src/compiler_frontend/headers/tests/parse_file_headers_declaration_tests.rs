@@ -596,9 +596,9 @@ fn loop_binding_symbols_remain_in_start_function_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "items = [1, 2, 3]\n\
          \n\
-         loop items |item, index|:\n\
+         loop items |item, index| {\n\
              io.line([: [item]])\n\
-         ;\n",
+         }\n",
     );
 
     assert_eq!(
@@ -629,9 +629,9 @@ fn top_level_expression_symbols_stay_in_implicit_start_body() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "func basic()\n\
          items = [1, 2, 3]\n\
-         loop items |item, index|:\n\
+         loop items |item, index| {\n\
              io.line([: [item]])\n\
-         ;\n\
+         }\n\
          ~[basic]\n\
          basic()\n\
          items\n",
@@ -677,9 +677,9 @@ fn compile_time_declarations_parse_as_headers_without_elevating_body_symbols() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "theme #= \"dark\"\n\
          items = [theme]\n\
-         loop items |item, index|:\n\
+         loop items |item, index| {\n\
              io.line([: [item]])\n\
-         ;\n\
+         }\n\
          ~[:[theme]]\n\
          theme\n",
     );
@@ -996,8 +996,7 @@ fn retained_header_substreams_do_not_count_copied_path_rows() {
 #[test]
 fn function_signature_rejects_void_return_syntax() {
     let source = "f {-> Void:\n}\n";
-    let result =
-        parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth");
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
         "void return syntax must be rejected"
@@ -1016,8 +1015,7 @@ fn function_signature_rejects_void_return_syntax() {
 #[test]
 fn function_signature_rejects_none_return_syntax() {
     let source = "f {-> None:\n}\n";
-    let result =
-        parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth");
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
         "none return syntax must be rejected"
@@ -1133,7 +1131,7 @@ fn import_is_a_valid_struct_identifier() {
 
 #[test]
 fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
-    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE must:\n    render |This, handler {inner {value I32 = seed +\n        3}}|\n;\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
+    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE must:\n    render {This, handler {inner {value I32 = seed +\n        3}}}\n;\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
     let (headers, strings) = parse_single_file_headers_with_table(source);
     let mut callback_defaults = 0;
     let mut ordinary_defaults = 0;

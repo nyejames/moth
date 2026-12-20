@@ -1,9 +1,9 @@
 get_values {condition Bool  -> I32, String:
-    first, second = if condition:
+    first, second = if condition {
         return 9, "early"
-    else
+    else:
         then 0, "late"
-    ;
+    }
     return first, second
 }
 

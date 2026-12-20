@@ -1,7 +1,7 @@
 draw {x I32 = cast "4"
-  catch |failure|:
+  catch |failure| {
     then 4
-  , extra I32 = 0
+  }, extra I32 = 0
   -> I32:
     return x + extra
 }

@@ -24,9 +24,9 @@ Choice ::
 chosen Choice = Choice::Count(7)
 
 items [U32] = [1, 2, 3]
-first = items.get(0) catch:
+first = items.get(0) catch {
     then 0
-;
+}
 picked U32 = first
 
 Count as U32

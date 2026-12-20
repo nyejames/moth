@@ -4,7 +4,6 @@
 //!       function-body statement dispatch.
 //! WHY: keeps `body_dispatch.rs` focused on parsing logic rather than diagnostic construction.
 
-use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -16,15 +15,13 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidStatementPositionReason, SourceScopeConstruct,
+    DiagnosticToken, InvalidControlFlowStatementReason, InvalidStatementPositionReason,
+    SourceScopeConstruct,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tokenizer::line_scanning::{
-    ScopeOpening, closer_follows_incomplete_expression, closer_layout_diagnostic,
-    closer_trailing_diagnostic, nested_scope_opening_diagnostic,
-};
-use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenRef, TokenTag};
+use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
+use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenTag};
 
 /// Attach the exact authored range of the current token when this stream has a source identity.
 fn with_current_token_span(
@@ -36,6 +33,30 @@ fn with_current_token_span(
     }
 
     diagnostic
+}
+
+/// Shared by the live statement cursor and retained initializer tails. An arm or a
+/// closing delimiter still belongs to the enclosing body, not to a new sibling.
+pub(crate) fn same_line_scope_sibling(token_stream: &AstCursor<'_>) -> Option<DiagnosticDraft> {
+    if matches!(
+        token_stream.current_tag(),
+        TokenTag::NEWLINE
+            | TokenTag::CLOSE_CURLY
+            | TokenTag::EOF
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::ELSE
+    ) || !token_stream
+        .previous()
+        .is_some_and(|token| token.tag() == TokenTag::CLOSE_CURLY)
+    {
+        return None;
+    }
+
+    Some(choices_control_flow::invalid_control_flow_statement(
+        InvalidControlFlowStatementReason::SiblingNeedsNewLine,
+        Some(token_stream.current_span()),
+    ))
 }
 
 /// Produce a diagnostic for an unexpected token in statement position.
@@ -177,28 +198,7 @@ pub(crate) fn unexpected_scope_close(
     )
 }
 
-/// The canonical index of the token the cursor is on.
-///
-/// WHAT: translates the parser coordinate into the canonical source index that layout checks,
-///       spans and the token store share.
-/// WHY: segmented views report dense parser positions, so only the token reference itself knows
-///      where the authored token lives.
-pub(crate) fn current_token_index(
-    token_stream: &AstCursor,
-) -> Result<TokenIndex, InfrastructureFailure> {
-    token_stream.current().map(TokenRef::index).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "a statement-layout check ran past the end of its token view",
-        )
-    })
-}
-
-/// Read the opener colon at a parser coordinate as one scope opening site.
-///
-/// WHAT: pairs the colon's canonical index with its authored span and the construct it began.
-/// WHY: every opener owner has already validated the colon tag, so this only converts the token
-///      into the layout vocabulary rather than repeating the lookup.
+/// Preserve the canonical opener and its authored label through a bounded body parse.
 pub(crate) fn scope_opening_at(
     token_stream: &AstCursor,
     index: usize,
@@ -211,21 +211,13 @@ pub(crate) fn scope_opening_at(
         )
     })?;
     Ok(ScopeOpening {
-        site: token.index(),
         opener: token.index(),
         label_span: token.source_span(),
         construct,
     })
 }
 
-/// The span of the last `END` token between an opener colon and the current `EOF`.
-///
-/// WHAT: walks the canonical token store backward from the cursor's `EOF` token exclusive to
-///       `opener` inclusive and returns the first `END` it finds.
-/// WHY: at a 0042 EOF site the reported scope is the innermost open scope. Any deeper closed
-///      scope's parent must also have closed later, or the reported scope would not be
-///      innermost. Grouped `;` is rejected before EOF, so this last `END` closed the direct
-///      child that explains why the outer scope remains open.
+/// At EOF, the last brace inside the innermost open body closed a direct child.
 pub(crate) fn last_child_closer_span(
     token_stream: &AstCursor,
     opener: TokenIndex,
@@ -235,58 +227,12 @@ pub(crate) fn last_child_closer_span(
     let mut index = eof.checked_sub(1)?;
     while index >= opener {
         let token = token_stream.canonical_token_ref_at(TokenIndex::from_raw(index as u32))?;
-        if token.tag() == TokenTag::END {
+        if token.tag() == TokenTag::CLOSE_CURLY {
             return Some(token.source_span());
         }
         index = index.checked_sub(1)?;
     }
     None
-}
-
-/// Report a nested opener that shares its physical line with the enclosing scope's opener.
-///
-/// WHAT: compares `opener` with the enclosing opener carried by `context`.
-/// WHY: one call site per opener keeps the rule identical for statement, value, loop and handler
-///      bodies, while the entry start (no enclosing opener) opts out by carrying `None`.
-pub(crate) fn nested_scope_opener_error(
-    token_stream: &AstCursor,
-    context: &ScopeContext,
-    opener: ScopeOpening,
-) -> Option<DiagnosticDraft> {
-    let enclosing = context.enclosing_opener?;
-    nested_scope_opening_diagnostic(token_stream.source_tokens(), enclosing, opener)
-}
-
-/// Report a misplaced or duplicated scope closer at the `;` the cursor is on.
-///
-/// WHAT: classifies the closer against `opening` and the token that follows it.
-/// WHY: every AST body that consumes a `;` as a closer must issue the same MOTH-SYNTAX-0041
-///      reason exactly once, from the one classification the lexer's retained line breaks support.
-pub(crate) fn scope_closer_layout_error(
-    token_stream: &AstCursor,
-    opening: ScopeOpening,
-) -> Option<DiagnosticDraft> {
-    let closer = token_stream.current()?;
-    let tokens = token_stream.source_tokens();
-    // An incomplete expression before the closer is earlier in source and belongs to the
-    // expression parser, so the placement reason must stay silent. Trailing tokens still change
-    // how the rest of the line parses, so their owner keeps reporting them.
-    if closer_follows_incomplete_expression(tokens, closer.index()) {
-        return closer_trailing_diagnostic(
-            tokens,
-            closer.index(),
-            closer.source_span(),
-            token_stream.callable_closer(),
-        );
-    }
-    closer_layout_diagnostic(
-        tokens,
-        opening.site,
-        opening.label_span,
-        closer.index(),
-        closer.source_span(),
-        token_stream.callable_closer(),
-    )
 }
 
 #[cfg(test)]

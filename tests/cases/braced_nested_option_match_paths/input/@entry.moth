@@ -1,0 +1,15 @@
+pick {key I32, item I32? -> I32:
+    if key {
+        case 0:
+            if item {
+                case none: return 10
+                case |value|: return value
+            }
+        case -1: return 20 -- still an outer arm
+        else: return 30
+    }
+}
+
+present I32? = 7
+absent I32? = none
+~[:[pick(0, absent)]/[pick(0, present)]/[pick(-1, present)]/[pick(2, absent)]]

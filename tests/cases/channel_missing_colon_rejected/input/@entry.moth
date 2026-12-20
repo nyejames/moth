@@ -1,0 +1,5 @@
+if {
+    when << reader
+        io.line(1)
+    when << other: io.line(2)
+}

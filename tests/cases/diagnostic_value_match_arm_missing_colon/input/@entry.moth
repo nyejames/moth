@@ -1,0 +1,7 @@
+-- A value match still requires a colon before the arm's `then`.
+value = 1
+label = if value {
+    case 1 then "one"
+    else: then "other"
+}
+io.line([: [label]])

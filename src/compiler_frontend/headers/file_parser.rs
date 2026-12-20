@@ -63,7 +63,7 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::utilities::token_scan::RetainedDelimiters;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
@@ -408,15 +408,9 @@ fn parse_headers_in_file_inner(
         ));
     }
 
-    // A declaration consumes its retained boundary as a unit, including a callable's `}`.
-    // Track only executable tokens left to the entry walk, never a callable signature colon.
-    let mut runtime_nesting = NestingDepth::default();
-    // `:` opens one executable control or value-producing block in the entry body; its matching
-    // `;` closes it. Header parsing sees direct templates before the AST statement owner, so it
-    // must keep a template inside such a block in the runtime body instead of promoting it to
-    // unconditional const metadata. Parentheses, collections and braces already live in
-    // `runtime_nesting`, so only top-level colons and semicolons update this counter.
-    let mut executable_block_depth = 0usize;
+    // Declarations consume their own complete ranges. A brace opened in the retained
+    // entry body keeps every nested declaration, directive and template in that body.
+    let mut runtime_delimiters = RetainedDelimiters::default();
     // One source-modifier run awaiting the next eligible top-level declaration or dependency
     // clause.
     let mut pending_source_directive: Option<PendingSourceDirectiveRun> = None;
@@ -429,7 +423,7 @@ fn parse_headers_in_file_inner(
             ))
         })?;
         let current_tag = current.tag();
-        if !runtime_nesting.is_top_level() && current_tag != TokenTag::EOF {
+        if !runtime_delimiters.is_top_level() && current_tag != TokenTag::EOF {
             if current_tag == TokenTag::TEMPLATE_HEAD {
                 // A rejected foreign-root body has no AST consumer, so validate nested template
                 // balance here.
@@ -439,13 +433,14 @@ fn parse_headers_in_file_inner(
                 state
                     .record_start_body_source_range_from_source_tokens(range, canonical)
                     .map_err(HeaderParseFailure::Infrastructure)?;
+                runtime_delimiters.record_bracket_operand();
                 continue;
             }
             state
                 .record_start_body_token_ref(current)
                 .map_err(HeaderParseFailure::Infrastructure)?;
-            runtime_nesting.step_tag(current_tag);
             cursor.advance();
+            runtime_delimiters.step(current, *cursor);
             continue;
         }
         let follower_index = current_index.index().checked_add(1).ok_or_else(|| {
@@ -457,18 +452,6 @@ fn parse_headers_in_file_inner(
         let follower = TokenIndex::try_from_index(follower_index)
             .and_then(|index| canonical.token(index).ok());
         let current_span = current.source_span();
-        if runtime_nesting.is_top_level() {
-            match current_tag {
-                TokenTag::COLON => {
-                    executable_block_depth = executable_block_depth.saturating_add(1);
-                }
-                TokenTag::END => {
-                    executable_block_depth = executable_block_depth.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        let classified_item = classify_current_item_ref(canonical, current, follower);
         let item = if current_tag == TokenTag::STYLE_DIRECTIVE
             && pending_source_directive.is_some()
             && let Some(name_id) = current.string_id()
@@ -476,25 +459,8 @@ fn parse_headers_in_file_inner(
             // A same-line directive continues the pending run even though it is not a fresh
             // statement boundary. The duplicate check still runs in the directive arm.
             HeaderFileItem::StyleDirective(name_id)
-        } else if executable_block_depth > 0
-            && matches!(
-                classified_item,
-                HeaderFileItem::DirectBracketFragment
-                    | HeaderFileItem::RuntimeBracketFragment
-                    | HeaderFileItem::Symbol(_)
-                    | HeaderFileItem::StyleDirective(_)
-                    | HeaderFileItem::Dependency
-                    | HeaderFileItem::BuiltinTypeConformanceTarget(_)
-                    | HeaderFileItem::ReservedTraitSyntax
-            )
-        {
-            // A template, directive run or declaration inside `if`/`loop`/`choice`/`catch`
-            // belongs to that statement body. The AST statement owner decides attachment and
-            // whether the authored form is valid there; the header walk must not register a
-            // nested local as a module header.
-            HeaderFileItem::StartBodyToken
         } else {
-            classified_item
+            classify_current_item_ref(canonical, current, follower)
         };
 
         if let Some(pending) = pending_source_directive.as_ref() {
@@ -799,7 +765,7 @@ fn parse_headers_in_file_inner(
             }
 
             HeaderFileItem::StartBodyToken => {
-                runtime_nesting.step_tag(current_tag);
+                runtime_delimiters.step(current, *cursor);
                 record_start_body_token_from_source(state, canonical, file_id, current_index)?;
             }
         }
@@ -922,7 +888,6 @@ fn handle_symbol_item(
                 .map(|directive| directive.span),
         },
         &mut build_context,
-        context.span_builder,
     )?;
 
     if let Some(directive) = source_directives

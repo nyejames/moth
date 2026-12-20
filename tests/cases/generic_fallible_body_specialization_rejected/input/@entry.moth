@@ -7,6 +7,6 @@ outer type E {text String  -> I32, E!:
     return value
 }
 
-value = outer("x") catch:
-
+value = outer("x") catch {
     then 0
+}

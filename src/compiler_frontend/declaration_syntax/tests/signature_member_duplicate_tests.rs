@@ -315,7 +315,7 @@ fn duplicate_trait_requirement_parameters_rejected_by_shared_parser() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let token_stream = tokenize_signature_source(
-        "| This, value I32, value I32 | -> I32 ;",
+        "{ This, value I32, value I32 -> I32 }",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -324,10 +324,8 @@ fn duplicate_trait_requirement_parameters_rejected_by_shared_parser() {
     let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
-        &token_stream,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-    ));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let error = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
         &mut warnings,

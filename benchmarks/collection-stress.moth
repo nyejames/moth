@@ -27,27 +27,27 @@ basic_mutations { :
     numbers ~[I32] = []
     
     -- Push operations
-    loop 0 to 20 |i|:
+    loop 0 to 20 |i| {
         ~numbers.push(i * 3)
-    ;
+    }
     
     io.line([: Pushed [numbers.length()] items])
     
     -- Set operations
-    ~numbers.set(0, 999) catch:
-    ;
-    ~numbers.set(5, 777) catch:
-    ;
-    ~numbers.set(10, 555) catch:
-    ;
+    ~numbers.set(0, 999) catch {
+    }
+    ~numbers.set(5, 777) catch {
+    }
+    ~numbers.set(10, 555) catch {
+    }
     
     -- Remove operations
-    removed_a = ~numbers.remove(3) catch:
+    removed_a = ~numbers.remove(3) catch {
         then 0
-    ;
-    removed_b = ~numbers.remove(7) catch:
+    }
+    removed_b = ~numbers.remove(7) catch {
         then 0
-    ;
+    }
     
     io.line([: After mutations: [numbers.length()] items])
 }
@@ -59,25 +59,25 @@ get_with_fallback { :
     items ~= [10, 20, 30, 40, 50]
     
     -- Valid gets
-    first = items.get(0) catch:
+    first = items.get(0) catch {
         then 0
-    ;
-    middle = items.get(2) catch:
+    }
+    middle = items.get(2) catch {
         then 0
-    ;
-    last = items.get(4) catch:
+    }
+    last = items.get(4) catch {
         then 0
-    ;
+    }
     
     io.line([: Valid: first=[first], middle=[middle], last=[last]])
     
     -- Invalid gets with fallbacks
-    out_of_bounds = items.get(100) catch:
+    out_of_bounds = items.get(100) catch {
         then -1
-    ;
-    negative = items.get(-1) catch:
+    }
+    negative = items.get(-1) catch {
         then -1
-    ;
+    }
     
     io.line([: Invalid: out_of_bounds=[out_of_bounds], negative=[negative]])
 }
@@ -87,22 +87,22 @@ nested_collection_loops { :
     io.line("Nested collection loops")
     
     outer ~[I32] = []
-    loop 0 to 5 |i|:
+    loop 0 to 5 |i| {
         ~outer.push(i)
-    ;
+    }
     
     inner ~[I32] = []
-    loop 0 to 4 |j|:
+    loop 0 to 4 |j| {
         ~inner.push(j * 10)
-    ;
+    }
     
     result ~[String] = []
     
-    loop outer |o, oi|:
-        loop inner |i, ii|:
+    loop outer |o, oi| {
+        loop inner |i, ii| {
             ~result.push([: o=[o]([oi]) i=[i]([ii])])
-        ;
-    ;
+        }
+    }
     
     io.line([: Generated [result.length()] combinations])
 }
@@ -114,12 +114,12 @@ index_binding { :
     items ~= ["alpha", "beta", "gamma", "delta", "epsilon"]
     
     output ~= ""
-    loop items |item, index|:
-        if index is not 0:
+    loop items |item, index| {
+        if index is not 0 {
             ~output = [: [output], ]
-        ;
+        }
         ~output = [: [output][index]:[item]]
-    ;
+    }
     
     io.line([: Items: [output]])
 }
@@ -129,21 +129,21 @@ ascending_ranges { :
     io.line("Ascending range loops")
     
     result_1 ~= ""
-    loop 0 to 5 |i|:
+    loop 0 to 5 |i| {
         ~result_1 = [: [result_1][i] ]
-    ;
+    }
     io.line([: 0 to 5: [result_1]])
     
     result_2 ~= ""
-    loop 0 to & 5 |i|:
+    loop 0 through 5 |i| {
         ~result_2 = [: [result_2][i] ]
-    ;
+    }
     io.line([: 0 to & 5: [result_2]])
     
     result_3 ~= ""
-    loop 10 to 20 by 2 |i|:
+    loop 10 to 20 by 2 |i| {
         ~result_3 = [: [result_3][i] ]
-    ;
+    }
     io.line([: 10 to 20 by 2: [result_3]])
 }
 
@@ -152,21 +152,21 @@ descending_ranges { :
     io.line("Descending range loops")
     
     result_1 ~= ""
-    loop 10 to 0 by -1 |i|:
+    loop 10 to 0 by -1 |i| {
         ~result_1 = [: [result_1][i] ]
-    ;
+    }
     io.line([: 10 to 0 by -1: [result_1]])
     
     result_2 ~= ""
-    loop 10 to & 0 by -2 |i|:
+    loop 10 through 0 by -2 |i| {
         ~result_2 = [: [result_2][i] ]
-    ;
+    }
     io.line([: 10 to & 0 by -2: [result_2]])
     
     result_3 ~= ""
-    loop 50 to 10 by -5 |i|:
+    loop 50 to 10 by -5 |i| {
         ~result_3 = [: [result_3][i] ]
-    ;
+    }
     io.line([: 50 to 10 by -5: [result_3]])
 }
 
@@ -175,9 +175,9 @@ float_ranges { :
     io.line("F64 range loops")
     
     result ~= ""
-    loop 0.0 to 1.0 by 0.25 |f|:
+    loop 0.0 to 1.0 by 0.25 |f| {
         ~result = [: [result][f] ]
-    ;
+    }
     io.line([: 0.0 to 1.0 by 0.25: [result]])
 }
 
@@ -188,21 +188,21 @@ mixed_nesting { :
     matrix ~[[I32]] = []
     
     -- Build matrix with range loops
-    loop 0 to 5 |row|:
+    loop 0 to 5 |row| {
         row_items ~[I32] = []
-        loop 0 to 5 |col|:
+        loop 0 to 5 |col| {
             ~row_items.push(row * 10 + col)
-        ;
+        }
         ~matrix.push(row_items)
-    ;
+    }
     
     -- Process matrix with collection loops
     sum ~= 0
-    loop matrix |row, ri|:
-        loop row |val, ci|:
+    loop matrix |row, ri| {
+        loop row |val, ci| {
             ~sum = sum + val
-        ;
-    ;
+        }
+    }
     
     io.line([: Matrix sum: [sum]])
 }
@@ -214,31 +214,31 @@ struct_collection { :
     items ~[Item] = []
     
     -- Add items
-    loop 0 to 10 |i|:
+    loop 0 to 10 |i| {
         item = Item(i, [: item-[i]])
         ~items.push(item)
-    ;
+    }
     
     -- Update items
-    loop 0 to 5 |i|:
+    loop 0 to 5 |i| {
         updated = Item(i * 100, [: updated-[i]])
-        ~items.set(i, updated) catch:
-        ;
-    ;
+        ~items.set(i, updated) catch {
+        }
+    }
     
     -- Remove items
-    removed_item_a = ~items.remove(2) catch:
+    removed_item_a = ~items.remove(2) catch {
         then Item(0, "missing")
-    ;
-    removed_item_b = ~items.remove(5) catch:
+    }
+    removed_item_b = ~items.remove(5) catch {
         then Item(0, "missing")
-    ;
+    }
     
     -- Process remaining
     total_id ~= 0
-    loop items |item|:
+    loop items |item| {
         ~total_id = total_id + item.id
-    ;
+    }
     
     io.line([: Total id: [total_id], Count: [items.length()]])
 }
@@ -248,28 +248,28 @@ deep_nesting { :
     io.line("Deep nesting (3+ levels)")
     
     outer ~[I32] = []
-    loop 0 to 3 |o|:
+    loop 0 to 3 |o| {
         ~outer.push(o)
-    ;
+    }
     
     middle ~[I32] = []
-    loop 0 to 3 |m|:
+    loop 0 to 3 |m| {
         ~middle.push(m * 10)
-    ;
+    }
     
     inner ~[I32] = []
-    loop 0 to 3 |i|:
+    loop 0 to 3 |i| {
         ~inner.push(i * 100)
-    ;
+    }
     
     combinations ~= 0
-    loop outer |o|:
-        loop middle |m|:
-            loop inner |i|:
+    loop outer |o| {
+        loop middle |m| {
+            loop inner |i| {
                 ~combinations = combinations + 1
-            ;
-        ;
-    ;
+            }
+        }
+    }
     
     io.line([: Deep nesting combinations: [combinations]])
 }
@@ -280,35 +280,35 @@ accumulator_pattern { :
     
     result ~[String] = []
     
-    loop 0 to 20 |i|:
-        if i % 2 is 0:
+    loop 0 to 20 |i| {
+        if i % 2 is 0 {
             ~result.push([: even-[i]])
-        ;
-        if i % 3 is 0:
+        }
+        if i % 3 is 0 {
             ~result.push([: triple-[i]])
-        ;
-        if i % 5 is 0:
+        }
+        if i % 5 is 0 {
             ~result.push([: fifth-[i]])
-        ;
-    ;
+        }
+    }
     
     io.line([: Accumulated [result.length()] items])
     
     -- Remove every third item
     index = 0
     to_remove ~[I32] = []
-    loop result |value, idx|:
-        if idx % 3 is 0:
+    loop result |value, idx| {
+        if idx % 3 is 0 {
             ~to_remove.push(idx)
-        ;
-    ;
+        }
+    }
     
     -- Remove in reverse order to maintain indices
-    loop to_remove |ri|:
-        removed_value = ~result.remove(ri) catch:
+    loop to_remove |ri| {
+        removed_value = ~result.remove(ri) catch {
             then "missing"
-        ;
-    ;
+        }
+    }
     
     io.line([: After removal: [result.length()] items])
 }
@@ -320,14 +320,14 @@ conditional_building { :
     positives ~[I32] = []
     negatives ~[I32] = []
     
-    loop -20 to 21 |n|:
-        if n > 0:
+    loop -20 to 21 |n| {
+        if n > 0 {
             ~positives.push(n)
-        ;
-        if n < 0:
+        }
+        if n < 0 {
             ~negatives.push(n)
-        ;
-    ;
+        }
+    }
     
     io.line([: Positives: [positives.length()], Negatives: [negatives.length()]])
 }
@@ -340,13 +340,13 @@ search_patterns { :
     
     -- Find first even number > 20
     found = -1
-    loop haystack |value, index|:
-        if value > 20:
-            if value % 2 is 0:
+    loop haystack |value, index| {
+        if value > 20 {
+            if value % 2 is 0 {
                 candidate = value
-            ;
-        ;
-    ;
+            }
+        }
+    }
     
     io.line([: Found: [found]])
 }
@@ -359,20 +359,20 @@ transformation { :
     doubled ~[I32] = []
     squared ~[I32] = []
     
-    loop source |n|:
+    loop source |n| {
         ~doubled.push(n * 2)
         ~squared.push(n * n)
-    ;
+    }
     
     sum_doubled ~= 0
-    loop doubled |d|:
+    loop doubled |d| {
         ~sum_doubled = sum_doubled + d
-    ;
+    }
     
     sum_squared ~= 0
-    loop squared |s|:
+    loop squared |s| {
         ~sum_squared = sum_squared + s
-    ;
+    }
     
     io.line([: Sum doubled: [sum_doubled], Sum squared: [sum_squared]])
 }
@@ -385,19 +385,19 @@ record_collection { :
     
     -- Build records. A named divisor keeps integer `/`: an F64 receiver would type a raw `1`.
     divisor I32 = 1
-    loop 0 to 10 |i|:
+    loop 0 to 10 |i| {
         r = Record([: key-[i]], i * 10, i / divisor)
         ~records.push(r)
-    ;
+    }
     
     -- Process records
     total_count ~= 0
     total_score ~= 0.0
     
-    loop records |rec|:
+    loop records |rec| {
         ~total_count = total_count + rec.count
         ~total_score = total_score + rec.score
-    ;
+    }
     
     io.line([: Total count: [total_count], Total score: [total_score]])
 }
@@ -408,29 +408,29 @@ complex_workflow { :
     
     -- Stage 1: Build initial collection
     stage1 ~[I32] = []
-    loop 0 to 100 |i|:
+    loop 0 to 100 |i| {
         ~stage1.push(i)
-    ;
+    }
     
     -- Stage 2: Filter and transform
     stage2 ~[I32] = []
-    loop stage1 |n|:
-        if n % 7 is 0:
+    loop stage1 |n| {
+        if n % 7 is 0 {
             ~stage2.push(n * 3)
-        ;
-    ;
+        }
+    }
     
     -- Stage 3: Further processing
     stage3 ~[String] = []
-    loop stage2 |n, idx|:
+    loop stage2 |n, idx| {
         ~stage3.push([: item-[idx]=[n]])
-    ;
+    }
     
     -- Stage 4: Final aggregation
     result ~= ""
-    loop stage3 |s|:
+    loop stage3 |s| {
         ~result = [: [result][s]; ]
-    ;
+    }
     
     io.line([: Pipeline result: [stage3.length()] items])
 }

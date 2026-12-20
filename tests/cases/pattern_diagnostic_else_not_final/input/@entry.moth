@@ -1,0 +1,12 @@
+-- A match fallback must be the final arm.
+
+value ~= 1
+result ~= ""
+
+if value {
+    case 0: ~result = "zero"
+    else: ~result = "first"
+    case 1: ~result = "second"
+}
+
+~[:should_not_reach=[result]]

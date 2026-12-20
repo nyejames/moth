@@ -1,0 +1,10 @@
+value = 1
+result ~= "unset"
+
+if value {
+    case 1: ~result = "one"
+    else: ~result = "other"
+    case 2: ~result = "two"
+}
+
+~[:[result]]

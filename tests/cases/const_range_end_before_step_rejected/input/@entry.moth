@@ -9,9 +9,9 @@ range_step #{  -> I32:
 }
 
 probe #{  -> I32:
-    loop 4 to range_end() by range_step():
+    loop 4 to range_end() by range_step() {
         return 1
-    ;
+    }
     return 0
 }
 

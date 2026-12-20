@@ -3,4 +3,11 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0028"]
+diagnostic_codes = ["MOTH-SYNTAX-0030"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0030"
+reason = "invalid_statement_position.unexpected_scope_close_at_top_level"
+path = "input/@entry.moth"
+line = 5
+column = 9

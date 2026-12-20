@@ -21,7 +21,7 @@ probe {  -> I32, Error!:
     return inspect(holder.items, replace_failing(~holder)!)
 }
 
-result = probe() catch:
+result = probe() catch {
     then 0
-;
+}
 ~[:[result]]

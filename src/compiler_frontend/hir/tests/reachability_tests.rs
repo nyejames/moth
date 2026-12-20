@@ -1987,6 +1987,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::IoDebug => "builtin:debug".to_owned(),
         ExternalFunctionId::IoWarn => "builtin:warn".to_owned(),
         ExternalFunctionId::IoError => "builtin:error".to_owned(),
+        ExternalFunctionId::IoTaskYield => "builtin:io_task_yield".to_owned(),
         ExternalFunctionId::IoInputNew => "builtin:io_input_new".to_owned(),
         ExternalFunctionId::IoInputUpdate => "builtin:io_input_update".to_owned(),
         ExternalFunctionId::IoInputClose => "builtin:io_input_close".to_owned(),

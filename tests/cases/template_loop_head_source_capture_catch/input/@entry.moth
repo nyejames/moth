@@ -16,10 +16,10 @@ render_fallible {seen ~String, n I32 -> String, Error!:
 
 caught {n I32 -> String:
     seen ~= ""
-    rendered = render_fallible(~seen, n) catch:
+    rendered = render_fallible(~seen, n) catch {
         ~seen = [:[seen]catch/]
         then "caught"
-    ;
+    }
     return [:[rendered];[seen]]
 }
 

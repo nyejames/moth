@@ -1,0 +1,22 @@
+entry = "."
+
+# Reaching end of file in the value-producing `if` labels its opening brace.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0042"]
+message_contains = ["This `if` block is never closed. Add `}` after its body."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0042"
+reason = "unclosed_source_scope.if_block"
+path = "input/@entry.moth"
+line = 3
+column = 11
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+column = 18

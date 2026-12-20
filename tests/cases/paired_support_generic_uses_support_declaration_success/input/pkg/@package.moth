@@ -1,6 +1,6 @@
 $export
 DISPLAY_TEXT must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 $export

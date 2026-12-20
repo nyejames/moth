@@ -1,9 +1,9 @@
 pair {condition Bool  -> I32, String:
-    return if condition:
+    return if condition {
         then 1, "yes"
-    else
+    else:
         then 0, "no"
-    ;
+    }
 }
 
 a, b = pair(false)

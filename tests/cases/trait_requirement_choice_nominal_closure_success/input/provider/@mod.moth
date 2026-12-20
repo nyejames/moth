@@ -1,11 +1,11 @@
 $export
 KIND_SOURCE must:
-    kind |This| -> Kind
+    kind {This -> Kind}
 ;
 
 $export
 KIND_LABEL must:
-    label |This| -> String
+    label {This -> String}
 ;
 
 $export

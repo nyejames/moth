@@ -3807,17 +3807,17 @@ contract = "language.functions.multiline_closer_may_follow_final_statement"
 role = "primary"
 
 [[case]]
-id = "diagnostic_nested_inline_scope"
-path = "diagnostic_nested_inline_scope"
-tags = ["integration", "diagnostics"]
-contract = "language.scopes.nested_opener_requires_own_line"
+id = "nested_inline_scope_success"
+path = "nested_inline_scope_success"
+tags = ["integration", "functions", "control-flow", "runtime"]
+contract = "language.scopes.nested_inline_scopes_execute"
 role = "primary"
 
 [[case]]
 id = "scope_closing_inline_valid"
 path = "scope_closing_inline_valid"
 tags = ["integration", "runtime"]
-contract = "language.scopes.inline_closer_shares_opening_line"
+contract = "language.scopes.inline_closer_can_follow_final_statement"
 role = "primary"
 
 [[case]]
@@ -3849,24 +3849,24 @@ contract = "language.functions.independent_concrete_bodies_execute"
 role = "primary"
 
 [[case]]
-id = "diagnostic_match_arrow_separator"
-path = "diagnostic_match_arrow_separator"
+id = "diagnostic_match_return_arrow_separator"
+path = "diagnostic_match_return_arrow_separator"
 tags = ["integration", "diagnostics"]
-contract = "language.patterns.match_arm_arrow_separator_required"
+contract = "language.patterns.match_arm_requires_colon_not_return_arrow"
 role = "primary"
 
 [[case]]
-id = "diagnostic_value_match_arm_colon_separator"
-path = "diagnostic_value_match_arm_colon_separator"
+id = "diagnostic_value_match_arm_missing_colon"
+path = "diagnostic_value_match_arm_missing_colon"
 tags = ["integration", "diagnostics", "match"]
-contract = "language.patterns.value_match_arm_colon_separator_rejected"
+contract = "language.patterns.value_match_arm_missing_colon"
 role = "primary"
 
 [[case]]
-id = "diagnostic_value_match_else_colon_separator"
-path = "diagnostic_value_match_else_colon_separator"
+id = "diagnostic_value_match_else_missing_colon"
+path = "diagnostic_value_match_else_missing_colon"
 tags = ["integration", "diagnostics", "match"]
-contract = "language.patterns.value_match_else_colon_separator_rejected"
+contract = "language.patterns.value_match_fallback_missing_colon"
 role = "primary"
 
 [[case]]
@@ -3975,10 +3975,10 @@ contract = "language.patterns.nested_payload_deferred"
 role = "primary"
 
 [[case]]
-id = "pattern_diagnostic_else_not_final_or_warned"
-path = "pattern_diagnostic_else_not_final_or_warned"
-tags = ["integration", "diagnostics", "pattern-matching", "warnings"]
-contract = "language.patterns.else_not_final_warned"
+id = "pattern_diagnostic_else_not_final"
+path = "pattern_diagnostic_else_not_final"
+tags = ["integration", "diagnostics", "pattern-matching"]
+contract = "language.patterns.else_must_be_final"
 role = "primary"
 
 [[case]]
@@ -5148,15 +5148,15 @@ role = "boundary"
 [[case]]
 id = "diagnostic_choice_match_symbol_arm_in_function"
 path = "diagnostic_choice_match_symbol_arm_in_function"
-tags = ["integration", "diagnostics", "memory", "functions", "match"]
-contract = "language.memory.declared_region_header_reserved"
+tags = ["integration", "diagnostics", "functions", "match"]
+contract = "language.patterns.choice_arm_missing_colon_names_the_arm"
 role = "boundary"
 
 [[case]]
 id = "diagnostic_value_match_symbol_arm_in_function"
 path = "diagnostic_value_match_symbol_arm_in_function"
-tags = ["integration", "diagnostics", "memory", "functions", "match"]
-contract = "language.memory.declared_region_header_reserved"
+tags = ["integration", "diagnostics", "functions", "match"]
+contract = "language.patterns.missing_arm_colon_precedes_pattern_resolution"
 role = "boundary"
 
 [[case]]
@@ -5167,32 +5167,172 @@ contract = "language.memory.anonymous_declared_region_rejected"
 role = "boundary"
 
 [[case]]
-id = "checked_block_reserved"
-path = "checked_block_reserved"
-tags = ["integration", "diagnostics", "control-flow"]
-contract = "language.syntax.reserved_block_keyword_rejected"
+id = "braced_nested_option_match_paths"
+path = "braced_nested_option_match_paths"
+tags = ["integration", "control-flow", "runtime"]
+contract = "language.control_flow.braced_nested_option_match_paths"
 role = "primary"
 
 [[case]]
-id = "async_block_reserved"
-path = "async_block_reserved"
-tags = ["integration", "diagnostics", "control-flow"]
-contract = "language.syntax.reserved_block_keyword_rejected"
-role = "boundary"
+id = "braced_ordered_const_and_scope"
+path = "braced_ordered_const_and_scope"
+tags = ["integration", "control-flow", "runtime"]
+contract = "language.control_flow.braced_ordered_const_and_scope"
+role = "primary"
 
 [[case]]
-id = "checked_keyword_declaration_rejected"
-path = "checked_keyword_declaration_rejected"
-tags = ["integration", "diagnostics"]
-contract = "language.syntax.reserved_keyword_declaration_rejected"
-role = "boundary"
+id = "braced_raw_punctuation"
+path = "braced_raw_punctuation"
+tags = ["integration", "control-flow", "runtime"]
+contract = "language.control_flow.braced_raw_punctuation"
+role = "primary"
 
 [[case]]
-id = "async_keyword_declaration_rejected"
-path = "async_keyword_declaration_rejected"
-tags = ["integration", "diagnostics"]
-contract = "language.syntax.reserved_keyword_declaration_rejected"
-role = "boundary"
+id = "channel_offers_capability"
+path = "channel_offers_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_offers_capability"
+role = "primary"
+
+[[case]]
+id = "channel_dispatch_capability"
+path = "channel_dispatch_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_dispatch_capability"
+role = "primary"
+
+[[case]]
+id = "channel_send_capability"
+path = "channel_send_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_send_capability"
+role = "primary"
+
+[[case]]
+id = "channel_receive_capability"
+path = "channel_receive_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_receive_capability"
+role = "primary"
+
+[[case]]
+id = "channel_ordered_receive_capability"
+path = "channel_ordered_receive_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_ordered_receive_capability"
+role = "primary"
+
+[[case]]
+id = "channel_guard_leak_rejected"
+path = "channel_guard_leak_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_guard_leak_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_sibling_leak_rejected"
+path = "channel_sibling_leak_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_sibling_leak_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_missing_endpoint_rejected"
+path = "channel_missing_endpoint_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_missing_endpoint_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_call_offer_rejected"
+path = "channel_call_offer_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_call_offer_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_mixed_mode_rejected"
+path = "channel_mixed_mode_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_mixed_mode_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_missing_colon_rejected"
+path = "channel_missing_colon_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_missing_colon_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_winner_shadow_rejected"
+path = "channel_winner_shadow_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_winner_shadow_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_value_selection_rejected"
+path = "channel_value_selection_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_value_selection_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_subject_selection_rejected"
+path = "channel_subject_selection_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_subject_selection_rejected"
+role = "primary"
+
+[[case]]
+id = "closure_in_condition_capability"
+path = "closure_in_condition_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.closure_in_condition_capability"
+role = "primary"
+
+[[case]]
+id = "channel_nested_break_rejected"
+path = "channel_nested_break_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_nested_break_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_extra_endpoint_rejected"
+path = "channel_extra_endpoint_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_extra_endpoint_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_typed_rebinding_rejected"
+path = "channel_typed_rebinding_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_typed_rebinding_rejected"
+role = "primary"
+
+[[case]]
+id = "channel_typed_sibling_capability"
+path = "channel_typed_sibling_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_typed_sibling_capability"
+role = "primary"
+
+[[case]]
+id = "channel_yield_capability"
+path = "channel_yield_capability"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.channel_yield_capability"
+role = "primary"
+
+[[case]]
+id = "ordinary_control_names_success"
+path = "ordinary_control_names_success"
+tags = ["integration", "identifiers", "control-flow", "runtime"]
+contract = "language.syntax.ordinary_control_names_in_plain_scopes"
+role = "primary"
 
 [[case]]
 id = "live_shared_alias_blocks_mutable_rebinding"
@@ -6315,11 +6455,11 @@ contract = "language.patterns.non_exhaustive_match_rejected"
 role = "boundary"
 
 [[case]]
-id = "match_generic_struct_zero_arms_rejected"
-path = "match_generic_struct_zero_arms_rejected"
+id = "generic_struct_empty_if_non_bool_rejected"
+path = "generic_struct_empty_if_non_bool_rejected"
 tags = ["integration", "control-flow", "diagnostics"]
-contract = "language.patterns.non_exhaustive_match_rejected"
-role = "adversarial"
+contract = "language.branching.empty_generic_struct_condition_rejected"
+role = "primary"
 
 [[case]]
 id = "option_match_none_non_option_rejected"
@@ -7722,10 +7862,10 @@ contract = "language.templates.if_match_style_unsupported_rejected"
 role = "primary"
 
 [[case]]
-id = "template_case_identifier_success"
-path = "template_case_identifier_success"
+id = "template_case_literal_word_success"
+path = "template_case_literal_word_success"
 tags = ["integration","templates"]
-contract = "language.templates.case_identifier_acceptance"
+contract = "language.templates.case_word_remains_literal_text"
 role = "primary"
 
 [[case]]
@@ -10774,10 +10914,10 @@ contract = "language.syntax.reserved_keyword_binding_rejected"
 role = "primary"
 
 [[case]]
-id = "case_identifier_success"
-path = "case_identifier_success"
-tags = ["integration", "language", "reserved-names"]
-contract = "language.syntax.case_identifier_acceptance"
+id = "case_identifier_reserved_rejected"
+path = "case_identifier_reserved_rejected"
+tags = ["integration", "language", "diagnostics", "reserved-names"]
+contract = "language.syntax.case_identifier_reserved_even_with_prefix_and_case"
 role = "primary"
 
 [[case]]
@@ -13617,11 +13757,11 @@ contract = "language.patterns.duplicate_match_arm_warned"
 role = "boundary"
 
 [[case]]
-id = "pattern_unreachable_after_else_warning"
-path = "pattern_unreachable_after_else_warning"
-tags = ["integration", "language", "pattern-matching", "diagnostics", "warnings"]
-contract = "language.patterns.unreachable_after_catch_all_warned"
-role = "boundary"
+id = "pattern_after_else_rejected"
+path = "pattern_after_else_rejected"
+tags = ["integration", "language", "pattern-matching", "diagnostics"]
+contract = "language.patterns.arm_after_final_fallback_rejected"
+role = "primary"
 
 [[case]]
 id = "pattern_choice_payload_existing_capture_alias_success"
@@ -16515,10 +16655,10 @@ contract = "language.dependencies.moth_template_explicit_helper_constant_accepta
 role = "primary"
 
 [[case]]
-id = "if_missing_condition_rejected"
-path = "if_missing_condition_rejected"
+id = "if_subjectless_missing_arm_rejected"
+path = "if_subjectless_missing_arm_rejected"
 tags = ["integration", "diagnostics", "control-flow"]
-contract = "language.control_flow.if_missing_condition_rejected"
+contract = "language.control_flow.subjectless_if_requires_an_arm"
 role = "primary"
 
 [[case]]
@@ -22915,7 +23055,7 @@ role = "primary"
 id = "diagnostic_statement_semicolon_before_return_rejected"
 path = "diagnostic_statement_semicolon_before_return_rejected"
 tags = ["integration", "functions", "diagnostics", "control-flow"]
-contract = "language.scopes.statement_semicolon_before_return_names_the_scope"
+contract = "language.scopes.semicolon_cannot_close_braced_control"
 role = "primary"
 
 [[case]]
@@ -22940,8 +23080,8 @@ contract = "language.syntax.unclosed_collection_names_its_opener"
 role = "primary"
 
 [[case]]
-id = "diagnostic_unclosed_value_if_labels_block_colon"
-path = "diagnostic_unclosed_value_if_labels_block_colon"
+id = "diagnostic_unclosed_value_if_labels_opening_brace"
+path = "diagnostic_unclosed_value_if_labels_opening_brace"
 tags = ["integration", "control-flow", "diagnostics", "labels"]
 contract = "language.syntax.unclosed_value_block_names_its_opener"
 role = "primary"

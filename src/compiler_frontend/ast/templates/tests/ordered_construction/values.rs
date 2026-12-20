@@ -51,9 +51,9 @@ fn absent_branch_contributes_no_row() {
 fn live_const_get_observes_an_ordered_construction() {
     let source = "\
 observe #{values [I32] -> I32:
-    return values.get(1) catch:
+    return values.get(1) catch {
         then 0
-    ;
+    }
 }
 numbers #[I32] = [:[0][1][2]]
 count #I32 = observe(numbers)
@@ -263,7 +263,7 @@ build #{x I32 -> [I32]: return [:[x]] }
 observe #{x I32 -> I32:
     values ~[I32] = [:[x][x + 1]]
     ~values.push(9)
-    item = values.get(1) catch: then 0;
+    item = values.get(1) catch { then 0 }
     return values.length() + item
 }
 built #[I32] = build(4)
@@ -283,7 +283,7 @@ observe #{{x I32 -> I32:
     row ~[I32] = [x]
     rows [[I32]] = {construction}
     ~row.push(9)
-    retained = rows.get(0) catch: then [0];
+    retained = rows.get(0) catch {{ then [0] }}
     return retained.length()
 }}
 count #I32 = observe(4)
@@ -344,9 +344,9 @@ fn completed_empty_text_children_are_members() {
 
 #[test]
 fn splicing_owned_items_does_not_retain_the_source_edge() {
-    for mutation in ["~source.push(9)", "~source.set(0, 9) catch: return 0;"] {
+    for mutation in ["~source.push(9)", "~source.set(0, 9) catch { return 0 }"] {
         let source = format!(
-            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [I32] = [:[source]]\n    {mutation}\n    return values.get(0) catch: then 0;\n}}\nvalue #I32 = observe()\nresult = value\n"
+            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [I32] = [:[source]]\n    {mutation}\n    return values.get(0) catch {{ then 0 }}\n}}\nvalue #I32 = observe()\nresult = value\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_eq!(folded_result_i32(&ast), i32_value(1));
@@ -372,7 +372,7 @@ fn construction_contributions_share_the_enclosing_catch() {
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_eq!(folded_result_i32(&ast), i32_value(1199), "{construction}");
-        let source = source.replace("catch then [99]", "catch: return calls.length() + 6;");
+        let source = source.replace("catch then [99]", "catch { return calls.length() + 6 }");
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_eq!(folded_result_i32(&ast), i32_value(7), "{construction}");
     }
@@ -382,7 +382,7 @@ fn construction_contributions_share_the_enclosing_catch() {
 fn retained_numeric_template_catch_reports_missing_failure_facts() {
     // See "Deferred numeric template contributions do not reach an enclosing `catch`"
     // in docs/bug-reports.md. The ordinary bracket retains its whole protected fragment.
-    let ordered = "observe #{ -> I32:\n    source = [1, 2]\n    values [I32] = [:[source.get(9)][2]] catch: return 7;\n    return values.length()\n}\nvalue #I32 = observe()\nresult = value\n";
+    let ordered = "observe #{ -> I32:\n    source = [1, 2]\n    values [I32] = [:[source.get(9)][2]] catch { return 7 }\n    return values.length()\n}\nvalue #I32 = observe()\nresult = value\n";
     let ordinary = ordered.replace("[:[source.get(9)][2]]", "[source.get(9), 2]");
     let (ast, _, _) = parse_single_file_ast(&ordinary);
     assert_eq!(folded_result_i32(&ast), i32_value(7));
@@ -404,7 +404,7 @@ fn text_contributions_share_the_enclosing_catch() {
         "[..source.get(9)]",
     ] {
         let source = format!(
-            "observe #{{ -> String:\n    source [String] = [\"original\"]\n    text String = {construction} catch: return \"x\";\n    return text\n}}\nvalue #String = observe()\nresult = value\n"
+            "observe #{{ -> String:\n    source [String] = [\"original\"]\n    text String = {construction} catch {{ return \"x\" }}\n    return text\n}}\nvalue #String = observe()\nresult = value\n"
         );
         assert_folded_text_result(&source, "x");
     }
@@ -414,7 +414,7 @@ fn text_contributions_share_the_enclosing_catch() {
 fn ordered_const_copy_preserves_its_independent_row() {
     for construction in ["[copy source]", "[:[copy source]]"] {
         let source = format!(
-            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [[I32]] = {construction}\n    ~source.push(9)\n    row = values.get(0) catch: then [0];\n    return row.length()\n}}\nvalue #I32 = observe()\nresult = value\n"
+            "observe #{{ -> I32:\n    source ~[I32] = [1, 2]\n    values [[I32]] = {construction}\n    ~source.push(9)\n    row = values.get(0) catch {{ then [0] }}\n    return row.length()\n}}\nvalue #I32 = observe()\nresult = value\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_eq!(folded_result_i32(&ast), i32_value(2), "{construction}");
@@ -514,7 +514,7 @@ fn eager_aggregate_folds_nested_text_with_the_selected_loop_binding() {
 #[test]
 fn const_text_loop_counts_scalars_within_the_default_step_budget() {
     let source = format!(
-        "count #{{source String -> I32:\n    total ~I32 = 0\n    loop source |ch|:\n        if ch is '🙂':\n            ~total += 1\n        ;\n    ;\n    return total\n}}\nresult #I32 = count(\"{}\")\nvalue = result\n",
+        "count #{{source String -> I32:\n    total ~I32 = 0\n    loop source |ch| {{\n        if ch is '🙂' {{\n            ~total += 1\n        }}\n    }}\n    return total\n}}\nresult #I32 = count(\"{}\")\nvalue = result\n",
         "é🙂".repeat(750)
     );
     let (ast, _, _) = parse_single_file_ast(&source);

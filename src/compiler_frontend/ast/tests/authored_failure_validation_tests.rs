@@ -25,10 +25,10 @@ relay {value I32  -> I32:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         typed_value = typed_identity(value) catch then 0
         return identity(value) catch then 0
-    ;
+    }
     return relay(value)
 }
 ",
@@ -109,12 +109,11 @@ LocalError ::
 ;
 
 ordinary {  -> I32:
-    if selected:
+    if selected {
         return 1
-    ;
+    }
     return 2
 }
-
 builtin_error {  -> I32, Error!:
     return 2
 }

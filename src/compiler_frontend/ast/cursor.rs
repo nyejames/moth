@@ -45,7 +45,6 @@ pub(crate) struct AstCursor<'a> {
     synthetic_eof: Option<SourceSpan>,
     /// Retains structural evidence so nested-control lookahead and head intake agree.
     head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
-    callable_closer: Option<TokenIndex>,
 }
 
 impl<'a> AstCursor<'a> {
@@ -55,7 +54,6 @@ impl<'a> AstCursor<'a> {
             canonical_owner,
             payload_strings: None,
             synthetic_eof: None,
-            callable_closer: None,
             head_roles: RefCell::default(),
         }
     }
@@ -146,21 +144,6 @@ impl<'a> AstCursor<'a> {
     /// Exclusive end of the active parser view.
     pub(crate) fn active_end(&self) -> usize {
         self.cursor.parser_length()
-    }
-
-    /// Preserve the owning callable's excluded brace across narrower body cursors.
-    pub(crate) fn record_callable_closer(&mut self) {
-        let boundary = self.cursor.range().end();
-        self.callable_closer = self
-            .source_tokens()
-            .token(boundary)
-            .ok()
-            .filter(|token| token.tag() == TokenTag::CLOSE_CURLY)
-            .map(|token| token.index());
-    }
-
-    pub(crate) fn callable_closer(&self) -> Option<TokenIndex> {
-        self.callable_closer
     }
 
     pub(crate) fn current(&self) -> Option<TokenRef<'a>> {
@@ -570,7 +553,6 @@ impl<'a> AstCursor<'a> {
         let nested = self.nested(range)?;
         let mut cursor = Self::new_with_owner(nested, self.canonical_owner.clone());
         cursor.payload_strings = self.payload_strings;
-        cursor.callable_closer = self.callable_closer;
         Ok(cursor)
     }
 
@@ -624,7 +606,6 @@ impl<'a> AstCursor<'a> {
         let mut child = Self::new_with_owner(self.cursor, self.canonical_owner.clone());
         child.payload_strings = self.payload_strings;
         child.synthetic_eof = self.synthetic_eof;
-        child.callable_closer = self.callable_closer;
         child.set_position(start)?;
         child.cursor.narrow_parser_window(start, end)?;
         Ok(child)

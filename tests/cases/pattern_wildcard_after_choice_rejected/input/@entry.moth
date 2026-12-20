@@ -1,7 +1,7 @@
 Status :: Ready, Busy;
 
 status = Status::Ready
-if status is:
-    Ready => io.line("ready")
-    _ => io.line("other")
-;
+if status {
+    case Ready: io.line("ready")
+    case _: io.line("other")
+}

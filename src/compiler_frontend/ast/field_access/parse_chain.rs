@@ -8,6 +8,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression::ConstRecordState;
@@ -15,10 +16,13 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnIte
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::parse_expression::complete_pending_expression;
+use crate::compiler_frontend::ast::expressions::parse_expression::{
+    complete_pending_expression, validate_completed_typed_errors,
+};
 use crate::compiler_frontend::ast::place_access::{
     ReceiverSourceState, classify_expression_source_state,
 };
+use crate::compiler_frontend::ast::statements::fallible_handling::resume_catch_expression;
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -713,14 +717,13 @@ fn parse_postfix_chain_typed(
         // the interrupted member can be re-entered with the saved arguments.
         let save_receiver = |mut error: ExpressionParseError| {
             if let ExpressionParseError::DirectiveOperand(wait) = &mut error {
-                wait.frames.push(
-                    crate::compiler_frontend::ast::directive_wait::DirectiveFrame::Postfix {
-                        position,
-                        receiver,
-                        span: receiver_node.span,
-                        usage: stored_template_use,
-                    },
-                );
+                wait.frames.push(DirectiveFrame::Postfix {
+                    position,
+                    receiver,
+                    span: receiver_node.span,
+                    access: chain_access.clone(),
+                    usage: stored_template_use,
+                });
             }
             error
         };
@@ -983,6 +986,23 @@ pub fn parse_field_access(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedPostfixExpression, ExpressionParseError> {
+    // A statement entered through a local's dot does not pass through the ordinary expression
+    // entry point. Its suspended catch already owns the completed member call.
+    if let Some(expression) = resume_catch_expression(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )? {
+        if !context.defer_typed_error_validation {
+            validate_completed_typed_errors(expression_builder.view_owned(expression)?)?;
+        }
+        return Ok(ParsedPostfixExpression::Value(expression));
+    }
+
     // Operand errors stay pending until the receiving chain has completed. Assignment targets
     // still leave their operator for the mutation owner instead of entering expression completion.
     let deferred_context = (!context.defer_typed_error_validation)
@@ -1072,6 +1092,34 @@ fn parse_field_access_with_receiver_access(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedPostfixChain, ExpressionParseError> {
+    if let Some(DirectiveFrame::Postfix {
+        position,
+        receiver,
+        span,
+        access,
+        usage,
+    }) = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Postfix { .. }))
+    {
+        token_stream.set_position(position)?;
+        return parse_postfix_chain_typed(
+            token_stream,
+            AstNode {
+                kind: NodeKind::ExpressionStatement(receiver),
+                scope: context.scope,
+                span,
+            },
+            access,
+            true,
+            usage,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        );
+    }
+
     let base_span = previous_token_span(token_stream).or_else(|| Some(token_stream.current_span()));
     let stored_template_use = if token_stream.token_ref_at_offset(2).map(|token| token.tag())
         == Some(TokenTag::OPEN_PARENTHESIS)

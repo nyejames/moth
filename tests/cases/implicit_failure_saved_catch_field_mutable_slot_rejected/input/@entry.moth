@@ -5,9 +5,9 @@ load {  -> String, Failure!:
 }
 
 msg ~= ""
-recovered = load() catch |err|:
+recovered = load() catch |err| {
     saved Failure = err
     ~msg = saved.message
     then "fallback"
-;
+}
 ~[: message=[msg] recovered=[recovered]]

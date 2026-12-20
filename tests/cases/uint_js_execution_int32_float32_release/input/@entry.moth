@@ -15,27 +15,27 @@ sub_wide {a U32, b U32  -> U32, Error!:
     return a - b
 }
 
-just_below U32 = add_wide(2147483647, 0) catch:
+just_below U32 = add_wide(2147483647, 0) catch {
     then 0
-;
-just_above U32 = add_wide(2147483648, 1) catch:
+}
+just_above U32 = add_wide(2147483648, 1) catch {
     then 0
-;
-top U32 = add_wide(4294967295, 0) catch:
+}
+top U32 = add_wide(4294967295, 0) catch {
     then 0
-;
-top_plus_one U32 = add_wide(4294967295, 1) catch:
+}
+top_plus_one U32 = add_wide(4294967295, 1) catch {
     then 7
-;
-zero_minus_one U32 = sub_wide(0, 1) catch:
+}
+zero_minus_one U32 = sub_wide(0, 1) catch {
     then 9
-;
-boundary_product U32 = mul_wide(65535, 65537) catch:
+}
+boundary_product U32 = mul_wide(65535, 65537) catch {
     then 0
-;
-large_product U32 = mul_wide(100000, 100000) catch:
+}
+large_product U32 = mul_wide(100000, 100000) catch {
     then 8
-;
+}
 
 wide_below {edge U32, limit I32  -> Bool, Bool:
     return limit < edge, edge > limit
@@ -72,24 +72,24 @@ accumulate {target ~U32, delta U32  -> U32, Error!:
 }
 
 growing ~U32 = 4294967291
-grown U32 = accumulate(~growing, 5) catch:
+grown U32 = accumulate(~growing, 5) catch {
     then 11
-;
+}
 
 failing {value U32  -> U32, Error!:
     return sub_wide(value, 1)!
 }
 
-recovered U32 = failing(0) catch |recovery_err|:
+recovered U32 = failing(0) catch |recovery_err| {
     then 13
-;
+}
 
 -- Folded and dynamic evaluation of the same boundary value agree.
 folded_top #U32 = 4294967295
 folded_top_kept U32 = folded_top + 0
-dynamic_top U32 = add_wide(4294967295, 0) catch:
+dynamic_top U32 = add_wide(4294967295, 0) catch {
     then 0
-;
+}
 folded_dynamic_agree Bool = folded_top_kept is dynamic_top
 
 ~[:uint float32 wide=[just_below]/[just_above]/[top]/[top_plus_one]/[zero_minus_one] prod=[boundary_product]/[large_product] compare=[low_before]/[low_after]/[neg_before]/[neg_after]/[top_before]/[top_after] converted=[converted_big]/[explicit_big]/[folded_eq]/[dynamic_eq]/[explicit_eq] compound=[growing]/[grown]/[recovered] agree=[folded_dynamic_agree]]

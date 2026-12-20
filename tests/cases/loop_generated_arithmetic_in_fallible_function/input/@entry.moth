@@ -8,17 +8,17 @@ LoopFault = |
 
 sum_items {items [I32]  -> I32, Error!:
     total ~= 0
-    loop items |item|:
+    loop items |item| {
         ~total = total + item
-    ;
+    }
     return total
 }
 
 count_ascending {limit I32  -> I32, Error!:
     seen ~= 0
-    loop 0 to limit |i|:
+    loop 0 to limit |i| {
         ~seen = seen + 1
-    ;
+    }
     return seen
 }
 
@@ -26,9 +26,9 @@ count_ascending {limit I32  -> I32, Error!:
 -- step at its own width and commits only an in-range successor.
 sum_descending {  -> I32, Error!:
     total ~= 0
-    loop 10 to & 0 by -2 |i|:
+    loop 10 through 0 by -2 |i| {
         ~total = total + i
-    ;
+    }
     return total
 }
 
@@ -36,9 +36,9 @@ sum_descending {  -> I32, Error!:
 -- increment past I32::MAX.
 walk_to_int_max {  -> I32, Error!:
     visited ~= 0
-    loop 2147483645 to & 2147483647 |i|:
+    loop 2147483645 through 2147483647 |i| {
         ~visited = visited + 1
-    ;
+    }
     return visited
 }
 
@@ -46,11 +46,11 @@ walk_to_int_max {  -> I32, Error!:
 -- The collection loop still exercises its generated iteration update and success continuation.
 count_with_custom_error {items [I32]  -> I32, LoopFault!:
     seen ~= 0
-    loop items |item|:
-        ~seen = seen + 1 catch:
+    loop items |item| {
+        ~seen = seen + 1 catch {
             return! LoopFault("count overflow")
-        ;
-    ;
+        }
+    }
     return seen
 }
 

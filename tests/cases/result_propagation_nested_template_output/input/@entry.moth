@@ -5,9 +5,9 @@ make_label {name String  -> String, Error!:
 }
 
 render_label {  -> String:
-    label = make_label("hello") catch:
+    label = make_label("hello") catch {
         then "fallback_label"
-    ;
+    }
     return [:propagation_template label=[label]]
 }
 

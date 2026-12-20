@@ -362,10 +362,9 @@ unit_code! {
         ChoiceVariantDefaultValue = 6,
         GenericReceiverMethod = 7,
         DeclaredRegion = 8,
-        CheckedBlock = 9,
-        AsyncBlock = 10,
         RuntimeAnonymousRecord = 11,
         CallbackSlot = 12,
+        Channels = 13,
     }
 }
 
@@ -388,10 +387,9 @@ impl DeferredFeatureCode {
             }
             DeferredFeatureReason::GenericReceiverMethod => (Self::GenericReceiverMethod, None),
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
-            DeferredFeatureReason::CheckedBlock => (Self::CheckedBlock, None),
-            DeferredFeatureReason::AsyncBlock => (Self::AsyncBlock, None),
             DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
             DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
+            DeferredFeatureReason::Channels => (Self::Channels, None),
         }
     }
 
@@ -407,10 +405,9 @@ impl DeferredFeatureCode {
             Self::ChoiceVariantDefaultValue => DeferredFeatureReason::ChoiceVariantDefaultValue,
             Self::GenericReceiverMethod => DeferredFeatureReason::GenericReceiverMethod,
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,
-            Self::CheckedBlock => DeferredFeatureReason::CheckedBlock,
-            Self::AsyncBlock => DeferredFeatureReason::AsyncBlock,
             Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
             Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
+            Self::Channels => DeferredFeatureReason::Channels,
         })
     }
 }

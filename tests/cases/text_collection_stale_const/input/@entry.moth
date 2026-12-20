@@ -1,8 +1,8 @@
 stale #{-> String:
     text ~= "Hi"
     view = text
-    ~text.set(0, 'H') catch:
-    ;
+    ~text.set(0, 'H') catch {
+    }
     return view
 }
 

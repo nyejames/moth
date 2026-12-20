@@ -3,10 +3,10 @@ can_error {  -> I32, Error!:
 }
 
 recover {  -> I32:
-    return can_error() catch:
+    return can_error() catch {
         then 0
         io.line("late")
-    ;
+    }
 }
 
 io.line([: [recover()]])

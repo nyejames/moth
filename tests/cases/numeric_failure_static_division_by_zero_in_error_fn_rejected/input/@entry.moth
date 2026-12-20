@@ -2,7 +2,7 @@ divide {  -> I32, Error!:
     return 10 // 0
 }
 
-recovered = divide() catch:
+recovered = divide() catch {
     then 0
-;
+}
 ~[: [recovered]]

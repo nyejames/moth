@@ -225,9 +225,9 @@ zero {  -> I32:
 }
 
 $fast_math
-division = 10 // zero() catch:
+division = 10 // zero() catch {
     then -1
-;
+}
 
 $fast_math
 addition = 10 + zero()
@@ -304,9 +304,9 @@ zero_step {  -> I32:
 }
 
 $fast_math
-loop 0 to 3 by zero_step() |item, ordinal|:
+loop 0 to 3 by zero_step() |item, ordinal| {
     marker = item
-;
+}
 ";
     let hir = lower_source(source);
 
@@ -354,8 +354,8 @@ fn fast_float_range_guards_fail_fatally() {
     let source = "\
 $fast_math
 float_loop {start F64, end F64, step F64  -> F64:
-    loop start to end by step |item|:
-    ;
+    loop start to end by step |item| {
+    }
     return start
 }
 ";
@@ -787,13 +787,13 @@ fn fast_statement_annotation_reaches_a_nested_loop_body_write_back() {
         "count_up {  -> I32:\n\
          \x20   total ~I32 = 2147483646\n\
          \x20   one I64 = 1\n\
-         \x20   loop true:\n\
+         \x20   loop true {\n\
          \x20       $fast_math\n\
          \x20       ~total += one\n\
-         \x20       if total is -2147483647:\n\
+         \x20       if total is -2147483647 {\n\
          \x20           break\n\
-         \x20       ;\n\
-         \x20   ;\n\
+         \x20       }\n\
+         \x20   }\n\
          \x20   return total\n\
          }\n",
     );

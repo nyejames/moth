@@ -755,6 +755,11 @@ pub(crate) fn validate_const_call_arguments(
         )
         .into());
     }
+    // Ordinary branch operands are evaluated with the selected module initializer's live
+    // bindings. Mandatory declarations and discarded payloads still check their own operands.
+    if context.in_const_initializer_body() && !context.in_discarded_payload() {
+        return Ok(());
+    }
     for operand in operands {
         let kind = const_argument_kind(
             expression_builder.view_owned(operand)?,
@@ -820,7 +825,7 @@ pub(crate) fn const_argument_kind(
         _ => None,
     };
     if let Some(path) = binding
-        && context.slot_loop_bindings().any(|(id, _)| id == path)
+        && context.template_loop_bindings().any(|(id, _)| id == path)
     {
         return Ok(ConstValueKind::Composite);
     }
@@ -1135,6 +1140,14 @@ pub(crate) fn parse_external_function_call_expression(
         },
     )
     .map_err(ExpressionParseError::from)?;
+
+    if external_function_id == ExternalFunctionId::IoTaskYield {
+        return Err(
+            crate::compiler_frontend::ast::statements::channels::unavailable(
+                call_span.unwrap_or_else(|| token_stream.current_span()),
+            ),
+        );
+    }
 
     // A compile-time text call folds only over values, so an explicit `#` operand is read as
     // its constant rather than kept as a runtime read of the module binding.

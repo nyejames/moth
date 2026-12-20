@@ -342,7 +342,7 @@ $export\nButton = | label String |\n\
 $export\nStatus :: Ready,\n;\n\
 $export\nShape as I32\n\
 $export\ncount #= 1\n\
-$export\nDISPLAYABLE must:\n    show |This| -> String\n;\n";
+$export\nDISPLAYABLE must:\n    show {This -> String}\n;\n";
 
 #[test]
 fn directly_defined_public_exports_get_export_bindings_with_exact_category() {
@@ -2115,7 +2115,7 @@ fn public_source_trait_origin_index_includes_directly_defined_trait() {
     let file_path = PathBuf::from("src/@mod.moth");
     let mut span_builder = ExtendedSpanBuilder::new();
     let output = prepare_active_root_with_role(
-        "$export\nRENDERABLE must:\n    show |This| -> String\n;\n",
+        "$export\nRENDERABLE must:\n    show {This -> String}\n;\n",
         &file_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -2181,7 +2181,7 @@ fn public_source_trait_origin_index_includes_imported_provider_trait() {
 
     let mut active_span_builder = ExtendedSpanBuilder::new();
     let active_output = prepare_active_root_with_role(
-        "$export\nRENDERABLE must:\n    show |This| -> String\n;\n",
+        "$export\nRENDERABLE must:\n    show {This -> String}\n;\n",
         &active_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -2191,7 +2191,7 @@ fn public_source_trait_origin_index_includes_imported_provider_trait() {
     .expect("a normal facade fixture should accept its `$export` declarations");
     let mut imported_span_builder = ExtendedSpanBuilder::new();
     let imported_output = prepare_active_root_with_role(
-        "$export\nIMPORTED_TRAIT must:\n    show |This| -> String\n;\n",
+        "$export\nIMPORTED_TRAIT must:\n    show {This -> String}\n;\n",
         &imported_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -2297,7 +2297,7 @@ fn public_source_trait_origin_index_includes_alias_targeted_normal_file_trait() 
     )
     .expect("a normal facade fixture should accept its `$export` declarations");
     let (impl_output, _span_builder) = prepare_single_file_with_fork(
-        "DRAWABLE must:\n    draw |This| -> String\n;\n",
+        "DRAWABLE must:\n    draw {This -> String}\n;\n",
         &impl_path,
         &active_path,
         &mut string_table,
@@ -2377,7 +2377,7 @@ fn public_source_trait_origin_index_excludes_unexported_private_trait() {
     let file_path = PathBuf::from("src/@mod.moth");
 
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "RENDERABLE must:\n    show |This| -> String\n;\n",
+        "RENDERABLE must:\n    show {This -> String}\n;\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -2438,7 +2438,7 @@ fn public_source_trait_origin_index_skips_unowned_source_package_trait() {
 
     let mut span_builder = ExtendedSpanBuilder::new();
     let output = prepare_active_root_with_role(
-        "$export\nPKG_TRAIT must:\n    show |This| -> String\n;\n",
+        "$export\nPKG_TRAIT must:\n    show {This -> String}\n;\n",
         &package_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -2501,7 +2501,7 @@ fn public_source_trait_origin_index_rejects_unowned_source_identity() {
     let file_path = PathBuf::from("src/@mod.moth");
     let mut span_builder = ExtendedSpanBuilder::new();
     let output = prepare_active_root_with_role(
-        "$export\nRENDERABLE must:\n    show |This| -> String\n;\n",
+        "$export\nRENDERABLE must:\n    show {This -> String}\n;\n",
         &file_path,
         ModuleRootRole::Normal,
         &mut string_table,

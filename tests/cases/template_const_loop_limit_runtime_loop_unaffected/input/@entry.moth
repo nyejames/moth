@@ -4,7 +4,7 @@ last_number {  -> I32:
 
 ~[:
     runtime loop unaffected before
-    [loop 1 to & last_number() |numeric_value|:
+    [loop 1 through last_number() |numeric_value|:
         runtime-[numeric_value];
     ]
     runtime loop unaffected after

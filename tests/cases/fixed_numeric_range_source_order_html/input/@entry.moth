@@ -30,10 +30,10 @@ range_source_failing_step {  -> I32, Error!:
 
 failing_source_order {  -> I32, Error!:
     total ~= 0
-    loop range_source_failing_start()! to & range_source_failing_end()! by range_source_failing_step()! |value|:
+    loop range_source_failing_start()! through range_source_failing_end()! by range_source_failing_step()! |value| {
         io.line([: fixed-numeric-range failing-body])
         ~total = total + value
-    ;
+    }
     return total
 }
 
@@ -65,31 +65,31 @@ range_source_failing_end_only {  -> U16, Error!:
 -- A failing START must skip the END and STEP side effects entirely.
 failing_start_order {  -> I32, Error!:
     total ~= 0
-    loop range_source_failing_start_only()! to & range_source_end_marker() by range_source_step_marker() |value|:
+    loop range_source_failing_start_only()! through range_source_end_marker() by range_source_step_marker() |value| {
         io.line([: fixed-numeric-range failing-start-body])
         ~total = total + value
-    ;
+    }
     return total
 }
 
 -- A failing END still evaluates the START but must skip the STEP side effect.
 failing_end_order {  -> I32, Error!:
     total ~= 0
-    loop range_source_start_marker() to & range_source_failing_end_only()! by range_source_step_marker() |value|:
+    loop range_source_start_marker() through range_source_failing_end_only()! by range_source_step_marker() |value| {
         io.line([: fixed-numeric-range failing-end-body])
         ~total = total + value
-    ;
+    }
     return total
 }
 
 source_order_sum ~I32 = 0
 source_order_count ~= 0
 source_order_last_index ~= 0
-loop range_source_start() to & range_source_end() by range_source_step() |value, index|:
+loop range_source_start() through range_source_end() by range_source_step() |value, index| {
     ~source_order_sum = source_order_sum + value
     ~source_order_count = source_order_count + 1
     ~source_order_last_index = copy index
-;
+}
 
 io.line([: fixed_numeric_range_source_order count=[source_order_count]/index=[source_order_last_index]/sum=[source_order_sum]])
 failing_total = failing_source_order() catch then -1

@@ -220,8 +220,8 @@ fn range_loop_failure_codes_follow_the_counter_domain() {
     // zero step; only the float candidate can also stall after rounding. Both loops bind the
     // ordinal and author a step, so every generated guard exists.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "float_range {start F32, end F32, step F32 :\n    loop start to end by step |value, ordinal|:\n    ;\n}\n\
-         int_range {start U64, end U64, step I64 :\n    loop start to end by step |value, ordinal|:\n    ;\n}\n",
+        "float_range {start F32, end F32, step F32 :\n    loop start to end by step |value, ordinal| {\n    }\n}\n\
+         int_range {start U64, end U64, step I64 :\n    loop start to end by step |value, ordinal| {\n    }\n}\n",
     );
     for (name, expected) in [
         (
@@ -257,7 +257,7 @@ fn range_loop_step_failures_follow_the_header_operand_evaluation() {
     // WHY: HIR evaluates start, end and step before its zero-step guard, so the start's
     //      overflow is the first reachable failure and owns the witness.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "probe {base I32, step I64  -> I32:\n    loop base + base to 10 by step:\n    ;\n    return 0\n}\n",
+        "probe {base I32, step I64  -> I32:\n    loop base + base to 10 by step {\n    }\n    return 0\n}\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");
     let loop_span = probe
@@ -315,11 +315,11 @@ fn range_loop_generated_failures_follow_the_emitted_checks() {
     //      always-returning loop stays infallible while each observable check contributes its own
     //      code.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "plain {start I32, finish I32  -> I32:\n    loop start to finish:\n    ;\n    return 0\n}\n\
-         stepped {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step:\n    ;\n    return 0\n}\n\
-         ordinal {start I32, finish I32  -> I32:\n    loop start to finish |value, index|:\n    ;\n    return 0\n}\n\
-         both {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step |value, index|:\n    ;\n    return 0\n}\n\
-         returned {start I32, finish I32  -> I32:\n    loop start to finish |value, index|:\n        return index\n    ;\n    return 0\n}\n",
+        "plain {start I32, finish I32  -> I32:\n    loop start to finish {\n    }\n    return 0\n}\n\
+         stepped {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step {\n    }\n    return 0\n}\n\
+         ordinal {start I32, finish I32  -> I32:\n    loop start to finish |value, index| {\n    }\n    return 0\n}\n\
+         both {start I32, finish I32, step I32  -> I32:\n    loop start to finish by step |value, index| {\n    }\n    return 0\n}\n\
+         returned {start I32, finish I32  -> I32:\n    loop start to finish |value, index| {\n        return index\n    }\n    return 0\n}\n",
     );
     for (name, expected) in [
         ("plain", &[][..]),
@@ -651,10 +651,10 @@ fn authored_dead_tail_collects_validation_obligations_only() {
          probe {value String, count I32  -> I32:\n    return 4\n\
              dead I32 = flaky(value, 2) catch then 0\n\
              mixed I32 = load(flaky(count, 2)) catch then 0\n\
-             outer I32 = flaky(value, 2) catch:\n\
+             outer I32 = flaky(value, 2) catch {\n\
                  inner I32 = flaky(count, 3) catch then 0\n\
                  then inner\n\
-             ;\n\
+             }\n\
              assert(true, text(value))\n\
              return dead\n}\n",
     );
@@ -729,7 +729,7 @@ fn catch_handler_failure_goes_outward_without_reentering_protected_work() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "protected {value I32  -> I32:\n    return value + 1\n}\n\
          check {value I32  -> I32:\n\
-             return protected(value + 1) catch:\n        then value // value\n    ;\n}\n",
+             return protected(value + 1) catch {\n        then value // value\n    }\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -960,13 +960,13 @@ fn recursive_witness_skips_back_edge_before_later_numeric_origin() {
     //      of stopping with call-only hops and no origin.
     for source in [
         "helper {value I32, ready Bool  -> I32:\n\
-             if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n\
+             if ready {\n        return helper(value, ready)\n    }\n    return value * 2\n}\n\
          inner {value I32, ready Bool  -> I32:\n    return helper(value, ready)\n}\n\
          middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
          outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
          boundary {value I32, ready Bool  -> I32:\n    return outer(value, ready)\n}\n",
         "first {value I32, ready Bool  -> I32:\n\
-             if ready:\n        return second(value, ready)\n    ;\n    return value * 2\n}\n\
+             if ready {\n        return second(value, ready)\n    }\n    return value * 2\n}\n\
          second {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n\
          inner {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n\
          middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
@@ -1112,7 +1112,7 @@ fn recursive_back_edge_before_compound_update_keeps_writeback_origin() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "risky {amount I8  -> I8, Error!:\n    return amount\n}\n\
          helper {wide U32, one U32, amount I8, ready Bool  -> U8:\n\
-             if ready:\n        return helper(wide, one, amount, ready)\n    ;\n\
+             if ready {\n        return helper(wide, one, amount, ready)\n    }\n\
              total ~U8 = 250\n    ~total += risky(amount) catch then amount\n    return total\n}\n\
          boundary {wide U32, one U32, amount I8, ready Bool  -> U8:\n\
              return helper(wide, one, amount, ready)\n}\n",
@@ -1166,7 +1166,7 @@ fn mutually_recursive_component_with_late_origin_expands_each_body_once() {
         source.push_str(&format!("body_{body} {{value I32, ready Bool -> I32:\n"));
         for callee in (0..BODY_COUNT).filter(|callee| *callee != body) {
             source.push_str(&format!(
-                "    if ready:\n        return body_{callee}(value, ready)\n    ;\n"
+                "    if ready {{\n        return body_{callee}(value, ready)\n    }}\n"
             ));
         }
         let result = if body == 0 { "value * 2" } else { "value" };
@@ -1423,9 +1423,9 @@ fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
     let source = "identity type T {value T  -> T:\n    return value\n}\n\
         producer {value I32  -> I32:\n    return value + 1\n}\n\
         check {value I32  -> I32:\n\
-            return producer(value) catch:\n\
-                nested = producer(value) catch:\n            then value // value\n        ;\n\
-                then nested\n    ;\n}\n";
+            return producer(value) catch {\n\
+                nested = producer(value) catch {\n            then value // value\n        }\n\
+                then nested\n    }\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
@@ -1462,8 +1462,8 @@ fn infallible_protected_work_retains_validation_without_executable_handler_failu
     let source = "identity type T {value T  -> T:\n    return value\n}\n\
         producer {value I8  -> I8:\n    return value + 1\n}\n\
         check {unsigned U8, signed I8  -> I16:\n\
-            return unsigned + signed catch:\n\
-                fallback I16 = cast producer(127)\n        then fallback\n    ;\n}\n";
+            return unsigned + signed catch {\n\
+                fallback I16 = cast producer(127)\n        then fallback\n    }\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
     let expression = returned_value(body, &ast.expressions);
@@ -1506,8 +1506,8 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
         let mut source = String::from("identity type T {value T  -> T:\n    return value\n}\n");
         source.push_str(
             "check {value I32  -> Bool:\n\
-                return step_0(value) is step_1(value) catch:\n\
-                    then value // value > 0\n    ;\n}\n",
+                return step_0(value) is step_1(value) catch {\n\
+                    then value // value > 0\n    }\n}\n",
         );
         for index in 0..count {
             let result = if index + 1 == count {
@@ -1648,9 +1648,9 @@ fn classifier_walks_a_4096_deep_runtime_arithmetic_chain_on_a_1_mib_stack() {
 #[test]
 fn statement_collection_loop_step_failure_code_requires_an_explicit_step() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "stepped_statement {values [I32], step I64 :\n    loop values by step:\n    ;\n}\n\
-         literal_statement {values [I32] :\n    loop values by 2:\n    ;\n}\n\
-         unstepped_statement {values [I32] :\n    loop values:\n    ;\n}\n",
+        "stepped_statement {values [I32], step I64 :\n    loop values by step {\n    }\n}\n\
+         literal_statement {values [I32] :\n    loop values by 2 {\n    }\n}\n\
+         unstepped_statement {values [I32] :\n    loop values {\n    }\n}\n",
     );
     let stepped = function_body_by_name(&ast, &path_fork, &string_table, "stepped_statement");
     let step_span = stepped
@@ -1722,7 +1722,7 @@ fn collection_loop_step_failure_follows_the_header_operand_evaluation() {
     //      witness must be the source call, never the later `by step` guard.
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "build {base I32  -> [I32]:\n    doubled = base + base\n    return [doubled]\n}\n\
-         probe {base I32, step I64  -> I32:\n    loop build(base) by step |item|:\n    ;\n    return 0\n}\n",
+         probe {base I32, step I64  -> I32:\n    loop build(base) by step |item| {\n    }\n    return 0\n}\n",
     );
     let probe = function_body_by_name(&ast, &path_fork, &string_table, "probe");
     let (source_span, step_span) = probe
@@ -2173,9 +2173,9 @@ fn fast_range_loops_contribute_no_recoverable_guard_failures() {
     // from authored header operands and loop bodies stay classified by their own mode.
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "$fast_math\n\
-         fast_float {start F32, end F32, step F32  -> F32:\n    loop start to end by step |i|:\n    ;\n    return start\n}\n\
+         fast_float {start F32, end F32, step F32  -> F32:\n    loop start to end by step |i| {\n    }\n    return start\n}\n\
          $fast_math\n\
-         fast_int {start U64, end U64, step I64  -> U64:\n    loop start to end by step |i|:\n    ;\n    return start\n}\n",
+         fast_int {start U64, end U64, step I64  -> U64:\n    loop start to end by step |i| {\n    }\n    return start\n}\n",
     );
     for name in ["fast_float", "fast_int"] {
         let facts = pending_function_failure_facts(

@@ -7,7 +7,7 @@ Response ::
 
 response = Response::Err("bad")
 
-if response is:
-    Err(message as) => io.line("bad")
-    Success => io.line("ok")
-;
+if response {
+    case Err(message as): io.line("bad")
+    case Success: io.line("ok")
+}

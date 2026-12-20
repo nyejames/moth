@@ -807,7 +807,7 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
         "relay {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
              return writer(~rows, child, write)\n}\n\
          writer {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
-             if write:\n        ~rows.push(child)\n    ;\n    return 5\n}\n"
+             if write {\n        ~rows.push(child)\n    }\n    return 5\n}\n"
     } else {
         "relay {rows ~[[I32]], child [I32]  -> I32:\n    return writer(~rows, child)\n}\n\
          writer {rows ~[[I32]], child [I32]  -> I32:\n    ~rows.push(child)\n    return 5\n}\n"

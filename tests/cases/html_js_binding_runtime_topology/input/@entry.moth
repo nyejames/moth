@@ -20,19 +20,19 @@ successful = choose_alias("ok") catch then "unexpected failure"
 
 caught_code ~U32 = 0
 caught_message ~= "unset"
-recovered = api.choose("fail") catch |err|:
+recovered = api.choose("fail") catch |err| {
     ~caught_code = copy err.code
     ~caught_message = copy err.message
     then "caught"
-;
+}
 
 limit_value U32 = read_limit(binding_limit)
 generated = generated_call(42)
 alternate = alternate_value()
 
-if false:
+if false {
     api.branch_only()
-;
+}
 assert(true, api.assertion_only())
 assert(true, validation_message("validation only"))
 

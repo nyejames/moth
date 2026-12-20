@@ -11,9 +11,9 @@ literal_three {  -> I32:
 }
 
 recursive_three {again Bool  -> I32:
-    if again:
+    if again {
         return recursive_three(false)
-    ;
+    }
     return 3
 }
 
@@ -51,9 +51,9 @@ literal_three_after {  -> I32:
 }
 
 recursive_three_after {again Bool  -> I32:
-    if again:
+    if again {
         return recursive_three_after(false)
-    ;
+    }
     return 3
 }
 

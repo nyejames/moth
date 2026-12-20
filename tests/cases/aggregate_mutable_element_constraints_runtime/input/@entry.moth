@@ -5,22 +5,22 @@
 render_mutable_element_constraints {  -> String:
     big U64 = 18_446_744_073_709_551_615
     items ~= [1, 2]
-    before = items.get(0) catch:
+    before = items.get(0) catch {
         then 0
-    ;
+    }
     before_text String = cast before
     ~items.push(big)
-    ~items.set(0, 18_446_744_073_709_551_614) catch:
-    ;
-    removed = ~items.remove(1) catch:
+    ~items.set(0, 18_446_744_073_709_551_614) catch {
+    }
+    removed = ~items.remove(1) catch {
         then 0
-    ;
-    first = items.get(0) catch:
+    }
+    first = items.get(0) catch {
         then 0
-    ;
-    last = items.get(1) catch:
+    }
+    last = items.get(1) catch {
         then 0
-    ;
+    }
     len = items.length()
     return [:mutable_element before=[before_text] removed=[removed] first=[first] last=[last] len=[len]]
 }

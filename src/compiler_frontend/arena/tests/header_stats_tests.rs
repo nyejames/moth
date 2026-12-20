@@ -42,8 +42,8 @@ Color :: Red, Green |on_select {configure {value I32}}|, Blue, ;
 fn trait_requirements_count_signature_members() {
     let source = r#"
 DISPLAYABLE must:
-    display |This, format {prefix String -> This}| -> String
-    reset |~This|
+    display {This, format {prefix String -> This} -> String}
+    reset {~This}
 ;
 "#;
     let headers = parse_single_file_headers(source);

@@ -46,20 +46,21 @@ pub(crate) fn invalid_control_flow_statement_message(
         InvalidControlFlowStatementReason::ReturnBangOutsideErrorFunction => {
             "return! can only be used inside functions that declare an error return slot.".to_string()
         }
-        InvalidControlFlowStatementReason::ExpectedColonAfterCondition => {
-            "Expected ':' after the condition to open a new scope.".to_string()
-        }
+        InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition => "Expected `{` after the condition on the same logical line.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedCaseOrWhenAfterIf => "Start the next line with `case` or `when` inside `if { ... }`.".to_string(),
+        InvalidControlFlowStatementReason::OrderedDecisionMissingElse => "An ordered `if` needs a final `else:` arm.".to_string(),
+        InvalidControlFlowStatementReason::ReadinessSelectionAsValue => "A `when` selection is a statement. It cannot produce a value.".to_string(),
+        InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf => "A `when` arm requires `if { ... }` without a subject.".to_string(),
+        InvalidControlFlowStatementReason::SiblingNeedsNewLine => "Start the next statement on a new logical line.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelOffer => "Use a receive such as `when item = << reader:` or a send such as `when item >> writer:`.".to_string(),
         InvalidControlFlowStatementReason::ExpectedConditionAfterIf => {
             "Expected a condition after 'if'.".to_string()
         }
         InvalidControlFlowStatementReason::CaseRequiredBeforeElse => {
-            "Match statements require at least one pattern arm before 'else =>'.".to_string()
+            "Match statements require at least one pattern arm before `else:`.".to_string()
         }
         InvalidControlFlowStatementReason::DuplicateElseArm => {
-            "Match statement can only have one 'else =>' arm.".to_string()
-        }
-        InvalidControlFlowStatementReason::ExpectedFatArrow => {
-            "Expected '=>' in match arm.".to_string()
+            "Match statement can only have one `else:` arm.".to_string()
         }
         InvalidControlFlowStatementReason::InlineValueIfMultiline => {
             "Inline value-producing 'if' must fit on a single logical line.".to_string()
@@ -83,7 +84,7 @@ pub(crate) fn invalid_control_flow_statement_message(
             "Optional `none` checks are statement-only here. Use `if option is |value| ... else ...` for value recovery.".to_string()
         }
         InvalidControlFlowStatementReason::ValueIfOptionLiteralPredicate => {
-            "Inline value-producing optional checks must use `|value|`; literal option matching belongs in full `if option is:` matches.".to_string()
+            "Inline value-producing optional checks must use `|value|`; literal option matching belongs in full `if option { ... }` matches.".to_string()
         }
         InvalidControlFlowStatementReason::ExpectedValueAfterThen => {
             "Expected a value after 'then'.".to_string()
@@ -233,7 +234,7 @@ pub(crate) fn invalid_match_pattern_message(
 
     match reason {
         InvalidMatchPatternReason::WildcardNotSupported => {
-            "Wildcard pattern '_' is not supported in Moth. Use 'else =>' for a catch-all arm.".to_string()
+            "Wildcard pattern '_' is not supported in Moth. Use `else:` for a catch-all arm.".to_string()
         }
         InvalidMatchPatternReason::AsNotValid => {
             "`as` is not valid in match patterns. It is only supported in choice payload captures.".to_string()
@@ -248,10 +249,10 @@ pub(crate) fn invalid_match_pattern_message(
             "Relational match patterns are only supported for ordered scalar types: integer, binary-float and Dec types, Byte and Char.".to_string()
         }
         InvalidMatchPatternReason::UnitVariantHasPayload => {
-            format!("Unit variant {variant_text} cannot have payload captures. Use '<variant> =>' without parentheses.")
+            format!("Unit variant {variant_text} cannot have payload captures. Use 'case Variant:' without parentheses.")
         }
         InvalidMatchPatternReason::PayloadVariantNeedsBindings => {
-            format!("Payload variant {variant_text} requires capture bindings. Expected '{variant_text}(...) =>'.")
+            format!("Payload variant {variant_text} requires capture bindings. Expected 'case {variant_text}(...):'.")
         }
         InvalidMatchPatternReason::CaptureBindingMustBeFieldName => {
             "Capture binding must be a field name.".to_string()
@@ -294,7 +295,7 @@ pub(crate) fn invalid_match_pattern_message(
             unknown_variant_message(variant_name, scrutinee_name, names, string_table)
         }
         InvalidMatchPatternReason::NonePatternRequiresOptionalScrutinee => {
-            "`none =>` is only valid when matching an optional value.".to_string()
+            "`case none:` is only valid when matching an optional value.".to_string()
         }
         InvalidMatchPatternReason::BareCaptureOnOptionalScrutinee => {
             "A bare capture name is not allowed on an optional scrutinee. Use `|name|` to capture the present value.".to_string()
@@ -478,7 +479,7 @@ pub(crate) fn non_exhaustive_match_message(
 ) -> String {
     match reason {
         NonExhaustiveMatchReason::MissingElseArm => {
-            "Choice matches with guarded arms must include an explicit 'else =>' arm.".to_string()
+            "This match does not cover every possible value. Add an `else:` arm.".to_string()
         }
         NonExhaustiveMatchReason::MissingVariants => {
             let variants = missing_variants
@@ -490,11 +491,11 @@ pub(crate) fn non_exhaustive_match_message(
             format!("Non-exhaustive choice match. Missing variants: [{variants}].")
         }
         NonExhaustiveMatchReason::GuardedArmsRequireElse => {
-            "Choice matches with guarded arms must include an explicit 'else =>' arm in Alpha."
+            "Choice matches with guarded arms must include an explicit `else:` arm in Alpha."
                 .to_string()
         }
         NonExhaustiveMatchReason::MissingOptionalPatterns => {
-            "Non-exhaustive optional-value match. Add `none =>` or `|name| =>` to cover all cases."
+            "Non-exhaustive optional-value match. Add `case none:` or `case |name|:` to cover all cases."
                 .to_string()
         }
     }

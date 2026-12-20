@@ -14,7 +14,7 @@ use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
-use crate::compiler_frontend::tokenizer::tokens::{BracketHeadCatch, TemplateBodyMode, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 use moth_lexical::identifier::is_identifier_continue;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
@@ -72,7 +72,6 @@ pub(super) struct TemplateFrame {
     head_depth: usize,
     in_body: bool,
     body_mode: TemplateBodyMode,
-    catch: BracketHeadCatch,
 }
 
 impl<'source> CodeScanner<'source> {
@@ -82,22 +81,13 @@ impl<'source> CodeScanner<'source> {
             .filter(|frame| !frame.in_body && frame.head_depth == self.moth_delimiter_closers.len())
     }
 
-    pub(super) fn observe_bracket_head_catch(&mut self, tag: TokenTag) {
-        if let Some(frame) = self.ungrouped_template_head_mut() {
-            frame.catch.observe(tag);
-        }
-    }
-
     /// Bracket heads need matched groups to recognise their body colon. Outside
     /// brackets, recover declaration roles even after a mismatched closer.
     pub(super) fn update_moth_delimiters(&mut self) {
         let delimiter = self.bytes[self.index];
         match delimiter {
             b'(' => self.moth_delimiter_closers.push(b')'),
-            b'{' => {
-                self.observe_bracket_head_catch(TokenTag::OPEN_CURLY);
-                self.moth_delimiter_closers.push(b'}');
-            }
+            b'{' => self.moth_delimiter_closers.push(b'}'),
             b')' | b'}'
                 if self.template_frames.is_empty()
                     || self.moth_delimiter_closers.last() == Some(&delimiter) =>
@@ -111,7 +101,6 @@ impl<'source> CodeScanner<'source> {
                     head_depth: self.moth_delimiter_closers.len(),
                     in_body: false,
                     body_mode: TemplateBodyMode::Normal,
-                    catch: BracketHeadCatch::default(),
                 });
             }
             b']' => {
@@ -122,10 +111,7 @@ impl<'source> CodeScanner<'source> {
                 }
             }
             b':' => {
-                let after_else = self.previous_moth_else;
-                if let Some(frame) = self.ungrouped_template_head_mut()
-                    && !frame.catch.owns_colon(after_else)
-                {
+                if let Some(frame) = self.ungrouped_template_head_mut() {
                     frame.in_body = true;
                     self.dependency_state = DependencyHighlightState::None;
                 }
@@ -232,7 +218,7 @@ impl<'source> CodeScanner<'source> {
 
             // Word-level contract-list transitions.
             match word {
-                "case" | "into" => self.reset_declaration_context(),
+                "case" | "when" | "into" => self.reset_declaration_context(),
                 "type" => {
                     self.generic_declaration = true;
                     self.contract_state = ContractState::None;
@@ -737,12 +723,11 @@ impl<'source> CodeScanner<'source> {
     }
 }
 
-/// Listings follow accepted syntax ahead of the compiler's grammar cutover.
-/// Keep this delta local so presentation cannot change source-name reservation.
+/// Listings highlight region placement ahead of its grammar and channel types independently of
+/// declaration lookup. All other words use the shared lexical inventory.
 fn final_moth_word_class(word: &str) -> Option<SourceWordClass> {
     match word {
-        "case" | "into" | "select" | "through" => Some(SourceWordClass::Keyword),
-        "async" | "yield" | "checked" => None,
+        "into" => Some(SourceWordClass::Keyword),
         "Channel" | "ChannelReader" | "ChannelWriter" => Some(SourceWordClass::BuiltinType),
         _ => classify_source_word(word).map(|word| word.class()),
     }

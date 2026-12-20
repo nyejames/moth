@@ -1,16 +1,16 @@
 Link = |items [I32]|
 
 ping {depth I32, holder ~Link  -> Link?:
-    if depth > 0:
+    if depth > 0 {
         return pong(depth - 1, ~holder)
-    ;
+    }
     return none
 }
 
 pong {depth I32, holder ~Link  -> Link?:
-    if depth is 1:
+    if depth is 1 {
         return holder
-    ;
+    }
     return ping(depth, ~holder)
 }
 
@@ -23,9 +23,9 @@ relay {holder ~Link, next [I32], depth I32  -> Link?:
 run {depth I32  -> I32:
     holder ~= Link([0])
     written ~= 0
-    if relay(~holder, [4, 5, 6], depth) is |value|:
+    if relay(~holder, [4, 5, 6], depth) is |value| {
         ~written = value.items.length()
-    ;
+    }
     return written * 10 + holder.items.length()
 }
 

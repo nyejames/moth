@@ -10,9 +10,9 @@ replace {holder ~Holder  -> Bool:
 
 later_key {holder ~Holder  -> I32:
     changed = replace(~holder)
-    if changed:
+    if changed {
         return 2
-    ;
+    }
     return -1
 }
 
@@ -37,13 +37,13 @@ probe {  -> String, Error!:
     disjoint ~= Holder(0, [0])
     retained ~= Retained(source.items, later_key(~disjoint), source.items)
     ~retained.items.push(7)
-    return if choice is:
-        Captured(before, snapshot, after) => then [:record=[record.before]/[record.snapshot.length()]/[record.after] choice=[before]/[snapshot.length()]/[after] list=[first]/[second] map=[keyed.contains(true)]/[old_value]/[new_value] retained=[retained.items.length()]/[retained.peer.length()]]
-        Empty => then "empty"
-    ;
+    return if choice {
+        case Captured(before, snapshot, after): then [:record=[record.before]/[record.snapshot.length()]/[record.after] choice=[before]/[snapshot.length()]/[after] list=[first]/[second] map=[keyed.contains(true)]/[old_value]/[new_value] retained=[retained.items.length()]/[retained.peer.length()]]
+        case Empty: then "empty"
+    }
 }
 
-result = probe() catch:
+result = probe() catch {
     then "unexpected failure"
-;
+}
 ~[:[result]]

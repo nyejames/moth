@@ -8,20 +8,20 @@ seed {boxes ~[Box] :
 guard {  -> I32, Error!:
     boxes ~[Box] = []
     seed(~boxes)
-    removed ~= ~boxes.remove(0) catch |err|:
+    removed ~= ~boxes.remove(0) catch |err| {
         return! err
-    ;
+    }
     ~removed.items = [1]
     return 1
 }
 
 probe {  -> I32:
-    status = guard() catch:
+    status = guard() catch {
         return 0
-    ;
-    if status is 0:
+    }
+    if status is 0 {
         return 0
-    ;
+    }
     child ~= [1]
     observer = Box(child)
     ~child.push(2)

@@ -50,13 +50,13 @@ const UNTERMINATED_RECORD_PAGE_SOURCE: &str = "stats #= (a = 1\n";
 const DUPLICATE_LITERAL_PAGE_SOURCE: &str = r#"value ~= "hello"
 result ~= "unset"
 
-if value is:
-    "hello" => ~result = "one"
-    "hello" => ~result = "two"
-    "hello" => ~result = "three"
-    "hello" => ~result = "four"
-    else => ~result = "other"
-;
+if value {
+    case "hello": ~result = "one"
+    case "hello": ~result = "two"
+    case "hello": ~result = "three"
+    case "hello": ~result = "four"
+    else: ~result = "other"
+}
 
 ~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 "#;

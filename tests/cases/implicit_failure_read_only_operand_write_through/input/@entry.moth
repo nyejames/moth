@@ -12,9 +12,9 @@ writer ~= slot
 ~writer = pair.left
 
 holder ~= Holder(0)
-recovered = load() catch |err|:
+recovered = load() catch |err| {
     ~holder.value = err.value
     then 0
-;
+}
 
 ~[: source=[pair.left] alias=[slot] field=[holder.value]]

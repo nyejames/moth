@@ -25,6 +25,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::template::{
     Template, TemplateConstValueKind, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
@@ -362,8 +363,13 @@ pub(crate) fn project_const_template_value(
 
 /// Finish one retained declaration or argument template through ordinary AST
 /// projection. Only calls reached at selected sites enter const execution.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "an initializer uses its caller’s captures while preparing and folding nested templates"
+)]
 pub(crate) fn complete_initializer_template(
     expression: ExprId,
+    captures: &[TemplateFoldBinding],
     builder: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     scope: &ScopeContext,
@@ -382,13 +388,14 @@ pub(crate) fn complete_initializer_template(
     let reference = template.tir_reference;
     let store = scope.template_ir_store.borrow();
     let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+    let paths_in_scope: Vec<_> = captures.iter().map(|binding| binding.path).collect();
     let preparation = super::resolver::prepare_required_template(
         &view,
         builder,
         constants,
         scope,
         TemplatePreparationMode::ConstRequired,
-        &[],
+        &paths_in_scope,
     )?;
     let output = view.root_template()?.output;
     let open_schema = if preparation.facts.has_open_slots
@@ -417,6 +424,7 @@ pub(crate) fn complete_initializer_template(
         let mut context = scope
             .new_tir_fold_context(strings, builder, constants)
             .for_initializer(types, paths);
+        context.bindings.extend_from_slice(captures);
         context.template_output_limits = Some(limits);
         context.template_work = Some(work);
         let mut pattern =
@@ -501,6 +509,7 @@ pub(crate) fn complete_initializer_template(
     let mut fold_context = scope
         .new_tir_fold_context(strings, builder, constants)
         .for_initializer(types, paths);
+    fold_context.bindings.extend_from_slice(captures);
     let (value, provenance, skipped) = if output.constructs_collection() {
         publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?
     } else {

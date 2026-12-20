@@ -1,5 +1,5 @@
 STOPPABLE must:
-    stop |This| -> !
+    stop {This -> !}
 ;
 
 Thing = |

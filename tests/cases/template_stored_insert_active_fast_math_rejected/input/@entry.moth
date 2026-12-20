@@ -1,9 +1,9 @@
 $safe_math
 active {  -> String:
     $fast_math
-    if true:
+    if true {
         insert #String = [in title:[1 + 2]]
-    ;
+    }
     return "selected"
 }
 ~[:[active()]]

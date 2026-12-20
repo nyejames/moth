@@ -79,7 +79,6 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::MISSING_EXPORT_DECLARATION,
         LabelMessageCode::EXTERNAL_IMPORT_SITE,
         LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
-        LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE,
         LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
     ],
     render: None,
@@ -223,10 +222,6 @@ fn label_cases(
         (
             LabelDraftMessage::ScopeOpenerStartsHere,
             "the scope opened here".to_owned(),
-        ),
-        (
-            LabelDraftMessage::EarlierScopeOpenerOnLine,
-            "a scope already opened on this line".to_owned(),
         ),
         (
             LabelDraftMessage::ScopeCloserBeforeThis,

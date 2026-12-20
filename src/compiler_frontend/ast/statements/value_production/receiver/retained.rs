@@ -8,7 +8,7 @@
 //!      retained record keeps the authored inputs and the block's own form so completion re-runs
 //!      the existing constructor, slot inference and closure checks exactly once at the root.
 
-use crate::compiler_frontend::ast::ast_nodes::AstNode;
+use crate::compiler_frontend::ast::ast_nodes::{AstNode, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -27,11 +27,12 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::ast::statements::branching::{
     DeferredMatchBodyReceiver, resume_deferred_match,
 };
+use crate::compiler_frontend::ast::statements::condition_validation::ensure_match_guard_condition;
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits_in_scratch,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
-    ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
+    MatchArm, ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
     finish_pending_option_pattern, finish_retained_pattern,
 };
 use crate::compiler_frontend::ast::statements::value_production::completeness::visit_reachable_then_values;
@@ -49,7 +50,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::block_body::ValueBlockBranchBody;
 use super::block_if::{BlockValueIfFinishInput, finish_block_value_if};
-use super::block_match::{BlockValueMatchFinishInput, finish_block_value_match};
 use super::full_match::{ValueMatchFinishInput, finish_full_value_match};
 
 /// Which value-producing constructor owns one retained block.
@@ -63,22 +63,23 @@ use super::full_match::{ValueMatchFinishInput, finish_full_value_match};
 // second allocation per block.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum DeferredValueBlockForm {
-    /// Block bool `if condition: <then> else <else>`.
+    /// Block or inline Bool predicate (including an ordered decision's first test).
     If {
         condition: StatementExpression,
         then_body: ValueBlockBranchBody,
         else_body: ValueBlockBranchBody,
         generic_request_ranges: IfGenericRequestRanges,
     },
-    /// Block single-predicate match (`if <scrutinee> is <pattern>: <then> else <else>`).
+    /// Inline single-predicate match.
     SinglePredicate {
         scrutinee: StatementExpression,
         /// The committed pattern: ready, or retained until the subject type is selected.
         pattern: DeferredArmPattern,
+        guard: Option<StatementExpression>,
         then_body: ValueBlockBranchBody,
         else_body: ValueBlockBranchBody,
     },
-    /// Full value match (`if <subject> is: <arms> else => ...`) at a closed receiver.
+    /// Full or binary block match at a closed receiver.
     ///
     /// WHY: a pending subject, pattern, guard or arm body keeps the whole match until the body
     ///      root has selected every numeric origin's type; the value finish then runs once through
@@ -330,6 +331,9 @@ fn collect_construct_producers(
         // The deferred loop body is not walked, so a reachable break cannot be ruled out here.
         // Keep the post-loop continuation reachable for producer collection.
         DeferredConstruct::Loop(_) => Ok(ControlFlowExitSummary::FALLS_THROUGH),
+        DeferredConstruct::Scope { body, .. } => {
+            collect_deferred_body_producers(body, state, expressions, constants, slots)
+        }
     }
 }
 
@@ -490,6 +494,7 @@ pub(crate) fn complete_deferred_value_block<'env>(
         DeferredValueBlockForm::SinglePredicate {
             scrutinee,
             pattern,
+            guard,
             then_body,
             else_body,
         } => {
@@ -540,14 +545,30 @@ pub(crate) fn complete_deferred_value_block<'env>(
                 services.type_interner.environment(),
             )?;
 
+            let guard = match guard {
+                Some(guard) => {
+                    let guard = completion.resolve_statement_expression(guard)?;
+                    let services = completion.session_services();
+                    ensure_match_guard_condition(
+                        services.expression_builder.view_owned(guard)?,
+                        services.type_interner.environment(),
+                    )?;
+                    Some(guard.id())
+                }
+                None => None,
+            };
             let then_body = resolve_branch_body(then_body, own_contract, completion)?;
             let else_body = resolve_branch_body(else_body, own_contract, completion)?;
             let services = completion.session_services();
-            finish_block_value_match(BlockValueMatchFinishInput {
+            finish_full_value_match(ValueMatchFinishInput {
                 scrutinee: scrutinee.id(),
-                pattern,
-                then_body,
-                else_body,
+                arms: vec![MatchArm {
+                    pattern,
+                    guard,
+                    body: then_body,
+                }],
+                default: Some(else_body),
+                exhaustiveness: MatchExhaustiveness::HasDefault,
                 span,
                 expected_result_type_ids,
                 receiver_kind,

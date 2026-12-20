@@ -5,7 +5,7 @@ make_err {msg String  -> Response:
 }
 
 result = make_err("bad")
-if result is:
-    Success => io.line("ok")
-    Err(message) => io.line("err")
-;
+if result {
+    case Success: io.line("ok")
+    case Err(message): io.line("err")
+}

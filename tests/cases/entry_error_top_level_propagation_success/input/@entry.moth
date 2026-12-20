@@ -1,16 +1,16 @@
 load_name {missing Bool  -> String, Error!:
-    if missing:
+    if missing {
         return! Error("Missing name")
-    ;
+    }
     return "Priya"
 }
 
 name = load_name(false)!
 ~[: Hello [name]]
 
-nested_name = if name is "Priya":
+nested_name = if name is "Priya" {
     then load_name(false)!
-else
+else:
     then "fallback"
-;
+}
 ~[: Nested hello [nested_name]]

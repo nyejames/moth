@@ -10,9 +10,9 @@ metric ~MetricHandle = create_metric("alpha", 7)
 set_metric_value(~metric, 21)
 
 direct_label = metric_label(metric)
-fallback_label = load_metric_label("") catch:
+fallback_label = load_metric_label("") catch {
     then "metric:missing"
-;
+}
 
 summary = fmt.join_label("external-js", direct_label)
 emphasized = fmt.emphasize(fallback_label)

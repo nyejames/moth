@@ -1,6 +1,6 @@
 -- A value-producing branch that falls through without producing or terminating.
-value = if true:
+value = if true {
     io.line("side effect")
-else
+else:
     then 0
-;
+}

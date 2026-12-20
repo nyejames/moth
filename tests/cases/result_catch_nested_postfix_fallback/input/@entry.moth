@@ -7,13 +7,13 @@ outer {  -> I32, Error!:
 }
 
 recover {  -> I32, Error!:
-    return outer() catch:
+    return outer() catch {
         then inner()!
-    ;
+    }
 }
 
-value = recover() catch:
+value = recover() catch {
     then 0
-;
+}
 
 io.line([: [value]])

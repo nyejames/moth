@@ -18,9 +18,9 @@ CustomFailure = |
 |
 
 ready_custom {fail Bool  -> I32, CustomFailure!:
-    if fail:
+    if fail {
         return! CustomFailure(marker = 9)
-    ;
+    }
     return 5
 }
 

@@ -413,7 +413,7 @@ fn fixed_char_constructions_count_decoded_unicode_scalars() {
 
 #[test]
 fn fixed_ordered_construction_folds_bounded_ranges_and_const_spreads() {
-    let source = "prefix #[I32] = [4, 5]\nitems #[5 I32] = [..prefix, loop 4 to & 0 by -2 |i|:[i]]\nresult = items\n";
+    let source = "prefix #[I32] = [4, 5]\nitems #[5 I32] = [..prefix, loop 4 through 0 by -2 |i|:[i]]\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(
         &ast.const_values,

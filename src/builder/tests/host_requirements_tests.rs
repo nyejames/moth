@@ -41,9 +41,9 @@ const FALLIBLE_IMPORT_FACADE_SOURCE: &str = "\
 
 $export
 update {text String  -> I32, Error!:
-    if has_prefix(text, \"pre\"):
+    if has_prefix(text, \"pre\") {
         return load()!
-    ;
+    }
     return 0
 }
 ";
@@ -942,7 +942,7 @@ fn a_binding_reached_from_the_facade_and_a_linked_module_appears_once() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/game score\n@builder/test/platform has_prefix\n\n$export\nupdate {text String  -> Bool:\n    if has_prefix(text, \"pre\"):\n        return score()\n    ;\n    return false\n}\n",
+            "@builder/test/game score\n@builder/test/platform has_prefix\n\n$export\nupdate {text String  -> Bool:\n    if has_prefix(text, \"pre\") {\n        return score()\n    }\n    return false\n}\n",
         )])
         .expect("the facade and a linked module may reach the same binding");
 

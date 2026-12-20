@@ -8,7 +8,13 @@ Unresolved **formal audit** findings only. The evidence and triage decision live
 
 ## Audits in progress
 
-None.
+- [AUD-0196: Braced control flow — Diagnostics](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md)
+- [AUD-0197: Braced control flow — Performance](./audits/open_audits/AUD-0197-braced-control-flow-performance.md)
+- [AUD-0198: Braced control flow — Redundancy](./audits/open_audits/AUD-0198-braced-control-flow-redundancy.md)
+- [AUD-0199: Braced control flow — Tests](./audits/open_audits/AUD-0199-braced-control-flow-tests.md)
+- [AUD-0200: Braced control flow — Style](./audits/open_audits/AUD-0200-braced-control-flow-style.md)
+- [AUD-0201: Braced control flow — Comments](./audits/open_audits/AUD-0201-braced-control-flow-comments.md)
+- [AUD-0202: Braced control flow — Documentation](./audits/open_audits/AUD-0202-braced-control-flow-documentation.md)
 
 ## Candidate findings
 

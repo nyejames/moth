@@ -5,10 +5,10 @@ bump {target ~U8, amount U16  -> U8:
 
 kept ~U8 = 200
 code ~U32 = 0
-recovered = bump(~kept, 100) catch |err|:
+recovered = bump(~kept, 100) catch |err| {
     ~code = copy err.code
     then copy kept
-;
+}
 
 exact_target ~U8 = 200
 exact = bump(~exact_target, 50) catch then 0

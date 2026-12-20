@@ -33,7 +33,6 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::style_directives::StyleDirectiveArgumentValue;
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
 
 #[path = "language_profiles.rs"]
@@ -214,7 +213,6 @@ struct CodeScanner<'source> {
     expected_word_role: Option<ExpectedWordRole>,
     dependency_state: DependencyHighlightState,
     template_frames: Vec<TemplateFrame>,
-    previous_moth_else: bool,
 }
 
 impl<'source> CodeScanner<'source> {
@@ -232,7 +230,6 @@ impl<'source> CodeScanner<'source> {
             expected_word_role: None,
             dependency_state: DependencyHighlightState::None,
             template_frames: Vec::new(),
-            previous_moth_else: false,
         }
     }
 
@@ -241,19 +238,11 @@ impl<'source> CodeScanner<'source> {
             if self.skip_template_body_text() {
                 continue;
             }
-            let start = self.index;
-            let byte = self.bytes[start];
+            let byte = self.bytes[self.index];
             if byte.is_ascii() {
                 self.scan_ascii_byte(byte, output);
             } else {
                 self.scan_non_ascii_scalar(output);
-            }
-            if !self.template_frames.is_empty()
-                && (byte == b'e' || self.previous_moth_else)
-                && !byte.is_ascii_whitespace()
-                && !self.bytes[start..self.index].starts_with(b"--")
-            {
-                self.previous_moth_else = &self.source[start..self.index] == "else";
             }
         }
 
@@ -371,17 +360,12 @@ impl<'source> CodeScanner<'source> {
 
                     // Commas continue conformance lists but end a generic bound list.
                     if byte == b',' {
-                        self.observe_bracket_head_catch(TokenTag::COMMA);
                         self.transition_after_comma();
                         self.continue_dependency_after_comma();
                         self.expected_word_role = None;
                         self.index += 1;
                         return;
                     }
-                    if byte == b';' {
-                        self.observe_bracket_head_catch(TokenTag::END);
-                    }
-
                     if byte == b'$' && self.moth_directive_starts_here() {
                         self.scan_moth_directive(output);
                         return;
@@ -488,11 +472,6 @@ impl<'source> CodeScanner<'source> {
         word_end: usize,
     ) -> Option<CodeHighlightRole> {
         if self.language == CodeLanguage::Moth {
-            match word {
-                "catch" => self.observe_bracket_head_catch(TokenTag::CATCH),
-                "then" => self.observe_bracket_head_catch(TokenTag::THEN),
-                _ => {}
-            }
             self.moth_word_role(word, word_end)
         } else {
             self.non_moth_word_role(word, word_start, word_end)

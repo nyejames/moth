@@ -6,6 +6,6 @@ load_name {  -> String, NameError!:
     return! NameError("Missing name")
 }
 
-if true:
+if true {
     name = load_name()!
-;
+}

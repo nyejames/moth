@@ -2,9 +2,9 @@ logo #= @assets/logo.svg
 home #= @/
 
 flag {value Bool  -> I32:
-    if value:
+    if value {
         return 1
-    ;
+    }
     return 0
 }
 

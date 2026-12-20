@@ -5,9 +5,9 @@ fast_op {value I32  -> I32:
 
 $safe_math
 probe {value I32  -> I32:
-    loop false:
+    loop false {
         marker I32 = fast_op(value)
-    ;
+    }
     return 0
 }
 

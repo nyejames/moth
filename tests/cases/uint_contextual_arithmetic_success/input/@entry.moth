@@ -70,11 +70,11 @@ with_default {value U32 = 1 + 2  -> U32:
 }
 
 branch_text {flag Bool  -> U32:
-    result U32 = if flag:
+    result U32 = if flag {
         then 1 + 2
-    else
+    else:
         then 3 + 4
-    ;
+    }
     return result
 }
 
@@ -150,13 +150,13 @@ optional_payload U32? = 1 + 2
 optional_text String = if optional_payload is |payload| then [:[payload]] else "none"
 point Point = Point(x = 1 + 2)
 elements [U32] = [1 + 2]
-element_value U32 = elements.get(0) catch:
+element_value U32 = elements.get(0) catch {
     then 0
-;
+}
 keyed [String = U32] = [ "a" = 1 + 2 ]
-keyed_value U32 = keyed.get("a") catch:
+keyed_value U32 = keyed.get("a") catch {
     then 0
-;
+}
 missing U32 = elements.get(5) catch then 4 + 5
 call_peer = call_peer_text()
 amount Dec2 = 1.5
@@ -166,9 +166,9 @@ float_from_uint F64 = cast peer
 rendered = render_uint_text(peer)
 matched_text ~= ""
 m U32 = 5
-if m is:
-    5 => ~matched_text = "five"
-    else => ~matched_text = "other"
-;
+if m {
+    case 5: ~matched_text = "five"
+    else: ~matched_text = "other"
+}
 
 ~[:uint context count=[count] large=[large] grouped=[grouped] right=[from_right] left=[from_left] power-group=[power_group] power-right=[power_right] power-left=[power_left] intdiv=[int_div] rem=[remainder] mixed-left=[mixed_left] mixed-right=[mixed_right] div=[real_div] acc=[accumulate] scaled=[scaled] powered=[powered] peer-left=[peer_left] peer-right=[peer_right] peer-group-right=[peer_group_right] peer-product=[peer_product] peer-typed-inner=[peer_typed_inner] received-typed-inner=[received_typed_inner] typed-inner=[typed_inner] received-inner=[received_inner] same=[comparison] ordered=[ordered] power-typed=[power_typed] concrete=[concrete_argument] explicit=[explicit_return] default=[omitted_default] branch=[branch_true]/[branch_false] split=[split_first]/[split_second] mutable=[mutable_assign] optional=[optional_text] point=[point.x] element=[element_value] keyed=[keyed_value] missing=[missing] call-peer=[call_peer] dec-power=[dec_uint_power] decmix=[decmix] float=[float_from_uint] rendered=[rendered] match=[matched_text]]

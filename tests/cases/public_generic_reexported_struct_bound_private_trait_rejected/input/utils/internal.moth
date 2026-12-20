@@ -1,5 +1,5 @@
 LOCAL_DISPLAY must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 Box type T is LOCAL_DISPLAY = |

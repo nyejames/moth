@@ -4,11 +4,11 @@ public_fn {  -> String:
 }
 
 PRIVATE_ONE must:
-    a |This| -> String
+    a {This -> String}
 ;
 
 PRIVATE_TWO must:
-    b |This| -> String
+    b {This -> String}
 ;
 
 PRIVATE_ONE must not PRIVATE_TWO

@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::ast_nodes::{
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::assertion_message_effects::assertion_condition_is_statically_true;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
-use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand_mut,
@@ -245,8 +245,49 @@ pub(crate) fn complete_numeric_body(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<Vec<AstNode>, ExpressionParseError> {
-    // The session runs for every root: a domain can hold taken template intakes even when no
-    // binding row survived, so no entry-list shortcut may bypass intake completion.
+    with_numeric_completion(
+        DeferredExpressionServices {
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        },
+        |completion| completion.resolve_draft(draft),
+    )
+}
+
+/// Complete the whole initializer of an independent declaration using the same retained
+/// expression and body-root owners as a callable.
+pub(crate) fn complete_numeric_initializer(
+    deferral: NumericDeferral,
+    services: DeferredExpressionServices<'_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let NumericDeferral {
+        items,
+        expected,
+        value_mode,
+        suffix,
+        ..
+    } = deferral;
+    with_numeric_completion(services, |completion| {
+        completion.complete_items_with_suffix(items, expected, &value_mode, suffix)
+    })
+}
+
+fn with_numeric_completion<T>(
+    services: DeferredExpressionServices<'_, '_>,
+    finish: impl FnOnce(&mut Completion<'_, '_>) -> Result<T, ExpressionParseError>,
+) -> Result<T, ExpressionParseError> {
+    let DeferredExpressionServices {
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = services;
     let state = context.numeric_construction_handle();
     let binding_count = state.borrow().bindings().len();
     let continuation_count = state.borrow().continuation_count();
@@ -266,7 +307,12 @@ pub(crate) fn complete_numeric_body(
         protected_typed_errors: false,
         resolved_value_slots: Vec::new(),
     };
-    let result = completion.run(draft);
+    let result = (|| {
+        completion.prepare()?;
+        let result = finish(&mut completion)?;
+        completion.prove_capacities()?;
+        Ok(result)
+    })();
     // No origin, recipe, pending ID, forward producer or suspended check may outlive the body
     // boundary, on success or on failure.
     completion.state.borrow_mut().release();
@@ -394,14 +440,16 @@ fn invalid_template_intake(message: &str) -> ExpressionParseError {
 }
 
 impl Completion<'_, '_> {
-    fn run(&mut self, draft: BodyDraft) -> Result<Vec<AstNode>, ExpressionParseError> {
+    fn prepare(&mut self) -> Result<(), ExpressionParseError> {
         self.link_alias_classes()?;
         self.state
             .borrow_mut()
             .apply_template_literal_constraints(self.type_interner.environment());
         self.resolve_bindings()?;
-        self.complete_template_intakes()?;
-        let nodes = self.resolve_draft(draft)?;
+        self.complete_template_intakes()
+    }
+
+    fn prove_capacities(&mut self) -> Result<(), ExpressionParseError> {
         // Keep operand diagnostics from replay ahead of any whole-construction bound error.
         let pending = self.state.borrow_mut().take_capacity_proofs();
         for reference in pending {
@@ -431,7 +479,7 @@ impl Completion<'_, '_> {
                     .set_capacity_bound(reference.root, bound)?;
             }
         }
-        Ok(nodes)
+        Ok(())
     }
 
     /// Splice the root body's draft in authored order, pulling each retained position on demand.
@@ -1766,6 +1814,13 @@ impl Completion<'_, '_> {
         construct: DeferredConstruct,
     ) -> Result<Vec<AstNode>, ExpressionParseError> {
         match construct {
+            DeferredConstruct::Scope { body, span } => Ok(vec![AstNode {
+                scope: body.scope,
+                kind: NodeKind::LexicalScope {
+                    body: self.resolve_deferred_body(body)?,
+                },
+                span: Some(span),
+            }]),
             DeferredConstruct::If(deferred) => self.finish_if(*deferred),
             DeferredConstruct::Match(deferred) => self.finish_match(*deferred),
             DeferredConstruct::Loop(deferred) => self.finish_loop(*deferred),

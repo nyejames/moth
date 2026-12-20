@@ -21,8 +21,8 @@ runtime_retained_values {text String -> String:
     ~list.push(text)
 
     map ~[I32 = String] = [0 = text]
-    ~map.set(1, text) catch:
-    ;
+    ~map.set(1, text) catch {
+    }
     graph = Retained(text, list, map)
     cloned ~= copy graph
     ~cloned.text.push('!')
@@ -38,19 +38,19 @@ constant #{start String -> String:
     edit ~= box.text
     original = copy edit
     ~edit.push('!')
-    ~edit.set(1, '🙂') catch:
-    ;
+    ~edit.set(1, '🙂') catch {
+    }
     removed = ~edit.remove(2) catch then '?'
     view = box.text
-    ~edit.set(99, 'X') catch:
-    ;
+    ~edit.set(99, 'X') catch {
+    }
     bad = ~edit.remove(99) catch then '-'
     item = view.get(1) catch then '?'
     missing = view.get(99) catch then '-'
     scanned ~= ""
-    loop view |scalar|:
+    loop view |scalar| {
         ~scanned.push(scalar)
-    ;
+    }
     return [:[scanned]/[item]/[missing]/[removed]/[bad]/[original]/[view.length()]]
 }
 
@@ -59,19 +59,19 @@ runtime {start String -> String:
     edit ~= box.text
     original = copy edit
     ~edit.push('!')
-    ~edit.set(1, '🙂') catch:
-    ;
+    ~edit.set(1, '🙂') catch {
+    }
     removed = ~edit.remove(2) catch then '?'
-    ~edit.set(99, 'X') catch:
-    ;
+    ~edit.set(99, 'X') catch {
+    }
     bad = ~edit.remove(99) catch then '-'
     current = box.text
     item = current.get(1) catch then '?'
     missing = current.get(99) catch then '-'
     reverse ~= ""
-    loop current by -2 |scalar|:
+    loop current by -2 |scalar| {
         ~reverse.push(scalar)
-    ;
+    }
     return [:[current]/[item]/[missing]/[removed]/[bad]/[original]/[current.length()]/[reverse]]
 }
 
@@ -100,10 +100,10 @@ through_body String = [:[fixed]]
 keys ~[String = I32] = [letters = 1]
 lookup = keys.get(through_spread) catch then -1
 before = lookup + 0
-~keys.set(through_body, 2) catch:
-;
-~keys.set("new", 3) catch:
-;
+~keys.set(through_body, 2) catch {
+}
+~keys.set("new", 3) catch {
+}
 after = keys.get("A🙂é") catch then -1
 new = keys.get("new") catch then -1
 absent = keys.get("missing") catch then -1
@@ -192,9 +192,9 @@ runtime_writer {source String -> String:
     return [:[cloned.left]/[cloned.right]/[source]]
 }
 fallible_pass {text String, success Bool -> String, Error!:
-    if success:
+    if success {
         return text
-    ;
+    }
     return! Error("boom")
 }
 fallible_return {text String, success Bool -> String:
@@ -232,10 +232,10 @@ runtime_optional_result {input String -> String, String?:
     return source, source
 }
 fallible_optional_result {input String, succeeds Bool -> String, String?, Error!:
-    if succeeds:
+    if succeeds {
         source = [..input]
         return source, source
-    ;
+    }
     return! Error("missing")
 }
 aliased_return {input String -> String, Box:
@@ -281,16 +281,16 @@ const_match #{-> String:
     text ~= "a"
     ~text.push('b')
     present String? = text
-    direct = if text is:
-        "ab" => then "live"
-        "a" => then "stale"
-        else => then "unexpected"
-    ;
-    optional = if present is:
-        "ab" => then "live"
-        "a" => then "stale"
-        else => then "unexpected"
-    ;
+    direct = if text {
+        case "ab": then "live"
+        case "a": then "stale"
+        else: then "unexpected"
+    }
+    optional = if present {
+        case "ab": then "live"
+        case "a": then "stale"
+        else: then "unexpected"
+    }
     return [:[direct]/[optional]]
 }
 empty_child {-> Bool:
@@ -351,44 +351,44 @@ const_nested_returns #{seed String -> String:
 }
 runtime_builtin_error {index I32 -> Bool:
     available = "A"
-    value = available.get(index) catch |error|:
+    value = available.get(index) catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_builtin_error #{index I32 -> Bool:
     available = "A"
-    value = available.get(index) catch |error|:
+    value = available.get(index) catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 runtime_cast_error {text String -> Bool:
-    value I32 = cast text catch |error|:
+    value I32 = cast text catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_cast_error #{text String -> Bool:
-    value I32 = cast text catch |error|:
+    value I32 = cast text catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 runtime_error_write_through {index I32 -> Bool:
-    value = "A".get(index) catch |error|:
+    value = "A".get(index) catch |error| {
         box ~= Box("old")
         writer ~= box.text
         ~writer = error.message
@@ -396,11 +396,11 @@ runtime_error_write_through {index I32 -> Bool:
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_error_write_through #{index I32 -> Bool:
-    value = "A".get(index) catch |error|:
+    value = "A".get(index) catch |error| {
         box ~= Box("old")
         writer ~= box.text
         ~writer = error.message
@@ -408,7 +408,7 @@ const_error_write_through #{index I32 -> Bool:
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 KeyGraph = |text String, table [String = I32]|

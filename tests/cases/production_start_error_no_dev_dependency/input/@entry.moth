@@ -1,7 +1,7 @@
 load_name {missing Bool  -> String, Error!:
-    if missing:
+    if missing {
         return! Error(message = "<private startup message>", code = 0)
-    ;
+    }
     return "Priya"
 }
 

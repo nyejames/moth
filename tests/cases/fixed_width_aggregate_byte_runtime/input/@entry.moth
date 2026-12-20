@@ -12,10 +12,10 @@ Box type T = |
 |
 
 read_amount {item Reading  -> I16:
-    if item is:
-        Sample(value) => return value
-        Empty => return 0
-    ;
+    if item {
+        case Sample(value): return value
+        case Empty: return 0
+    }
 }
 
 make_byte_values {raw Byte, other Byte  -> [Byte], U8:

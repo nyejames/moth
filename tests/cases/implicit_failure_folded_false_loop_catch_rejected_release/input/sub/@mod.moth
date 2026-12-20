@@ -4,8 +4,8 @@ flaky type T {value T, divisor I32  -> I32:
 
 $export
 probe {value I32  -> I32:
-    loop false:
+    loop false {
         dead I32 = flaky(value, 2) catch then 0
-    ;
+    }
     return 1
 }

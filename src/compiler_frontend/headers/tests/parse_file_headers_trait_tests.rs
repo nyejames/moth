@@ -5,9 +5,9 @@ use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMe
 fn trait_declaration_headers_parse_requirement_shells() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "DISPLAYABLE must:\n\
-             display |This| -> String\n\
-             reset |~This|\n\
-             copy_value |This, other This| -> This\n\
+             display {This -> String}\n\
+             reset {~This}\n\
+             copy_value {This, other This -> This}\n\
          ;\n",
     );
 
@@ -136,7 +136,7 @@ fn uint_conformance_header_parses_as_builtin_trait_conformance() {
 #[test]
 fn trait_requirement_rejects_lowercase_this_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |this|\n;\n",
+        "BAD must:\n    wrong {this}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -152,7 +152,7 @@ fn trait_requirement_rejects_lowercase_this_receiver() {
 #[test]
 fn trait_requirement_rejects_missing_this_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |value I32|\n;\n",
+        "BAD must:\n    wrong {value I32}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -170,7 +170,7 @@ fn trait_requirement_rejects_missing_this_receiver() {
 #[test]
 fn trait_requirement_rejects_mutable_this_after_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, ~This|\n;\n",
+        "BAD must:\n    wrong {This, ~This}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -188,7 +188,7 @@ fn trait_requirement_rejects_mutable_this_after_receiver() {
 #[test]
 fn trait_requirement_rejects_composed_this_type_forms() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, values [This]|\n;\n",
+        "BAD must:\n    wrong {This, values [This]}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -205,7 +205,7 @@ fn trait_requirement_rejects_composed_this_type_forms() {
 #[test]
 fn trait_requirement_rejects_method_bodies_and_reversed_mutability() {
     let method_body_result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This|:\n        return \"bad\"\n    ;\n;\n",
+        "BAD must:\n    wrong {This:\n        return \"bad\"\n    }\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -219,7 +219,7 @@ fn trait_requirement_rejects_method_bodies_and_reversed_mutability() {
     }));
 
     let reversed_mutability_result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This ~|\n;\n",
+        "BAD must:\n    wrong {This ~}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -458,7 +458,7 @@ fn trait_scope_layout_accepts_inline_and_multiline_closers() {
         ("inline empty marker trait", "MARKER must:;\n"),
         (
             "inline trait requirement",
-            "MARKER must: name |This| -> String;\n",
+            "MARKER must: name {This -> String};\n",
         ),
         ("multiline empty marker trait", "MARKER must:\n;\n"),
     ];
@@ -472,7 +472,7 @@ fn trait_scope_layout_accepts_inline_and_multiline_closers() {
 
 #[test]
 fn multiline_trait_closer_after_a_requirement_reports_the_closer_and_must_colon() {
-    let source = "MARKER must:\n    name |This| -> String;\n";
+    let source = "MARKER must:\n    name {This -> String};\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 

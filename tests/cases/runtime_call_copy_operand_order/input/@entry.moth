@@ -14,18 +14,18 @@ inspect_reversed {next_length I32, old Holder  -> String:
 }
 
 inspect_optional {old Holder?, next_length I32  -> String:
-    length = if old is |value|:
+    length = if old is |value| {
         then value.items.length()
-    else
+    else:
         then -1
-    ;
+    }
     return [:old=[length] new=[next_length]]
 }
 
 inspect_fallible {old Holder, next_length I32  -> String, Error!:
-    if next_length is 0:
+    if next_length is 0 {
         return! Error("empty")
-    ;
+    }
     return inspect(old, next_length)
 }
 
@@ -53,9 +53,9 @@ probe {  -> String:
     reversed ~= Holder([1, 2])
     after = inspect(next_length = replace(~reversed), old = copy reversed)
     fallible_holder ~= Holder([1, 2])
-    fallible = inspect_fallible(copy fallible_holder, replace(~fallible_holder)) catch:
+    fallible = inspect_fallible(copy fallible_holder, replace(~fallible_holder)) catch {
         then "error"
-    ;
+    }
     same_call_holder ~= Holder([1, 2])
     same_call = inspect_and_push(copy same_call_holder.items, ~same_call_holder.items)
     trace ~= 0

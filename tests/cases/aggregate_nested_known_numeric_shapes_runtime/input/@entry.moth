@@ -8,19 +8,19 @@ Packet = |
 |
 
 read_packet {packet Packet  -> String:
-    first_row = packet.rows.get(0) catch:
+    first_row = packet.rows.get(0) catch {
         then [0]
-    ;
-    row_value = first_row.get(0) catch:
+    }
+    row_value = first_row.get(0) catch {
         then 0
-    ;
-    name_value = packet.names.get("max") catch:
+    }
+    name_value = packet.names.get("max") catch {
         then 0
-    ;
-    maybe_count = if packet.maybe is:
-        |items| => then items.length()
-        none => then 0
-    ;
+    }
+    maybe_count = if packet.maybe {
+        case |items|: then items.length()
+        case none: then 0
+    }
     row_count = packet.rows.length()
     name_count = packet.names.length
     return [:row=[row_value] rows=[row_count] name=[name_value] names=[name_count] maybe=[maybe_count]]

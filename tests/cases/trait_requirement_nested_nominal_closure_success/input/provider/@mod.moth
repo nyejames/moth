@@ -1,6 +1,6 @@
 $export
 BOX_SOURCE must:
-    boxed |This| -> Box of Helper
+    boxed {This -> Box of Helper}
 ;
 
 $export

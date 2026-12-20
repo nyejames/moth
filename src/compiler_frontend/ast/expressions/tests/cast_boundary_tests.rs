@@ -365,9 +365,9 @@ parse_count {text String  -> I32, Error!:
 fn constant_receiver_keeps_successful_foldable_cast_catch() {
     let (ast, _, _) = parse_single_file_ast(
         r#"
-value I32 = cast "42" catch:
+value I32 = cast "42" catch {
     then 0
-;
+}
 "#,
     );
     let body = start_function_body(&ast);
@@ -389,9 +389,9 @@ fn concrete_fallible_cast_rejects_removed_bang_even_with_recovery() {
     assert_invalid_cast(
         r#"
 parse_count {text String  -> I32, Error!:
-    return cast! text catch:
+    return cast! text catch {
         then 0
-    ;
+    }
 }
 "#,
         InvalidCastReason::CastPropagationRemoved,

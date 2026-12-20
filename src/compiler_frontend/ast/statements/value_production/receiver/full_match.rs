@@ -1,22 +1,21 @@
-//! Full value-producing match parser.
-//!
-//! WHAT: parses `if <scrutinee> is: <arms> else => ...` at a closed receiver.
-//! WHY: reuses the statement match parser (`parse_match_block`) under an active
-//! value target so arms can contain `then` statements; this module does not own
-//! statement match parsing itself.
+//! Closed value receivers for subject matches, pattern branches and ordered decisions.
 
+use super::block_body::{ParsedValueBlockBodies, ValueBlockBranchBody};
+use super::block_if::finish_parsed_block_value_if;
 use super::emit_collected_warnings;
 use super::result_type::infer_value_match_result_type;
 use super::retained::{DeferredValueBlock, DeferredValueBlockForm, RetainedValueBlock};
-use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::statements::branching::{ParsedMatchBlock, parse_match_block};
-use crate::compiler_frontend::ast::statements::match_headers::parse_scrutinee_until_is;
+use crate::compiler_frontend::ast::statements::branching::{
+    ParsedBinaryDecision, ParsedMatchBlock, build_predicate_match, parse_binary_decision,
+    parse_match_block, parse_ordered_decision,
+};
+use crate::compiler_frontend::ast::statements::if_headers::ParsedPredicateHeader;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
 use crate::compiler_frontend::ast::statements::value_production::completeness::validate_value_match_completeness;
 use crate::compiler_frontend::ast::statements::value_production::expression_build::build_value_match_expression;
@@ -25,15 +24,11 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueReceiverKind,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidControlFlowStatementReason,
-};
+use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 /// Full value matches recurse into statement match bodies, so their result retains internal
 /// frozen-token-table failures for the expression parser boundary.
@@ -52,12 +47,17 @@ pub(super) struct ValueMatchParseInput<'a, 'b, 'tokens> {
     pub(super) path_fork: &'a mut PathInternerFork,
 }
 
-/// Parses a full value-producing match at a closed receiver.
-///
-/// WHAT: parses the scrutinee, consumes `is`, delegates to `parse_match_block`,
-/// validates completeness, infers the result type, and builds the expression.
+pub(super) enum ValueMatchHead {
+    Subject,
+    Ordered,
+    Binary,
+}
+
+/// Body grammar is independent of the result receiver. Keep all authored bodies on the
+/// receiver's value target, even if a predicate can later be specialised at compile time.
 pub(super) fn parse_value_match_at_receiver(
     input: ValueMatchParseInput<'_, '_, '_>,
+    head: ValueMatchHead,
 ) -> FullMatchResult<ParsedReceiverValue> {
     let ValueMatchParseInput {
         token_stream,
@@ -71,44 +71,109 @@ pub(super) fn parse_value_match_at_receiver(
         path_fork,
     } = input;
 
-    let scrutinee_context =
-        context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?;
-    let scrutinee = parse_scrutinee_until_is(
-        token_stream,
-        &scrutinee_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-
-    if token_stream.current_tag() != TokenTag::IS {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-    token_stream.advance();
-
-    let receiver_kind = target.receiver_kind;
-    let expected_result_type_ids = target.result_type_ids.clone();
-    let needs_slot_inference = target.needs_slot_inference();
     let mut warnings = DiagnosticBag::new();
-    let parsed_match = parse_match_block(
-        scrutinee,
-        token_stream,
-        context,
-        &context.kind,
-        type_interner,
-        expression_builder,
-        const_values,
-        &mut warnings,
-        Some(target.clone()),
-        string_table,
-        path_fork,
-    )?;
+    let parsed_match = match head {
+        ValueMatchHead::Subject => parse_match_block(
+            token_stream,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            &mut warnings,
+            Some(target.clone()),
+            string_table,
+            path_fork,
+        )?,
+        ValueMatchHead::Binary => {
+            let ParsedBinaryDecision {
+                predicate,
+                then_body,
+                else_body,
+                requests,
+            } = parse_binary_decision(
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                &mut warnings,
+                Some(target.clone()),
+                string_table,
+                path_fork,
+            )?;
+            let else_body = else_body.ok_or_else(|| {
+                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "a binary value decision completed without its required fallback",
+                )
+            })?;
+            match predicate {
+                ParsedPredicateHeader::Bool(condition) => {
+                    emit_collected_warnings(context, warnings);
+                    return finish_parsed_block_value_if(
+                        condition,
+                        ParsedValueBlockBodies {
+                            then_body: ValueBlockBranchBody::from_deferred(then_body)?,
+                            else_body: ValueBlockBranchBody::from_deferred(else_body)?,
+                            generic_request_ranges: requests.ranges(),
+                        },
+                        target,
+                        span,
+                        expression_builder,
+                        const_values,
+                    );
+                }
+                ParsedPredicateHeader::Pattern(predicate) => build_predicate_match(
+                    predicate.scrutinee,
+                    predicate.pattern,
+                    predicate.guard,
+                    then_body,
+                    else_body,
+                    context.scope,
+                )?,
+            }
+        }
+        ValueMatchHead::Ordered => {
+            let decision = parse_ordered_decision(
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                &mut warnings,
+                Some(target.clone()),
+                string_table,
+                path_fork,
+            )?;
+            let (first, remaining, request_end) = decision.into_first(context)?;
+            let ranges = first.request_ranges(request_end);
+            match first.predicate {
+                ParsedPredicateHeader::Bool(condition) => {
+                    emit_collected_warnings(context, warnings);
+                    return finish_parsed_block_value_if(
+                        condition,
+                        ParsedValueBlockBodies {
+                            then_body: ValueBlockBranchBody::from_deferred(first.body)?,
+                            else_body: ValueBlockBranchBody::from_deferred(remaining)?,
+                            generic_request_ranges: ranges,
+                        },
+                        target,
+                        span,
+                        expression_builder,
+                        const_values,
+                    );
+                }
+                ParsedPredicateHeader::Pattern(predicate) => build_predicate_match(
+                    predicate.scrutinee,
+                    predicate.pattern,
+                    predicate.guard,
+                    first.body,
+                    remaining,
+                    context.scope,
+                )?,
+            }
+        }
+    };
     emit_collected_warnings(context, warnings);
 
     let ready = match parsed_match {
@@ -139,9 +204,9 @@ pub(super) fn parse_value_match_at_receiver(
         default: ready.default,
         exhaustiveness: ready.exhaustiveness,
         span,
-        expected_result_type_ids,
-        receiver_kind,
-        needs_slot_inference,
+        expected_result_type_ids: target.result_type_ids.clone(),
+        receiver_kind: target.receiver_kind,
+        needs_slot_inference: target.needs_slot_inference(),
         expression_builder,
         const_values,
     })

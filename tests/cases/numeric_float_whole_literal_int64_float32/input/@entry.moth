@@ -13,31 +13,31 @@ echo_optional_float {value F32?  -> F32?:
 }
 
 matches_negative_decimal {value F32  -> Bool:
-    if value is:
-        -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case -1.5: return true
+        else: return false
+    }
 }
 
 matches_negative_exponent {value F32  -> Bool:
-    if value is:
-        -15e-1 => return true
-        else => return false
-    ;
+    if value {
+        case -15e-1: return true
+        else: return false
+    }
 }
 
 matches_negative_threshold {value F32  -> Bool:
-    if value is:
-        >= -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case >= -1.5: return true
+        else: return false
+    }
 }
 
 matches_optional_negative_decimal {value F32?  -> Bool:
-    if value is:
-        -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case -1.5: return true
+        else: return false
+    }
 }
 
 return_large_float {  -> F32:

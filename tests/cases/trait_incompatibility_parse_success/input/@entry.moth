@@ -1,9 +1,9 @@
 A must:
-    req |This| -> String
+    req {This -> String}
 ;
 
 B must:
-    req |This| -> String
+    req {This -> String}
 ;
 
 Wrapper = |

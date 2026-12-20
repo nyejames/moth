@@ -3,7 +3,7 @@
 -- step and the addition keeps ordinary semantics. `$safe_math` must still reject the boundary.
 $fast_math $safe_math
 ordinal_walk {start I64, finish I64  -> I64, Error!:
-    loop start to finish |value, ordinal|:
-    ;
+    loop start to finish |value, ordinal| {
+    }
     return start
 }

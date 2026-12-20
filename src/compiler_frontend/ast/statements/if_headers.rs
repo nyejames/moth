@@ -1,521 +1,712 @@
-//! Structural `if` header classification shared by statements, templates and
-//! value receivers.
+//! Structural `if` dispatch and shared Bool/single-pattern predicate parsing.
 //!
-//! WHAT: one nesting-aware scan after `if`, plus statement/template header parsing
-//! into Bool, option present-capture, or full-match `is:`.
-//! WHY: value receivers reuse these structural facts rather than scanning `is`
-//! again. This file does not own choice-predicate value matching.
+//! A body marker classifies the external syntax before any subject is typed. The predicate
+//! owner then parses each subject once, handing scalar `is` back to ordinary expression parsing.
+//! Arm headers, templates and repeated loops supply their own delimiter and receiving policy.
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
+use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::parse_expression::{
+    ExpressionParseSeed, create_complete_expression_until,
+    create_complete_expression_until_with_seed, create_expression_with_trailing_newline_policy,
+};
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredArmPattern, PendingOptionPattern, StatementExpression, deferred_numeric_expression,
+    DeferredArmPattern, StatementExpression, deferred_numeric_expression,
 };
-use crate::compiler_frontend::ast::statements::condition_validation::{
-    ensure_if_statement_condition, if_condition_is_missing,
-};
+use crate::compiler_frontend::ast::statements::condition_validation::ensure_if_statement_condition;
 use crate::compiler_frontend::ast::statements::match_headers::{
-    deferred_pattern_span, parse_scrutinee_until_is, parse_single_predicate_match_pattern,
-    retained_match_subject,
+    parse_match_arm_header, parse_scrutinee_until_is, retained_match_subject,
 };
-use crate::compiler_frontend::ast::statements::match_patterns::{MatchPattern, MatchSubject};
+use crate::compiler_frontend::ast::statements::match_patterns::MatchSubject;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
-use crate::compiler_frontend::compiler_messages::{
-    InvalidControlFlowStatementReason, InvalidMatchPatternReason, ValueReceiverContext,
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, templates, token_lexical,
 };
+use crate::compiler_frontend::compiler_messages::{
+    InvalidControlFlowStatementReason, InvalidFallibleHandlingReason, InvalidMatchPatternReason,
+    InvalidTemplateStructureReason, SourceScopeConstruct, ValueReceiverContext,
+};
+use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::utilities::token_scan::scan_control_header_boundary;
 use crate::compiler_frontend::value_mode::ValueMode;
 
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-#[allow(clippy::large_enum_variant)]
-pub(crate) enum ParsedIfHeader {
-    /// A boolean `if`. The condition is built, or retained because it still references a pending
-    /// numeric origin whose exact type the body root has not selected yet.
-    BoolCondition { condition: StatementExpression },
-    OptionPresentCapture {
-        scrutinee: StatementExpression,
-        pattern: DeferredArmPattern,
-        then_context: ScopeContext,
-    },
-    /// A statement-style `if <subject> is:` match. The scrutinee is built, or retained until the
-    /// body root selects the pending numeric origin it references.
-    MatchStyle { scrutinee: StatementExpression },
-}
-
-/// Syntax-only shape of tokens after `if`.
-///
-/// WHAT: distinguishes Bool conditions, full-match `is:`, and potential single-predicate
-/// headers without inspecting types.
-/// WHY: statement, template, receiver and multi-bind parsers must share one scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IfHeaderShape {
-    OrdinaryBool,
-    FullMatch,
-    PotentialInlineSinglePredicate,
-    PotentialBlockSinglePredicate,
+    Binary,
+    SubjectMatch,
+    Ordered,
+    Readiness,
 }
 
-/// Body delimiter found by the structural `if` header scan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IfHeaderDelimiter {
-    Colon,
-    InlineThen,
-    TemplateBody,
-    TemplateClose,
-    None,
+/// Syntax-only dispatch at a known opening brace. An ill-placed arm still fixes the grammar so
+/// its owner diagnoses it there instead of retrying the header as a Boolean condition.
+pub(crate) fn classify_braced_if(
+    token_stream: &AstCursor,
+    opening_index: usize,
+) -> Result<IfHeaderShape, ExpressionParseError> {
+    let first_arm = token_stream.after_newlines(opening_index + 1);
+    let first_token = token_stream.token_ref_at(first_arm);
+    let tag = first_token
+        .map(|token| token.tag())
+        .unwrap_or(TokenTag::EOF);
+    let subjectless = opening_index == token_stream.position();
+    match (subjectless, tag) {
+        (false, TokenTag::CASE) => Ok(IfHeaderShape::SubjectMatch),
+        (true, TokenTag::CASE) => Ok(IfHeaderShape::Ordered),
+        (true, TokenTag::WHEN) => Ok(IfHeaderShape::Readiness),
+        (true, TokenTag::EOF) => {
+            let opening = token_stream
+                .span_at(opening_index)
+                .ok_or_else(DirectiveFrame::wrong_owner)?;
+            Err(token_lexical::unclosed_source_scope(
+                SourceScopeConstruct::MatchBlock,
+                first_token.map(|token| token.source_span()),
+                opening,
+                None,
+            )
+            .into())
+        }
+        (false, TokenTag::WHEN) => Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf,
+            first_token.map(|token| token.source_span()),
+        )
+        .into()),
+        (false, _) => Ok(IfHeaderShape::Binary),
+        (true, _) => Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::ExpectedCaseOrWhenAfterIf,
+            first_token
+                .map(|token| token.source_span())
+                .or_else(|| token_stream.span_at(opening_index)),
+        )
+        .into()),
+    }
 }
 
-/// Structural facts from one nesting-aware `if` header scan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IfHeaderClassification {
-    pub shape: IfHeaderShape,
-    pub is_index: Option<usize>,
-    pub token_after_is: Option<usize>,
-    pub body_delimiter: IfHeaderDelimiter,
-    pub delimiter_index: Option<usize>,
+pub(crate) enum ParsedPredicateHeader<Scope = ScopeContext> {
+    Bool(StatementExpression),
+    Pattern(Box<ParsedPatternPredicate<Scope>>),
 }
 
-impl IfHeaderClassification {
-    /// Returns true when the classified `then` sits on the same logical line as
-    /// `token_index`.
-    ///
-    /// WHY: receiver option-literal diagnostics must not fire when `then` is on
-    /// a later line; that malformed form stays `InlineValueIfMultiline`.
-    pub(crate) fn inline_then_is_on_same_line_as(
+pub(crate) struct ParsedPatternPredicate<Scope = ScopeContext> {
+    pub(crate) scrutinee: StatementExpression,
+    pub(crate) pattern: DeferredArmPattern,
+    pub(crate) guard: Option<StatementExpression>,
+    pub(crate) arm_scope: Scope,
+}
+
+impl<Scope> ParsedPredicateHeader<Scope> {
+    pub(crate) fn map_scope<Next>(
         self,
-        token_stream: &AstCursor,
-        token_index: usize,
-    ) -> bool {
-        if self.body_delimiter != IfHeaderDelimiter::InlineThen {
-            return false;
+        map: impl FnOnce(Scope) -> Next,
+    ) -> ParsedPredicateHeader<Next> {
+        match self {
+            Self::Bool(condition) => ParsedPredicateHeader::Bool(condition),
+            Self::Pattern(predicate) => {
+                let ParsedPatternPredicate {
+                    scrutinee,
+                    pattern,
+                    guard,
+                    arm_scope,
+                } = *predicate;
+                ParsedPredicateHeader::Pattern(Box::new(ParsedPatternPredicate {
+                    scrutinee,
+                    pattern,
+                    guard,
+                    arm_scope: map(arm_scope),
+                }))
+            }
         }
-
-        let Some(delimiter_index) = self.delimiter_index else {
-            return false;
-        };
-        let (start, end) = if token_index <= delimiter_index {
-            (token_index, delimiter_index)
-        } else {
-            (delimiter_index, token_index)
-        };
-        if end >= token_stream.length() {
-            return false;
-        }
-        (start..=end).all(|index| token_tag_at(token_stream, index) != Some(TokenTag::NEWLINE))
-    }
-
-    /// Returns true when `|` is the raw next token after `is`.
-    ///
-    /// WHY: statement, template and value-receiver option capture all commit
-    /// only on that adjacency. `token_after_is` skips newlines and must not be
-    /// used for this commitment.
-    pub(crate) fn option_present_capture_candidate(self, token_stream: &AstCursor) -> bool {
-        let Some(is_index) = self.is_index else {
-            return false;
-        };
-        token_tag_at(token_stream, is_index.saturating_add(1))
-            == Some(TokenTag::TYPE_PARAMETER_BRACKET)
     }
 }
 
-/// Stage-local result for `if` header parsing and option-present capture helpers.
-///
-/// Diagnosed failures travel as compact drafts; infrastructure failures remain on their typed lane.
-type IfHeaderResult<T> = Result<T, ExpressionParseError>;
+/// A suspended header keeps just the lexical cut and any successfully parsed prefix.
+pub(crate) enum PredicateWait {
+    Subject(ScopeContext<()>),
+    Bool {
+        scope: ScopeContext<()>,
+        position: usize,
+    },
+    Pattern {
+        scrutinee: StatementExpression,
+        scope: ScopeContext<()>,
+        position: usize,
+    },
+}
 
-/// Parse the header after `if`, leaving the stream at the colon or body marker.
-pub(crate) fn parse_if_header(
+#[derive(Clone, Copy)]
+pub(crate) enum PredicateReceiver {
+    Ordinary,
+    Value,
+    Template,
+}
+
+/// Parses a statement predicate, retaining unresolved numeric origins in the owning body.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the header has its own delimiter and shares parser state with the body"
+)]
+pub(crate) fn parse_predicate_header(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
+    end_tags: &[TokenTag],
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> IfHeaderResult<ParsedIfHeader> {
-    let classification = classify_if_header(token_stream);
+) -> Result<ParsedPredicateHeader, ExpressionParseError> {
+    parse_predicate(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        end_tags,
+        PredicateReceiver::Ordinary,
+        string_table,
+        path_fork,
+    )
+}
 
-    // `|name|` is not a valid expression, so option present-capture must be committed
-    // before ordinary condition parsing. Choice-shaped headers stay Bool here.
-    if classification.option_present_capture_candidate(token_stream) {
-        return parse_option_present_capture_if_header(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        );
+/// The body owner has already found its delimiter. Look for a top-level `is` before that
+/// delimiter; a non-structural subject resumes with its parsed value or numeric fragment.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the predicate owns its delimiter and receiving restrictions beside common parser state"
+)]
+pub(crate) fn parse_predicate(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    end_tags: &[TokenTag],
+    receiver: PredicateReceiver,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ParsedPredicateHeader, ExpressionParseError> {
+    let subject_span = token_stream.current_span();
+    let waiting = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Predicate(_)));
+    let condition_context = match waiting {
+        Some(DirectiveFrame::Predicate(saved)) => match *saved {
+            PredicateWait::Subject(scope) => scope.resume(context),
+            PredicateWait::Bool { scope, position } => {
+                token_stream.set_position(position)?;
+                return finish_bool_predicate(
+                    token_stream,
+                    &scope.resume(context),
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    end_tags,
+                    None,
+                    string_table,
+                    path_fork,
+                );
+            }
+            PredicateWait::Pattern {
+                scrutinee,
+                scope,
+                position,
+            } => {
+                token_stream.set_position(position)?;
+                return finish_pattern_predicate(
+                    scrutinee,
+                    token_stream,
+                    &scope.resume(context),
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    end_tags,
+                    string_table,
+                    path_fork,
+                );
+            }
+        },
+        _ => context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?,
+    };
+    let mut seed = None;
+
+    // A short-circuit operator before `is` belongs to the ordinary expression. Parsing that
+    // prefix as a match subject would change precedence and could execute a skipped operand.
+    let predicate_stops = [
+        TokenTag::IS,
+        TokenTag::AND,
+        TokenTag::OR,
+        TokenTag::OPEN_CURLY,
+        TokenTag::THEN,
+        TokenTag::COLON,
+        TokenTag::START_TEMPLATE_BODY,
+        TokenTag::TEMPLATE_CLOSE,
+        TokenTag::COMMA,
+    ];
+    if let Some((is_index, TokenTag::IS)) =
+        scan_control_header_boundary(token_stream, &predicate_stops)?
+        && let Some(pattern_index) =
+            pattern_predicate_start(token_stream, is_index, end_tags, receiver)?
+    {
+        let scrutinee = DirectiveFrame::retain(
+            parse_scrutinee_until_is(
+                token_stream,
+                &condition_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            ),
+            || {
+                DirectiveFrame::Predicate(Box::new(PredicateWait::Subject(
+                    condition_context.suspend(),
+                )))
+            },
+        )?;
+        if token_stream.current_tag() != TokenTag::IS {
+            return Err(choices_control_flow::invalid_control_flow_statement(
+                InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+
+        let pattern_tag = token_stream
+            .token_ref_at(pattern_index)
+            .map(|token| token.tag());
+        let pipe = pattern_tag == Some(TokenTag::TYPE_PARAMETER_BRACKET);
+        let subject = predicate_subject(&scrutinee, context, type_interner, expression_builder)?;
+        let optional = match &subject {
+            MatchSubject::Known(type_id) => type_interner
+                .environment()
+                .option_inner_type(*type_id)
+                .is_some(),
+            MatchSubject::PendingOption { .. } => true,
+            _ => false,
+        };
+        let environment = type_interner.environment();
+        let choice = match &subject {
+            MatchSubject::Known(type_id)
+                if environment
+                    .custom_type_for(*type_id)
+                    .is_some_and(|definition| definition.has_variants()) =>
+            {
+                Some(*type_id)
+            }
+            MatchSubject::PendingChoice(declared) => Some(declared.declared_type_id),
+            _ => None,
+        };
+        if matches!(receiver, PredicateReceiver::Value) && optional {
+            let reason = match pattern_tag {
+                Some(TokenTag::NONE_LITERAL) => {
+                    Some(InvalidControlFlowStatementReason::ValueIfOptionNonePredicate)
+                }
+                Some(
+                    TokenTag::STRING_SLICE_LITERAL
+                    | TokenTag::RAW_STRING_LITERAL
+                    | TokenTag::NUMERIC_LITERAL
+                    | TokenTag::CHAR_LITERAL
+                    | TokenTag::BOOL_LITERAL,
+                ) if end_tags.contains(&TokenTag::THEN) => {
+                    Some(InvalidControlFlowStatementReason::ValueIfOptionLiteralPredicate)
+                }
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                return Err(choices_control_flow::invalid_control_flow_statement(
+                    reason,
+                    Some(subject_span),
+                )
+                .into());
+            }
+        }
+        if matches!(receiver, PredicateReceiver::Template)
+            && matches!(
+                pattern_tag,
+                Some(TokenTag::START_TEMPLATE_BODY | TokenTag::TEMPLATE_CLOSE)
+            )
+        {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported,
+                Some(subject_span),
+            )
+            .into());
+        }
+        if pipe && !optional && choice.is_none() {
+            return Err(choices_control_flow::invalid_match_pattern(
+                InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional,
+                None,
+                None,
+                Some(subject_span),
+            )
+            .into());
+        }
+        let optional_guarded_pattern = if optional && pattern_tag.is_some() && !pipe {
+            let pattern_cursor =
+                token_stream.subcursor_window(pattern_index, token_stream.length())?;
+            scan_control_header_boundary(&pattern_cursor, &[TokenTag::IF])?.is_some()
+        } else {
+            false
+        };
+        let choice_pattern = if let Some(choice) = choice {
+            is_choice_predicate_pattern(
+                token_stream,
+                pattern_index,
+                choice,
+                receiver,
+                context,
+                environment,
+                string_table,
+                path_fork,
+            )?
+        } else {
+            false
+        };
+        if pattern_index == token_stream.position() + 1
+            && (choice_pattern || (optional && pipe) || optional_guarded_pattern)
+        {
+            token_stream.advance(); // `is` belongs to the pattern, not equality.
+            let arm_context =
+                context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+            return finish_pattern_predicate(
+                scrutinee,
+                token_stream,
+                &arm_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                end_tags,
+                string_table,
+                path_fork,
+            );
+        }
+        seed = Some(scrutinee);
     }
 
-    if classification.shape == IfHeaderShape::FullMatch {
-        return parse_match_style_if_header(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        );
-    }
-
-    if if_condition_is_missing(token_stream) {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::ExpectedConditionAfterIf,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    let condition_context = if_condition_parse_context(context, string_table, path_fork)?;
-    let condition = match create_header_expression(
+    finish_bool_predicate(
         token_stream,
         &condition_context,
         type_interner,
         expression_builder,
         const_values,
-        &ValueMode::ImmutableOwned,
+        end_tags,
+        seed,
+        string_table,
+        path_fork,
+    )
+}
+
+/// An unqualified variant is contextual unless the name resolves as an ordinary operand.
+/// A qualified variant can be tested by tag; a qualified constructor with value arguments
+/// remains ordinary equality. Explicit guards/captures still enter the pattern parser.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the predicate host and nominal identity determine whether this is equality or a capture"
+)]
+fn is_choice_predicate_pattern(
+    token_stream: &AstCursor,
+    pattern_index: usize,
+    choice_type: TypeId,
+    receiver: PredicateReceiver,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<bool, ExpressionParseError> {
+    let mut rhs = token_stream.subcursor_window(pattern_index, token_stream.length())?;
+    if rhs.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
+        return Ok(true);
+    }
+    if rhs.current_tag() != TokenTag::SYMBOL {
+        return Ok(false);
+    }
+    let name = rhs.current_string_id_in(string_table)?;
+    rhs.advance();
+
+    if rhs.current_tag() != TokenTag::DOUBLE_COLON {
+        if matches!(
+            rhs.current_tag(),
+            TokenTag::IF | TokenTag::TYPE_PARAMETER_BRACKET
+        ) {
+            return Ok(true);
+        }
+        if name.is_some_and(|name| context.get_reference(&name).is_some()) {
+            return Ok(false);
+        }
+        if rhs.current_tag() == TokenTag::OPEN_PARENTHESIS {
+            return Ok(environment
+                .variants_for(choice_type)
+                .is_some_and(|variants| {
+                    variants.iter().any(|variant| Some(variant.name) == name)
+                }));
+        }
+        return Ok(is_choice_predicate_end(rhs.current_tag()));
+    }
+
+    rhs.advance(); // `::`
+    let variant = if rhs.current_tag() == TokenTag::SYMBOL {
+        let variant = rhs.current_string_id_in(string_table)?;
+        rhs.advance();
+        variant
+    } else {
+        None
+    };
+    if matches!(
+        rhs.current_tag(),
+        TokenTag::IF | TokenTag::TYPE_PARAMETER_BRACKET
+    ) {
+        return Ok(true);
+    }
+    // Closed value receivers use qualified bare tags as variant tests. Let the
+    // pattern owner diagnose a qualifier that does not match the subject.
+    if matches!(receiver, PredicateReceiver::Value) && is_choice_predicate_end(rhs.current_tag()) {
+        return Ok(true);
+    }
+    if let Some(qualifier_path) =
+        name.and_then(|name| context.get_reference(&name))
+            .and_then(|reference| {
+                reference
+                    .ready_declaration()
+                    .map(|declaration| declaration.id)
+            })
+        && environment.nominal_path(choice_type) != Some(&qualifier_path)
+    {
+        return Ok(false);
+    }
+    if rhs.current_tag() == TokenTag::OPEN_PARENTHESIS {
+        let payload = environment
+            .variants_for(choice_type)
+            .and_then(|variants| variants.iter().find(|entry| Some(entry.name) == variant))
+            .map(|variant| variant.payload.as_ref());
+        return match payload {
+            Some(payload) if !payload.is_empty() => {
+                is_qualified_payload_capture(&mut rhs, context, payload, string_table, path_fork)
+            }
+            _ => Ok(false),
+        };
+    }
+    Ok(is_choice_predicate_end(rhs.current_tag()))
+}
+
+fn is_choice_predicate_end(tag: TokenTag) -> bool {
+    matches!(
+        tag,
+        TokenTag::OPEN_CURLY
+            | TokenTag::THEN
+            | TokenTag::COLON
+            | TokenTag::START_TEMPLATE_BODY
+            | TokenTag::TEMPLATE_CLOSE
+            | TokenTag::NEWLINE
+            | TokenTag::COMMA
+            | TokenTag::EOF
+    )
+}
+
+/// Until the unified capture grammar replaces parenthesised captures, a qualified
+/// `Variant(field)` still binds a matching unbound payload name. Literals, named
+/// arguments and visible value names instead belong to the constructor expression.
+fn is_qualified_payload_capture(
+    rhs: &mut AstCursor,
+    context: &ScopeContext,
+    payload: &[FieldDefinition],
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<bool, ExpressionParseError> {
+    rhs.advance(); // `(`
+    rhs.skip_newlines();
+    let mut captures_only = rhs.current_tag() != TokenTag::CLOSE_PARENTHESIS;
+    while rhs.current_tag() == TokenTag::SYMBOL {
+        let field = rhs.current_string_id_in(string_table)?;
+        rhs.advance();
+        if rhs.current_tag() == TokenTag::AS {
+            return Ok(true);
+        }
+        captures_only &= field.is_some_and(|field| {
+            context.get_reference(&field).is_none()
+                && payload
+                    .iter()
+                    .any(|candidate| path_fork.component(candidate.name) == Some(field))
+        });
+        rhs.skip_newlines();
+        if rhs.current_tag() != TokenTag::COMMA {
+            break;
+        }
+        rhs.advance();
+        rhs.skip_newlines();
+    }
+    Ok(captures_only && rhs.current_tag() == TokenTag::CLOSE_PARENTHESIS)
+}
+
+fn pattern_predicate_start(
+    token_stream: &AstCursor,
+    is_index: usize,
+    end_tags: &[TokenTag],
+    receiver: PredicateReceiver,
+) -> Result<Option<usize>, ExpressionParseError> {
+    let next_index = is_index + 1;
+    let next_tag = token_stream
+        .token_ref_at(next_index)
+        .map(|token| token.tag());
+    // A continuation does not change the receiver-only diagnostic for `none`. It does
+    // not make a capture pipe on a later line adjacent to `is`.
+    if next_tag == Some(TokenTag::NEWLINE) && matches!(receiver, PredicateReceiver::Value) {
+        let continued = token_stream.after_newlines(next_index);
+        return Ok(token_stream
+            .token_ref_at(continued)
+            .is_some_and(|token| token.tag() == TokenTag::NONE_LITERAL)
+            .then_some(continued));
+    }
+    let candidate = match next_tag {
+        Some(TokenTag::SYMBOL | TokenTag::TYPE_PARAMETER_BRACKET) => true,
+        Some(tag) if matches!(receiver, PredicateReceiver::Template) && end_tags.contains(&tag) => {
+            true
+        }
+        Some(
+            TokenTag::NONE_LITERAL
+            | TokenTag::STRING_SLICE_LITERAL
+            | TokenTag::RAW_STRING_LITERAL
+            | TokenTag::NUMERIC_LITERAL
+            | TokenTag::CHAR_LITERAL
+            | TokenTag::BOOL_LITERAL,
+        ) if matches!(receiver, PredicateReceiver::Value) => true,
+        Some(
+            TokenTag::NONE_LITERAL
+            | TokenTag::STRING_SLICE_LITERAL
+            | TokenTag::RAW_STRING_LITERAL
+            | TokenTag::NUMERIC_LITERAL
+            | TokenTag::CHAR_LITERAL
+            | TokenTag::BOOL_LITERAL
+            | TokenTag::NEGATIVE
+            | TokenTag::LESS_THAN
+            | TokenTag::LESS_THAN_OR_EQUAL
+            | TokenTag::GREATER_THAN
+            | TokenTag::GREATER_THAN_OR_EQUAL,
+        ) => {
+            let pattern = token_stream.subcursor_window(next_index, token_stream.length())?;
+            scan_control_header_boundary(&pattern, &[TokenTag::IF])?.is_some()
+        }
+        // A parenthesised right operand is an ordinary value, including for nominal equality.
+        _ => false,
+    };
+    Ok(candidate.then_some(next_index))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the selected pattern owns an independent subject and guard scope"
+)]
+fn finish_pattern_predicate(
+    scrutinee: StatementExpression,
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    end_tags: &[TokenTag],
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ParsedPredicateHeader, ExpressionParseError> {
+    let position = token_stream.position();
+    let subject = predicate_subject(&scrutinee, context, type_interner, expression_builder)?;
+    let parsed = match parse_match_arm_header(
+        &subject,
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        end_tags,
         string_table,
         path_fork,
     ) {
-        Ok(condition) => {
-            if token_stream.current_tag() == TokenTag::IS {
-                token_stream.advance();
-                return Ok(ParsedIfHeader::MatchStyle {
-                    scrutinee: StatementExpression::Built(condition),
-                });
-            }
-            ensure_if_statement_condition(
-                expression_builder.view(condition)?,
-                type_interner.environment(),
-            )?;
-            StatementExpression::Built(condition)
+        Ok(parsed) => parsed,
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::Predicate(Box::new(
+                PredicateWait::Pattern {
+                    scrutinee,
+                    scope: context.suspend(),
+                    position,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
         }
-        Err(error) => {
-            // A condition that still references a pending numeric origin completes at the body
-            // root, where the resolved expression is validated as `Bool` exactly like this path.
-            // The scrutinee form below keeps the same retained fragment for pattern completion at
-            // whatever type the pending origin resolves to.
-            if !header_is_match_style(token_stream) {
-                return Ok(ParsedIfHeader::BoolCondition {
-                    condition: retain_header_expression(
-                        error,
-                        ExpectedType::Known(type_interner.environment().builtins().bool),
-                    )?,
-                });
-            }
-            let scrutinee = retain_header_expression(error, ExpectedType::Infer)?;
-            token_stream.advance(); // consume `is`
-            return Ok(ParsedIfHeader::MatchStyle { scrutinee });
-        }
+        Err(error) => return Err(error),
     };
-
-    if token_stream.current_tag() == TokenTag::IS {
-        token_stream.advance();
-        return Ok(ParsedIfHeader::MatchStyle {
-            scrutinee: condition,
-        });
-    }
-
-    Ok(ParsedIfHeader::BoolCondition { condition })
-}
-
-/// True when the cursor sits on the `is` that opens a match-style header.
-fn header_is_match_style(token_stream: &AstCursor) -> bool {
-    token_stream.current_tag() == TokenTag::IS
-}
-
-/// Parse one `if` condition or match scrutinee that owns its whole authored syntax.
-///
-/// WHAT: builds the shared expression input directly so the position owns a raised numeric
-///       deferral, keeping the ordinary trailing policy of `create_expression`.
-/// WHY: a condition or scrutinee that still references a pending numeric origin must retain its
-///      whole fragment for body-root completion instead of leaking a non-owning deferral.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "header expression parsing keeps the token stream, condition scope, mutable interner/builder/constant/string/path state, and value mode as separate borrows"
-)]
-fn create_header_expression(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    value_mode: &ValueMode,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> IfHeaderResult<ExprId> {
-    let mut expected_type = ExpectedType::Infer;
-    let mut cast_target_context = CastTargetContext::None;
-    let input = ExpressionParseInput::ordinary(
-        ExpressionParseResources {
-            token_stream,
-            scope_context: context,
-            type_interner,
-            expression_builder,
-            const_values,
-            expected_type: &mut expected_type,
-            cast_target_context: &mut cast_target_context,
-            value_mode,
-            string_table,
-            path_fork,
+    Ok(ParsedPredicateHeader::Pattern(Box::new(
+        ParsedPatternPredicate {
+            scrutinee,
+            pattern: parsed.pattern,
+            guard: parsed.guard,
+            arm_scope: parsed.arm_scope,
         },
-        false,
-    )
-    .with_numeric_deferral_owner();
-    create_expression_with_trailing_newline_policy(input).map(|expression| expression.id())
-}
-
-/// Retain one `if` header fragment whose numeric origins complete at the body root.
-///
-/// WHAT: takes the complete deferral and records the exact receiving expectation of the position.
-/// WHY: an `if` condition is a `Bool` predicate, so completion validates the resolved expression
-///      against `Bool`; a match scrutinee keeps `Infer` because its subject type is whatever the
-///      pending origin resolves to and its patterns complete at that selected type.
-fn retain_header_expression(
-    error: ExpressionParseError,
-    expected: ExpectedType,
-) -> IfHeaderResult<StatementExpression> {
-    let deferral = error.take_numeric_deferral("an if header expression")?;
-    Ok(StatementExpression::Retained(deferred_numeric_expression(
-        deferral.items,
-        expected,
-        deferral.value_mode,
-        deferral.span,
-        deferral.suffix,
     )))
 }
 
-/// Classify the structural shape of the header after `if` without consuming it.
-///
-/// The scan walks the live cursor, so the entry position is restored here on the
-/// single exit. The private helpers below deliberately leave the cursor wherever
-/// their scan stopped; this function owns the restore for all of them.
-pub(crate) fn classify_if_header(token_stream: &mut AstCursor) -> IfHeaderClassification {
-    let resume = token_stream.position();
-    let classification = classify_if_header_from_position(token_stream);
-    token_stream
-        .set_position(resume)
-        .expect("if header resume stays inside the active parser view");
-    classification
-}
-
-fn classify_if_header_from_position(token_stream: &mut AstCursor) -> IfHeaderClassification {
-    let mut nesting_depth = NestingDepth::default();
-
-    while !token_stream.is_at_end() {
-        let index = token_stream.position();
-
-        if nesting_depth.is_top_level() {
-            if token_stream.current_tag() == TokenTag::IS {
-                return classify_from_is(token_stream, index);
-            }
-            if let Some(delimiter) = predicate_body_delimiter(token_stream.current_tag()) {
-                return ordinary_bool_header(delimiter, Some(index));
-            }
-        }
-
-        // This scan reads `TokenTag` values directly from the canonical cursor and stops on
-        // the explicit `TokenTag::EOF` boundary at any depth. Payload validity is checked
-        // separately by typed accessors and invariant validation.
-        if token_stream.current_tag() == TokenTag::EOF {
-            break;
-        }
-        nesting_depth.step_tag(token_stream.current_tag());
-        token_stream.advance();
-    }
-
-    ordinary_bool_header(IfHeaderDelimiter::None, None)
-}
-fn classify_from_is(token_stream: &mut AstCursor, is_index: usize) -> IfHeaderClassification {
-    let token_after_is = next_meaningful_token_index(token_stream, is_index.saturating_add(1));
-    let Some(after_is) = token_after_is else {
-        return IfHeaderClassification {
-            shape: IfHeaderShape::OrdinaryBool,
-            is_index: Some(is_index),
-            token_after_is: None,
-            body_delimiter: IfHeaderDelimiter::None,
-            delimiter_index: None,
-        };
-    };
-
-    if let Some(tag) = token_tag_at(token_stream, after_is)
-        && let Some(delimiter) = full_match_delimiter(tag)
-    {
-        return IfHeaderClassification {
-            shape: IfHeaderShape::FullMatch,
-            is_index: Some(is_index),
-            token_after_is: Some(after_is),
-            body_delimiter: delimiter,
-            delimiter_index: Some(after_is),
-        };
-    }
-
-    classify_single_predicate_after_pattern(token_stream, is_index, after_is)
-}
-
-fn classify_single_predicate_after_pattern(
-    token_stream: &mut AstCursor,
-    is_index: usize,
-    pattern_start: usize,
-) -> IfHeaderClassification {
-    let ordinary = IfHeaderClassification {
-        shape: IfHeaderShape::OrdinaryBool,
-        is_index: Some(is_index),
-        token_after_is: Some(pattern_start),
-        body_delimiter: IfHeaderDelimiter::None,
-        delimiter_index: None,
-    };
-    token_stream
-        .set_position(pattern_start)
-        .expect("single-predicate scan starts inside the active parser view");
-    let mut nesting_depth = NestingDepth::default();
-
-    while !token_stream.is_at_end() {
-        let index = token_stream.position();
-
-        if nesting_depth.is_top_level()
-            && let Some(delimiter) = predicate_body_delimiter(token_stream.current_tag())
-        {
-            let shape = match delimiter {
-                IfHeaderDelimiter::InlineThen => IfHeaderShape::PotentialInlineSinglePredicate,
-                IfHeaderDelimiter::Colon
-                | IfHeaderDelimiter::TemplateBody
-                | IfHeaderDelimiter::TemplateClose => IfHeaderShape::PotentialBlockSinglePredicate,
-                IfHeaderDelimiter::None => IfHeaderShape::OrdinaryBool,
-            };
-
-            return IfHeaderClassification {
-                shape,
-                body_delimiter: delimiter,
-                delimiter_index: Some(index),
-                ..ordinary
-            };
-        }
-
-        // This scan reads `TokenTag` values directly from the canonical cursor and stops on
-        // the explicit `TokenTag::EOF` boundary. Payload validity is checked separately by
-        // typed accessors and invariant validation, not by structural classification.
-        if token_stream.current_tag() == TokenTag::EOF {
-            break;
-        }
-        nesting_depth.step_tag(token_stream.current_tag());
-        token_stream.advance();
-    }
-
-    ordinary
-}
-
-fn full_match_delimiter(tag: TokenTag) -> Option<IfHeaderDelimiter> {
-    match tag {
-        TokenTag::COLON => Some(IfHeaderDelimiter::Colon),
-        TokenTag::START_TEMPLATE_BODY => Some(IfHeaderDelimiter::TemplateBody),
-        TokenTag::TEMPLATE_CLOSE => Some(IfHeaderDelimiter::TemplateClose),
-        _ => None,
-    }
-}
-
-fn predicate_body_delimiter(tag: TokenTag) -> Option<IfHeaderDelimiter> {
-    match tag {
-        TokenTag::THEN => Some(IfHeaderDelimiter::InlineThen),
-        other => full_match_delimiter(other),
-    }
-}
-
-fn ordinary_bool_header(
-    body_delimiter: IfHeaderDelimiter,
-    delimiter_index: Option<usize>,
-) -> IfHeaderClassification {
-    IfHeaderClassification {
-        shape: IfHeaderShape::OrdinaryBool,
-        is_index: None,
-        token_after_is: None,
-        body_delimiter,
-        delimiter_index,
-    }
-}
-
-/// Index of the first non-newline token at or after `start_index`.
-///
-/// Returns `None` at the end of the stream or when the direct `TokenTag` scan sees
-/// `TokenTag::EOF`; payload validity is handled separately by typed accessors and
-/// invariant validation.
-fn next_meaningful_token_index(token_stream: &mut AstCursor, start_index: usize) -> Option<usize> {
-    if token_stream.set_position(start_index).is_err() {
-        return None;
-    }
-    token_stream.skip_newlines();
-
-    if token_stream.is_at_end() || token_stream.current_tag() == TokenTag::EOF {
-        return None;
-    }
-
-    Some(token_stream.position())
-}
-
-fn parse_match_style_if_header(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the ordinary condition keeps its seed and header delimiter"
+)]
+fn finish_bool_predicate(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
+    end_tags: &[TokenTag],
+    seed: Option<StatementExpression>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> IfHeaderResult<ParsedIfHeader> {
-    let condition_context = if_condition_parse_context(context, string_table, path_fork)?;
-    let scrutinee = parse_scrutinee_until_is(
-        token_stream,
-        &condition_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
+) -> Result<ParsedPredicateHeader, ExpressionParseError> {
+    let bool_type = type_interner.environment().builtins().bool;
+    let position = token_stream.position();
+    let condition = DirectiveFrame::retain(
+        parse_header_expression(
+            token_stream,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            end_tags,
+            Some(bool_type),
+            seed,
+            string_table,
+            path_fork,
+        ),
+        || {
+            DirectiveFrame::Predicate(Box::new(PredicateWait::Bool {
+                scope: context.suspend(),
+                position,
+            }))
+        },
     )?;
-    token_stream.advance(); // consume `is`
-
-    Ok(ParsedIfHeader::MatchStyle { scrutinee })
+    if let StatementExpression::Built(condition) = condition {
+        ensure_if_statement_condition(
+            expression_builder.view(condition)?,
+            type_interner.environment(),
+        )?;
+    }
+    Ok(ParsedPredicateHeader::Bool(condition))
 }
 
-fn parse_option_present_capture_if_header(
-    token_stream: &mut AstCursor,
+pub(crate) fn predicate_subject(
+    scrutinee: &StatementExpression,
     context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> IfHeaderResult<ParsedIfHeader> {
-    let condition_context = if_condition_parse_context(context, string_table, path_fork)?;
-    let scrutinee = parse_scrutinee_until_is(
-        token_stream,
-        &condition_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-    token_stream.advance(); // consume `is`
-
-    let subject_span = match &scrutinee {
-        StatementExpression::Built(expression) => expression_builder.view(*expression)?.span(),
-        StatementExpression::Retained(fragment) => fragment.span,
-    };
-    let subject = match &scrutinee {
+    type_interner: &AstTypeInterner<'_>,
+    expression_builder: &AstExpressionBuilder,
+) -> Result<MatchSubject, ExpressionParseError> {
+    Ok(match scrutinee {
         StatementExpression::Built(expression) => MatchSubject::Known(
             expression_builder
                 .view(*expression)?
@@ -527,73 +718,133 @@ fn parse_option_present_capture_if_header(
             &fragment.items,
             expression_builder,
         ),
-    };
-    let is_option = match subject {
-        MatchSubject::Known(type_id) => type_interner
-            .environment()
-            .option_inner_type(type_id)
-            .is_some(),
-        MatchSubject::PendingOption { .. } => true,
-        MatchSubject::Pending | MatchSubject::PendingChoice(_) => false,
-    };
-    if !is_option {
-        return Err(choices_control_flow::invalid_match_pattern(
-            InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional,
-            None,
-            None,
-            subject_span,
-        )
-        .into());
-    }
-
-    let parsed = parse_single_predicate_match_pattern(
-        &subject,
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    )?;
-    ensure_option_present_capture_pattern(&parsed.pattern)?;
-
-    Ok(ParsedIfHeader::OptionPresentCapture {
-        scrutinee,
-        pattern: parsed.pattern,
-        then_context: parsed.arm_scope,
     })
 }
 
-/// Rejects a statement option header whose pattern does not bind the present payload.
-///
-/// WHY: `if subject is |name|:` binds the payload; every other pattern form keeps its own owner.
-fn ensure_option_present_capture_pattern(pattern: &DeferredArmPattern) -> IfHeaderResult<()> {
-    if matches!(
-        pattern,
-        DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture { .. })
-            | DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(_))
-    ) {
-        return Ok(());
-    }
-
-    Err(choices_control_flow::invalid_match_pattern(
-        InvalidMatchPatternReason::ExpectedBindingInOptionalPresentCapture,
-        None,
-        None,
-        deferred_pattern_span(pattern),
-    )
-    .into())
-}
-
-fn if_condition_parse_context(
+/// Parse a complete subject or condition. Completion receives Bool only for a predicate, not
+/// for a match subject that is still selecting its own type.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a retained header preserves the authored expression and its exact receiving contract"
+)]
+pub(crate) fn parse_header_expression(
+    token_stream: &mut AstCursor,
     context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    end_tags: &[TokenTag],
+    required_type: Option<TypeId>,
+    seed: Option<StatementExpression>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<ScopeContext, crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
-    context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)
+) -> Result<StatementExpression, ExpressionParseError> {
+    let mut expected = ExpectedType::Infer;
+    let mut cast_target_context = CastTargetContext::None;
+    let seed = seed.map(|seed| match seed {
+        StatementExpression::Built(expression) => {
+            ExpressionParseSeed::Completed(expression_builder.own(expression))
+        }
+        StatementExpression::Retained(fragment) => ExpressionParseSeed::Fragment(fragment),
+    });
+    let mut input = ExpressionParseInput::until(ExpressionParseResources {
+        token_stream,
+        scope_context: context,
+        type_interner,
+        expression_builder,
+        const_values,
+        expected_type: &mut expected,
+        cast_target_context: &mut cast_target_context,
+        value_mode: &ValueMode::ImmutableOwned,
+        string_table,
+        path_fork,
+    })
+    .with_numeric_deferral_owner();
+    input.trailing_policy.skip_trailing_newlines = false;
+    let expression = match seed {
+        Some(seed) => create_complete_expression_until_with_seed(input, end_tags, seed),
+        None if end_tags.is_empty() => create_expression_with_trailing_newline_policy(input),
+        None => create_complete_expression_until(input, end_tags),
+    };
+    match expression {
+        Ok(expression) => Ok(StatementExpression::Built(expression.id())),
+        Err(error @ ExpressionParseError::NumericDeferral(_)) => {
+            let deferral = error.take_numeric_deferral("a control-flow header")?;
+            Ok(StatementExpression::Retained(deferred_numeric_expression(
+                deferral.items,
+                required_type.map_or(ExpectedType::Infer, ExpectedType::Known),
+                deferral.value_mode,
+                deferral.span,
+                deferral.suffix,
+            )))
+        }
+        Err(error) => Err(error),
+    }
 }
 
-fn token_tag_at(token_stream: &AstCursor, index: usize) -> Option<TokenTag> {
-    token_stream.token_ref_at(index).map(|token| token.tag())
+/// A full match subject has no Bool expectation and preserves its condition scope if a
+/// nested template directive interrupts its expression.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a match subject uses the enclosing parser services"
+)]
+pub(crate) fn parse_match_subject(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<StatementExpression, ExpressionParseError> {
+    let saved = context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Predicate(_)));
+    let subject_context = match saved {
+        Some(DirectiveFrame::Predicate(saved)) => {
+            let PredicateWait::Subject(scope) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            scope.resume(context)
+        }
+        _ => context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?,
+    };
+    DirectiveFrame::retain(
+        parse_header_expression(
+            token_stream,
+            &subject_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            &[TokenTag::OPEN_CURLY],
+            None,
+            None,
+            string_table,
+            path_fork,
+        ),
+        || DirectiveFrame::Predicate(Box::new(PredicateWait::Subject(subject_context.suspend()))),
+    )
+}
+
+/// A `catch` is not a condition or arm guard. Recognise it before its brace (or inline `then`)
+/// can be mistaken for the receiving decision's own delimiter.
+pub(crate) fn decision_header_boundary(
+    token_stream: &AstCursor,
+    stops: &[TokenTag],
+) -> Result<Option<(usize, TokenTag)>, ExpressionParseError> {
+    let boundary = scan_control_header_boundary(token_stream, stops)?;
+    if let Some((index, TokenTag::CATCH)) = boundary {
+        return Err(choices_control_flow::invalid_fallible_handling(
+            InvalidFallibleHandlingReason::CatchOutsideBoundary,
+            token_stream.span_at(index),
+        )
+        .into());
+    }
+    Ok(boundary)
+}
+
+pub(crate) fn expected_opening_brace(span: SourceSpan) -> ExpressionParseError {
+    choices_control_flow::invalid_control_flow_statement(
+        InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition,
+        Some(span),
+    )
+    .into()
 }

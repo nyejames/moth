@@ -6,6 +6,6 @@ make_name {  -> String?:
 }
 
 name = make_name()
-if name is none:
+if name is none {
     io.line("none-return=absent")
-;
+}

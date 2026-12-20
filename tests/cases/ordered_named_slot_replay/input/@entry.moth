@@ -439,10 +439,10 @@ wide_by_if #{enabled Bool -> U64:
     return if enabled then 1 else wide_item
 }
 wide_by_match #{choice I32 -> U64:
-    if choice is:
-        0 => return wide_by_if(false)
-        else => return 1
-    ;
+    if choice {
+        case 0: return wide_by_if(false)
+        else: return 1
+    }
 }
 selected_wide #U64 = wide_by_match(0)
 guarded_wide_piece #String = [in key:[if from activate:[wide_item]]]

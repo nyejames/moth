@@ -3,7 +3,7 @@ get_map {  -> [String = Bool]:
 }
 
 scores = get_map()
-value = scores.get("Priya") catch:
+value = scores.get("Priya") catch {
     then false
-;
+}
 ~[:hashmap reachable operation]

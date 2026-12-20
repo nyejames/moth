@@ -9,4 +9,4 @@ code = "MOTH-RULE-0053"
 reason = "compile_time_evaluation_error.const_work_limit_exceeded"
 path = "input/@entry.moth"
 line = 2
-column = 10
+column = 5

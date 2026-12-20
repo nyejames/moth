@@ -1,10 +1,10 @@
 LOCAL_DISPLAY must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 $export
 PUBLIC_LABEL must:
-    label |This| -> String
+    label {This -> String}
 ;
 
 $export

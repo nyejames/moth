@@ -8,10 +8,10 @@ weighted #{this Point, first I32 = 2, second I32 = 4  -> I32:
 }
 
 score #{this Level  -> I32:
-    if this is:
-        Low => return 1
-        High => return 9
-    ;
+    if this {
+        case Low: return 1
+        case High: return 9
+    }
 }
 
 frame #= Window(Point(3))

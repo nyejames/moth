@@ -718,38 +718,11 @@ fn authored_needle_offset(source: &str, needle: &str, occurrence: usize) -> usiz
     found.expect("the occurrence loop runs at least once")
 }
 
-/// Assert the first AST error is the expected scope-layout reason at the authored sites.
-///
-/// WHAT: pins the stable code, the reason key, the primary site and the single related opener or
-///       closer label against literal source text.
-/// WHY: every MOTH-SYNTAX-0041 row must prove *where* it points, not merely that parsing failed;
-///       one helper keeps those tables to one line per row.
-pub(crate) fn assert_ast_scope_layout(
-    result: &CompilationResult<()>,
-    source: &str,
-    expected_reason_key: &str,
-    primary: LayoutSite<'_>,
-    label: LayoutSite<'_>,
-) {
-    let diagnostic = assert_ast_diagnostic(result, "MOTH-SYNTAX-0041", Some(expected_reason_key));
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(primary.span_in(source)),
-        "{expected_reason_key}: primary site"
-    );
-    let labels = ast_error_label_spans(diagnostic);
-    assert_eq!(
-        labels,
-        vec![Some(label.span_in(source))],
-        "{expected_reason_key}: related label"
-    );
-}
-
 /// Assert the first AST error is an unclosed source scope with `expected_construct`.
 ///
 /// WHAT: pins the stable code, the typed construct, the truncation primary site and the one
 ///       opener label against literal source text.
-/// WHY: every construct that a `;` closes must report its own identity at the truncation rather
+/// WHY: every construct that a `}` closes must report its own identity at the truncation rather
 ///       than fall back to the delimiter family.
 pub(crate) fn assert_ast_unclosed_source_scope(
     result: &CompilationResult<()>,

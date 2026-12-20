@@ -2,7 +2,7 @@ Status :: Ready, Waiting;
 
 current Status = Status::Ready
 
-if current is:
-    Ready =>
-    Waiting => io.line("waiting")
-;
+if current {
+    case Ready:
+    case Waiting: io.line("waiting")
+}

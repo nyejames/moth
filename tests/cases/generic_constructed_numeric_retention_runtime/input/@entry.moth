@@ -38,10 +38,10 @@ box ~= Packet(1)
 box_text = read_u64(box.value)
 
 origin = Outcome::Some(4294967298)
-outcome_text String = if origin is:
-    Some(value as payload) => then read_u64(payload)
-    Empty => then "missing"
-;
+outcome_text String = if origin {
+    case Some(value as payload): then read_u64(payload)
+    case Empty: then "missing"
+}
 
 nested = Packet([4294967302, 2])
 nested_text = read_packet_collection_u64(nested) catch then "failed"

@@ -433,7 +433,7 @@ fn single_file_project_cutoff_after_package_work_refuses_module_admission() {
     let moth_path = dir.join("main.moth");
     fs::write(
         &moth_path,
-        "@builder/test/shared render\nvalue = render() catch:\n    then 0\n;\n",
+        "@builder/test/shared render\nvalue = render() catch {\n    then 0\n}\n",
     )
     .expect("should write package consumer");
 

@@ -22,10 +22,6 @@ pub const ENABLED_FEATURES: &[&str] = &[
     "detailed_timers",
     #[cfg(feature = "benchmark_counters")]
     "benchmark_counters",
-    #[cfg(feature = "checked_blocks")]
-    "checked_blocks",
-    #[cfg(feature = "async_blocks")]
-    "async_blocks",
     #[cfg(feature = "show_tokens")]
     "show_tokens",
     #[cfg(feature = "show_headers")]

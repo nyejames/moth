@@ -11,33 +11,33 @@ apply #{limit I32  -> I32:
     second ~= Nested([3, 4])
     container ~= Container(first)
     flip ~= false
-    loop 0 to limit:
-        ~holder.value = if true:
+    loop 0 to limit {
+        ~holder.value = if true {
             then 9
-        else
+        else:
             then 0
-        ;
-        ~container.inner = if flip:
+        }
+        ~container.inner = if flip {
             then first
-        else
+        else:
             then second
-        ;
-        ~flip = if flip:
+        }
+        ~flip = if flip {
             then false
-        else
+        else:
             then true
-        ;
-    ;
+        }
+    }
     return holder.value + container.inner.items.length()
 }
 
 read_unchanged #{limit I32  -> I32:
     guard ~= Guard(false)
-    loop 0 to limit:
-        if guard.done:
+    loop 0 to limit {
+        if guard.done {
             return 0
-        ;
-    ;
+        }
+    }
     return 1
 }
 

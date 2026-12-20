@@ -99,11 +99,11 @@ probe {flag Bool  -> I32, Error!:
     bucket ~= Bucket(["k" = 1])
     other = ["k" = 1]
     score = bucket.scores.get("k")!
-    first, second = if flag:
+    first, second = if flag {
         then score, change(~bucket.scores)
-    else
+    else:
         then 0, 0
-    ;
+    }
     return first + second
 }
 "#,
@@ -153,11 +153,11 @@ probe {  -> I32:\n\
 fn scalar_map_lookup_stability_ends_at_last_use() {
     let lookup = "\
 scores ~[String = I32] = [\"Priya\" = 10]
-score = scores.get(\"Priya\") catch:
+score = scores.get(\"Priya\") catch {
     then 0
-;
+}
 ";
-    let edit = "~scores.set(\"Rob\", 7) catch:\n;\n";
+    let edit = "~scores.set(\"Rob\", 7) catch {\n}\n";
     let observation = "~[:[score]]\n";
     check_source(&format!("{lookup}{observation}{edit}"))
         .expect("the last lookup use precedes the map edit");
@@ -373,13 +373,13 @@ probe {  -> I32:
 fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
     let source = r"probe {flag Bool  -> I32:
     writer ~= 0
-    if flag:
+    if flag {
         left ~= 1
         ~writer = left
-    else
+    else:
         right ~= 2
         ~writer = right
-    ;
+    }
     view = writer
     ~writer = 9
     return view
@@ -404,11 +404,11 @@ probe {flag Bool, input [I32]  -> I32:
     unrelated ~= Box(raw)
     a ~= [1]
     b ~= [2]
-    if flag:
+    if flag {
         ~a = b
-    else
+    else:
         ~b = a
-    ;
+    }
     ~a = identity(input)
     ~unrelated.items.push(false)
     return unrelated.items.length()
@@ -421,9 +421,9 @@ probe {flag Bool, input [I32]  -> I32:
 const DISJOINT_SELECT: &str = "\
 Pair = |left [I32], right [I32]|\n\
 select {flag Bool, a [I32], b [I32]  -> Pair:\n\
-    if flag:\n\
+    if flag {\n\
         return Pair(a, [2])\n\
-    ;\n\
+    }\n\
     return Pair([3], b)\n\
 }\n";
 
@@ -436,14 +436,14 @@ fn a_repeated_call_does_not_export_same_iteration_disjointness() {
              items = [1]\n\
              saved_left ~= Box([0])\n\
              saved_right ~= Box([0])\n\
-             loop 0 to 2 |index|:\n\
+             loop 0 to 2 |index| {{\n\
                  both = select(index is 0, items, items)\n\
-                 if index is 0:\n\
+                 if index is 0 {{\n\
                      ~saved_left.items = both.left\n\
-                 else\n\
+                 else:\n\
                      ~saved_right.items = both.right\n\
-                 ;\n\
-             ;\n\
+                 }}\n\
+             }}\n\
              together = Pair(saved_left.items, saved_right.items)\n\
              owned ~= copy together\n\
              observed = owned.right\n\
@@ -505,10 +505,10 @@ fn collection_set_error_outlives_a_later_receiver_mutation() {
     let source = "\
 probe {  -> String:\n\
     items ~= [1]\n\
-    ~items.set(6, 2) catch |err|:\n\
+    ~items.set(6, 2) catch |err| {\n\
         ~items.push(3)\n\
         return err.message\n\
-    ;\n\
+    }\n\
     return \"unexpected success\"\n\
 }";
     check_source(source).expect("a builtin error must not retain its receiver");
@@ -519,9 +519,9 @@ fn only_direct_sharing_pairs_conflict_with_a_live_observer_after_copy() {
     let prefix = "\
 Triple = |a [I32], b [I32], c [I32]|\n\
 select {flag Bool, left [I32], right [I32]  -> Triple:\n\
-    if flag:\n\
+    if flag {\n\
         return Triple(left, left, [2])\n\
-    ;\n\
+    }\n\
     return Triple([3], right, right)\n\
 }\n\
 probe {flag Bool  -> I32:\n\
@@ -859,11 +859,11 @@ fn returned_optional_payload_conflicts_only_while_its_observer_is_live() {
     let prefix = "\
 Link = |items [I32]|\n\
 take_payload {maybe [I32]?, retain Bool  -> [I32]:\n\
-    if retain:\n\
-        if maybe is |present|:\n\
+    if retain {\n\
+        if maybe is |present| {\n\
             return present\n\
-        ;\n\
-    ;\n\
+        }\n\
+    }\n\
     return [2, 3]\n\
 }\n\
 probe {retain Bool  -> I32:\n\
@@ -885,9 +885,9 @@ probe {retain Bool  -> I32:\n\
     let shared = r#"
 Link = |items [I32]|
 wrap {maybe [I32]?  -> Link:
-    if maybe is |present|:
+    if maybe is |present| {
         return Link(present)
-    ;
+    }
     return Link([2, 3])
 }
 child ~= [1]

@@ -1,7 +1,7 @@
 f #{  -> I32:
-    if true:
+    if true {
         return 1
-    ;
+    }
 }
 
 n #I32 = f()

@@ -16,18 +16,18 @@ stop {this Controller  -> !:
 
 -- A trait requirement with `-> !` accepts an exactly matching implementation.
 STOPPABLE must:
-    stop |This| -> !
+    stop {This -> !}
 ;
 
 Controller must STOPPABLE
 
 -- A block-form value producer may complete one branch by diverging.
 describe {ready Bool  -> String:
-    value = if ready:
+    value = if ready {
         then "ready"
-    else
+    else:
         halt()
-    ;
+    }
     return value
 }
 

@@ -428,7 +428,7 @@ fn ordered_operand_errors_and_casts_use_value_bracket_rules() {
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[7]);
 
     let source =
-        "o #{ -> [I32]:\n    src = [1, 2]\n    return [: [(src.get(9) catch: then 7;)][2]]\n}\n";
+        "o #{ -> [I32]:\n    src = [1, 2]\n    return [: [(src.get(9) catch { then 7 })][2]]\n}\n";
     assert_ast_diagnostic(
         &parse_single_file_ast_diagnostic(source),
         "MOTH-RULE-0051",

@@ -88,17 +88,17 @@ probe_container {  -> String:
     values ~= fallible_identity([1]) catch then fallback
     ~values.push(4294967305)
     text ~= ""
-    loop values |item|:
+    loop values |item| {
         ~text = [:[text][item],]
-    ;
+    }
     return text
 }
 
 probe_multi {  -> String:
     fallback U64 = 0
-    first, second = fallible_pair(1) catch:
+    first, second = fallible_pair(1) catch {
         then fallback, fallback
-    ;
+    }
     return [:[first],[second]]
 }
 
@@ -119,22 +119,22 @@ probe_named_origin {  -> String:
 probe_method_multi {  -> String:
     packet = Packet(1)
     fallback U64 = 0
-    first, second = packet.pair() catch:
+    first, second = packet.pair() catch {
         then fallback, fallback
-    ;
+    }
     return [:[first],[second]]
 }
 
 probe_branch {pick Bool  -> String:
     left = identity(1)
     right = identity(2)
-    value ~= fallible_identity(1) catch:
-        if pick:
+    value ~= fallible_identity(1) catch {
+        if pick {
             then left
-        else
+        else:
             then right
-        ;
-    ;
+        }
+    }
     rendered = consume_u64(right)
     ~value = 4294967311
     return [:[value]]
@@ -143,13 +143,13 @@ probe_branch {pick Bool  -> String:
 probe_raw_branch {pick Bool  -> String:
     left = identity(1)
     right = identity(2)
-    value ~= 1 + 2 catch:
-        if pick:
+    value ~= 1 + 2 catch {
+        if pick {
             then left
-        else
+        else:
             then right
-        ;
-    ;
+        }
+    }
     rendered = consume_u64(right)
     ~value = 4294967312
     return [:[value]]
@@ -215,9 +215,9 @@ probe_cast_inline {  -> String:
 probe_cast_block {  -> String:
     origin = 1
     small U8 = 2
-    result U64 = fallible_fixed_result(origin) catch:
+    result U64 = fallible_fixed_result(origin) catch {
         then cast small
-    ;
+    }
     return [:[result]]
 }
 

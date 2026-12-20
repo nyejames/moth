@@ -799,7 +799,7 @@ fn diagnostic_recovery_project_budget_spans_source_package_work() {
             ("src/b/@entry.moth", "second_missing\n[:site]\n"),
             (
                 "src/uses/@entry.moth",
-                "@shared render\nvalue = render() catch:\n    then \"\"\n;\n[:site]\n",
+                "@shared render\nvalue = render() catch {\n    then \"\"\n}\n[:site]\n",
             ),
             (
                 "packages/shared_source/@package.moth",
@@ -1159,7 +1159,7 @@ fn diagnostic_recovery_package_cutoff_leaves_wave_one_root_unvisited() {
         &[
             (
                 "src/@entry.moth",
-                "@shared render\nvalue = render() catch:\n    then 0\n;\n[:site]\n",
+                "@shared render\nvalue = render() catch {\n    then 0\n}\n[:site]\n",
             ),
             (
                 "packages/shared_source/@package.moth",
@@ -1302,7 +1302,7 @@ fn diagnostic_recovery_package_cutoff_can_diagnose_its_own_root() {
         &[
             (
                 "src/@entry.moth",
-                "@shared a\nvalue = a() catch:\n    then 0\n;\n[:site]\n",
+                "@shared a\nvalue = a() catch {\n    then 0\n}\n[:site]\n",
             ),
             (
                 "packages/shared_source/@package.moth",
@@ -1390,7 +1390,7 @@ fn write_deferred_check_only_package_project(
         &[
             (
                 "src/@entry.moth",
-                "@shared render\nvalue = render() catch:\n    then 0\n;\n[:site]\n",
+                "@shared render\nvalue = render() catch {\n    then 0\n}\n[:site]\n",
             ),
             (
                 "packages/shared_source/@package.moth",

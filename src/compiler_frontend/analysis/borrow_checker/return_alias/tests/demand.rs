@@ -287,12 +287,12 @@ even {again Bool, holders [Holder], fallback [I32]  -> [I32]:
 }
 
 odd {again Bool, holders [Holder], fallback [I32]  -> [I32]:
-    if again:
+    if again {
         return even(false, holders, fallback)
-    ;
-    holder = holders.get(0) catch:
+    }
+    holder = holders.get(0) catch {
         return fallback
-    ;
+    }
     return holder.items
 }
 "#,
@@ -348,9 +348,9 @@ fn recursive_relay_rebases_reaching_sources_at_each_dispatch() {
     let fixture = ResultFixture::new(
         r#"
 first {steps I32, left [I32], right [I32]  -> [I32]:
-    if steps <= 0:
+    if steps <= 0 {
         return left
-    ;
+    }
     return second(steps - 1, left, right)
 }
 second {steps I32, left [I32], right [I32]  -> [I32]:
@@ -412,9 +412,9 @@ fn two_member_cycle_has_the_same_canonical_rows_in_both_worklist_orders() {
     let fixture = ResultFixture::new(
         r#"
 first {steps I32, left [I32], right [I32]  -> [I32]:
-    if steps <= 0:
+    if steps <= 0 {
         return left
-    ;
+    }
     return second(steps - 1, left, right)
 }
 
@@ -470,16 +470,16 @@ fn mixed_recursive_and_acyclic_rows_settle_in_either_schedule() {
     let fixture = ResultFixture::new(
         r#"
 first {done Bool, left [I32], right [I32]  -> [I32]:
-    if done:
+    if done {
         return right
-    ;
+    }
     return second(done, left, [1])
 }
 
 second {done Bool, left [I32], right [I32]  -> [I32]:
-    if done:
+    if done {
         return left
-    ;
+    }
     return first(done, left, right)
 }
 
@@ -532,10 +532,10 @@ fn recursive_effectful_relay_agrees_with_one_unrolled_step() {
     let fixture = ResultFixture::new(
         r#"
 recursive {stop Bool, output ~I32, value String  -> String:
-    if stop:
+    if stop {
         ~output = 1
         return value
-    ;
+    }
     return recursive(true, ~output, value)
 }
 
@@ -545,10 +545,10 @@ finish {output ~I32, value String  -> String:
 }
 
 unrolled {stop Bool, output ~I32, value String  -> String:
-    if stop:
+    if stop {
         ~output = 1
         return value
-    ;
+    }
     return finish(~output, value)
 }
 "#,
@@ -594,9 +594,9 @@ fn local_dispatch_keeps_coupled_scalar_results_in_one_witness() {
     let fixture = ResultFixture::new(
         r#"
 provider {take_left Bool, left I32, right I32  -> I32, I32:
-    if take_left:
+    if take_left {
         return left, right
-    ;
+    }
     return right, 0
 }
 
@@ -700,19 +700,19 @@ LeftHolder = |items [I32]|
 RightHolder = |items [I32]|
 
 shared_choice {left ~LeftHolder, right ~RightHolder, take Bool :
-    if take:
+    if take {
         ~left.items = [1]
         ~right.items = [2]
-    ;
+    }
 }
 
 independent_choices {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
-    if take_left:
+    if take_left {
         ~left.items = [1]
-    ;
-    if take_right:
+    }
+    if take_right {
         ~right.items = [2]
-    ;
+    }
 }
 "#;
     let fixture = ResultFixture::new(source);
@@ -736,16 +736,16 @@ fn sparse_collection_get_preserves_the_selected_tail_and_receiver() {
 Item = |item [I32], count I32|
 
 read_item {items [Item]  -> [I32]:
-    selected = items.get(0) catch:
+    selected = items.get(0) catch {
         return [0]
-    ;
+    }
     return selected.item
 }
 
 read_count {items [Item]  -> I32:
-    selected = items.get(0) catch:
+    selected = items.get(0) catch {
         return 0
-    ;
+    }
     return selected.count
 }
 "#;

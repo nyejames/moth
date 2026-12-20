@@ -7,17 +7,17 @@
 data ~= "test_data"
 condition = true
 
-if condition:
+if condition {
     -- On this path, data is moved (last use)
     result1 ~= data
     io.line([: consistent_ownership_outcomes true-branch-result=[result1]])
     -- No further use of data
-else
+else:
     -- On this path, data is also moved (last use)
     result2 ~= data
     io.line([: consistent_ownership_outcomes false-branch-result=[result2]])
     -- No further use of data
-;
+}
 
 -- This is correct because:
 -- 1. In both branches, data is moved (it's the last use in both cases)

@@ -5,10 +5,10 @@ identity type T {value T  -> T:
 }
 
 message type T {marker T, value I32  -> String:
-    if chosen:
+    if chosen {
         recovered = identity(value) catch then 0
         return "assertion proof marker"
-    ;
+    }
     return "assertion proof without executable work"
 }
 

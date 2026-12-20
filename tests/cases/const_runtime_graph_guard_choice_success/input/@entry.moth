@@ -19,10 +19,10 @@ make #{  -> Pair:
 }
 
 judge {subject Selector, candidate Pair  -> String:
-    if subject is:
-        Test if candidate is make() => return "hit"
-        else => return "miss"
-    ;
+    if subject {
+        case Test if candidate is make(): return "hit"
+        else: return "miss"
+    }
 }
 
 matching = Pair::Both(Leaf::Stamped("folded-guard-marker"), Leaf::Stamped("folded-guard-marker"))

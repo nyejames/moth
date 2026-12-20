@@ -8,6 +8,6 @@ make_err {  -> Response:
     return Response::Err("test")
 }
 
-if make_err() is make_err():
+if make_err() is make_err() {
     io.line("equal")
-;
+}

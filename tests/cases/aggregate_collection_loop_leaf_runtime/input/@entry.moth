@@ -40,10 +40,10 @@ statement_receiver {  -> String:
     values = [4294967296, 2]
     last ~= ""
     last_index ~= 0
-    loop values |item, index|:
+    loop values |item, index| {
         ~last = read_u64(item)
         ~last_index = copy index
-    ;
+    }
     return [:statement last=[last] last_index=[last_index]]
 }
 
@@ -80,10 +80,10 @@ raw_mixed_float_source {  -> String:
 }
 
 explicit_cast_source {  -> String:
-    loop [1] |item|:
+    loop [1] |item| {
         converted F32 = cast item
         return [:converted=[converted]]
-    ;
+    }
     return "empty"
 }
 

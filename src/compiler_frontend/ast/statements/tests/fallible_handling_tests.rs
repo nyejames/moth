@@ -5,7 +5,7 @@
 //! parser and validation drift during refactors.
 
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
-use crate::compiler_frontend::ast::const_values::ConstValueStore;
+use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression::{
     FallibleExpressionHandling, FallibleHandling,
@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     EnclosingCallableContract, EnclosingCallableOwner,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::catch_handler::{
-    CatchFallibleHandlerSite, FallibleSuccessContract, parse_catch_fallible_handler_typed,
+    CatchFallibleHandlerSite, FallibleSuccessContract, parse_catch_handler,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -29,7 +29,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidAssignmentTargetReason, InvalidFallibleHandlingReason,
-    TypeMismatchContext,
+    SourceScopeConstruct, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -37,14 +37,16 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::test_support::TestSourceContext;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
+use crate::compiler_frontend::tests::ast_fixture_support::{
+    function_body_by_name, start_function_body,
+};
 use crate::compiler_frontend::tests::parse_support::{
-    LayoutSite, assert_ast_diagnostic, assert_ast_scope_layout, ast_error_primary_span,
+    LayoutSite, assert_ast_diagnostic, assert_ast_unclosed_source_scope, ast_error_primary_span,
     ast_first_error_type_display, parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
-use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -214,7 +216,7 @@ fn assert_postfix_span(
 #[test]
 fn parses_catch_handler_with_fallback() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.message]])\n        then \"fallback\"\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err| {\n        io.line([: [err.message]])\n        then \"fallback\"\n    }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -272,7 +274,7 @@ fn parses_catch_handler_with_fallback() {
 #[test]
 fn parses_catch_handler_fallback_that_reads_error_binding() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.code]])\n        then err.message\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err| {\n        io.line([: [err.code]])\n        then err.message\n    }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -462,7 +464,7 @@ fn parses_inline_catch_fallback_that_reads_error_binding() {
 #[test]
 fn catch_body_warnings_require_a_warning_sink() {
     let (expression_catch_ast, _, _) = parse_single_file_ast(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n        if 1 is:\n            1 => io.line([: [\"one\"]])\n            else => io.line([: [\"other\"]])\n            2 => io.line([: [\"two\"]])\n        ;\n        then 2\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {\n        if 'x' {\n            case 'x': io.line(\"first\")\n            case 'x': io.line(\"duplicate\")\n            else: io.line(\"other\")\n        }\n        then 2\n    }\n}\n",
     );
     assert!(
         !expression_catch_ast
@@ -481,7 +483,7 @@ fn catch_body_warnings_require_a_warning_sink() {
 }
 
 fn catch_handler_warning_codes() -> Vec<&'static str> {
-    let source = "|BadName|:\n    if 1 is:\n        1 => return 0\n        else => return 0\n        2 => return 0\n    ;\n;";
+    let source = "|BadName| {\n    if 'x' {\n        case 'x': return 0\n        case 'x': return 1\n        else: return 2\n    }\n}";
     let mut path_fork = PathInternerFork::empty();
     let mut source_context = TestSourceContext::new("@entry.moth");
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -538,9 +540,9 @@ fn catch_handler_warning_codes() -> Vec<&'static str> {
     let mut warning_sink = DiagnosticBag::new();
     let warnings = Some(&mut warning_sink);
 
-    parse_catch_fallible_handler_typed(
+    parse_catch_handler(
         &mut token_stream,
-        &context,
+        context,
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
@@ -565,7 +567,7 @@ fn catch_handler_warning_codes() -> Vec<&'static str> {
 #[test]
 fn parses_catch_handler_without_fallback_when_handler_guarantees_return() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        return \"recovered\"\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err| { return \"recovered\" }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -614,7 +616,7 @@ fn parses_catch_handler_without_fallback_when_handler_guarantees_return() {
 #[test]
 fn parses_catch_handler_without_fallback_when_handler_ends_with_assert_false() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err|:\n        io.line([: [err.message]])\n        assert(false, \"unreachable error path\")\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch |err| {\n        io.line([: [err.message]])\n        assert(false, \"unreachable error path\")\n    }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -664,7 +666,7 @@ fn parses_catch_handler_without_fallback_when_handler_ends_with_assert_false() {
 #[test]
 fn parses_catch_handler_without_fallback_when_handler_ends_with_assert_false_no_binding() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch:\n        assert(false, \"unreachable error path\")\n    ;\n    return output\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String:\n    output = can_error(value) catch { assert(false, \"unreachable error path\") }\n    return output\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -718,7 +720,7 @@ fn parses_catch_handler_without_fallback_when_handler_ends_with_assert_false_no_
 #[test]
 fn rejects_catch_handler_without_fallback_when_handler_can_fall_through() {
     assert_invalid_fallible_handling(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch |err|:\n        if route:\n            io.line([: [err.message]])\n        else\n            io.line([: [err.code]])\n        ;\n    ;\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch |err| {\n        if route {\n            io.line([: [err.message]])\n        else:\n            io.line([: [err.code]])\n        }\n    }\n}\n",
         InvalidFallibleHandlingReason::CatchHandlerCanFallThrough,
     );
 }
@@ -727,7 +729,7 @@ fn rejects_catch_handler_without_fallback_when_handler_can_fall_through() {
 fn accepts_catch_handler_ending_in_loop_exit_inside_loop() {
     for exit in ["break", "continue"] {
         let source = format!(
-            "can_error {{  -> I32, Error!:\n    return! Error(\"boom\")\n}}\n\nrecover {{keep_going Bool  -> I32:\n    loop keep_going:\n        output = can_error() catch:\n            {exit}\n        ;\n        return output\n    ;\n    return 0\n}}\n"
+            "can_error {{  -> I32, Error!:\n    return! Error(\"boom\")\n}}\n\nrecover {{keep_going Bool  -> I32:\n    loop keep_going {{\n        output = can_error() catch {{ {exit} }}\n        return output\n    }}\n    return 0\n}}\n"
         );
         let (ast, path_fork, string_table) = parse_single_file_ast(&source);
         let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -741,7 +743,7 @@ fn accepts_catch_handler_ending_in_loop_exit_inside_loop() {
 #[test]
 fn rejects_catch_handler_whose_nested_loop_consumes_its_break() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {keep_going Bool  -> I32:\n    loop keep_going:\n        output = can_error() catch:\n            loop true:\n                break\n            ;\n        ;\n        return output\n    ;\n    return 0\n}\n",
+        "can_error {  -> I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {keep_going Bool  -> I32:\n    loop keep_going {\n        output = can_error() catch {\n            loop { break }\n        }\n        return output\n    }\n    return 0\n}\n",
         InvalidFallibleHandlingReason::CatchHandlerCanFallThrough,
     );
 }
@@ -749,7 +751,7 @@ fn rejects_catch_handler_whose_nested_loop_consumes_its_break() {
 #[test]
 fn rejects_catch_handler_if_without_else_even_when_then_branch_returns() {
     assert_invalid_fallible_handling(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch:\n        if route:\n            return \"fallback\"\n        ;\n    ;\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch {\n        if route { return \"fallback\" }\n    }\n}\n",
         InvalidFallibleHandlingReason::CatchHandlerCanFallThrough,
     );
 }
@@ -757,7 +759,7 @@ fn rejects_catch_handler_if_without_else_even_when_then_branch_returns() {
 #[test]
 fn accepts_catch_handler_with_mixed_produce_and_return_paths() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch |err|:\n        if route:\n            then \"fallback\"\n        else\n            return \"returned\"\n        ;\n    ;\n}\n",
+        "can_error {value String  -> String, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String, route Bool  -> String:\n    return can_error(value) catch |err| {\n        if route {\n            then \"fallback\"\n        else:\n            return \"returned\"\n        }\n    }\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
     assert!(
@@ -769,7 +771,7 @@ fn accepts_catch_handler_with_mixed_produce_and_return_paths() {
 #[test]
 fn rejects_assignment_target_read_inside_catch_fallback() {
     assert_invalid_assignment_target(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch:\n        then value\n    ;\n    return value\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch { then value }\n    return value\n}\n",
         InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
     );
 }
@@ -785,7 +787,7 @@ fn rejects_assignment_target_read_inside_inline_catch_fallback() {
 #[test]
 fn rejects_assignment_target_mutation_inside_catch_handler() {
     assert_invalid_assignment_target(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch |err|:\n        ~value = 2\n        then 0\n    ;\n    return value\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value ~= 0\n    ~value = can_error() catch |err| {\n        ~value = 2\n        then 0\n    }\n    return value\n}\n",
         InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
     );
 }
@@ -839,7 +841,7 @@ fn rejects_bound_inline_catch_then_at_eof() {
 #[test]
 fn rejects_string_literal_as_catch_handler_binding() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value = can_error() catch |\"oops\"|:\n        then 0\n    ;\n    return value\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value = can_error() catch |\"oops\"| { then 0 }\n    return value\n}\n",
         InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier,
     );
 }
@@ -851,7 +853,7 @@ fn rejects_string_literal_as_catch_handler_binding() {
 #[test]
 fn rejects_fallback_arity_mismatch_for_multi_value_success_returns() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "pair_error {value String  -> String, I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String, I32:\n    first, count = pair_error(value) catch:\n        then \"fallback\", 0, 1\n    ;\n    return first, count\n}\n",
+        "pair_error {value String  -> String, I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String, I32:\n    first, count = pair_error(value) catch { then \"fallback\", 0, 1 }\n    return first, count\n}\n",
     );
 
     assert_ast_diagnostic(
@@ -864,7 +866,7 @@ fn rejects_fallback_arity_mismatch_for_multi_value_success_returns() {
 #[test]
 fn rejects_fallback_type_mismatch_before_hir_lowering() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n        then \"fallback\"\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch { then \"fallback\" }\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -876,7 +878,7 @@ fn rejects_fallback_type_mismatch_before_hir_lowering() {
 #[test]
 fn rejects_fallback_too_few_values_for_multi_success() {
     let failure = parse_single_file_ast_diagnostic(
-        "pair_error {value String  -> String, I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String, I32:\n    first, count = pair_error(value) catch:\n        then \"fallback\"\n    ;\n    return first, count\n}\n",
+        "pair_error {value String  -> String, I32, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {value String  -> String, I32:\n    first, count = pair_error(value) catch { then \"fallback\" }\n    return first, count\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -893,7 +895,7 @@ fn rejects_fallback_too_few_values_for_multi_success() {
 #[test]
 fn rejects_fallback_too_many_values_for_single_success() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n        then 0, 1\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch { then 0, 1 }\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -911,7 +913,7 @@ fn rejects_fallback_statement_after_then_multiline() {
     // A bare literal after `then` is still not a valid statement, even though
     // ordinary statements after `then` are parsed as unreachable handler tails.
     let diagnostic = parse_single_file_ast_diagnostic(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n        then 0\n        1\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {\n        then 0\n        1\n    }\n}\n",
     );
 
     assert_ast_diagnostic(&diagnostic, "MOTH-SYNTAX-0002", None);
@@ -920,7 +922,7 @@ fn rejects_fallback_statement_after_then_multiline() {
 #[test]
 fn accepts_then_none_for_optional_success() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "find_name {  -> String?, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> String?:\n    return find_name() catch:\n        then none\n    ;\n}\n",
+        "find_name {  -> String?, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> String?:\n    return find_name() catch { then none }\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -937,7 +939,7 @@ fn accepts_then_none_for_optional_success() {
 #[test]
 fn accepts_then_string_for_optional_success() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "find_name {  -> String?, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> String?:\n    return find_name() catch:\n        then \"fallback\"\n    ;\n}\n",
+        "find_name {  -> String?, Error!:\n    return! Error(\"boom\")\n}\n\nrecover {  -> String?:\n    return find_name() catch { then \"fallback\" }\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -954,7 +956,7 @@ fn accepts_then_string_for_optional_success() {
 #[test]
 fn rejects_empty_catch_on_success_producing_call_without_then() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {}\n}\n",
         InvalidFallibleHandlingReason::CatchHandlerCanFallThrough,
     );
 }
@@ -962,7 +964,7 @@ fn rejects_empty_catch_on_success_producing_call_without_then() {
 #[test]
 fn accepts_empty_catch_on_zero_success_statement() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nrecover { :\n    fail() catch:\n    ;\n}\n",
+        "fail {  -> Error!:\n    return! Error(\"boom\")\n}\n\nrecover {: fail() catch {} }\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -1005,7 +1007,7 @@ fn accepts_empty_catch_on_zero_success_statement() {
 #[test]
 fn accepts_nested_postfix_propagation_in_fallback() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "inner {  -> I32, Error!:\n    return 1\n}\n\nouter {  -> I32, Error!:\n    return 2\n}\n\nrecover {  -> I32, Error!:\n    return outer() catch:\n        then inner()!\n    ;\n}\n",
+        "inner {  -> I32, Error!:\n    return 1\n}\n\nouter {  -> I32, Error!:\n    return 2\n}\n\nrecover {  -> I32, Error!:\n    return outer() catch { then inner()! }\n}\n",
     );
 
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
@@ -1020,16 +1022,82 @@ fn accepts_nested_postfix_propagation_in_fallback() {
 }
 
 #[test]
-fn accepts_then_inside_nested_catch_branch() {
-    parse_single_file_ast(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {route Bool  -> I32:\n    return can_error() catch:\n        if route:\n            then 0\n        else\n            then 1\n        ;\n    ;\n}\n",
+fn nested_catches_preserve_whole_expression_and_outer_arm_ownership() {
+    let (ast, paths, strings) = parse_single_file_ast(
+        r#"
+can_error { number I32 -> I32, Error!:
+    return! Error("boom")
+}
+
+recover { attempt I32 -> I32:
+    if attempt {
+        case 0:
+            return can_error(attempt) + attempt catch |outer_error| {
+                next = can_error(attempt) catch |inner_error| { then 5 }
+                { then next }
+            }
+        case -1:
+            return 7
+        else:
+            return 8
+    }
+}
+"#,
     );
+    let body = function_body_by_name(&ast, &paths, &strings, "recover");
+    let NodeKind::Match { arms, default, .. } = &body[0].kind else {
+        panic!("expected the subject match");
+    };
+    let [first, second] = arms.as_slice() else {
+        panic!("the catch must leave both outer cases intact");
+    };
+    assert!(matches!(second.body[0].kind, NodeKind::Return(_)));
+    assert!(matches!(
+        default.as_deref(),
+        Some([node]) if matches!(node.kind, NodeKind::Return(_))
+    ));
+
+    let NodeKind::Return(values) = &first.body[0].kind else {
+        panic!("expected the first case's recovered return");
+    };
+    let ExpressionOperationView::ValueBlock(ValueBlock::Catch(outer_catch)) =
+        ast.expressions.view(values[0]).unwrap().operation()
+    else {
+        panic!("expected a catch around the complete sum");
+    };
+    assert!(matches!(
+        ast.expressions
+            .view(outer_catch.handled_value)
+            .unwrap()
+            .operation(),
+        ExpressionOperationView::NumericBinary { .. }
+    ));
+    let FallibleHandling::Handler { body, .. } = &outer_catch.handler else {
+        panic!("expected the outer handler");
+    };
+    let [binding, scope] = body.as_slice() else {
+        panic!("expected the inner recovery followed by the outer fallback");
+    };
+    let NodeKind::VariableDeclaration(binding) = &binding.kind else {
+        panic!("expected a declaration for the inner recovery");
+    };
+    assert!(matches!(
+        ast.expressions
+            .view(binding.value.initializer().unwrap())
+            .unwrap()
+            .operation(),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
+    ));
+    assert!(matches!(
+        &scope.kind,
+        NodeKind::LexicalScope { body } if matches!(body[0].kind, NodeKind::ThenValue(_))
+    ));
 }
 
 #[test]
 fn accepts_statement_after_then_as_unreachable_handler_tail() {
     parse_single_file_ast(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch:\n        then 0\n        io.line([: [\"late\"]])\n    ;\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {\n        then 0\n        io.line([: [\"late\"]])\n    }\n}\n",
     );
 }
 
@@ -1040,7 +1108,7 @@ fn accepts_statement_after_then_as_unreachable_handler_tail() {
 #[test]
 fn rejects_catch_inside_function_call_argument() {
     assert_invalid_fallible_handling(
-        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrender {value String  -> String:\n    return value\n}\n\nrecover {  -> String:\n    return render(can_error(\"x\") catch:\n        then \"fallback\"\n    ;)\n}\n",
+        "can_error {value String  -> String, Error!:\n    return value\n}\n\nrender {value String  -> String:\n    return value\n}\n\nrecover {  -> String:\n    return render(can_error(\"x\") catch { then \"fallback\" })\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1048,7 +1116,7 @@ fn rejects_catch_inside_function_call_argument() {
 #[test]
 fn rejects_catch_inside_parenthesized_arithmetic_expression() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value = 1 + (can_error() catch:\n        then 0\n    ;)\n    return value\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    value = 1 + (can_error() catch { then 0 })\n    return value\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1056,7 +1124,7 @@ fn rejects_catch_inside_parenthesized_arithmetic_expression() {
 #[test]
 fn rejects_catch_inside_parenthesized_field_access_base() {
     assert_invalid_fallible_handling(
-        "User = |\n    name String,\n|\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch:\n        then default_user\n    ;).name\n}\n",
+        "User = |\n    name String,\n|\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch { then default_user }).name\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1064,7 +1132,7 @@ fn rejects_catch_inside_parenthesized_field_access_base() {
 #[test]
 fn rejects_catch_inside_collection_literal_item() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> [I32]:\n    return [can_error() catch:\n        then 0\n    ;]\n}\n",
+        "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> [I32]:\n    return [can_error() catch { then 0 }]\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1072,7 +1140,7 @@ fn rejects_catch_inside_collection_literal_item() {
 #[test]
 fn rejects_catch_inside_if_condition() {
     assert_invalid_fallible_handling(
-        "can_error {  -> Bool, Error!:\n    return true\n}\n\nrecover {  -> String:\n    if can_error() catch:\n        then false\n    ;:\n        return \"yes\"\n    else\n        return \"no\"\n    ;\n}\n",
+        "can_error {  -> Bool, Error!:\n    return true\n}\n\nrecover {  -> String:\n    if can_error() catch { then false } {\n        return \"yes\"\n    else:\n        return \"no\"\n    }\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1080,7 +1148,7 @@ fn rejects_catch_inside_if_condition() {
 #[test]
 fn rejects_catch_inside_loop_condition() {
     assert_invalid_fallible_handling(
-        "can_error {  -> Bool, Error!:\n    return false\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch:\n        then false\n    ;:\n        ~count = count + 1\n    ;\n    return count\n}\n",
+        "can_error {  -> Bool, Error!:\n    return false\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch { then false } {\n        ~count = count + 1\n    }\n    return count\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1088,7 +1156,7 @@ fn rejects_catch_inside_loop_condition() {
 #[test]
 fn rejects_catch_inside_range_loop_bound() {
     assert_invalid_fallible_handling(
-        "can_error {  -> I32, Error!:\n    return 3\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop 0 to can_error() catch:\n        then 3\n    ; |value|:\n        ~count = count + value\n    ;\n    return count\n}\n",
+        "can_error {  -> I32, Error!:\n    return 3\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop 0 to can_error() catch { then 3 } |value| {\n        ~count = count + value\n    }\n    return count\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1096,7 +1164,7 @@ fn rejects_catch_inside_range_loop_bound() {
 #[test]
 fn rejects_catch_inside_collection_loop_source() {
     assert_invalid_fallible_handling(
-        "can_error {  -> [I32], Error!:\n    return [1, 2]\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch:\n        then [0]\n    ; |value|:\n        ~count = count + value\n    ;\n    return count\n}\n",
+        "can_error {  -> [I32], Error!:\n    return [1, 2]\n}\n\nrecover {  -> I32:\n    count ~= 0\n    loop can_error() catch { then [0] } |value| {\n        ~count = count + value\n    }\n    return count\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1104,7 +1172,7 @@ fn rejects_catch_inside_collection_loop_source() {
 #[test]
 fn rejects_catch_inside_template_interpolation() {
     assert_invalid_fallible_handling(
-        "can_error {  -> String, Error!:\n    return \"ok\"\n}\n\nrecover {  -> String:\n    return [:value=[can_error() catch:\n        then \"fallback\"\n    ;]]\n}\n",
+        "can_error {  -> String, Error!:\n    return \"ok\"\n}\n\nrecover {  -> String:\n    return [:value=[can_error() catch { then \"fallback\" }]]\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1174,7 +1242,7 @@ fn assert_invalid_assignment_target(source: &str, expected_reason: InvalidAssign
 #[test]
 fn preserves_multiple_success_slots_through_catch() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pair {  -> String, I32, Error!:\n    return! Error(\"missing\")\n}\n\nrecover {  -> String, I32:\n    return pair() catch:\n        then \"guest\", 0\n    ;\n}\n",
+        "pair {  -> String, I32, Error!:\n    return! Error(\"missing\")\n}\n\nrecover {  -> String, I32:\n    return pair() catch { then \"guest\", 0 }\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "recover");
     let NodeKind::Return(values) = &body[0].kind else {
@@ -1214,7 +1282,7 @@ fn preserves_multiple_success_slots_through_catch() {
 #[test]
 fn catch_recovery_collection_element_mismatch_keeps_recovery_context() {
     let failure = parse_single_file_ast_diagnostic(
-        "f {  -> [I32], Error!:\n    return [1]\n}\n\nvalues [I32] = f() catch:\n    then [\"no\"]\n;\n",
+        "f {  -> [I32], Error!:\n    return [1]\n}\n\nvalues [I32] = f() catch { then [\"no\"] }\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1229,7 +1297,7 @@ fn catch_recovery_collection_element_mismatch_keeps_recovery_context() {
 #[test]
 fn catch_recovery_map_value_mismatch_names_the_map_slot() {
     let failure = parse_single_file_ast_diagnostic(
-        "f {  -> [String = I32], Error!:\n    return [\"a\" = 1]\n}\n\nvalues [String = I32] = f() catch:\n    then [\"a\" = \"no\"]\n;\n",
+        "f {  -> [String = I32], Error!:\n    return [\"a\" = 1]\n}\n\nvalues [String = I32] = f() catch { then [\"a\" = \"no\"] }\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1238,40 +1306,175 @@ fn catch_recovery_map_value_mismatch_names_the_map_slot() {
     assert_eq!(mismatch.context, TypeMismatchContext::CatchRecoveryMapValue);
 }
 
-/// Scope-layout rows for `catch:` block bodies.
-///
-/// WHAT: a nested catch opener on the enclosing scope's line is rejected, and a `;` written after
-///       the handler's `then` value is the multiline closer after code rather than a statement
-///       terminator.
-/// WHY: catch bodies are a second authoring shape for the same closer contract, and the older
-///      `then 7;` fixture that used to report a stray top-level `;` now reports this cause.
 #[test]
-fn rejects_catch_scope_layout_violations() {
-    let rows = [
+fn retired_catch_colon_is_diagnosed_at_the_header() {
+    for (handler, reason) in [
         (
-            "may_fail {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32, Error!: return may_fail() catch:\n        then 0\n    ;\n}\n",
-            "invalid_scope_layout.nested_scope_opener_on_line",
-            LayoutSite::nth(":", 2),
-            LayoutSite::nth(":", 1),
+            "catch:",
+            "invalid_fallible_handling.expected_catch_block_or_handler",
         ),
         (
-            "compute {  -> I32:\n    values = [3, 4, 5]\n    return values.get(0) + 1 catch:\n        then 7;\n    ;\n}\n",
-            "invalid_scope_layout.multiline_closer_after_code",
-            LayoutSite::first(";"),
-            LayoutSite::nth(":", 1),
+            "catch |err|:",
+            "invalid_fallible_handling.expected_catch_handler_opening_brace",
         ),
-    ];
-
-    for (source, reason, primary, label) in rows {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_scope_layout(&failure, source, reason, primary, label);
+    ] {
+        let source = format!(
+            "may_fail {{ -> I32, Error!: return! Error(\"é\") }}\n\
+             value = may_fail() {handler}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0051", Some(reason));
+        assert_postfix_span(&source, ':', ast_error_primary_span(diagnostic));
     }
 }
 
-/// A block catch opened on its own line still closes with a standalone `;`.
 #[test]
-fn accepts_a_standalone_catch_closer() {
-    parse_single_file_ast(
-        "may_fail {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32, Error!:\n    return may_fail() catch |err|:\n        then 0\n    ;\n}\n",
+fn truncated_nested_catch_labels_its_own_opening_brace() {
+    let source = "may_fail { -> I32, Error!: return! Error(\"é\") }\n\
+                  value = may_fail() catch {\n\
+                  inner = may_fail() catch |err| {\n\
+                  then 0";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_unclosed_source_scope(
+        &failure,
+        source,
+        "nested catch",
+        SourceScopeConstruct::CatchHandler,
+        "unclosed_source_scope.catch_handler",
+        LayoutSite::nth("{", 2),
+    );
+}
+
+#[test]
+fn catch_rejects_method_propagation_in_protected_argument_at_the_postfix() {
+    let source = r#"
+Point = | x I32 |
+read { this Point -> I32, Error!: return! Error("é") }
+take { number I32 -> I32: return number }
+recover { point Point -> I32, Error!:
+    return take(point.read()!) catch { then 0 }
+}
+"#;
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.explicit_propagation_catch_conflict"),
+    );
+    assert_postfix_span(source, '!', ast_error_primary_span(diagnostic));
+}
+
+#[test]
+fn module_constant_catch_preserves_cast_and_binding_across_directive_waits() {
+    assert_module_constant_catch_result(
+        r#"
+Record = |value I32|
+enabled #{ -> Bool: return true }
+encoded #{ -> String: return "not a number" }
+
+output #I32 = if enabled() {
+    raw String = encoded()
+    recovered I32 = cast raw catch |problem| {
+        first [I32] = [[:[10][from key = [Record(3).first_value()]]]:]
+        second [I32] = [[:[20][from key = [Record(5).second_value()]]]:]
+        if problem.code > 0 {
+            then first.length() + second.length()
+        else:
+            then -1
+        }
+    }
+    then recovered
+else:
+    then 0
+}
+
+first_value #{ this Record -> I32: return this.value }
+second_value #{ this Record -> I32: return this.value }
+result = output
+"#,
+        4,
+        4,
+    );
+}
+
+#[test]
+fn module_constant_catch_preserves_mutable_receiver_access_across_directive_wait() {
+    assert_module_constant_catch_result(
+        r#"
+Record = |value I32|
+enabled #{ -> Bool: return true }
+
+output #I32 = if enabled() {
+    rows ~[[I32]] = [[1]]
+    ~rows.set(0, [[:[10][from key = [Record(3).first_value()]]]:]) catch {}
+    row = rows.get(0) catch then [0]
+    first = row.get(0) catch then 0
+    second = row.get(1) catch then 0
+    then first * 10 + second
+else:
+    then 0
+}
+
+first_value #{ this Record -> I32: return this.value }
+result = output
+"#,
+        103,
+        2,
+    );
+}
+
+#[test]
+fn module_constant_member_statement_catch_resume_keeps_discarded_result_diagnostic() {
+    let failure = parse_single_file_ast_diagnostic(
+        r#"
+Record = |value I32|
+enabled #{ -> Bool: return true }
+
+output #I32 = if enabled() {
+    values [I32] = [1]
+    values.get(0) catch {
+        fallback [I32] = [[:[10][from key = [Record(3).first_value()]]]:]
+        then fallback.length()
+    }
+    then 1
+else:
+    then 0
+}
+
+first_value #{ this Record -> I32: return this.value }
+"#,
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0025",
+        Some("invalid_standalone_statement.expression"),
+    );
+}
+
+fn assert_module_constant_catch_result(source: &str, expected: i64, calls: usize) {
+    let (ast, _, _) = parse_single_file_ast(source);
+    let [node] = start_function_body(&ast) else {
+        panic!("only the result binding should reach the runtime entry");
+    };
+    let NodeKind::VariableDeclaration(declaration) = &node.kind else {
+        panic!("expected the result binding");
+    };
+    let initializer = ast
+        .expressions
+        .view(declaration.value.initializer().unwrap())
+        .unwrap();
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => ast.const_values.value_for_path(&path).unwrap(),
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected a folded module constant"),
+    };
+    let expected = FixedScalarValue::signed(FixedScalar::I32, expected).unwrap();
+    assert!(matches!(
+        ast.const_values.payload(value),
+        Some(ConstValuePayload::FixedScalar(value)) if *value == expected
+    ));
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        calls
     );
 }

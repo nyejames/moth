@@ -47,16 +47,16 @@ Batch = |
 |
 
 find_meter {this Reader, id I32  -> Meter?:
-    if id is 0:
+    if id is 0 {
         return none
-    ;
+    }
     return Meter(amount = this.meter)
 }
 
 read {this Reader, id I32  -> U64, Error!:
-    if id is 0:
+    if id is 0 {
         return! Error("missing meter")
-    ;
+    }
     return this.step
 }
 
@@ -83,9 +83,9 @@ group_amounts {seed I32  -> [U64]:
 grouped_sum {  -> U64:
     pending = 1
     total ~= 0
-    loop (group_amounts(pending)) |amount|:
+    loop (group_amounts(pending)) |amount| {
         ~total = total + amount
-    ;
+    }
     return total
 }
 
@@ -97,16 +97,16 @@ make_batch {seed I32  -> Batch:
 projected_sum {  -> U64:
     pending = 1
     total ~= 0
-    loop (make_batch(pending)).values |amount|:
+    loop (make_batch(pending)).values |amount| {
         ~total = total + amount
-    ;
+    }
     return total
 }
 
 maybe_amounts {seed I32  -> [U64]?:
-    if seed is 0:
+    if seed is 0 {
         return none
-    ;
+    }
     amounts [U64] = [2, 6]
     return amounts
 }
@@ -119,18 +119,18 @@ totals_of {value U64  -> [U64]:
 optional_sum {  -> [U64]?:
     pending = 1
     total ~= 0
-    loop maybe_amounts(pending)? |amount|:
+    loop maybe_amounts(pending)? |amount| {
         ~total = total + amount
-    ;
+    }
     return totals_of(total)
 }
 
 optional_absent {  -> [U64]?:
     pending = 0
     total ~= 0
-    loop maybe_amounts(pending)? |amount|:
+    loop maybe_amounts(pending)? |amount| {
         ~total = total + amount
-    ;
+    }
     return totals_of(total)
 }
 
@@ -147,11 +147,11 @@ grouped_text = receive_u64(grouped_sum())
 projected_text = receive_u64(projected_sum())
 
 optional_total ~= 0
-if optional_sum() is |found_totals|:
-    loop found_totals |optional_value|:
+if optional_sum() is |found_totals| {
+    loop found_totals |optional_value| {
         ~optional_total = optional_total + optional_value
-    ;
-;
+    }
+}
 optional_text = receive_u64(optional_total)
 optional_absent_missing = optional_absent() is none
 optional_absent_text = if optional_absent_missing then "none" else "present"

@@ -4,8 +4,8 @@ run {seed String -> String:
     graph = Graph(key, [key = 1])
     owned ~= copy graph
     ~owned.text.push('!')
-    ~owned.table.set(seed, 2) catch:
-    ;
+    ~owned.table.set(seed, 2) catch {
+    }
     return [:done]
 }
 ~[:[run("Hi")]]

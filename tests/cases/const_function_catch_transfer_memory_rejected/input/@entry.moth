@@ -2,12 +2,12 @@
 -- Check the memory ceiling before delivering that pending transfer.
 recover #{limit I32  -> I32:
     values = [3]
-    loop 0 to limit |index|:
-        item = values.get(index) catch |err|:
+    loop 0 to limit |index| {
+        item = values.get(index) catch |err| {
             continue
-        ;
+        }
         assert(item is 3)
-    ;
+    }
     return 7
 }
 

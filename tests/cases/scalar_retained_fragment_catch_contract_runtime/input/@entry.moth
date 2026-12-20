@@ -61,12 +61,12 @@ u64_success = succeed_u64_fragment(pending) + 1 catch then 0
 -- their Some(I32) site and must still own the numeric-dependent produced value.
 dependent_fallback = 2
 fallback_inline = recover_fragment(dependent_fallback) + 10 catch then dependent_fallback
-fallback_block = recover_fragment(dependent_fallback) + 10 catch:
+fallback_block = recover_fragment(dependent_fallback) + 10 catch {
     then dependent_fallback
-;
+}
 known_inline = recover_fragment(dependent_fallback) catch then dependent_fallback
-known_block = recover_fragment(dependent_fallback) catch:
+known_block = recover_fragment(dependent_fallback) catch {
     then dependent_fallback
-;
+}
 
 ~[:scalar fragment catch reversed=[reversed_failure]/[reversed_success] division=[division_failure]/[division_success] u64=[receive_u64(u64_failure)]/[receive_u64(u64_success)] fallback=[fallback_inline]/[fallback_block] known=[known_inline]/[known_block]]

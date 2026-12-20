@@ -3,9 +3,9 @@ Container = |counter Counter|
 
 score #{this Counter  -> I32:
     sum ~= 0
-    loop 0 to this.count:
+    loop 0 to this.count {
         ~sum += 1
-    ;
+    }
     return sum
 }
 

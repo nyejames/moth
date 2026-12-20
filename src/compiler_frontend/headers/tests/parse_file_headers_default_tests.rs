@@ -10,19 +10,19 @@ fn callable_default_rejects_adjacent_members_and_non_continuations_before_retent
             "second",
         ),
         (
-            "f #{first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = f()\n -> I32: return first}\n",
+            "f #{first I32 = cast \"4\" catch |err| {\n then 4\n }\n second I32 = f()\n -> I32: return first}\n",
             "second",
         ),
         (
-            "f {first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = 9\n -> I32: return first}\n",
+            "f {first I32 = cast \"4\" catch |err| {\n then 4\n }\n second I32 = 9\n -> I32: return first}\n",
             "second",
         ),
         (
-            "f #{first String = cast 1 catch:\n then @note.txt\n second I32 = f()\n -> String: return first}\n",
+            "f #{first String = cast 1 catch {\n then @note.txt\n }\n second I32 = f()\n -> String: return first}\n",
             "second",
         ),
         (
-            "f {first String = cast 1 catch:\n then @note.txt\n second I32 = 4\n -> String: return first}\n",
+            "f {first String = cast 1 catch {\n then @note.txt\n }\n second I32 = 4\n -> String: return first}\n",
             "second",
         ),
         (
@@ -152,7 +152,7 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
 #[test]
 fn special_member_default_reasons_win_over_missing_default_value() {
     let trait_requirement = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, value I32 =|\n;\n",
+        "BAD must:\n    wrong {This, value I32 =}\n;\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -231,4 +231,36 @@ fn authored_default_expression_survives_newline_and_multiline_continuation() {
         }),
         "an operator-continued default should retain both string literals"
     );
+}
+
+#[test]
+fn callable_default_preserves_body_newlines_inside_braces() {
+    let source =
+        "f {first I32 = (cast \"4\") catch |err| {\n    n = 4\n    then n\n}, later I32: }";
+    let (headers, _) = parse_single_file_headers_with_table(source);
+    let signature = first_function_signature(&headers);
+    let mut tokens = default_tokens(&headers, &signature.parameters[0]);
+    let tags: Vec<_> = std::iter::from_fn(|| tokens.advance())
+        .map(|token| token.tag())
+        .collect();
+    let body_start = tags
+        .iter()
+        .position(|tag| *tag == TokenTag::OPEN_CURLY)
+        .expect("the default should retain its catch body");
+    assert_eq!(
+        &tags[body_start..],
+        &[
+            TokenTag::OPEN_CURLY,
+            TokenTag::NEWLINE,
+            TokenTag::SYMBOL,
+            TokenTag::ASSIGN,
+            TokenTag::NUMERIC_LITERAL,
+            TokenTag::NEWLINE,
+            TokenTag::THEN,
+            TokenTag::SYMBOL,
+            TokenTag::NEWLINE,
+            TokenTag::CLOSE_CURLY,
+        ],
+    );
+    assert_eq!(signature.parameters.len(), 2);
 }

@@ -79,9 +79,9 @@ id {holder ~Link  -> Link?:
     return holder
 }
 pick {holder ~Link  -> Link?:
-    if id(~holder) is none:
+    if id(~holder) is none {
         return holder
-    ;
+    }
     return none
 }
 "#,
@@ -191,10 +191,10 @@ fn tag_only_option_match_still_reads_the_options_own_storage() {
     let fixture = PreparedHirFixture::new(
         r#"opt ~I32? = 1
 writer ~= opt
-if opt is:
-    none => io.line("absent")
-    else => io.line("present")
-;
+if opt {
+    case none: io.line("absent")
+    else: io.line("present")
+}
 ~writer = none
 "#,
     );

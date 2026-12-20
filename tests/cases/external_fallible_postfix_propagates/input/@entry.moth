@@ -5,8 +5,8 @@ wrap_external {  -> String, Error!:
     return value
 }
 
-value = wrap_external() catch:
+value = wrap_external() catch {
     then "fallback"
-;
+}
 
 io.line([:external_fallible_postfix_propagates value=[value]])

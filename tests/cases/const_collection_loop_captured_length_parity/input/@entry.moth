@@ -1,24 +1,24 @@
 count_const #{  -> I32, I32:
     values ~= [1, 2]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
-        if visits is 1:
+        if visits is 1 {
             ~values.push(3)
-        ;
-    ;
+        }
+    }
     return visits, values.length()
 }
 
 count_runtime {  -> I32, I32:
     values ~= [1, 2]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
-        if visits is 1:
+        if visits is 1 {
             ~values.push(3)
-        ;
-    ;
+        }
+    }
     return visits, values.length()
 }
 

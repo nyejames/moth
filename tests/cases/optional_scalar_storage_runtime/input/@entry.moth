@@ -12,16 +12,16 @@ read_u64 {value U64  -> String:
     return cast value
 }
 read_optional_i32 {value I32?  -> String:
-    return if value is:
-        |present| => then read_i32(present)
-        none => then "none"
-    ;
+    return if value {
+        case |present|: then read_i32(present)
+        case none: then "none"
+    }
 }
 read_optional_u64 {value U64?  -> String:
-    return if value is:
-        |present| => then read_u64(present)
-        none => then "none"
-    ;
+    return if value {
+        case |present|: then read_u64(present)
+        case none: then "none"
+    }
 }
 
 annotated I32? = 21

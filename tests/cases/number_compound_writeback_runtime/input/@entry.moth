@@ -19,29 +19,29 @@ power_number2 {target ~Dec2, rhs_calls ~I32, exponent I32  -> Dec2, Error!:
 range_target ~I8 = 100
 range_rhs_calls ~I32 = 0
 range_error_code ~U32 = 0
-range_result = add_number_to_i8(~range_target, ~range_rhs_calls, 40.0) catch |range_error|:
+range_result = add_number_to_i8(~range_target, ~range_rhs_calls, 40.0) catch |range_error| {
     ~range_error_code = copy range_error.code
     then 0
-;
+}
 
 fraction_target ~I8 = 10
 fraction_rhs_calls ~I32 = 0
 fraction_error_code ~U32 = 0
-fraction_result = add_number_to_i8(~fraction_target, ~fraction_rhs_calls, 0.5) catch |fraction_error|:
+fraction_result = add_number_to_i8(~fraction_target, ~fraction_rhs_calls, 0.5) catch |fraction_error| {
     ~fraction_error_code = copy fraction_error.code
     then 0
-;
+}
 
 power_target ~Dec2 = 1.50
 power_rhs_calls ~I32 = 0
-power_result = power_number2(~power_target, ~power_rhs_calls, 3) catch:
+power_result = power_number2(~power_target, ~power_rhs_calls, 3) catch {
     then 0.00
-;
+}
 
 converted_target ~I8 = 10
 converted_rhs_calls ~I32 = 0
-converted_result = add_number_to_i8(~converted_target, ~converted_rhs_calls, 2.0) catch:
+converted_result = add_number_to_i8(~converted_target, ~converted_rhs_calls, 2.0) catch {
     then 0
-;
+}
 
 ~[:number compound range=[range_error_code]/[range_target]/[range_rhs_calls] fraction=[fraction_error_code]/[fraction_target]/[fraction_rhs_calls] power=[power_result]/[power_target]/[power_rhs_calls] converted=[converted_result]/[converted_target]/[converted_rhs_calls]]

@@ -24,16 +24,16 @@ fail {holder ~Holder  -> I32, Error!:
 
 observe_or_fail {item ~I32, number I32, fail_after_write Bool  -> I32, Error!:
     ~item = 8
-    if fail_after_write:
+    if fail_after_write {
         return! Error("outer call")
-    ;
+    }
     return item + number
 }
 
 probe {left ~Holder, right ~Holder, fail_later Bool  -> I32, Error!:
-    if fail_later:
+    if fail_later {
         return observe_or_fail(~left.inner.item, fail(~right)!, false)!
-    ;
+    }
     return observe_or_fail(~left.inner.item, replace(~right), true)!
 }
 

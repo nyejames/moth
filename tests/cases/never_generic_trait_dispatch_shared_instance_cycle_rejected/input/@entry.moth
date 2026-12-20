@@ -1,5 +1,5 @@
 STOPPABLE must:
-    stop |This| -> !
+    stop {This -> !}
 ;
 
 settle type T is STOPPABLE {value T  -> !:

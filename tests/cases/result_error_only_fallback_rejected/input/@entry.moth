@@ -3,9 +3,9 @@ fail {  -> Error!:
 }
 
 recover {  -> String:
-    value = fail() catch:
+    value = fail() catch {
         then "fallback"
-    ;
+    }
     return value
 }
 

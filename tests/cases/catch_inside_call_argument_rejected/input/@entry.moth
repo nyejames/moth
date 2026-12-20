@@ -3,5 +3,5 @@ load {  -> String:
 }
 
 show { :
-    io.line(load() catch: then "x")
+    io.line(load() catch { then "x" })
 }

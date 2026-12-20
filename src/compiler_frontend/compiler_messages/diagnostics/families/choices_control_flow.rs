@@ -58,8 +58,9 @@ unit_code! {
 }
 unit_code! {
     impl InvalidMatchArmReason {
-        SemicolonDelimiter = 1,
-        InvalidArrow = 4,
+        ExpectedArmColon = 9,
+        MixedCaseAndWhen = 10,
+        ArmAfterElse = 11,
         ArmMustStartNewLine = 5,
         ExpectedArmHeader = 6,
         MissingBody = 7,
@@ -109,11 +110,16 @@ unit_code! {
         ContinueOutsideLoop = 4,
         ReturnOutsideFunction = 5,
         ReturnBangOutsideErrorFunction = 6,
-        ExpectedColonAfterCondition = 7,
         ExpectedConditionAfterIf = 8,
         CaseRequiredBeforeElse = 9,
         DuplicateElseArm = 10,
-        ExpectedFatArrow = 11,
+        ExpectedOpeningBraceAfterCondition = 22,
+        ExpectedCaseOrWhenAfterIf = 23,
+        OrderedDecisionMissingElse = 24,
+        ReadinessSelectionAsValue = 25,
+        WhenArmRequiresSubjectlessIf = 26,
+        SiblingNeedsNewLine = 27,
+        ExpectedChannelOffer = 28,
         InlineValueIfMultiline = 12,
         InlineValueIfElseThen = 13,
         ValueIfMissingElse = 14,
@@ -160,8 +166,8 @@ unit_code! {
 
 unit_code! {
     pub(crate) enum InvalidLoopHeaderCode {
-        EmptyHeader = 1,
-        MissingColon = 2,
+        MissingOpeningBrace = 2,
+        RemovedInclusiveRangeMarker = 29,
         MissingClosingPipe = 4,
         MalformedBindingPipes = 5,
         MissingSourceBeforeBindings = 6,
@@ -192,8 +198,10 @@ unit_code! {
 impl InvalidLoopHeaderCode {
     pub(crate) fn of(reason: &InvalidLoopHeaderReason) -> Self {
         match reason {
-            InvalidLoopHeaderReason::EmptyHeader => Self::EmptyHeader,
-            InvalidLoopHeaderReason::MissingColon => Self::MissingColon,
+            InvalidLoopHeaderReason::MissingOpeningBrace => Self::MissingOpeningBrace,
+            InvalidLoopHeaderReason::RemovedInclusiveRangeMarker => {
+                Self::RemovedInclusiveRangeMarker
+            }
             InvalidLoopHeaderReason::MissingClosingPipe => Self::MissingClosingPipe,
             InvalidLoopHeaderReason::MalformedBindingPipes => Self::MalformedBindingPipes,
             InvalidLoopHeaderReason::MissingSourceBeforeBindings => {
@@ -236,8 +244,10 @@ impl InvalidLoopHeaderCode {
 
     pub(crate) fn to_reason(self, found_type: Option<TypeId>) -> InvalidLoopHeaderReason {
         match self {
-            Self::EmptyHeader => InvalidLoopHeaderReason::EmptyHeader,
-            Self::MissingColon => InvalidLoopHeaderReason::MissingColon,
+            Self::MissingOpeningBrace => InvalidLoopHeaderReason::MissingOpeningBrace,
+            Self::RemovedInclusiveRangeMarker => {
+                InvalidLoopHeaderReason::RemovedInclusiveRangeMarker
+            }
             Self::MissingClosingPipe => InvalidLoopHeaderReason::MissingClosingPipe,
             Self::MalformedBindingPipes => InvalidLoopHeaderReason::MalformedBindingPipes,
             Self::MissingSourceBeforeBindings => {
@@ -274,10 +284,9 @@ unit_code! {
     pub(crate) enum InvalidFallibleHandlingCode {
         CatchOutsideBoundary = 1,
         ExpectedCatchBlockOrHandler = 2,
-        ExpectedCatchHandlerOpeningPipe = 3,
         ExpectedCatchHandlerIdentifier = 4,
         ExpectedCatchHandlerClosingPipe = 5,
-        ExpectedCatchHandlerColon = 6,
+        ExpectedCatchHandlerOpeningBrace = 6,
         EmptyCatchHandlerBinding = 7,
         MultipleCatchHandlerBindings = 8,
         FallbackValuesForErrorOnlyResult = 9,
@@ -397,17 +406,14 @@ impl InvalidFallibleHandlingCode {
             InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler => {
                 Self::ExpectedCatchBlockOrHandler
             }
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe => {
-                Self::ExpectedCatchHandlerOpeningPipe
-            }
             InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier => {
                 Self::ExpectedCatchHandlerIdentifier
             }
             InvalidFallibleHandlingReason::ExpectedCatchHandlerClosingPipe => {
                 Self::ExpectedCatchHandlerClosingPipe
             }
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerColon => {
-                Self::ExpectedCatchHandlerColon
+            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace => {
+                Self::ExpectedCatchHandlerOpeningBrace
             }
             InvalidFallibleHandlingReason::EmptyCatchHandlerBinding => {
                 Self::EmptyCatchHandlerBinding
@@ -482,17 +488,14 @@ impl InvalidFallibleHandlingCode {
             Self::ExpectedCatchBlockOrHandler => {
                 InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler
             }
-            Self::ExpectedCatchHandlerOpeningPipe => {
-                InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe
-            }
             Self::ExpectedCatchHandlerIdentifier => {
                 InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier
             }
             Self::ExpectedCatchHandlerClosingPipe => {
                 InvalidFallibleHandlingReason::ExpectedCatchHandlerClosingPipe
             }
-            Self::ExpectedCatchHandlerColon => {
-                InvalidFallibleHandlingReason::ExpectedCatchHandlerColon
+            Self::ExpectedCatchHandlerOpeningBrace => {
+                InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace
             }
             Self::EmptyCatchHandlerBinding => {
                 InvalidFallibleHandlingReason::EmptyCatchHandlerBinding
@@ -584,7 +587,6 @@ unit_code! {
         ConstMemoryLimitExceeded = 26,
         ConstHardSafetyLimitExceeded = 27,
         ConstCallInConstBodyLocal = 28,
-        ModuleConstantValueBlock = 29,
         ConstCallInConstBodyDirective = 30,
     }
 }

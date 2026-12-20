@@ -9,33 +9,33 @@
 -- The success path returns 42 and never reaches the handler.
 
 choose_u64 {fail Bool, value I32  -> U64, Error!:
-    if fail:
+    if fail {
         return! Error("u64 nested catch failure")
-    ;
+    }
     return 41
 }
 
 u64_return_handler_if {fail Bool, zero Bool  -> U64:
     pending = 1
-    return choose_u64(fail, pending) + 1 catch:
-        if zero:
+    return choose_u64(fail, pending) + 1 catch {
+        if zero {
             then 0
-        else
+        else:
             then 1
-        ;
-    ;
+        }
+    }
 }
 
 u64_assignment_handler_if {fail Bool, zero Bool  -> U64:
     pending = 1
     total ~U64 = 0
-    ~total = choose_u64(fail, pending) + 1 catch:
-        if zero:
+    ~total = choose_u64(fail, pending) + 1 catch {
+        if zero {
             then 0
-        else
+        else:
             then 1
-        ;
-    ;
+        }
+    }
     return total
 }
 

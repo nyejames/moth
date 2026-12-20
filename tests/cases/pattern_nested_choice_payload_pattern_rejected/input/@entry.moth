@@ -7,6 +7,6 @@ Response ::
 
 e = Response::Err("bad")
 
-if e is:
-    Err(message(x)) => io.line([: [x]])
-;
+if e {
+    case Err(message(x)): io.line([: [x]])
+}

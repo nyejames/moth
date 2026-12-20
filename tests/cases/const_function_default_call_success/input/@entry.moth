@@ -13,9 +13,9 @@ use {value I32 = one
         3,
     flag Bool = true and false or true
     -> I32:
-    if flag:
+    if flag {
         return value + power - 8
-    ;
+    }
     return 0
 }
 

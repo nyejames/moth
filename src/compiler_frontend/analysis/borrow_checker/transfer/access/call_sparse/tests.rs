@@ -3079,9 +3079,9 @@ replace_twice {target ~TwoHolders, amount I32  -> I32:
     return 7
 }
 later {flag Bool  -> I32, Error!:
-    if flag:
+    if flag {
         return! Error("later")
-    ;
+    }
     return 1
 }
 probe {pair ~Pair, outer ~Outer, spare ~Outer, flag Bool  -> I32:

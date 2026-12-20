@@ -78,7 +78,7 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     binding_target_can_start, parse_binding_target_syntax,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceSpan};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::c_family_operator_mistake_near;
@@ -1031,7 +1031,7 @@ pub(crate) fn reject_numeric_dependency_in_multi_bind(
 }
 
 /// How the tokens after a visible symbol name classify for declaration dispatch.
-enum BindingDeclarationAttempt {
+pub(super) enum BindingDeclarationAttempt {
     /// The authored target is a marked or annotated binding declaration.
     Declaration,
     /// An unambiguous declaration target was rejected by its own grammar.
@@ -1044,7 +1044,7 @@ enum BindingDeclarationAttempt {
 /// after a visible name. Bare `name = value` still belongs to the write path.
 /// An explicit marker commits to declaration syntax even if malformed; a bracket
 /// can also open a template, so an assignment must confirm the declaration.
-fn binding_declaration_attempt(
+pub(super) fn binding_declaration_attempt(
     token_stream: &AstCursor,
     name: StringId,
     string_table: &mut StringTable,
@@ -1058,13 +1058,7 @@ fn binding_declaration_attempt(
     let mut declaration_cursor = token_stream.declaration_cursor();
     // The binding-target parser expects the binding name already consumed.
     declaration_cursor.advance();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    match parse_binding_target_syntax(
-        name,
-        &mut declaration_cursor,
-        string_table,
-        &mut span_builder,
-    ) {
+    match parse_binding_target_syntax(name, &mut declaration_cursor, string_table) {
         Ok(target) if target.declares_explicitly() => BindingDeclarationAttempt::Declaration,
         Err(HeaderParseFailure::Diagnostic(diagnostic)) => {
             let confirms_bracket_declaration = next_tag == Some(TokenTag::TEMPLATE_HEAD)

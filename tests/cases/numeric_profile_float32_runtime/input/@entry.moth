@@ -15,13 +15,13 @@ parse_float {text String  -> F32, Error!:
 }
 
 sum_text = format_float(add(0.1, 0.2))
-overflow_value = multiply(3.4e38, 3.4e38) catch:
+overflow_value = multiply(3.4e38, 3.4e38) catch {
     then -1.0
-;
+}
 overflow_text = format_float(overflow_value)
-parsed_value = parse_float("1.000000059604644775390626") catch:
+parsed_value = parse_float("1.000000059604644775390626") catch {
     then 0.0
-;
+}
 parsed_text = format_float(parsed_value)
 tiny_text = format_float(0.0000001)
 threshold_text = format_float(0.000001)

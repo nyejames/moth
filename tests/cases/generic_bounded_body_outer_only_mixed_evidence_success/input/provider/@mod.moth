@@ -1,7 +1,7 @@
 @contracts PUBLIC_LABEL
 
 LOCAL_DISPLAY must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 $export

@@ -15,11 +15,11 @@ fail #{  -> String:
 }
 
 choose #{flag Bool  -> String:
-    if flag:
+    if flag {
         return [: ok ]
-    else
+    else:
         return [: [fail()] ]
-    ;
+    }
 }
 
 items #String = list(["a", "b"])

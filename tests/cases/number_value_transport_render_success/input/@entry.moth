@@ -43,14 +43,14 @@ values [Dec2] = [7.25, 8.50]
 selected Dec3? = 6.125
 row NumberRow = NumberRow(selected = selected)
 passed_values, passed_optional = relay_row(values, row)
-first Dec2 = passed_values.get(0) catch:
+first Dec2 = passed_values.get(0) catch {
     then 0
-;
+}
 first_text String = cast first
 optional_text ~String = "none"
-if passed_optional is |optional_value|:
+if passed_optional is |optional_value| {
     ~optional_text = cast optional_value
-;
+}
 
 tiny Dec256 = 1e-256
 tiny_echo = keep(tiny)

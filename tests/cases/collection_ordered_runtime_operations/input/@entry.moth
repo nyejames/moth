@@ -8,20 +8,20 @@
 render_ordered_runtime_operations {  -> String:
     values ~= [10, 20, 30]
     ~values.push(40)
-    ~values.set(0, 99) catch:
-    ;
-    removed = ~values.remove(1) catch:
+    ~values.set(0, 99) catch {
+    }
+    removed = ~values.remove(1) catch {
         then 0
-    ;
-    first = values.get(0) catch:
+    }
+    first = values.get(0) catch {
         then 0
-    ;
-    second = values.get(1) catch:
+    }
+    second = values.get(1) catch {
         then 0
-    ;
-    third = values.get(2) catch:
+    }
+    third = values.get(2) catch {
         then 0
-    ;
+    }
     len = values.length()
     return [:collection_ordered_runtime_operations removed=[removed] first=[first] second=[second] third=[third] len=[len]]
 }

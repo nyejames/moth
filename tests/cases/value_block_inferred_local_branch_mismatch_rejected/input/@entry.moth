@@ -3,10 +3,10 @@ Summary = | label String |
 -- The inferred local takes its expected type from its first produced value,
 -- not from the function's Summary result.
 make_summary {count I32  -> Summary:
-    label = if count is:
-        < 4 => then "small"
-        else => then count
-    ;
+    label = if count {
+        case < 4: then "small"
+        else: then count
+    }
     return Summary(label)
 }
 

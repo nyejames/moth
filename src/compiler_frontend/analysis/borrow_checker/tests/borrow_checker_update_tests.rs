@@ -487,11 +487,11 @@ fn reentered_heap_definition_rebases_the_captured_and_retained_child() {
     let source = r#"
 Box = |items [I32]|
 probe {prior Box, flag Bool :
-    loop flag:
+    loop flag {
         target ~= Box(prior.items)
         retained = target.items
         observed = retained.length()
-    ;
+    }
 }
 "#;
     with_definition_probe(source, |checker, layout| {
@@ -678,11 +678,11 @@ fn ordinary_mixed_update_checks_a_seeded_competing_holder() {
 observer = \"observer\"\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
-if flag:\n\
+if flag {\n\
     ~target = source\n\
-else\n\
+else:\n\
     ~target = \"branch\"\n\
-;\n\
+}\n\
 ~target = \"replacement\"\n\
 sentinel = 0\n\
 observed = copy observer\n\
@@ -768,11 +768,11 @@ argument ~= \"argument\"\n\
 source ~= \"source\"\n\
 observer = \"observer\"\n\
 target ~= \"old\"\n\
-if flag:\n\
+if flag {\n\
     ~target = source\n\
-else\n\
+else:\n\
     ~target = \"branch\"\n\
-;\n\
+}\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
 observed = copy observer\n\
@@ -1377,13 +1377,13 @@ probe {  -> I32:
     view ~= [9]
     size ~= 0
     flag ~= true
-    loop flag:
+    loop flag {
         ~writer.push(3)
         ~size = view.length()
         ~writer = [4]
         ~view = identity(writer)
         ~flag = false
-    ;
+    }
     return size
 }
 "#;
@@ -1408,12 +1408,12 @@ probe {flag Bool  -> I32:
     original ~= [1]
     slot ~= [0]
     writer ~= [0]
-    if flag:
+    if flag {
         ~writer = slot
         ~writer = identity(original)
-    else
+    else:
         ~slot = identity(original)
-    ;
+    }
     ~writer = [3]
     observed = identity(slot)
     ~original.push(4)
@@ -1550,11 +1550,11 @@ slot ~= [0]
 ~slot = identity(original)
 spare ~= [5]
 writer ~[I32] = [0]
-if flag:
+if flag {
     ~writer = slot
-else
+else:
     ~writer = spare
-;
+}
 ~writer = [3]
 observed = identity(slot)
 ~original.push(4)
@@ -1746,11 +1746,11 @@ fn named_heap_sibling_writes_check_shared_children_across_holder_alternatives() 
         ("pair ~= Pair(items, [2])", false),
         ("pair ~= Pair(items, items)", true),
         (
-            "pair ~= Pair([1], [2])\nif flag:\n~pair = Pair(items, [5])\n;",
+            "pair ~= Pair([1], [2])\nif flag {\n~pair = Pair(items, [5])\n}",
             false,
         ),
         (
-            "pair ~= Pair([1], [2])\nif flag:\n~pair = Pair(items, items)\n;",
+            "pair ~= Pair([1], [2])\nif flag {\n~pair = Pair(items, items)\n}",
             true,
         ),
     ] {
@@ -1883,14 +1883,14 @@ Box = |value I32|\n\
 Pair = |left Box, right Box|\n\
 probe {{first Bool, second Bool :\n\
     pair ~= Pair(Box(1), Box(2))\n\
-    if first:\n\
+    if first {{\n\
         {source_binding} = Box(3)\n\
         ~pair = Pair(Box(4), {source_binding})\n\
-    ;\n\
-    if second:\n\
+    }}\n\
+    if second {{\n\
         item ~Pair = pair\n\
         ~item.right.value = 5\n\
-    ;\n\
+    }}\n\
 }}"
         )
     };
@@ -2040,7 +2040,7 @@ probe {{flag Bool  -> I32, Error!:
     };
     check_place_access_source(&fixture("~score = 0"))
         .expect("definite replacement does not observe the old lookup");
-    assert_lookup_conflict(&fixture("if flag:\n~score = 0\n;"), "~scores.clear()");
+    assert_lookup_conflict(&fixture("if flag {\n~score = 0\n}"), "~scores.clear()");
     assert_lookup_conflict(&fixture("~score = score + 1"), "~scores.clear()");
 }
 
@@ -2084,9 +2084,9 @@ fn option_wrapped_shared_view_blocks_whole_mutable_call() {
             r#"Holder = |items [I32]|
 
 inspect {{items [I32]?, count I32  -> I32:
-    if items is |found|:
+    if items is |found| {{
         return found.length() * 10 + count
-    ;
+    }}
     return count
 }}
 

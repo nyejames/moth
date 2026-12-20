@@ -20,13 +20,13 @@ parse_unreachable {text String  -> I32:
 }
 
 compare {value I32  -> Bool:
-    result = left() is right() catch |caught_error|:
+    result = left() is right() catch |caught_error| {
         ignored_code U32 = caught_error.code
         text String = cast value
         parsed = parse_unreachable(text)
         marker = pruned_materialisation(value)
         io.line(marker)
         then false
-    ;
+    }
     return result
 }

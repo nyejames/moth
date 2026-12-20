@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -110,8 +111,35 @@ pub fn evaluate_expression(
     )
 }
 
-/// Complete a typed expression once the declaration walk has prepared its required callees.
+/// Complete an expression outside an active template iteration.
 pub(crate) fn complete_required_const_calls(
+    context: &ScopeContext,
+    root: OwnedExpr,
+    types: &TypeEnvironment,
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<OwnedExpr, ExpressionTypingError> {
+    complete_required_const_calls_in_scope(
+        &[],
+        context,
+        root,
+        types,
+        expressions,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Complete a typed expression once the declaration walk has prepared its required callees.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "template arguments retain the source loop bindings of this call site, not callee locals"
+)]
+pub(crate) fn complete_required_const_calls_in_scope(
+    bindings: &[TemplateFoldBinding],
     context: &ScopeContext,
     root: OwnedExpr,
     types: &TypeEnvironment,
@@ -144,6 +172,7 @@ pub(crate) fn complete_required_const_calls(
             path_fork,
         },
         original,
+        bindings,
     )
     .map_err(ExpressionTypingError::from)?;
     drop(registry);

@@ -637,20 +637,20 @@ fn note_second_return_value_is_rejected() {
 
 #[test]
 fn note_if_condition_is_rejected() {
-    assert_note_rejected_at_directive("if [$note: hi]:\n    value = 1\n;\n");
+    assert_note_rejected_at_directive("if [$note: hi] {\n    value = 1\n}\n");
 }
 
 #[test]
 fn note_match_subject_is_rejected() {
     assert_note_rejected_at_directive(
-        "value = 1\nif [$note: hi] is:\n    1 => io.line(\"one\")\n    else => io.line(\"other\")\n;\n",
+        "value = 1\nif [$note: hi] {\n    case 1: io.line(\"one\")\n    else: io.line(\"other\")\n}\n",
     );
 }
 
 #[test]
 fn note_loop_condition_is_rejected() {
     assert_note_rejected_at_directive(
-        "run { :\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n}\n",
+        "run { :\n    flag = true\n    loop [$note: hi] {\n        io.line(\"x\")\n    }\n}\n",
     );
 }
 

@@ -5,7 +5,7 @@ bad_update {   -> String, Error!:
     return "ok"
 }
 
-result = bad_update() catch:
+result = bad_update() catch {
     then "error"
-;
+}
 ~[:result [result]]

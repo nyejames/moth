@@ -1,9 +1,9 @@
 walk_fixed {step I32, flag ~I32  -> I32:
     lower I32 = 0
     upper I32 = 10
-    loop lower to upper by step:
+    loop lower to upper by step {
         ~flag = flag + 1
-    ;
+    }
     return flag
 }
 safe_walk {step I32, flag ~I32  -> I32, Error!:
@@ -11,10 +11,10 @@ safe_walk {step I32, flag ~I32  -> I32, Error!:
 }
 flag ~= 0
 info ~= ""
-recovered = safe_walk(0, ~flag) catch |err|:
+recovered = safe_walk(0, ~flag) catch |err| {
     ~info = [: [err.code] [err.message]]
     then 0 - 1
-;
+}
 report = copy info
 exact_flag ~= 0
 exact = safe_walk(1, ~exact_flag) catch then 0 - 2

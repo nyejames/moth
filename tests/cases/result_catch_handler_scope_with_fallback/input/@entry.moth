@@ -3,10 +3,10 @@ can_error {name String  -> String, F64, Error!:
 }
 
 recover {name String  -> String, F64:
-    value, score = can_error(name) catch |err|:
+    value, score = can_error(name) catch |err| {
         io.line([: [err.message]])
         then "guest", 0.0
-    ;
+    }
     return value, score
 }
 

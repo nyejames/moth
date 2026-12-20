@@ -200,9 +200,9 @@ TemplateConfig = |
 |
 
 build_nested {depth I32  -> String:
-    if depth is 0:
+    if depth is 0 {
         return [: <span class="leaf">leaf</span> ]
-    ;
+    }
     inner = build_nested(depth - 1)
     return [: <div class="level-[depth]">[inner]</div> ]
 }
@@ -210,9 +210,9 @@ build_nested {depth I32  -> String:
 build_repeated_slots {count I32  -> String:
     result ~= [: <div class="repeated">]
     
-    loop 0 to count |i|:
+    loop 0 to count |i| {
         ~result = [: [result]<span class="slot-[i]">item [i]</span>]
-    ;
+    }
     
     ~result = [: [result]</div> ]
     return result
@@ -221,17 +221,17 @@ build_repeated_slots {count I32  -> String:
 build_fresh_mix {  -> String:
     result ~= [: <div class="fresh-mix">]
     
-    loop 0 to 8 |i|:
-        if i % 3 is 0:
+    loop 0 to 8 |i| {
+        if i % 3 is 0 {
             ~result = [: [result][: wrapped [i]]]
-        ;
-        if i % 3 is 1:
+        }
+        if i % 3 is 1 {
             ~result = [: [result][: unwrapped [i]]]
-        ;
-        if i % 3 is 2:
+        }
+        if i % 3 is 2 {
             ~result = [: [result][: mixed [i]]]
-        ;
-    ;
+        }
+    }
     
     ~result = [: [result]</div> ]
     return result

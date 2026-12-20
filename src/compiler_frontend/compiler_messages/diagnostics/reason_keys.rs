@@ -621,13 +621,13 @@ define_stable_reason_keys! {
     },
 
     InvalidScopeLayoutReason => {
-        &InvalidScopeLayoutReason::NestedScopeOpenerOnLine => "invalid_scope_layout.nested_scope_opener_on_line",
         &InvalidScopeLayoutReason::MultilineCloserAfterCode => "invalid_scope_layout.multiline_closer_after_code",
         &InvalidScopeLayoutReason::ContentAfterCloser => "invalid_scope_layout.content_after_closer",
         &InvalidScopeLayoutReason::AdditionalCloserOnLine => "invalid_scope_layout.additional_closer_on_line",
     },
 
     SourceScopeConstruct => {
+        &SourceScopeConstruct::PlainScope => "unclosed_source_scope.plain_scope",
         &SourceScopeConstruct::FunctionBody => "unclosed_source_scope.function_body",
         &SourceScopeConstruct::IfBlock => "unclosed_source_scope.if_block",
         &SourceScopeConstruct::LoopBlock => "unclosed_source_scope.loop_block",
@@ -681,11 +681,16 @@ define_stable_reason_keys! {
     &InvalidControlFlowStatementReason::ContinueOutsideLoop => "invalid_control_flow_statement.continue_outside_loop",
     &InvalidControlFlowStatementReason::ReturnOutsideFunction => "invalid_control_flow_statement.return_outside_function",
     &InvalidControlFlowStatementReason::ReturnBangOutsideErrorFunction => "invalid_control_flow_statement.return_bang_outside_error_function",
-    &InvalidControlFlowStatementReason::ExpectedColonAfterCondition => "invalid_control_flow_statement.expected_colon_after_condition",
     &InvalidControlFlowStatementReason::ExpectedConditionAfterIf => "invalid_control_flow_statement.expected_condition_after_if",
     &InvalidControlFlowStatementReason::CaseRequiredBeforeElse => "invalid_control_flow_statement.case_required_before_else",
     &InvalidControlFlowStatementReason::DuplicateElseArm => "invalid_control_flow_statement.duplicate_else_arm",
-    &InvalidControlFlowStatementReason::ExpectedFatArrow => "invalid_control_flow_statement.expected_fat_arrow",
+    &InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition => "invalid_control_flow_statement.expected_opening_brace_after_condition",
+    &InvalidControlFlowStatementReason::ExpectedCaseOrWhenAfterIf => "invalid_control_flow_statement.expected_case_or_when_after_if",
+    &InvalidControlFlowStatementReason::OrderedDecisionMissingElse => "invalid_control_flow_statement.ordered_decision_missing_else",
+    &InvalidControlFlowStatementReason::ReadinessSelectionAsValue => "invalid_control_flow_statement.readiness_selection_as_value",
+    &InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf => "invalid_control_flow_statement.when_arm_requires_subjectless_if",
+    &InvalidControlFlowStatementReason::SiblingNeedsNewLine => "invalid_control_flow_statement.sibling_needs_new_line",
+    &InvalidControlFlowStatementReason::ExpectedChannelOffer => "invalid_control_flow_statement.expected_channel_offer",
     &InvalidControlFlowStatementReason::InlineValueIfMultiline => "invalid_control_flow_statement.inline_value_if_multiline",
     &InvalidControlFlowStatementReason::InlineValueIfElseThen => "invalid_control_flow_statement.inline_value_if_else_then",
     &InvalidControlFlowStatementReason::ValueIfMissingElse => "invalid_control_flow_statement.value_if_missing_else",
@@ -904,10 +909,9 @@ define_stable_reason_keys! {
     InvalidFallibleHandlingCode => {
     &InvalidFallibleHandlingCode::CatchOutsideBoundary => "invalid_fallible_handling.catch_outside_boundary",
     &InvalidFallibleHandlingCode::ExpectedCatchBlockOrHandler => "invalid_fallible_handling.expected_catch_block_or_handler",
-    &InvalidFallibleHandlingCode::ExpectedCatchHandlerOpeningPipe => "invalid_fallible_handling.expected_catch_handler_opening_pipe",
     &InvalidFallibleHandlingCode::ExpectedCatchHandlerIdentifier => "invalid_fallible_handling.expected_catch_handler_identifier",
     &InvalidFallibleHandlingCode::ExpectedCatchHandlerClosingPipe => "invalid_fallible_handling.expected_catch_handler_closing_pipe",
-    &InvalidFallibleHandlingCode::ExpectedCatchHandlerColon => "invalid_fallible_handling.expected_catch_handler_colon",
+    &InvalidFallibleHandlingCode::ExpectedCatchHandlerOpeningBrace => "invalid_fallible_handling.expected_catch_handler_opening_brace",
     &InvalidFallibleHandlingCode::EmptyCatchHandlerBinding => "invalid_fallible_handling.empty_catch_handler_binding",
     &InvalidFallibleHandlingCode::MultipleCatchHandlerBindings => "invalid_fallible_handling.multiple_catch_handler_bindings",
     &InvalidFallibleHandlingCode::FallbackValuesForErrorOnlyResult => "invalid_fallible_handling.fallback_values_for_error_only_result",
@@ -971,7 +975,6 @@ define_stable_reason_keys! {
     &CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => "compile_time_evaluation_error.const_function_execution_unsupported",
     &CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => "compile_time_evaluation_error.const_call_in_const_body_local",
     &CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => "compile_time_evaluation_error.const_call_in_const_body_directive",
-    &CompileTimeEvaluationErrorReason::ModuleConstantValueBlock => "compile_time_evaluation_error.module_constant_value_block",
     &CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => "compile_time_evaluation_error.const_work_limit_exceeded",
     &CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => "compile_time_evaluation_error.const_memory_limit_exceeded",
     &CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => "compile_time_evaluation_error.const_hard_safety_limit_exceeded",
@@ -1047,10 +1050,9 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::ChoiceVariantDefaultValue => "deferred_feature.choice_variant_default_value",
         &DeferredFeatureCode::GenericReceiverMethod => "deferred_feature.generic_receiver_method",
         &DeferredFeatureCode::DeclaredRegion => "deferred_feature.declared_region",
-        &DeferredFeatureCode::CheckedBlock => "deferred_feature.checked_block",
-        &DeferredFeatureCode::AsyncBlock => "deferred_feature.async_block",
         &DeferredFeatureCode::RuntimeAnonymousRecord => "deferred_feature.runtime_anonymous_record",
         &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
+        &DeferredFeatureCode::Channels => "deferred_feature.channels",
     },
 
     InvalidHtmlSlotContributionReason => {
@@ -1091,8 +1093,9 @@ define_stable_reason_keys! {
     },
 
     InvalidMatchArmReason => {
-    &InvalidMatchArmReason::SemicolonDelimiter => "invalid_match_arm.semicolon_delimiter",
-    &InvalidMatchArmReason::InvalidArrow => "invalid_match_arm.invalid_arrow",
+    &InvalidMatchArmReason::ExpectedArmColon => "invalid_match_arm.expected_arm_colon",
+    &InvalidMatchArmReason::MixedCaseAndWhen => "invalid_match_arm.mixed_case_and_when",
+    &InvalidMatchArmReason::ArmAfterElse => "invalid_match_arm.arm_after_else",
     &InvalidMatchArmReason::ArmMustStartNewLine => "invalid_match_arm.arm_must_start_new_line",
     &InvalidMatchArmReason::ExpectedArmHeader => "invalid_match_arm.expected_arm_header",
     &InvalidMatchArmReason::MissingBody => "invalid_match_arm.missing_body",
@@ -1106,8 +1109,8 @@ define_stable_reason_keys! {
         @delegate(reason => InvalidLoopHeaderCode::of(reason).stable_reason_key());
     },
     InvalidLoopHeaderCode => {
-    &InvalidLoopHeaderCode::EmptyHeader => "invalid_loop_header.empty_header",
-    &InvalidLoopHeaderCode::MissingColon => "invalid_loop_header.missing_colon",
+    &InvalidLoopHeaderCode::MissingOpeningBrace => "invalid_loop_header.missing_opening_brace",
+    &InvalidLoopHeaderCode::RemovedInclusiveRangeMarker => "invalid_loop_header.removed_inclusive_range_marker",
     &InvalidLoopHeaderCode::MissingClosingPipe => "invalid_loop_header.missing_closing_pipe",
     &InvalidLoopHeaderCode::MalformedBindingPipes => "invalid_loop_header.malformed_binding_pipes",
     &InvalidLoopHeaderCode::MissingSourceBeforeBindings => "invalid_loop_header.missing_source_before_bindings",

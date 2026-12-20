@@ -6,6 +6,6 @@ outer {  -> Error!:
     fail()!
 }
 
-outer() catch |err|:
+outer() catch |err| {
     io.line([: [err.message]])
-;
+}

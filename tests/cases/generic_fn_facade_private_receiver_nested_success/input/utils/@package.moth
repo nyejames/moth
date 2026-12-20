@@ -8,7 +8,7 @@ private_label type T is DISPLAY_TEXT {this PrivateBox of T  -> String:
 
 $export
 DISPLAY_TEXT must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 $export

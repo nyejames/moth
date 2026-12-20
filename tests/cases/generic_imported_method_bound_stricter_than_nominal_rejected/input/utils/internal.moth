@@ -1,9 +1,9 @@
 NOMINAL_DISPLAY must:
-    display |This| -> String
+    display {This -> String}
 ;
 
 STRICT_DISPLAY must:
-    shout |This| -> String
+    shout {This -> String}
 ;
 
 Label = |

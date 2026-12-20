@@ -1,73 +1,73 @@
 -- Direction comes only from the signed `by` step. Bounds never infer it:
 -- descending bounds with an omitted or positive step are empty, while an
 -- explicit negative step descends. Equal endpoints are empty with `to` and
--- emit exactly one value with `to &` for either nonzero direction.
+-- emit exactly one value with `through` for either nonzero direction.
 
 descending_omitted_count ~= 0
-loop 5 to 0 |i|:
+loop 5 to 0 |i| {
     ~descending_omitted_count = descending_omitted_count + 1
-;
+}
 
 descending_positive_count ~= 0
-loop 10 to & 0 by 2 |i|:
+loop 10 through 0 by 2 |i| {
     ~descending_positive_count = descending_positive_count + 1
-;
+}
 
 descending_negative_sum ~= 0
-loop 10 to & 0 by -2 |i|:
+loop 10 through 0 by -2 |i| {
     ~descending_negative_sum = descending_negative_sum + i
-;
+}
 
 ascending_negative_count ~= 0
-loop 0 to & 5 by -1 |i|:
+loop 0 through 5 by -1 |i| {
     ~ascending_negative_count = ascending_negative_count + 1
-;
+}
 
 omitted_start_positive_count ~= 0
-loop to 0 |i|:
+loop to 0 |i| {
     ~omitted_start_positive_count = omitted_start_positive_count + 1
-;
+}
 
 omitted_start_equal_sum ~= 0
-loop to & 0 by -1 |i|:
+loop through 0 by -1 |i| {
     ~omitted_start_equal_sum = omitted_start_equal_sum + i
-;
+}
 
 equal_inclusive_count ~= 0
 equal_inclusive_sum ~= 0
-loop 3 to & 3 by -1 |i|:
+loop 3 through 3 by -1 |i| {
     ~equal_inclusive_count = equal_inclusive_count + 1
     ~equal_inclusive_sum = equal_inclusive_sum + i
-;
+}
 
 ascending_positive_sum ~= 0
-loop 0 to & 6 by 2 |i|:
+loop 0 through 6 by 2 |i| {
     ~ascending_positive_sum = ascending_positive_sum + i
-;
+}
 
 float_desc_sum ~F64 = 0.0
 float_desc_count ~= 0
-loop 1.0 to & 0.0 by -0.5 |value|:
+loop 1.0 through 0.0 by -0.5 |value| {
     ~float_desc_sum = float_desc_sum + value
     ~float_desc_count = float_desc_count + 1
-;
+}
 
 descending_flow_sum ~= 0
 descending_flow_count ~= 0
-loop 10 to & 0 by -2 |value|:
-    if value is 8:
-        if value is 8:
+loop 10 through 0 by -2 |value| {
+    if value is 8 {
+        if value is 8 {
             continue
-        ;
-    ;
-    if value is 4:
-        if value is 4:
+        }
+    }
+    if value is 4 {
+        if value is 4 {
             break
-        ;
-    ;
+        }
+    }
     ~descending_flow_sum = descending_flow_sum + value
     ~descending_flow_count = descending_flow_count + 1
-;
+}
 
 assert(descending_omitted_count is 0)
 assert(descending_positive_count is 0)

@@ -43,14 +43,18 @@
 //! machine.
 
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
+use crate::compiler_frontend::ast::const_eval::ConstantFoldError;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstExecutionMeter, ConstMemoryCharge, ConstStringValue, ConstValueId, ConstValueMetadata,
     ConstValuePayload, ConstValueStore, StagedValueBudget,
 };
-use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExprId, ExpressionOperationView,
+};
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldedOrderedMembers, TemplateOutputLimits, TemplateOutputMeter, TemplateWorkBudget,
@@ -207,8 +211,8 @@ pub(crate) fn publish_eager_ordered_string(
     publication.publish(constants, metadata, ConstValuePayload::String(value))
 }
 
-use eligibility::validate_const_body_expressions;
-use instructions::{ConstInstruction, compile_body};
+use eligibility::{ConstBodyKind, validate_const_body_expressions};
+use instructions::{ConstInstruction, compile_body, compile_initializer};
 
 /// Why one authored const body cannot become a bounded typed executable.
 ///
@@ -302,8 +306,83 @@ pub(crate) fn executable_for_const_declaration(
             span: None,
         }));
     }
-    validate_const_body_expressions(&mut executable, expressions, references)?;
+    validate_const_body_expressions(
+        &mut executable,
+        expressions,
+        references,
+        ConstBodyKind::Function,
+    )?;
     Ok(executable)
+}
+
+/// Only the closed value-producing control at a module declaration's root runs as a body.
+pub(crate) fn is_const_value_block(operation: ExpressionOperationView<'_>) -> bool {
+    match operation {
+        ExpressionOperationView::ValueBlock(ValueBlock::If(_) | ValueBlock::Match(_)) => true,
+        ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(block)) => {
+            !block.folded_result
+        }
+        _ => false,
+    }
+}
+
+/// Validate every authored branch against the bounded instruction set before running any of them.
+pub(crate) fn prepare_const_value_block(
+    root: ExprId,
+    expected_type: TypeId,
+    expressions: &AstExpressionBuilder,
+    references: ConstBodyReferenceScope<'_>,
+) -> Result<ConstFunctionExecutable, ConstBodyPreparationError> {
+    let span = expressions
+        .view(root)
+        .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?
+        .span();
+    let mut executable = ConstFunctionExecutable {
+        callees: Vec::new(),
+        parameters: Vec::new(),
+        return_slots: vec![expected_type],
+        instructions: compile_initializer(root, span, expressions)
+            .map_err(ConstBodyPreparationError::Unsupported)?,
+        handler_bodies: Rc::new(FxHashMap::default()),
+        donor_identity: None,
+    };
+    validate_const_body_expressions(
+        &mut executable,
+        expressions,
+        references,
+        ConstBodyKind::Initializer,
+    )?;
+    Ok(executable)
+}
+
+/// All required declarations are ready before this entry point. The ordinary frame machine
+/// selects one result, with the same access and budget checks as a required call.
+pub(crate) fn execute_const_value_block(
+    mut services: ConstExecutionServices<'_>,
+    executable: &ConstFunctionExecutable,
+    root: ExprId,
+) -> Result<ExprId, ConstantFoldError> {
+    let mut budget = budget::ExecutionBudget::new(services.constants.execution_meter());
+    let mut state = state::ExecutionState::default();
+    let mut interpreter = services.interpreter(&mut budget, &mut state);
+    let view = interpreter.builder.view(root)?;
+    let span = view.span();
+    let provenance = view
+        .occurrence_facts()
+        .map(|facts| facts.provenance.clone())
+        .unwrap_or_default();
+    let ast_bytes = values::call_result_ast_bytes(view, 1, &provenance);
+    interpreter.budget.span = span;
+    let slots = interpreter.execute_body(None, executable, state::FrameBindings::default())?;
+    let frozen =
+        interpreter.freeze_result_for_ast(&slots, Some(&executable.return_slots), ast_bytes, 0)?;
+    values::commit_call_result(
+        interpreter.builder,
+        root,
+        &frozen,
+        interpreter.scope.scope,
+        provenance,
+    )
 }
 
 /// Build the executable row for one prepared body when every statement is executable.

@@ -292,9 +292,9 @@ literal_half {value I32  -> I32:
 }
 
 guarded {value I32  -> I32:
-    if false:
+    if false {
         assert(false)
-    ;
+    }
     q I32 = value // divisor() catch then 0
     return q
 }
@@ -302,13 +302,13 @@ guarded {value I32  -> I32:
 folded #= doubled(LIMIT)
 [: limit=[LIMIT] folded=[folded]]
 x ~= scaled(3)
-if folded is 8:
+if folded is 8 {
     ~x = x + 1
-;
-if x is:
-    10 => ~x = x + 1
-    else => ~x = 0
-;
+}
+if x {
+    case 10: ~x = x + 1
+    else: ~x = 0
+}
 message String = show_value(divisor())
 count = random_int(1, 3)
 size = length(message)
@@ -333,9 +333,9 @@ const SOURCE_PACKAGE: &str = r#"identity type T {value T  -> T:
 
 $export
 from_package {value I32  -> I32:
-    if value is 0:
+    if value is 0 {
         return 1
-    ;
+    }
     return identity(value)
 }
 "#;
@@ -348,9 +348,9 @@ const REJECTED_ENTRY: &str = r#"divisor {  -> I32:
 $infallible
 probe_local {value I32  -> I32:
     d I32 = divisor()
-    result I32 = value // d catch:
+    result I32 = value // d catch {
         assert(false)
-    ;
+    }
     return result
 }
 
@@ -691,16 +691,16 @@ local_graph #{  -> [[I32]]:
 
 observe #{source [[I32]]  -> I32:
     owned ~= copy source
-    child ~= ~owned.remove(0) catch:
+    child ~= ~owned.remove(0) catch {
         return -1
-    ;
+    }
     ~child.push(2)
-    sibling = owned.get(0) catch:
+    sibling = owned.get(0) catch {
         return -2
-    ;
-    original = source.get(0) catch:
+    }
+    original = source.get(0) catch {
         return -3
-    ;
+    }
     return sibling.length() * 10 + original.length()
 }
 
@@ -722,10 +722,10 @@ imported_value = packaged
 "#;
 
 const GRAPH_PACKAGE: &str = r#"private_graph #{shared Bool  -> [[I32]]:
-    if shared:
+    if shared {
         child ~= [1]
         return [child, child]
-    ;
+    }
     return [[1], [1]]
 }
 

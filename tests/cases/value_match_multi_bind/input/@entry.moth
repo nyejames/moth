@@ -1,10 +1,10 @@
 values_for {flag Bool  -> I32, String:
     numeric_value ~= 2
     label ~= "initial"
-    ~numeric_value, ~label = if flag is:
-        true => then 1, "yes"
-        else => then 0, "no"
-    ;
+    ~numeric_value, ~label = if flag {
+        case true: then 1, "yes"
+        else: then 0, "no"
+    }
 
     return numeric_value, label
 }

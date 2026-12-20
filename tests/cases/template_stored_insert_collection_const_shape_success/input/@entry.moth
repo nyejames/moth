@@ -10,17 +10,17 @@ shared_count #= measure(shared)
 measure_local #{unused_only Bool -> I32:
     local #[String] = [[card:[in title:Local]]]
     unused #[String] = [[card:[in title:Unused]]]
-    if unused_only:
+    if unused_only {
         return unused.length()
-    ;
+    }
     return measure(local)
 }
 
 render {  -> String:
     local_count #= measure_local(false)
-    if false:
+    if false {
         return [:inactive [measure_local(true)]]
-    ;
+    }
     return [:[settings.label]/[shared_count]/[local_count]]
 }
 

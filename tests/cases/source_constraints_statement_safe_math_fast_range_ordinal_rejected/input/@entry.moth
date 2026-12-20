@@ -3,7 +3,7 @@
 $fast_math
 statement_ordinal {start I64, finish I64  -> I64, Error!:
     $safe_math
-    loop start to finish |value, ordinal|:
-    ;
+    loop start to finish |value, ordinal| {
+    }
     return start
 }

@@ -3848,13 +3848,13 @@ const CONST_GRAPH_CONSUMER: &str = r"@builder/test/graphs/forms graph
 
 observe #{source [[I32]]  -> I32:
     owned ~= copy source
-    child ~= ~owned.remove(0) catch:
+    child ~= ~owned.remove(0) catch {
         return -1
-    ;
+    }
     ~child.push(2)
-    sibling = owned.get(0) catch:
+    sibling = owned.get(0) catch {
         return -2
-    ;
+    }
     return sibling.length()
 }
 

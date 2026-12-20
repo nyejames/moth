@@ -39,6 +39,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_templates::try_
 use crate::compiler_frontend::ast::statements::collections::check_completed_map_keys;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::template::TemplateType;
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::templates::tir::{
     CapacityProofMode, OrdinaryTemplateCalls, TirView, prove_fixed_template_capacity,
 };
@@ -61,30 +62,31 @@ struct ConstCallSite {
 pub(crate) fn rewrite_required_const_calls(
     mut services: ConstExecutionServices<'_>,
     root: ExprId,
+    captures: &[TemplateFoldBinding],
 ) -> Result<ExprId, ConstantFoldError> {
     let mut budget = ExecutionBudget::new(services.constants.execution_meter());
     let mut state = ExecutionState::default();
     let mut interpreter = services.interpreter(&mut budget, &mut state);
     interpreter.rewrite_with_bindings(
         root,
-        RewriteMode::RequiredExpression,
+        RewriteMode::RequiredExpression(captures),
         &mut FrameBindings::default(),
     )
 }
 
 /// Why one typed-expression rewrite is running.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RewriteMode {
+#[derive(Clone, Copy)]
+enum RewriteMode<'a> {
     /// Fold required source calls without completing unrelated runtime expressions.
-    RequiredExpression,
+    RequiredExpression(&'a [TemplateFoldBinding]),
     /// Execute a prepared const body: every completed expression may fold.
     InterpretedBody,
 }
 
-impl RewriteMode {
+impl RewriteMode<'_> {
     /// Whether collection reads, template completion and fallible unwrapping fold on completion.
     fn folds_auxiliary(self) -> bool {
-        self == Self::InterpretedBody
+        matches!(self, Self::InterpretedBody)
     }
 }
 
@@ -149,7 +151,7 @@ enum OperandAccess {
 struct RewriteWalk<'walk, 'services> {
     interpreter: &'walk mut ConstInterpreter<'services>,
     bindings: &'walk mut FrameBindings,
-    mode: RewriteMode,
+    mode: RewriteMode<'walk>,
     root: ExprId,
     direct_producer: Option<ExprId>,
     steps: Vec<RewriteStep>,
@@ -167,10 +169,10 @@ struct RewriteWalk<'walk, 'services> {
 
 impl ConstInterpreter<'_> {
     /// Rewrite one expression tree, restoring every installed catch handler on any exit.
-    pub(super) fn rewrite_with_bindings(
+    fn rewrite_with_bindings(
         &mut self,
         root: ExprId,
-        mode: RewriteMode,
+        mode: RewriteMode<'_>,
         bindings: &mut FrameBindings,
     ) -> Result<ExprId, ConstantFoldError> {
         let RewriteOutput::Expression(expression) = self.run_rewrite(root, mode, bindings, None)?
@@ -211,7 +213,7 @@ impl ConstInterpreter<'_> {
     fn run_rewrite(
         &mut self,
         root: ExprId,
-        mode: RewriteMode,
+        mode: RewriteMode<'_>,
         bindings: &mut FrameBindings,
         direct_producer: Option<ExprId>,
     ) -> Result<RewriteOutput, ConstantFoldError> {
@@ -441,7 +443,7 @@ impl RewriteWalk<'_, '_> {
         view: &ExpressionView<'_>,
     ) -> Result<Option<ProjectedConstant>, ConstantFoldError> {
         let explicit_constant = |path: &PathId| {
-            if self.mode == RewriteMode::InterpretedBody
+            if self.mode.folds_auxiliary()
                 && let Some(value) = self
                     .interpreter
                     .scope
@@ -767,8 +769,12 @@ impl RewriteWalk<'_, '_> {
         source: ExprId,
     ) -> Result<(), ConstantFoldError> {
         let services = &mut self.interpreter;
+        let RewriteMode::RequiredExpression(captures) = self.mode else {
+            unreachable!("interpreted templates use live frame bindings");
+        };
         let (replacement, skipped) = complete_initializer_template(
             source,
+            captures,
             services.builder,
             services.constants,
             services.scope,
@@ -792,7 +798,7 @@ impl RewriteWalk<'_, '_> {
 
     fn enter(&mut self, expression: ExprId) -> Result<(), ConstantFoldError> {
         self.interpreter.budget.span = self.interpreter.builder.view(expression)?.span();
-        if self.mode == RewriteMode::RequiredExpression
+        if !self.mode.folds_auxiliary()
             && self.interpreter.scope.completes_calls_eagerly()
             && let ExpressionOperationView::Template(template) =
                 self.interpreter.builder.view(expression)?.operation()
@@ -820,7 +826,7 @@ impl RewriteWalk<'_, '_> {
         }
         // A header or required argument must select its own TIR sites before
         // a scalar or composite consumer tries to read the folded value.
-        if self.mode == RewriteMode::RequiredExpression
+        if !self.mode.folds_auxiliary()
             && let ExpressionOperationView::Template(template) =
                 self.interpreter.builder.view(expression)?.operation()
             && (self.argument_depth != 0

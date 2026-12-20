@@ -51,7 +51,15 @@ use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Whether the tag ends a return statement with no expression following.
 fn is_return_terminator(tag: TokenTag) -> bool {
-    matches!(tag, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF)
+    matches!(
+        tag,
+        TokenTag::NEWLINE
+            | TokenTag::CLOSE_CURLY
+            | TokenTag::EOF
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::ELSE
+    )
 }
 
 // --------------------------
@@ -264,7 +272,7 @@ pub(crate) fn parse_return_statement(
                 // its own diagnostic, so we should not fall through to
                 // normal return parsing which would produce a secondary error.
                 return Err(choices_control_flow::invalid_control_flow_statement(
-                    InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
+                    InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition,
                     Some(token_stream.current_span()),
                 )
                 .into());

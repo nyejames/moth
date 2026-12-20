@@ -2580,10 +2580,10 @@ compute_scaled_identity type T {value T, factor I32  -> T:
         let source = format!(
             "{COMPUTATION}
 helper {{value I32  -> I32:
-    comparison = {protected} is identity(value) catch:
+    comparison = {protected} is identity(value) catch {{
         doubled = value * 2
         then doubled is 0
-    ;
+    }}
     return value
 }}
 
@@ -2833,9 +2833,9 @@ fn assert_final_allocation_facts_match_cold(
 #[test]
 fn entry_and_routed_catch_metadata_do_not_requeue_allocation_extraction() {
     const SOURCE: &str = r#"sample {ready Bool  -> I32, Error!:
-    if ready:
+    if ready {
         return 1
-    ;
+    }
     return! Error("not ready")
 }
 result = sample(true) catch then 0
@@ -2978,7 +2978,7 @@ fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
 fn module_and_single_file_results_reconverge_recursive_failure_facts_after_service_exit() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "helper {value I32, ready Bool  -> I32:\n\
-        if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n\
+        if ready {\n        return helper(value, ready)\n    }\n    return value * 2\n}\n\
         last {value I32, ready Bool  -> I32:\n    return helper(value, ready)\n}\n\
         inner {value I32, ready Bool  -> I32:\n    return last(value, ready)\n}\n\
         middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
@@ -3698,9 +3698,9 @@ multiply type T {marker T, operand I32  -> I32:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         return multiply(true, value) catch then -7
-    ;
+    }
     return value
 }
 
@@ -4170,7 +4170,7 @@ fn rewritten_generated_handler_store_reaches_its_base_caller() {
     const SOURCE: &str = "stash type T {marker T, rows ~[[I32]], child [I32]  -> I32:\n\
             ~rows.push(child)\n    return 3\n}\n\
         forward type T {marker T, rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
-            if again:\n        return relay(~rows, child, value, false)\n    ;\n\
+            if again {\n        return relay(~rows, child, value, false)\n    }\n\
             result = late(value) catch then stash(\"handler\", ~rows, child)\n\
             return result\n}\n\
         late {value I32  -> I32:\n    return value + 2147483647\n}\n\
@@ -4287,10 +4287,10 @@ fn routed_private_builtin_error_message_store_is_fresh() {
 }
 
 recover {messages ~[String], value I32  -> I32:
-    return risky_sum(value) catch |problem|:
+    return risky_sum(value) catch |problem| {
         ~messages.push(problem.message)
         then 0
-    ;
+    }
 }
 
 messages ~[String] = []
@@ -4458,25 +4458,25 @@ fn private_lane_refresh_propagates_error_stores_around_local_recursion() {
 }
 
 ping {rows ~[[I32]], child [I32], again Bool, value I32  -> I32:
-    if again:
+    if again {
         return pong(~rows, child, true, value)
-    ;
+    }
     return 7
 }
 
 pong {rows ~[[I32]], child [I32], fail Bool, value I32  -> I32:
-    if fail:
+    if fail {
         ~rows.push(child)
         return stop(value)
-    ;
+    }
     return ping(~rows, child, false, value)
 }
 
 pruned {rows ~[[I32]], child [I32], value I32  -> Bool:
-    result = calm(value) < calm(1) catch:
+    result = calm(value) < calm(1) catch {
         ~rows.push(child)
         return true
-    ;
+    }
     return result
 }
 
@@ -4604,12 +4604,12 @@ late {value I32  -> I32:
 }
 
 select {flag Bool, a [I32], b [I32], value I32  -> Pair:
-    total = late(value) catch:
+    total = late(value) catch {
         return Pair(a, a)
-    ;
-    if flag:
+    }
+    if flag {
         return Pair(a, b)
-    ;
+    }
     return Pair(b, a)
 }
 "#;
@@ -4732,9 +4732,9 @@ fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
 produce {value I32  -> Holder:
     total = value + 2147483647
     empty [Holder] = []
-    item = empty.get(total) catch:
+    item = empty.get(total) catch {
         assert(false, "empty")
-    ;
+    }
     return item
 }
 

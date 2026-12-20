@@ -36,18 +36,18 @@ f32_sum_matches_folded = f32_sum is f32_sum_folded
 
 half_max #F16 = 65504
 rounding_source #F64 = 1.0004882812500002
-direct_half = round_f64_to_f16(rounding_source) catch:
+direct_half = round_f64_to_f16(rounding_source) catch {
     then 0.0
-;
-intermediate_single = round_f64_to_f32(rounding_source) catch:
+}
+intermediate_single = round_f64_to_f32(rounding_source) catch {
     then 0.0
-;
-via_single_half = round_f32_to_f16(intermediate_single) catch:
+}
+via_single_half = round_f32_to_f16(intermediate_single) catch {
     then 0.0
-;
-string_tie_half = parse_f16("1.00048828125") catch:
+}
+string_tie_half = parse_f16("1.00048828125") catch {
     then 0.0
-;
+}
 
 large_integer #I64 = 9007199254740993
 rounded_integer #F32 = cast large_integer

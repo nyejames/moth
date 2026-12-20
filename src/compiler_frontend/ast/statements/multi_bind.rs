@@ -65,7 +65,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_binding_target_syntax;
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceSpan};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
     reject_reserved_word_token,
@@ -433,7 +433,6 @@ fn parse_target_list(
     string_table: &mut StringTable,
 ) -> MultiBindResult<Option<Vec<ParsedMultiBindTarget>>> {
     let start_position = token_stream.position();
-    let mut span_builder = ExtendedSpanBuilder::new();
     let mut parsed_targets = Vec::new();
     let mut saw_comma = false;
     let mut continuation_comma = None;
@@ -492,12 +491,8 @@ fn parse_target_list(
         let target_syntax = {
             let (target_syntax, next_index) = {
                 let mut declaration_cursor = token_stream.declaration_cursor();
-                let target_syntax = parse_binding_target_syntax(
-                    name,
-                    &mut declaration_cursor,
-                    string_table,
-                    &mut span_builder,
-                )?;
+                let target_syntax =
+                    parse_binding_target_syntax(name, &mut declaration_cursor, string_table)?;
                 (target_syntax, declaration_cursor.position())
             };
             token_stream.set_position(next_index)?;

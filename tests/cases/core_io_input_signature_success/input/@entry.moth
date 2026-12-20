@@ -9,7 +9,7 @@ new_input {   -> String, Error!:
     return "ok"
 }
 
-result = new_input() catch:
+result = new_input() catch {
     then "error"
-;
+}
 ~[:core_io_input_signature_success [result]]

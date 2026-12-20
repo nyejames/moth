@@ -11,10 +11,10 @@ Size ::
 
 $export
 weigh #{size Size  -> I32:
-    if size is:
-        Small => return 1
-        Large(weight) => return weight
-    ;
+    if size {
+        case Small: return 1
+        case Large(weight): return weight
+    }
 }
 
 $export

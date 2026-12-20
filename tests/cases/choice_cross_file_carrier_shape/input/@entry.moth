@@ -5,9 +5,9 @@ initial Traffic = Traffic::Red
 next Traffic = identity(initial)
 
 result ~= "unset"
-if next is:
-    Red => ~result = "red"
-    Yellow => ~result = "yellow"
-    Green => ~result = "green"
-;
+if next {
+    case Red: ~result = "red"
+    case Yellow: ~result = "yellow"
+    case Green: ~result = "green"
+}
 ~[:choice_cross_file_carrier_shape result=[result]]

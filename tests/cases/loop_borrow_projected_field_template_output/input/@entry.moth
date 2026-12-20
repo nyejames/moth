@@ -8,9 +8,9 @@ render_card {card String  -> String:
 
 render_listing {listing Listing  -> String:
     output ~= [: <section>]
-    loop listing.cards |card|:
+    loop listing.cards |card| {
         ~output = [: [output][render_card(card)]]
-    ;
+    }
     return [: [output]</section>]
 }
 

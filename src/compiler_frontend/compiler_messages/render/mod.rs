@@ -1212,7 +1212,7 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
             "Capture/tagged patterns using '|...|' are deferred for Alpha."
         }
         DeferredFeatureReason::NegatedMatchPattern => {
-            "Negated match patterns (for example 'not ... =>') are deferred."
+            "Negated match patterns (for example 'case not ...:') are deferred."
         }
         DeferredFeatureReason::NamedPayloadPatternAssignment => {
             "Named payload pattern assignment is deferred. Use positional capture with the field name."
@@ -1229,13 +1229,10 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::DeclaredRegion => {
             "Declared regions using `name:` and `into name` are accepted but not implemented yet."
         }
-        DeferredFeatureReason::CheckedBlock => {
-            "`checked:` blocks are reserved for future advanced validation, but are not implemented yet."
-        }
-        DeferredFeatureReason::AsyncBlock => {
-            "`async:` blocks are reserved for future language support, but are not implemented yet."
-        }
         DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
+        DeferredFeatureReason::Channels => {
+            "Channel operations and child tasks are not supported yet."
+        }
         DeferredFeatureReason::RuntimeAnonymousRecord => {
             "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }

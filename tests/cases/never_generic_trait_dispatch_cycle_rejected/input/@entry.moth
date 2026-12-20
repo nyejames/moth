@@ -1,5 +1,5 @@
 STOPPABLE must:
-    stop |This| -> !
+    stop {This -> !}
 ;
 
 -- The template is valid on its own: it diverges through the bound requirement.

@@ -4,9 +4,9 @@
 -- slot still aliases `rows` on the success path.
 mutate_param {rows [[I32]] :
     slot ~[I32] = [0]
-    ~slot = rows.get(0) catch:
+    ~slot = rows.get(0) catch {
         then [7]
-    ;
+    }
     ~slot.push(4)
 }
 mutate_param([[9]])

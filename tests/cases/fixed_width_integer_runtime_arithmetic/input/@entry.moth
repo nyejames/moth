@@ -87,31 +87,31 @@ signed_folded #I16 = signed_left + signed_right
 signed_matches_folded = signed_sum is signed_folded
 
 i64_min #I64 = -9223372036854775808
-i64_next = increment_i64(i64_min) catch:
+i64_next = increment_i64(i64_min) catch {
     then 0
-;
+}
 i64_expected #I64 = i64_min + 1
 
 a_u64_max #U64 = 18446744073709551615
-u64_previous = decrement_u64(a_u64_max) catch:
+u64_previous = decrement_u64(a_u64_max) catch {
     then 0
-;
+}
 
-negative_quotient = divide_by_three(-7) catch:
+negative_quotient = divide_by_three(-7) catch {
     then 0
-;
-negative_remainder = remainder_by_three(-7) catch:
+}
+negative_remainder = remainder_by_three(-7) catch {
     then 0
-;
-positive_quotient = divide_by_negative_three(7) catch:
+}
+positive_quotient = divide_by_negative_three(7) catch {
     then 0
-;
-positive_remainder = remainder_by_negative_three(7) catch:
+}
+positive_remainder = remainder_by_negative_three(7) catch {
     then 0
-;
-fixed_quotient = divide_fixed(7) catch:
+}
+fixed_quotient = divide_fixed(7) catch {
     then 0.0
-;
+}
 
 mixed_equal = equal_u8_i64(255, 255)
 negative_i64_less = less_i64_u64(-1, a_u64_max)

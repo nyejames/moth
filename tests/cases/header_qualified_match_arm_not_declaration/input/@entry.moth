@@ -6,9 +6,9 @@ Status ::
 
 current Status = Status::Ready
 
-label = if current is:
-    Status::Ready => then "ready"
-    else => then "other"
-;
+label = if current {
+    case Status::Ready: then "ready"
+    else: then "other"
+}
 
 io.line([:qualified arm label=[label]])

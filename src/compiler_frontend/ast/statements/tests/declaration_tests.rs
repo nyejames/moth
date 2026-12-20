@@ -48,7 +48,7 @@ use crate::compiler_frontend::tests::parse_support::{
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenTag, TokenizerEntryMode};
 use crate::compiler_frontend::value_mode::ValueMode;
-use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -550,7 +550,7 @@ fn body_local_prelude_collisions_retain_authored_name_span() {
         ("io I32 = 1\n", "io", false),
         ("prelude_print = 1\n", "prelude_print", false),
         ("prelude_print I32 = 1\n", "prelude_print", false),
-        ("if true:\n    io = 1\n;\n", "io", false),
+        ("if true {\n    io = 1\n}\n", "io", false),
         (
             "pair {  -> I32, I32:\n    return 1, 2\n}\nvalue, io = pair()\n",
             "io",
@@ -1107,6 +1107,47 @@ items [2 I32] = three
 }
 
 #[test]
+fn retained_binding_markers_work_beyond_the_inline_span_limit() {
+    let mut source = String::from("--");
+    source.extend(std::iter::repeat_n('x', 1 << 22));
+    source.push_str(
+        "\ncompute #{-> I32:\n    count ~= 1\n    ~count += 2\n    return count\n}\n\
+         answer #= compute()\n\
+         result = answer\n",
+    );
+
+    let (ast, _, _) = parse_single_file_ast(&source);
+    let [node] = start_function_body(&ast) else {
+        panic!("only the result binding should reach the entry");
+    };
+    let NodeKind::VariableDeclaration(result) = &node.kind else {
+        panic!("expected the result binding");
+    };
+    let initializer = ast
+        .expressions
+        .view(result.value.initializer().unwrap())
+        .unwrap();
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => ast.const_values.value_for_path(&path).unwrap(),
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected a folded module constant"),
+    };
+    let expected = FixedScalarValue::signed(FixedScalar::I32, 3).unwrap();
+    assert!(matches!(
+        ast.const_values.payload(value),
+        Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected
+    ));
+
+    source.insert(source.rfind("~=").unwrap() + 1, ' ');
+    let failure = parse_single_file_ast_diagnostic(&source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0031",
+        Some("common_syntax_mistake.invalid_mutable_binding_spacing"),
+    );
+}
+
+#[test]
 fn initializer_terminator_preserves_the_parsed_declaration_anchor() {
     let padding = "🦋".repeat(600);
     let long_type = "LongType".repeat(150);
@@ -1173,14 +1214,9 @@ fn initializer_terminator_preserves_the_parsed_declaration_anchor() {
                 crate::compiler_frontend::declaration_syntax::DeclarationCursor::new(
                     canonical_cursor,
                 );
-            let declaration = parse_declaration_syntax(
-                &mut declaration_cursor,
-                name,
-                &mut strings,
-                &mut builder,
-                None,
-            )
-            .expect("the authored declaration must produce its shell");
+            let declaration =
+                parse_declaration_syntax(&mut declaration_cursor, name, &mut strings, None)
+                    .expect("the authored declaration must produce its shell");
             let declaration_position = declaration_cursor.position();
             (declaration, declaration_position)
         };
@@ -1485,7 +1521,7 @@ fn note_span(source: &str) -> SourceSpan {
 
 #[test]
 fn template_inside_an_executable_block_is_not_direct_metadata() {
-    let source = "if false:\n[:unexpected]\n;\n";
+    let source = "if false {\n[:unexpected]\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1499,7 +1535,7 @@ fn a_standalone_template_in_a_catch_has_no_expression_replay_consumer() {
     for amount in ["amount = 2", "amount I32 = 2"] {
         let source = format!(
             "one #{{-> I32: return 1}}\nrisky {{-> I32, Error!: return! Error(\"no\")}}\n\
-            read {{-> I32:\n value = risky() catch |err|:\n  {amount}\n  [$html:x[amount]]\n  then 0\n ;\n return value }}\n"
+            read {{-> I32:\n value = risky() catch |err| {{\n  {amount}\n  [$html:x[amount]]\n  then 0\n }}\n return value }}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -1522,7 +1558,7 @@ fn note_in_statement_position_is_rejected_at_the_directive() {
     // misunderstanding instead of the generic standalone-template rule.
     for source in [
         "run { :\n    [$note: hidden]\n}\n",
-        "if false:\n    [$note: hidden]\n;\n",
+        "if false {\n    [$note: hidden]\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
@@ -1686,8 +1722,25 @@ fn local_doc_attaches_to_a_nominally_typed_declaration() {
 }
 
 #[test]
+fn source_directives_attach_to_statements_inside_match_and_ordered_arms() {
+    for header in [
+        "if value {\n        case 1:",
+        "if {\n        case value is 1:",
+    ] {
+        let source = format!(
+            "run {{value I32 -> I32:\n    {header}\n            $safe_math\n            return value + 1\n        else: return value\n    }}\n}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_boundary_constraints(
+            statement_boundary_at(&ast, &source, "return value + 1"),
+            &[SourceDirectiveKind::SafeMath],
+        );
+    }
+}
+
+#[test]
 fn source_directive_at_a_match_arm_boundary_is_dangling() {
-    let source = "Signal ::\n    Ready,\n    Waiting,\n;\nf {  -> String:\n    value = Signal::Ready\n    if value is:\n        Ready =>\n            $todo [:dangling]\n        Waiting => return \"waiting\"\n    ;\n}\n";
+    let source = "Signal ::\n    Ready,\n    Waiting,\n;\nf {  -> String:\n    value = Signal::Ready\n    if value {\n        case Ready:\n            $todo [:dangling]\n        case Waiting: return \"waiting\"\n    }\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1704,8 +1757,8 @@ fn lexical_constraints_reject_statements_inside_compile_time_function_bodies() {
     for directive in ["$fast_math", "$safe_math", "$infallible"] {
         let bodies = [
             format!("    {directive}\n    return 1\n"),
-            format!("    if true:\n        {directive}\n        return 1\n    ;\n"),
-            format!("    loop true:\n        {directive}\n        break\n    ;\n"),
+            format!("    if true {{\n        {directive}\n        return 1\n    }}\n"),
+            format!("    loop true {{\n        {directive}\n        break\n    }}\n"),
         ];
         for body in bodies {
             let source = format!("square #{{  -> I32:\n{body}}}\n");
@@ -1725,10 +1778,10 @@ fn lexical_constraints_cover_the_annotated_statement_subtree_and_reset_between_s
 $fast_math
 first {  -> I32:
     $infallible
-    if true:
+    if true {
         $safe_math
         value = 1
-    ;
+    }
     $safe_math
     return 0
 }
@@ -1745,7 +1798,7 @@ second {  -> I32:
         &[SourceDirectiveKind::FastMath],
     );
     assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "if true:"),
+        statement_boundary_at(&ast, source, "if true {"),
         &[
             SourceDirectiveKind::FastMath,
             SourceDirectiveKind::Infallible,
@@ -1785,9 +1838,9 @@ fn constraints_attach_to_loop_declarations_returns_and_root_statements() {
     let source = "\
 run {  -> I32:
     $fast_math
-    loop true:
+    loop true {
         break
-    ;
+    }
     $safe_math
     value = 1
     $infallible
@@ -1800,7 +1853,7 @@ entry = 1
     let (ast, _path_fork, _string_table) = parse_single_file_ast(source);
 
     assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "loop true:"),
+        statement_boundary_at(&ast, source, "loop true {"),
         &[SourceDirectiveKind::FastMath],
     );
     assert_boundary_constraints(
@@ -1879,7 +1932,7 @@ fn constraints_reject_statement_call_spelling() {
 fn blank_line_and_scope_boundary_break_statement_constraint_attachment() {
     for source in [
         "run {  -> I32:\n    $fast_math\n\n    return 1\n}\n",
-        "run {  -> I32:\n    if true:\n        $fast_math\n    ;\n    return 1\n}\n",
+        "run {  -> I32:\n    if true {\n        $fast_math\n    }\n    return 1\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -1948,7 +2001,7 @@ fn docs_and_constraints_stack_on_one_local_declaration() {
 
 #[test]
 fn nested_entry_block_doc_attaches_to_the_local_declaration() {
-    let source = "if false:\n    $doc [:Block docs.]\n    value #String = \"x\"\n;\n";
+    let source = "if false {\n    $doc [:Block docs.]\n    value #String = \"x\"\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(

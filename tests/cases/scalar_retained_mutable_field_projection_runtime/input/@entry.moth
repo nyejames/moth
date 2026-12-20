@@ -14,8 +14,8 @@ holder ~= make_holder(seed)
 initial = holder.items.length()
 ~holder.items.push(2)
 final = holder.items.length()
-appended = holder.items.get(1) catch:
+appended = holder.items.get(1) catch {
     then 0
-;
+}
 
 ~[:retained projected mutable receiver initial=[initial] final=[final] appended=[appended]]
