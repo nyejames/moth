@@ -296,7 +296,7 @@ pub(crate) fn invalid_match_pattern_message(
             "`case none:` is only valid when matching an optional value.".to_string()
         }
         InvalidMatchPatternReason::BareCaptureOnOptionalScrutinee => {
-            "A bare capture name is not allowed on an optional scrutinee. Use `|name|` to capture the present value.".to_string()
+            "A bare name cannot match an optional value. Use a fresh binding such as `|item|` to capture the present value.".to_string()
         }
         InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional => {
             "A pipe capture requires an optional value or a Custom Type.".to_string()

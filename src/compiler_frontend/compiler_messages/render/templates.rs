@@ -321,7 +321,7 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
             "Bind the compile-time constant before using it in this constant initializer."
         }
         CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant => {
-            "Only reference constants in constant declarations and const templates. Add `#` to the binding declaration to make it a compile-time constant."
+            "Only reference constants in constant declarations and const templates. If the value changes at runtime, move the expression to a runtime context."
         }
         CompileTimeEvaluationErrorReason::ConstCallRequiresConstantArguments => {
             "Pass a literal, a compile-time constant or the result of another const function."

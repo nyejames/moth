@@ -6,7 +6,9 @@
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
-use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -28,6 +30,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, InvalidFieldAccessReason, InvalidReceiverCallReason,
     InvalidTemplateStructureReason, ValueReceiverContext,
@@ -348,6 +351,46 @@ pub(super) fn expression_template_escape(
     }
 }
 
+/// Retain the original declaration as a related site when a direct stored insert escapes.
+pub(super) fn with_stored_insert_declaration(
+    error: ExpressionParseError,
+    reason: Option<InvalidTemplateStructureReason>,
+    mut value: Option<ConstValueId>,
+    const_values: &ConstValueStore,
+    use_span: Option<SourceSpan>,
+) -> ExpressionParseError {
+    if reason != Some(InvalidTemplateStructureReason::HelperOutsideWrapperSlot) {
+        return error;
+    }
+    while let Some(ConstValuePayload::Coerced(inner)) =
+        value.and_then(|id| const_values.payload(id))
+    {
+        value = Some(*inner);
+    }
+    let sites = value
+        .and_then(|id| const_values.payload(id))
+        .and_then(|payload| match payload {
+            ConstValuePayload::Template { template, .. } => template.sites(),
+            _ => None,
+        });
+    match (error, sites) {
+        (ExpressionParseError::Diagnostic(mut diagnostic), Some(sites)) => {
+            if let Some(span) = sites.declaration
+                && (sites.owner.is_some() || Some(span) != use_span)
+            {
+                let label = diagnostic.label_count();
+                diagnostic =
+                    diagnostic.with_label(Some(span), Some(LabelDraftMessage::PreviousDeclaration));
+                if let Some(owner) = &sites.owner {
+                    diagnostic = diagnostic.with_label_frozen_identity_handle(label, owner.clone());
+                }
+            }
+            ExpressionParseError::Diagnostic(diagnostic)
+        }
+        (error, _) => error,
+    }
+}
+
 /// Rebuilds a folded `Constant` template payload into a `Template` expression.
 ///
 /// WHAT: a constant occurrence that carries the stable public template projection instead of an
@@ -446,7 +489,17 @@ pub(crate) fn reference_expression_from_declaration(
     } else {
         classify(stored_template_use.reports_record_escape())?
     };
-    stored_template_use.validate(stored_structure, base_span, || classify(false))?;
+    stored_template_use
+        .validate(stored_structure, base_span, || classify(false))
+        .map_err(|error| {
+            with_stored_insert_declaration(
+                error,
+                stored_structure,
+                folded.or(default),
+                const_values,
+                base_span,
+            )
+        })?;
     let initializer = reference_arg.value.initializer();
     // Ordered sites in a const body read the allocation already bound by the interpreter.
     // Structural helpers still need their authored template for composition.

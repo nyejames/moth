@@ -379,20 +379,14 @@ fn construction_contributions_share_the_enclosing_catch() {
 }
 
 #[test]
-fn retained_numeric_template_catch_reports_missing_failure_facts() {
-    // See "Deferred numeric template contributions do not reach an enclosing `catch`"
-    // in docs/bug-reports.md. The ordinary bracket retains its whole protected fragment.
-    let ordered = "observe #{ -> I32:\n    source = [1, 2]\n    values [I32] = [:[source.get(9)][2]] catch { return 7 }\n    return values.length()\n}\nvalue #I32 = observe()\nresult = value\n";
-    let ordinary = ordered.replace("[:[source.get(9)][2]]", "[source.get(9), 2]");
-    let (ast, _, _) = parse_single_file_ast(&ordinary);
-    assert_eq!(folded_result_i32(&ast), i32_value(7));
-    let failure = parse_single_file_ast_diagnostic(ordered);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0051",
-        Some("invalid_fallible_handling.catch_on_non_fallible"),
-    );
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), ordered, "catch", 5);
+fn retained_numeric_template_catch_recovers_like_an_ordinary_collection() {
+    for literal in ["[:[source.get(9)][2]]", "[source.get(9), 2]"] {
+        let source = format!(
+            "observe #{{ -> I32:\n    source = [1, 2]\n    values [I32] = {literal} catch {{ return 7 }}\n    return values.length()\n}}\nvalue #I32 = observe()\nresult = value\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(7), "{literal}");
+    }
 }
 
 #[test]

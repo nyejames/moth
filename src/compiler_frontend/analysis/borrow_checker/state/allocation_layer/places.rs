@@ -64,6 +64,8 @@ pub(in super::super::super) struct AddressSet {
     pub coverage: Coverage,
     pub(in super::super) definite: Option<CellId>,
     all_candidates_known: bool,
+    /// Even unenumerated alternatives designate projected cells, never local slots.
+    pub(super) projected_only: bool,
     pub(super) routes: CapturedRoutes,
     pub(super) holder_views: HolderViews,
     /// Original projected-alias route, used only when a later pattern selects it.
@@ -85,11 +87,17 @@ impl AddressSet {
                 .any(|cell| matches!(cell, CellId::Projected(..))),
         };
         let holder_views = HolderViews::for_projection(untracked_projection);
+        let projected_only = coverage == Coverage::Complete
+            && cells
+                .as_slice()
+                .iter()
+                .all(|cell| matches!(cell, CellId::Projected(..)));
         Self {
             cells,
             coverage,
             definite: None,
             all_candidates_known: coverage == Coverage::Complete,
+            projected_only,
             routes: Vec::new(),
             holder_views,
             selection_prefix: SmallSet::Empty,
@@ -99,6 +107,10 @@ impl AddressSet {
 
     pub(in super::super::super) fn cells(&self) -> &[CellId] {
         self.cells.as_slice()
+    }
+
+    pub(in super::super::super) fn projected_only(&self) -> bool {
+        self.projected_only
     }
 
     pub(in super::super::super) fn selection_prefix(&self) -> &[CellId] {
@@ -138,6 +150,11 @@ impl AddressSet {
         state: &BorrowState,
     ) {
         self.cells = SmallSet::from_iter(cells);
+        self.projected_only &= self
+            .cells
+            .as_slice()
+            .iter()
+            .all(|cell| matches!(cell, CellId::Projected(..)));
         self.routes
             .retain(|(target, _)| self.cells.as_slice().contains(target));
         self.coverage = if complete {
@@ -234,6 +251,7 @@ impl AddressSet {
     pub(in super::super::super) fn mark_partial(&mut self) {
         self.coverage = Coverage::Partial;
         self.all_candidates_known = false;
+        self.projected_only = false;
         self.definite = None;
     }
 
@@ -257,6 +275,7 @@ impl AddressSet {
             self.coverage = Coverage::Partial;
         }
         self.all_candidates_known &= incoming.all_candidates_known;
+        self.projected_only &= incoming.projected_only;
         if self.definite != incoming.definite {
             self.definite = None;
         }
@@ -336,6 +355,7 @@ impl ResolvedCells {
             self.addresses.coverage = Coverage::Partial;
         }
         self.addresses.all_candidates_known &= suffix.addresses.all_candidates_known;
+        self.addresses.projected_only &= suffix.addresses.projected_only;
         self.addresses.retain_selection_prefix(
             suffix.addresses.selection_prefix(),
             suffix.addresses.selection_prefix_coverage(),
@@ -658,6 +678,7 @@ impl BorrowState {
                             } else {
                                 // Cutting a backedge must not suppress a different route to this row.
                                 frame.result.addresses.coverage = Coverage::Partial;
+                                frame.result.addresses.projected_only = false;
                                 frame.result.cyclic = true;
                             }
                         } else {
@@ -682,6 +703,7 @@ impl BorrowState {
                         CellId::Projected(holder, key)
                     }
                 };
+                frame.result.addresses.projected_only &= matches!(cell, CellId::Projected(..));
                 frame.result.addresses.cells.insert(cell);
                 continue;
             }
@@ -752,6 +774,8 @@ impl BorrowState {
                         ),
                     );
                     addresses.all_candidates_known = row.coverage == Coverage::Complete;
+                    addresses.projected_only =
+                        row.coverage == Coverage::Complete || row.projected_only;
                     addresses.routes.clone_from(&row.routes);
                     addresses.holder_views.clone_from(&row.holder_views);
                     addresses.selection_prefix.clone_from(&row.selection_prefix);
@@ -1209,6 +1233,7 @@ impl BorrowState {
             address.certify_current_cell(self);
         }
         address.all_candidates_known = holders.coverage == Coverage::Complete;
+        address.projected_only = true;
         self.capture_holder_views(&mut address, &holders.views);
         if holders.alternatives.iter().any(|alt| !alt.deps.is_empty()) {
             for alt in &holders.alternatives {

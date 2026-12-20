@@ -1267,6 +1267,7 @@ enum ExpressionStep<'a> {
     Visit {
         expression: ExpressionView<'a>,
         relation: ChildRelation,
+        propagated_producer: bool,
     },
     /// The exit actions of an expression whose operands were pushed above it.
     Exit {
@@ -1297,6 +1298,7 @@ fn classify_expression_with_root_protection<'a>(
             expression,
             root_protection,
             relation,
+            false,
             template_ir_store,
             state,
             &mut steps,
@@ -1318,12 +1320,14 @@ fn classify_expression_with_root_protection<'a>(
                 ExpressionStep::Visit {
                     expression: child,
                     relation: child_relation,
+                    propagated_producer,
                 } => {
                     relation = child_relation;
                     produced = enter_expression(
                         child,
                         RootProtection::Respect,
                         relation,
+                        propagated_producer,
                         template_ir_store,
                         state,
                         &mut steps,
@@ -1353,6 +1357,7 @@ fn enter_expression<'a>(
     expression: ExpressionView<'a>,
     root_protection: RootProtection,
     relation: ChildRelation,
+    propagated_producer: bool,
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
     steps: &mut Vec<ExpressionStep<'a>>,
@@ -1370,7 +1375,11 @@ fn enter_expression<'a>(
             | ExpressionOperationView::RuntimeSlotApplication(_)
     );
     if state.protected_failure_depth == 0 && pending_root {
-        state.record_typed_error(expression_facts);
+        // The propagating parent already merged this producer's remaining failures.
+        // Its own channel must not be reintroduced while walking its operands.
+        if !propagated_producer {
+            state.record_typed_error(expression_facts);
+        }
         if let TraversalPurpose::AssertionMessage = state.purpose {
             // Private candidates wait for exact callee convergence. Numeric failure takes
             // precedence over typed failure, matching the retained aggregate diagnostics.
@@ -1384,7 +1393,10 @@ fn enter_expression<'a>(
                 return Ok(Some(EnclosingExitEffect::InferredFailure(span)));
             }
         }
-        if !owns_payload && let Some(facts) = state.summary_mut() {
+        if !owns_payload
+            && !propagated_producer
+            && let Some(facts) = state.summary_mut()
+        {
             facts.merge_pending_from(expression_facts);
         }
     }
@@ -1452,7 +1464,14 @@ fn enter_expression<'a>(
                 steps,
                 exit(recovers),
                 relation,
-                [visit_child(value, ChildRelation::Tail)],
+                [ExpressionStep::Visit {
+                    expression: value,
+                    relation: ChildRelation::Tail,
+                    propagated_producer: matches!(
+                        handling.handling,
+                        FallibleExpressionHandling::Propagate
+                    ),
+                }],
             )?;
             Ok(None)
         }
@@ -1732,6 +1751,7 @@ fn visit_child<'a>(expression: ExpressionView<'a>, relation: ChildRelation) -> E
     ExpressionStep::Visit {
         expression,
         relation,
+        propagated_producer: false,
     }
 }
 

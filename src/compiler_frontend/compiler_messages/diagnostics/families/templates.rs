@@ -1077,6 +1077,7 @@ diagnostic_family! {
             LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,
+            LabelMessageCode::PREVIOUS_DECLARATION,
         ],
         extra: StringIds,
         ctor: manual,

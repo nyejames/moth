@@ -3593,6 +3593,205 @@ fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
 }
 
 #[test]
+fn deferred_catch_reports_incompatible_producers_before_typing_handler() {
+    for expression in ["first(n) + second(wide)", "second(wide) + first(n)"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\nOther = (other I32)\n\
+             first {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             second {{n I32 -> I32, Other!: return! Other(n) }}\n\
+             recover {{: n = 3\nwide #I32 = 7\n\
+             out = {expression} catch |err| then err.other\n}}\n"
+        ));
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("incompatible producers");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.incompatible_catch_error_types"),
+        );
+        assert_eq!(diagnostic_label_spans(diagnostic).len(), 2);
+    }
+}
+
+#[test]
+fn retained_postfix_validation_precedes_catch_conflicts() {
+    for binding in ["n = 3", "n I32 = 3"] {
+        for (expression, reason, marker) in [
+            (
+                "n? + 1",
+                "invalid_fallible_handling.not_option_expression",
+                '?',
+            ),
+            (
+                "outer(n?)! + 1",
+                "invalid_fallible_handling.not_option_expression",
+                '?',
+            ),
+            (
+                "make(n)!.get(0)! + 1",
+                "invalid_fallible_handling.explicit_propagation_catch_conflict",
+                '!',
+            ),
+            (
+                "outer(maybe(n)?)! + 1",
+                "invalid_fallible_handling.explicit_propagation_catch_conflict",
+                '!',
+            ),
+        ] {
+            let source = format!(
+                "make {{n I32 -> [I32], Error!: return [n]}}\nmaybe {{n I32 -> I32?: return n }}\nouter {{n I32 -> I32, Error!: return n }}\nrun {{-> I32?, Error!: {binding}\n out = {expression} catch then 0\nreturn none\n}}\n"
+            );
+            let mut project = failure_project(&source);
+            let failure = project
+                .ast_result()
+                .expect_ast_failure("bad propagation under catch");
+            let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0051", Some(reason));
+            let span = diagnostic_primary_span(diagnostic).expect("postfix span");
+            assert_eq!(
+                span.local().inline_range().unwrap().start() as usize,
+                source.rfind(marker).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn deferred_catch_reports_propagation_before_incompatible_producers() {
+    let source = "Failure = (detail I32)\nOther = (other I32)\n\
+        first {n I32 -> I32, Failure!: return n }\n\
+        second {n I32 -> I32, Other!: return n }\n\
+        recover {-> I32, Failure!: n = 3\n\
+        return first(n)! + second(n) catch |err| then err.detail\n}\n";
+    let mut project = failure_project(source);
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("postfix propagation conflicts");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.explicit_propagation_catch_conflict"),
+    );
+    let span = diagnostic_primary_span(diagnostic).expect("postfix span");
+    assert_eq!(
+        span.local().inline_range().expect("inline span").start() as usize,
+        source.rfind("first(n)!").expect("authored propagation") + "first(n)".len(),
+    );
+}
+
+#[test]
+fn deferred_catch_labels_nested_producers_in_evaluation_order() {
+    let source = "Failure = (detail I32)\nOther = (other I32)\n\
+        inner {n I32 -> I32, Failure!: return n }\n\
+        outer {n I32 -> I32, Other!: return n }\n\
+        recover {: n = 3\n\
+        out = outer(inner(n)) catch then 0\n}\n";
+    let mut project = failure_project(source);
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("incompatible nested producers");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.incompatible_catch_error_types"),
+    );
+    let starts: Vec<_> = diagnostic_label_spans(diagnostic)
+        .into_iter()
+        .map(|span| {
+            span.expect("producer span")
+                .local()
+                .inline_range()
+                .expect("inline span")
+                .start() as usize
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            source.rfind("inner(n)").expect("inner call"),
+            source.rfind("outer(inner").expect("outer call")
+        ]
+    );
+}
+
+#[test]
+fn deferred_collection_catch_preserves_nested_typed_producer() {
+    let mut project = failure_project(
+        "Failure = (detail I32)\n\
+         load {n I32 -> I32, Failure!: return! Failure(n) }\n\
+         recover {-> [I32]: n = 3\n\
+         values = [load(n), n] catch |err| then [err.detail]\n\
+         return values\n}\n",
+    );
+    project.ast();
+
+    let mut unhandled = failure_project(
+        "Failure = (detail I32)\n\
+         load {n I32 -> I32, Failure!: return! Failure(n) }\n\
+         recover {-> [I32]: n = 3\n\
+         values = [load(n), n]\nreturn values\n}\n",
+    );
+    let failure = unhandled
+        .ast_result()
+        .expect_ast_failure("unhandled collection producer");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.unhandled_error_return"),
+    );
+}
+
+#[test]
+fn template_propagation_keeps_inner_unhandled_error_with_deferred_operand() {
+    for head in ["n I32:", ": n = 3\n"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             recover {{{head} out = [:[load(n)]]! }}\n"
+        ));
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("unhandled typed call");
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.unhandled_error_return"),
+        );
+    }
+}
+
+#[test]
+fn deferred_collection_catch_fallback_receives_protected_type() {
+    for fallback in ["[]", "[cast err.detail]"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I64, Failure!: return! Failure(n) }}\n\
+             need {{n I32:}}\n\
+             recover {{-> [I64]: n = 3\n\
+             values = [load(n)] catch |err| then {fallback}\n\
+             need(n)\nreturn values\n}}\n"
+        ));
+        project.ast();
+    }
+}
+
+#[test]
+fn deferred_collection_catch_uses_exact_sibling_shape_in_both_orders() {
+    for entries in ["n, load(n)", "load(n), n"] {
+        for fallback in ["[]", "[cast err.detail]"] {
+            let mut project = failure_project(&format!(
+                "Failure = (detail I16)\n\
+                 load {{n I32 -> I32, Failure!: return! Failure(7) }}\n\
+                 recover {{-> [I32]: n = 3\n\
+                 values = [{entries}] catch |err| then {fallback}\n\
+                 return values\n}}\n"
+            ));
+            project.ast();
+        }
+    }
+}
+
+#[test]
 fn implicit_failure_cast_catch_retains_operand_and_conversion_contracts() {
     let mut project = failure_project(
         "narrow {left U32, right U32  -> U8:\n\

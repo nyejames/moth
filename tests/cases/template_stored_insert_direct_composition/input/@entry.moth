@@ -21,6 +21,10 @@ qualified {body String  -> String:
     return [card:[helpers.module_insert][body]]
 }
 
+defaulted {value String = [card:[helpers.module_insert]default] -> String:
+    return value
+}
+
 $safe_math
 inactive {  -> String:
     $fast_math
@@ -82,4 +86,4 @@ letter_at_run {letter String -> String:
     return [[letter_frame:[letter_part]]:[in lead:[letter]]]
 }
 $runtime
-[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]]
+[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]|[defaulted()]]

@@ -90,6 +90,34 @@ use crate::compiler_frontend::semantic_identity::{
 };
 
 #[test]
+fn forwarded_slot_capture_remains_live_during_wrapper_body_call() {
+    use super::borrow_checker_transfer_tests::check_source;
+
+    let source = r#"
+masked #[I32] = [:[if from show:[from 1]]]
+count {value ~I32 -> I32:
+    ~value += 1
+    return value
+}
+run {-> [[I32]]:
+    value ~I32 = 0
+    output [[I32]] = [[:[[count(~value)]][masked:[in show:][from x]]]:[in x:[VALUE]]]
+    return output
+}
+"#;
+    let shared = source.replace("VALUE", "value");
+    let error = check_source(&shared)
+        .expect_err("the captured slot alias is needed after the mutable call");
+    assert_invalid_mutable_access_reason(
+        error,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+
+    let copied = source.replace("VALUE", "copy value");
+    check_source(&copied).expect("an independent slot capture permits the mutable call");
+}
+
+#[test]
 fn callee_selection_loans_follow_actual_storage_and_its_prefixes() {
     use super::borrow_checker_transfer_tests::{check_rejection, check_source};
     use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;

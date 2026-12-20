@@ -1074,21 +1074,23 @@ fn open_template_rejection_precedes_default_and_const_return_type_checks() {
 
 #[test]
 fn standalone_insert_is_rejected_in_dormant_and_instantiated_generics() {
-    for call in ["", "result = render(1, \"text\")\n"] {
-        let source = format!(
-            "render type T {{value T, text String -> String:\n    return [in style:[text]]\n}}\n{call}"
-        );
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.helper_outside_wrapper_slot"),
-        );
-        // `String` contains `in` twice before the insert keyword.
-        assert_eq!(
-            ast_error_primary_span(diagnostic),
-            Some(LayoutSite::nth("in", 2).span_in(&source))
-        );
+    for payload in ["fixed", "[text]"] {
+        for call in ["", "result = render(1, \"text\")\n"] {
+            let source = format!(
+                "render type T {{value T, text String -> String:\n    return [in style:{payload}]\n}}\n{call}"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.helper_outside_wrapper_slot"),
+            );
+            // `String` contains `in` twice before the insert keyword.
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(LayoutSite::nth("in", 2).span_in(&source))
+            );
+        }
     }
 }
 

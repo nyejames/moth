@@ -29,6 +29,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
+use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_interface::PublicDeclarationRecord;
 use crate::compiler_frontend::semantic_identity::{
@@ -285,12 +286,15 @@ impl StableFunctionSignature {
     }
 }
 
-/// Authored symbols selected by retained body visibility. A member-call occurrence additionally
-/// selects private const executables for a template that has not yet been instantiated.
+/// Authored symbols selected by retained body visibility. Call occurrences additionally select
+/// private const executables for a template that has not yet been instantiated.
 #[derive(Default)]
 pub(super) struct StableBodyNames {
     pub(super) symbols: FxHashSet<String>,
+    pub(super) free_calls: FxHashSet<String>,
     pub(super) member_calls: FxHashSet<String>,
+    pub(super) namespace_calls: FxHashSet<(String, String)>,
+    pub(super) qualified_calls: FxHashSet<PathSyntaxId>,
 }
 
 pub(super) fn stable_body_symbol_names(
@@ -306,6 +310,9 @@ pub(super) fn stable_body_symbol_names(
     )?;
     let mut names = StableBodyNames::default();
     let mut previous = None;
+    let mut previous_path = None;
+    let mut previous_symbol = None;
+    let mut dotted_receiver = None;
     while let Some(token) = cursor.advance() {
         let is_eof = token.is_eof();
         if token.tag() == TokenTag::SYMBOL
@@ -318,12 +325,41 @@ pub(super) fn stable_body_symbol_names(
                     .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
                 {
                     names.member_calls.insert(name.to_owned());
+                    if let Some(receiver) = dotted_receiver {
+                        names
+                            .namespace_calls
+                            .insert((string_table.resolve(receiver).to_owned(), name.to_owned()));
+                    }
                 }
+            } else if previous == Some(TokenTag::PATH) {
+                if cursor
+                    .current()
+                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                    && let Some(path) = previous_path
+                {
+                    names.qualified_calls.insert(path);
+                }
+                names.symbols.insert(name.to_owned());
             } else {
+                if cursor
+                    .current()
+                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                {
+                    names.free_calls.insert(name.to_owned());
+                }
                 names.symbols.insert(name.to_owned());
             }
         }
+        dotted_receiver = if token.tag() == TokenTag::DOT {
+            previous_symbol
+        } else {
+            None
+        };
         previous = Some(token.tag());
+        previous_path = token.path_syntax_id();
+        previous_symbol = token
+            .string_id()
+            .filter(|_| token.tag() == TokenTag::SYMBOL);
         if is_eof {
             break;
         }

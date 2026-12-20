@@ -15,8 +15,8 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 /// one named contract. WHY: AST should receive header/dependency-sort output as a single type,
 /// not as loose arguments split across `new` and `build`.
 pub(crate) struct AstEnvironmentInput<'a> {
-    /// Private const receiver rows the declaring generic template carries into a generated body.
-    pub(crate) declaring_const_methods:
+    /// Private const callable rows the declaring generic template carries into a generated body.
+    pub(crate) declaring_const_callables:
         Option<(&'a ModuleMaterialisationContext, &'a [(PathId, usize)])>,
     pub(crate) module_symbols: ModuleSymbols,
     pub(crate) binding_environment: HeaderBindingEnvironment,

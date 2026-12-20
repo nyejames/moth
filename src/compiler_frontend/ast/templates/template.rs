@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use std::sync::Arc;
 
@@ -170,6 +170,20 @@ pub(crate) trait TemplateFormatter: Send + Sync {
     /// that pass so diagnostics keep exact source locations.
     fn requires_authored_text_spans(&self) -> bool {
         false
+    }
+
+    /// Whether unresolved slots can remain opaque within one formatting run.
+    fn accepts_slot_anchors(&self) -> bool {
+        false
+    }
+
+    /// Selects slot anchors that may join their surrounding formatting run.
+    fn inline_slot_anchors(
+        &self,
+        _input: FormatterInput,
+        _string_table: &StringTable,
+    ) -> Result<Vec<usize>, TemplateError> {
+        Ok(Vec::new())
     }
 
     fn format(

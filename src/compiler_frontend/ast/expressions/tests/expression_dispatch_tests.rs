@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
     ExpressionDispatchState, ExpressionTokenStep, dispatch_expression_token,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -174,7 +174,7 @@ fn hash_in_expression_position_rejected() {
         allow_expected_result_evidence: true,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
+        numeric_retention: NumericFragmentRetention::UnresolvedOnly,
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
@@ -252,7 +252,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         allow_expected_result_evidence: true,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
+        numeric_retention: NumericFragmentRetention::UnresolvedOnly,
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,

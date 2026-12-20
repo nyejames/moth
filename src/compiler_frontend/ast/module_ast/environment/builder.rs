@@ -509,7 +509,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }};
         }
         let AstEnvironmentInput {
-            declaring_const_methods,
+            declaring_const_callables,
             mut module_symbols,
             binding_environment,
             source_token_owners,
@@ -573,8 +573,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         prepare!(self.project_imported_constant_declarations(string_table))?;
         prepare!(self.project_imported_function_declarations(string_table))?;
         prepare!(self.project_imported_receiver_method_declarations(string_table))?;
-        if let Some((declaring, methods)) = declaring_const_methods {
-            prepare!(self.materialise_declaring_const_methods(declaring, methods, string_table))?;
+        if let Some((declaring, callables)) = declaring_const_callables {
+            prepare!(self.materialise_declaring_const_callables(
+                declaring,
+                callables,
+                string_table
+            ))?;
         }
 
         // -------------------------------------

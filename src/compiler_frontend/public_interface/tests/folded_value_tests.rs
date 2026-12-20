@@ -10,8 +10,8 @@
 //! This module reuses shared fixtures from `test_support`.
 
 use super::super::{
-    DirectExportSeed, ProviderDependencyKind, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicInterfaceDraftBuildFailure, PublicInterfaceDraftBuilder,
+    DirectExportSeed, ProviderDependencyKind, PublicConstantSemantics, PublicDeclarationRecord,
+    PublicDeclarationSemantics, PublicInterfaceDraftBuildFailure, PublicInterfaceDraftBuilder,
     PublicInterfaceDraftBuilderInput, PublicSemanticInterface, SourceProviderDependency,
     SourceProviderDependencySet,
 };
@@ -46,6 +46,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::TemplateSites;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, PublicFoldedValue, owned_folded_string_from_const_string,
 };
@@ -71,6 +72,33 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+
+#[test]
+fn public_constant_equality_ignores_template_diagnostic_sites() {
+    let mut spans = ExtendedSpanBuilder::new();
+    let span = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(10, 2, &mut spans).expect("fixture span fits"),
+    );
+    let original = PublicConstantSemantics {
+        type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+        folded_value: PublicFoldedValue::Bool(true),
+        template_sites: vec![TemplateSites {
+            declaration: Some(span),
+            receivers: Box::new([]),
+            owner: None,
+        }],
+    };
+    let mut moved = original.clone();
+    moved.template_sites.clear();
+    assert_eq!(original, moved);
+
+    moved.folded_value = PublicFoldedValue::Bool(false);
+    assert_ne!(original, moved);
+    moved.folded_value = PublicFoldedValue::Bool(true);
+    moved.type_identity = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char);
+    assert_ne!(original, moved);
+}
 
 // ---------------------------------------------------------------------------
 //  Shared helpers

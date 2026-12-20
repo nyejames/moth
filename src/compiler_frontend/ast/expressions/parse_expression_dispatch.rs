@@ -21,7 +21,7 @@ use super::parse_expression::{
 };
 use super::parse_expression_identifiers::parse_identifier_or_call;
 use super::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources, OrderedLiteralContext,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention, OrderedLiteralContext,
 };
 use super::parse_expression_literals::{
     LiteralParseState, parse_literal_expression, typed_suffix_follows,
@@ -147,7 +147,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) allow_expected_result_evidence: bool,
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
     pub(super) next_number_negative: &'a mut bool,
-    pub(super) retain_pending_numeric_fragment: bool,
+    pub(super) numeric_retention: NumericFragmentRetention,
     pub(super) group_frames: &'a mut Vec<GroupFrame>,
     pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
@@ -1065,7 +1065,7 @@ fn dispatch_non_group_expression_token(
                     },
                     &head,
                     state.mismatch_context,
-                    state.retain_pending_numeric_fragment,
+                    state.numeric_retention,
                     ordered,
                 )?;
                 token_stream.advance();
@@ -1238,7 +1238,13 @@ fn dispatch_non_group_expression_token(
                 Err(error) => return Err(error),
             };
             reject_adjacent_operand(state.expression, opening)?;
-            let continues = ordinary_operand || token_stream.current_tag() == TokenTag::CATCH;
+            let continues = ordinary_operand
+                || token_stream.current_tag() == TokenTag::CATCH
+                || token_stream.current_tag() == TokenTag::BANG
+                    && matches!(
+                        &parsed_template,
+                        Err(ExpressionParseError::NumericDeferral(_))
+                    );
             if !continues {
                 reject_operand_after_value_template(
                     token_stream,

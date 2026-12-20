@@ -1076,6 +1076,19 @@ fn rejects_empty_collection_even_when_later_push_would_reveal_type() {
 }
 
 #[test]
+fn empty_literals_suggest_the_spelling_required_by_the_receiver() {
+    for (receiver, literal, correction) in [
+        ("[String = I32]", "[]", "Use `[=]`"),
+        ("[I32]", "[=]", "Use `[]`"),
+    ] {
+        let source = format!("take {{values {receiver}:}}\nf {{: take({literal}) }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        assert!(ast_first_error_rendered_message(&failure).contains(correction));
+    }
+}
+
+#[test]
 fn rejects_missing_collection_item_after_comma() {
     let diagnostic = parse_single_file_ast_diagnostic("values ~= [1, , 2]\n");
 

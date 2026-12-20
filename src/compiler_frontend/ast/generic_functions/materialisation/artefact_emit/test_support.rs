@@ -78,7 +78,7 @@ impl ModuleMaterialisationContext {
                 visibility: StableFileVisibility::default(),
                 declarations: Box::new([]),
                 local_declarations: Box::new([]),
-                const_receiver_rows: Box::new([]),
+                const_callable_rows: Box::new([]),
                 callables: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),

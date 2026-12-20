@@ -10,7 +10,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::MemberStepContext;
-use super::parse_chain::{StoredTemplateUse, expression_template_escape};
+use super::parse_chain::{
+    StoredTemplateUse, expression_template_escape, with_stored_insert_declaration,
+};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -583,7 +585,24 @@ fn resolve_field_member(
             )
         };
         let stored_structure = classify(stored_template_use.reports_record_escape())?;
-        stored_template_use.validate(stored_structure, member_span, || classify(false))?;
+        if let Err(error) =
+            stored_template_use.validate(stored_structure, member_span, || classify(false))
+        {
+            let value = match field {
+                ProjectedField::Constant { id, .. } => Some(id),
+                ProjectedField::Expression(id) => match expression_builder.view(id)?.operation() {
+                    ExpressionOperationView::Constant(id) => Some(id),
+                    _ => None,
+                },
+            };
+            return Err(with_stored_insert_declaration(
+                error,
+                stored_structure,
+                value,
+                const_values,
+                member_span,
+            ));
+        }
         if !pending_receiver
             && stored_template_use == StoredTemplateUse::TEMPLATE_HEAD
             && stored_structure.is_some()

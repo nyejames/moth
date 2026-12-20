@@ -593,7 +593,7 @@ impl Ast {
             .build(
                 &headers,
                 AstEnvironmentInput {
-                    declaring_const_methods: None,
+                    declaring_const_callables: None,
                     module_symbols,
                     binding_environment,
                     source_token_owners: source_token_owners.clone(),

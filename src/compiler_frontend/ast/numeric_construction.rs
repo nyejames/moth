@@ -556,6 +556,33 @@ pub(crate) enum TypedErrorFact {
     },
 }
 
+/// The earliest postfix occurrence in catch-classification order.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RetainedPostfix {
+    /// A call's authored propagation was validated when its suffix was parsed.
+    Validated(Option<SourceSpan>),
+    /// A completed expression owns its exact exit kind and source site.
+    Ready(ExprId),
+    /// A deferred suffix must validate its operand before it can become an exit.
+    Pending,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RetainedFailures {
+    pub(crate) first: Option<TypedErrorFact>,
+    pub(crate) conflicting: Option<TypedErrorFact>,
+    pub(crate) postfix: Option<RetainedPostfix>,
+}
+
+impl RetainedFailures {
+    pub(crate) fn record_suffix(&mut self, suffix: DeferredExpressionSuffix) {
+        // Even an earlier validated exit must wait for mandatory operand checks.
+        if !matches!(suffix, DeferredExpressionSuffix::None) {
+            self.postfix = Some(RetainedPostfix::Pending);
+        }
+    }
+}
+
 /// One call argument: completed, or retained until numeric resolution.
 #[derive(Debug, Clone)]
 // `Ready` moves a completed argument into its retained argument list once. Boxing it would add
@@ -573,7 +600,7 @@ pub(crate) enum DeferredCallArgument<E = ExprId> {
         producer: ForwardProducerId,
         /// The fragment's first and conflicting typed-error producers, captured at registration
         /// because its items do not travel with the argument.
-        typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
+        typed_errors: RetainedFailures,
     },
 }
 
@@ -1029,7 +1056,10 @@ pub(crate) enum DeferredLiteralValue {
         forward: bool,
     },
     /// A forward numeric fragment joined to its side; the forward-producer registry holds it.
-    Forward(ForwardProducerId),
+    Forward {
+        producer: ForwardProducerId,
+        typed_errors: RetainedFailures,
+    },
 }
 
 #[derive(Debug, Clone)]

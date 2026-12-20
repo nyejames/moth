@@ -12,11 +12,12 @@ use super::{
 };
 
 pub(super) fn parse_heading_line(line: &MarkdownLine) -> Option<ParsedMarkdownHeadingLine<'_>> {
-    let start = MarkdownAtomsRef::whole(line).skip_leading_horizontal_whitespace();
+    let atoms = MarkdownAtomsRef::whole(line);
+    let start = atoms.skip_leading_horizontal_whitespace();
     let mut index = start;
     let mut level = 0usize;
 
-    while let Some('#') = atom_char(&line.atoms, index) {
+    while let Some('#') = atom_char(&atoms, index) {
         level += 1;
         index += 1;
     }
@@ -31,14 +32,14 @@ pub(super) fn parse_heading_line(line: &MarkdownLine) -> Option<ParsedMarkdownHe
         return None;
     }
 
-    let separator = atom_char(&line.atoms, index)?;
+    let separator = atom_char(&atoms, index)?;
     if !separator.is_whitespace() {
         return None;
     }
 
     Some(ParsedMarkdownHeadingLine {
         level,
-        content: MarkdownAtomsRef::whole(line).slice(index + 1, line.atoms.len()),
+        content: atoms.slice(index + 1, atoms.len()),
     })
 }
 

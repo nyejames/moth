@@ -257,7 +257,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
     }
 
-    pub(in crate::compiler_frontend::ast::module_ast::environment) fn materialise_declaring_const_methods(
+    pub(in crate::compiler_frontend::ast::module_ast::environment) fn materialise_declaring_const_callables(
         &mut self,
         declaring: &ModuleMaterialisationContext,
         methods: &[(PathId, usize)],

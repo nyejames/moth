@@ -412,17 +412,32 @@ fn with_conflicting_access_label(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmptyLiteralProblem {
+    MissingType,
+    ExpectedMap,
+    ExpectedSequence,
+}
+
+unit_code! {
+    impl EmptyLiteralProblem {
+        MissingType = 1,
+        ExpectedMap = 2,
+        ExpectedSequence = 3,
+    }
+}
+
 diagnostic_family! {
     EMPTY_COLLECTION_TYPE_AMBIGUITY {
         internal: 2002,
         stable: "MOTH-TYPE-0002",
         category: DiagnosticCategory::Type,
         severity: DiagnosticSeverity::Error,
-        title: "Empty collection type ambiguity",
-        facts: [],
+        title: "Empty collection type error",
+        facts: [problem: UnitFact<EmptyLiteralProblem>],
         labels: [],
         extra: None,
-        ctor: generated empty_collection_type_ambiguity,
+        ctor: generated empty_literal_error,
         view: EmptyCollectionTypeAmbiguityView,
         render: render_empty_collection_type_ambiguity,
     }

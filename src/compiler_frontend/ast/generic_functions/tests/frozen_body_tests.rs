@@ -4191,7 +4191,9 @@ fn nested_template_retains_helper_only_constant_after_declaring_capture_release(
 }
 
 /// Build real per-file binding rows rather than relabelling a single-file token fixture.
-fn parse_closure_files(files: &[(&str, &str)]) -> (AstBuildResult, PathInternerFork, StringTable) {
+pub(super) fn parse_closure_files(
+    files: &[(&str, &str)],
+) -> (AstBuildResult, PathInternerFork, StringTable) {
     let directory = tempfile::tempdir().expect("the fixture directory should create");
     let mut canonical_files = Vec::new();
     for (name, source) in files {

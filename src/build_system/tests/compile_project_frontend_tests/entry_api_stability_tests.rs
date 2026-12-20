@@ -312,6 +312,45 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
     );
 }
 
+/// A field default and a hidden child's default both cross the provider and re-export interfaces.
+/// Consumers that omit those fields must observe each edit even though the public name is unchanged.
+#[test]
+fn reexported_custom_type_default_edits_change_interfaces_and_consumer_output() {
+    let compile = |field: i32, child: i32| {
+        let provider =
+            format!("$export\nBox = (value I32 = {field}, child = (number I32 = {child}))\n");
+        compile_fixture(&[
+            (
+                "src/@entry.moth",
+                "@facade Box\nvalue #= Box()\n[:[value.value]/[value.child.number]]\n",
+            ),
+            ("src/facade/@mod.moth", "$export\n@child Box\n"),
+            ("src/facade/child/@mod.moth", &provider),
+        ])
+    };
+
+    let base = compile(3, 4);
+    let field_changed = compile(5, 4);
+    let child_changed = compile(3, 6);
+
+    assert_entry_folded_output(&base, "3/4");
+    assert_entry_folded_output(&field_changed, "5/4");
+    assert_entry_folded_output(&child_changed, "3/6");
+    for module in ["facade", "facade/child"] {
+        let base_interface = interface_fingerprint_content(normal_interface_for(&base, module));
+        assert_ne!(
+            base_interface,
+            interface_fingerprint_content(normal_interface_for(&field_changed, module)),
+            "the field default edit must change the {module} interface"
+        );
+        assert_ne!(
+            base_interface,
+            interface_fingerprint_content(normal_interface_for(&child_changed, module)),
+            "the hidden child default edit must change the {module} interface"
+        );
+    }
+}
+
 /// WHAT: changing only a published typed wrapper's slot type or slot default changes the provider
 ///       interface and the consumer's folded output follows the new default.
 /// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Both the

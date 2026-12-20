@@ -46,3 +46,58 @@ Two former HTML development refusals changed semantic owner:
 The emitted `moth new html` project built for HTML and HTML-Wasm. README composition and mutation, Getting Started configuration, Basic overview and component examples built separately. The docs release produced 95 files. The local route check resolved 5,612 links and asset references across 89 HTML documents under the configured `/moth` origin. Regeneration of all 33 numeric-scaling sources matched byte for byte. `just bench-validate` preflighted 152 cases including the root single-file runtime fragment. This is not a timing comparison.
 
 Declaration-local `type` remains executable pending the separate reusable generics work. Closure and channel execution, declared-region lifetimes and full Wasm aggregate support remain outside this cutover.
+
+## Integrated qualification
+
+The post-corpus inventory adds four refusal cases on both HTML and HTML-Wasm: `template_imported_insert_default_rejected`, `template_reexported_insert_default_rejected`, `template_imported_projected_insert_default_rejected` and `template_imported_insert_wrong_receiver_rejected`. No Phase 13 ID or target was retired. The resulting manifest contains 3,827 IDs and 4,460 backend expectations.
+
+### Structural and rebuild controls
+
+The development and release replay covers 37 registered cases and ten isolated controls (66 backend outcomes per profile), including `typed_slot_publication`, `aggregate_collection_loop_leaf_runtime`, `custom_type_state_machine` and `custom_type_pattern_hosts`. The extra controls check dormant and instantiated generic returns with constant and dynamic payloads at `in`, one rendered generic application and body-local escapes by return, call, operator, sequence and map. Permanent owners:
+
+- `braced_nested_option_match_paths` checks both option arms, the next explicit outer arm and fallback. Malformed arm and closer checks stay with the statement parser.
+- `template_stored_insert_direct_composition`, `template_settlement_publication` and `template_stored_wrapper_reexport` exercise local, projected, namespaced and re-exported composition. The nested runtime, helper escape and active constraint refusals distinguish direct contributions from ordinary expressions. `standalone_insert_is_rejected_in_dormant_and_instantiated_generics` checks the keyword even without callers.
+- `structural_templates_cannot_escape_at_storage_positions` checks unresolved wrappers and inserts before publication. `template_stored_insert_collection_const_shape_success` covers completed elements. The four new refusals check the consumer reference and donor keyword separately. Diagnostic sites do not participate in public value equality.
+- `flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans` checks the ordinary path for lists, maps and typed empties. Only structural construction enters template preparation. Numeric entries keep the enclosing retention policy until the receiving shape is selected.
+
+In both profiles, compared clean output, writes and the development server over twelve watcher generations, executing the generic result with Node. Edits changed a field default, a hidden child, a slot-only capacity, a private wrapper used only by a generic and an exported slot default. Direct and re-exported readers agreed. The private-only edit changed the generic output from `GENERIC=<q>` to `GENERIC=<r>` without changing the public wrapper. An undersized slot, a slot-only private nominal type and a missing inactive dependency failed with `MOTH-SYNTAX-0016`, `MOTH-RULE-0082` and `MOTH-IMPORT-0005` respectively. Each preserved the last good files and recovered after repair. These are live rebuilds, not persistent warm-cache evidence.
+
+### Preparation handoff
+
+Keep the [post-syntax preparation work](../plans/frontend-preparation-after-syntax-plan.md) separate. In the eight D1 controls, reuse after a child scope and independent sibling declarations remain valid; forward, self and escaped reads, duplicate or shadowing declarations and a same-file constant read before declaration remain refused. The supplied D2 call still reports `MOTH-RULE-0033` like the omitted-default cycle; only the latter is a genuine cycle. The selected capacity signature still reports `MOTH-RULE-0047`, distinct from the real capacity cycle (`MOTH-RULE-0033`). The early fixed operand still reports `MOTH-TYPE-0001` at 3:28 while late placement renders `65535` in both profiles. The missing prerequisite and independent field still report the unknown constant, and the unpublished alias reports `MOTH-RULE-0053`. Repairing the prerequisite exposes `missing_default` at 2:35 or the independent field mismatch at 2:20. Do not infer exact prerequisite readiness from a passing late placement. Later declaration defaults and shells, whole-body preparation and collection-item or map-key fragments remain with that work.
+
+### Matched measurements
+
+Repeat the [activation probe](syntax-activation-baseline.md) with four Rayon threads, one warmup and five fresh serial samples. Time is frontend milliseconds, peak is the median allocator delta in bytes and drop is median report destruction in nanoseconds. Release HTML is measured separately. The last four rows are new controls, not before/after pairs: `ordered_construction_runtime_parity`, `fixed_collection_js_runtime_capacity`, `ordered_named_slot_replay` and `struct_default_pending_constructor_success`.
+
+| Cohort | Activation ms | Migrated ms (range) | Peak bytes | Drop ns | HTML bytes |
+|---|---:|---:|---:|---:|---:|
+| collection-stress | 231.888 | 239.74 (239.21–239.94) | 9,434,758 | 16,292 | 119,614 → 125,917 |
+| template-stress | 35.351 | 43.42 (43.35–43.61) | 1,164,992 | 16,500 | 14,248 → 30,574 |
+| pattern-stress | 55.970 | 58.72 (58.21–59.30) | 1,656,741 | 16,833 | 50,275 → 57,743 |
+| fold-stress | 36.650 | 34.12 (33.96–34.90) | 1,823,627 | 16,458 | 22,848 → 19,443 |
+| constant-chain-32 | 15.556 | 15.68 (15.61–16.41) | 595,276 | 16,292 | 12,083 → 17,368 |
+| constant-chain-128 | 21.712 | 22.64 (22.52–23.09) | 1,088,302 | 17,042 | 12,086 → 17,371 |
+| generic-scaling-20 | 176.419 | 180.25 (178.64–181.05) | 6,784,347 | 83,250 | 797,245 → 1,353,502 |
+| generic-scaling-40 | 336.419 | 345.08 (343.98–345.96) | 14,168,059 | 148,583 | 1,580,681 → 2,687,638 |
+| import-fanout | 39.230 | 43.22 (42.82–43.37) | 1,069,521 | 31,375 | 19,975 → 25,407 |
+| repeated-slot | 25.384 | 26.58 (26.44–26.68) | 885,212 | 29,958 | 14,073 → 19,476 |
+| deep-malformed | 11.860 | 12.51 (11.84–12.98) | 446,081 | 12,917 | 0 → 0 |
+| ordered-parity | — | 69.46 (69.08–71.47) | 1,673,043 | 27,208 | 48,662 |
+| bound | — | 47.85 (47.72–47.97) | 2,654,774 | 30,083 | 28,032 |
+| typed-slots | — | 7109.88 (7073.39–7144.62) | 1,368,804,252 | 34,875 | 296,328 |
+| nested-defaults | — | 24.37 (24.26–24.51) | 886,464 | 29,917 | 17,380 |
+
+Template stress spends 15.8 rather than 10.2 ms in borrow convergence. Statement visits increased from 130 to 264 and conflict checks from 251 to 481; AST time changed from 9.6 to 10.7 ms. The large typed-slot case spends 6.96 s in borrow convergence, including 6.29 s in first extraction. This is a current cost, not a measured regression against an equivalent activation input. See [nested ordered construction scaling](../../bug-reports.md#runtime-borrow-validation-slows-sharply-with-nested-ordered-constructions).
+
+Generic scaling retains nearly linear growth from 20 to 40. Script bytes account for the HTML increase: the 40 case emits 201 copies each of 18 additional binding, text and collection support functions. Template stress also emits more script (10,141 to 26,467 bytes); non-script size is unchanged in both comparisons. These figures measure the emitted support, not additional generic instances. Successful matched reports retain fewer live bytes than at activation despite higher peaks. After report destruction the matched deltas are 3,165–3,204 bytes. The malformed input reports a missing right operand and emits nothing.
+
+The five Custom Type checks used `moth check --terse`, with one fresh-process warmup and five serial runs per case. The qualification samples overlapped a compiler validation run; these are end-to-end observations, not isolated stage regressions. The identity, copy, imported graph, default and guarded capture assertions remain in the executable cases.
+
+| Case | Activation median ms | Qualification median ms |
+|---|---:|---:|
+| `const_runtime_shared_graph_identity_success` | 41.26 | 47.65 |
+| `struct_default_pending_constructor_success` | 31.34 | 34.18 |
+| `const_runtime_shared_graph_copy_success` | 34.34 | 36.82 |
+| `const_function_imported_nominal_graph_success` | 35.20 | 39.09 |
+| `choice_payload_match_guard_uses_capture_success` | 31.53 | 34.61 |

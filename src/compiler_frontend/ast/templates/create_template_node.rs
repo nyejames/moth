@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::ast::templates::template_body_parser::{
     NestedTemplateParseOptions, TemplateBodyEndPolicy, TemplateBodyParseRequest,
     complete_contribution, complete_declarations, finish_inferred_structural_children,
-    parse_template_body, select_inferred_output,
+    hint_contribution, parse_template_body, select_inferred_output,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -64,7 +64,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_templates::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredExpression, DeferredExpressionCompletion, DeferredExpressionServices,
-    DeferredNumericExpression, TypedErrorFact,
+    DeferredNumericExpression, RetainedFailures,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeId, register_shape_witness, shape_has_forward_leaf,
@@ -137,8 +137,7 @@ impl PreparedTemplateConstruction {
         context: &ScopeContext,
         expression_builder: &AstExpressionBuilder,
     ) -> PreparedTemplateConstructionResult {
-        if context.stages_expression_calls() && self.preparation.facts.has_retained_numeric_intakes
-        {
+        if self.preparation.facts.has_retained_numeric_intakes {
             use super::tir::{TemplatePayload, walk_tir_view_failure_payloads};
             let template = &self.template;
             let reference = template.tir_reference;
@@ -262,7 +261,7 @@ impl TemplateFinish {
 pub(crate) struct DeferredTemplateConstruction {
     pub(crate) shape: KnownShapeId,
     replay: std::cell::RefCell<TemplateReplay>,
-    pub(crate) typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
+    pub(crate) typed_errors: RetainedFailures,
 }
 
 /// Replicated TIR positions share this one source completion. They do not copy its draft.
@@ -1203,7 +1202,7 @@ impl Template {
                     DeferredTemplateConstruction {
                         shape,
                         // This is a structural marker, not an expression value.
-                        typed_errors: (None, None),
+                        typed_errors: RetainedFailures::default(),
                         replay: std::cell::RefCell::new(TemplateReplay::Structural(Some(child))),
                     },
                 )));
@@ -1307,12 +1306,14 @@ pub(crate) fn complete_deferred_template<'env>(
                         invalid_template_replay("a typed template lost its composed root")
                     })?
                     .output;
-                let value = retain_template_expression(
-                    services.expression_builder,
+                // Typed replay admits only closed, ordinary template roots.
+                let value = finish_replayed_template(
                     template,
-                    output.result_type(),
+                    None,
+                    output,
+                    output.is_ordered(),
                     value_mode,
-                    services.context,
+                    services,
                 )?;
                 *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
                 return Ok(value);
@@ -1459,6 +1460,7 @@ pub(crate) fn complete_deferred_template<'env>(
             intakes.next();
             continue;
         }
+        hint_contribution(&entry, output, &mut session.session_services());
         let replayed = match intakes.next_if(|operand| operand.index == index) {
             Some(ReplayOperand {
                 value: ReplayValue::Ready { site, value },
@@ -1552,17 +1554,34 @@ pub(crate) fn complete_deferred_template<'env>(
         && output.is_ordered()
         && !matches!(finish.build_state.kind, TemplateType::SlotInsert(_));
     let prepared = finish_prepared_template(finish, session.session_services())?;
-    let services = session.session_services();
-    let template = prepared.template;
-    let value = if ordinary_ordered
+    let value = finish_replayed_template(
+        prepared.template,
+        Some(&prepared.preparation),
+        output,
+        ordinary_ordered && !prepared.preparation.facts.has_open_slots,
+        value_mode,
+        session.session_services(),
+    )?;
+    *replay.borrow_mut() = TemplateReplay::Complete(value.id());
+    Ok(value)
+}
+
+fn finish_replayed_template(
+    template: Template,
+    preparation: Option<&TemplatePreparation>,
+    output: ConstructionOutput,
+    closed_ordered: bool,
+    value_mode: ValueMode,
+    services: DeferredExpressionServices<'_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    if closed_ordered
         && !services.context.is_const_body()
-        && !prepared.preparation.facts.has_open_slots
         && let Some(folded) = try_fold_template_expression(
             &template,
             template.span,
             value_mode,
             services.context,
-            Some(&prepared.preparation),
+            preparation,
             services.context.has_const_functions(),
             services.expression_builder,
             services.const_values,
@@ -1571,18 +1590,15 @@ pub(crate) fn complete_deferred_template<'env>(
         )
         .map_err(ExpressionTypingError::from)?
     {
-        folded
-    } else {
-        retain_template_expression(
-            services.expression_builder,
-            template,
-            type_id,
-            value_mode,
-            services.context,
-        )?
-    };
-    *replay.borrow_mut() = TemplateReplay::Complete(value.id());
-    Ok(value)
+        return Ok(folded);
+    }
+    retain_template_expression(
+        services.expression_builder,
+        template,
+        output.result_type(),
+        value_mode,
+        services.context,
+    )
 }
 
 fn invalid_template_replay(message: &str) -> ExpressionParseError {

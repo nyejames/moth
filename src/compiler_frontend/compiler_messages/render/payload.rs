@@ -31,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     NonUtf8SourceView, SourceSpanCapacityView, UnexpectedEndOfFileView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    EmptyCollectionTypeAmbiguityView, TypeMismatchView,
+    EmptyCollectionTypeAmbiguityView, EmptyLiteralProblem, TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -1105,20 +1105,23 @@ pub(crate) fn render_title_only<V>(
     }
 }
 
-fn empty_collection_type_ambiguity_message() -> String {
-    "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned()
-}
-
-/// Renders the fixed empty-collection message and its explicit-type guidance.
 pub(crate) fn render_empty_collection_type_ambiguity(
     _diagnostic: &DiagnosticView<'_>,
-    _view: &EmptyCollectionTypeAmbiguityView,
+    view: &EmptyCollectionTypeAmbiguityView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    RenderedPayload {
-        message: empty_collection_type_ambiguity_message(),
+    let message = match view.problem {
+        EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[=]` for an empty map.",
+        EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[=]`. Use `[]` for an empty sequence.",
+        EmptyLiteralProblem::MissingType => return RenderedPayload {
+            message: "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned(),
         guidance: vec![
             "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[=]` (for example `scores [String = I32] = [=]`).".to_owned(),
         ],
+    },
+    };
+    RenderedPayload {
+        message: message.to_owned(),
+        guidance: Vec::new(),
     }
 }

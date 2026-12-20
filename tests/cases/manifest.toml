@@ -7869,6 +7869,34 @@ contract = "language.templates.escaped_insert_helper_standalone_rejected"
 role = "boundary"
 
 [[case]]
+id = "template_imported_insert_default_rejected"
+path = "template_imported_insert_default_rejected"
+tags = ["integration","templates","diagnostics","modules"]
+contract = "language.templates.imported_insert_default"
+role = "boundary"
+
+[[case]]
+id = "template_imported_projected_insert_default_rejected"
+path = "template_imported_projected_insert_default_rejected"
+tags = ["integration","templates","diagnostics","modules"]
+contract = "language.templates.imported_insert_default"
+role = "boundary"
+
+[[case]]
+id = "template_reexported_insert_default_rejected"
+path = "template_reexported_insert_default_rejected"
+tags = ["integration","templates","diagnostics","modules"]
+contract = "language.templates.imported_insert_default"
+role = "boundary"
+
+[[case]]
+id = "template_imported_insert_wrong_receiver_rejected"
+path = "template_imported_insert_wrong_receiver_rejected"
+tags = ["integration","templates","diagnostics","modules"]
+contract = "language.templates.imported_insert_wrong_receiver"
+role = "boundary"
+
+[[case]]
 id = "template_stored_helper_runtime_use_rejected"
 path = "template_stored_helper_runtime_use_rejected"
 tags = ["integration","templates","diagnostics","modules"]

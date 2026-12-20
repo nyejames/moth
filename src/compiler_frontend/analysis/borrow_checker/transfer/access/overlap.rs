@@ -236,7 +236,18 @@ pub(super) fn overlap_with_detachment(
         }
         relation == Overlap::Yes
     };
-    if ((writable(a) && a.usage.touches_cell()) || (writable(b) && b.usage.touches_cell()))
+    // A projected cell cannot designate a local slot, even if its allocation is unknown.
+    let slot_only = |address: &AddressSet| {
+        address.may_coverage() == Coverage::Complete
+            && address
+                .cells()
+                .iter()
+                .all(|cell| matches!(cell, CellId::Slot(_)))
+    };
+    let disjoint_cell_domains = a.address.projected_only() && slot_only(&b.address)
+        || b.address.projected_only() && slot_only(&a.address);
+    if !disjoint_cell_domains
+        && ((writable(a) && a.usage.touches_cell()) || (writable(b) && b.usage.touches_cell()))
         && consider(cell_relation(
             state,
             a.address.cells(),

@@ -535,6 +535,7 @@ impl BorrowState {
                 wrapper: current,
                 alts: SmallSet::One(OWN_SLOT),
                 coverage: Coverage::Complete,
+                projected_only: false,
                 route_roots: RootSet::empty(self.locals.len()),
                 slot_roots: None,
                 routes: Vec::new(),

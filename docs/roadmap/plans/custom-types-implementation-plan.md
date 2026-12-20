@@ -738,8 +738,8 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 #### Task 6C: Qualify Custom Type fixtures in the shared cutover
 
 - [x] Supply section 14.4's replacements to the coordinator's corpus ledger. CT owns the construction, default, identity, pattern and access assertions. The coordinator owns syntax edits across executable source, foreign annotations and highlighting.
-- [ ] Preserve manifest ownership, target expectations and bug intent. A negative twin must still reach its intended semantic stage. Retain unique unrelated controls when replacing obsolete restrictions.
-- [ ] Reuse CT-01/13 producer/tooling evidence and run CT-12 plus the affected semantic families. Join the coordinator's integrated corpus, parity and documentation checks without a second migration sweep.
+- [x] Preserve manifest ownership, target expectations and bug intent. A negative twin must still reach its intended semantic stage. Retain unique unrelated controls when replacing obsolete restrictions.
+- [x] Reuse CT-01/13 producer/tooling evidence and run CT-12 plus the affected semantic families. Join the coordinator's integrated corpus, parity and documentation checks without a second migration sweep.
 
 **Exit:** Source, codec, tooling and authored corpus agree, with no compatibility grammar or stale delimiter consumer.
 
@@ -748,8 +748,8 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 **Owners:** Touched code/tests, permanent docs, progress/index/audit metadata and roadmap.
 **Handoff:** Integrated evidence closes accepted core behaviour with truthful remaining target/closure boundaries.
 
-- [ ] Verify cross-module rebuilds after a default change, hidden child shape change and dependency used only by an inactive payload/default. Compare debug/release verdicts, identities and validated HIR.
-- [ ] Repeat relevant activation workloads and inspect cumulative ownership/deletion changes. Investigate duplicated fields/parsing, stale caches or graph expansion.
+- [x] Verify cross-module rebuilds after a default change, hidden child shape change and dependency used only by an inactive payload/default. Compare debug/release verdicts, identities and validated HIR.
+- [x] Repeat relevant activation workloads and inspect cumulative ownership/deletion changes. Investigate duplicated fields/parsing, stale caches or graph expansion.
 - [ ] Complete coordinated audits and independently verify fixes. Run section 15 gates on the resulting tree, recording failures, targets and untested scope.
 - [ ] Reconcile permanent references/progress with actual support and section 16.3's closure handoff. Apply index, stale audit and incidental bug rules where relevant.
 - [ ] Perform section 17's final Slice review, then delete this plan and its roadmap entry in the implementation-completion commit.

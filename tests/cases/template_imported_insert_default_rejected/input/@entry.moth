@@ -1,0 +1,4 @@
+@helpers insert
+render {value String = insert -> String:
+    return value
+}

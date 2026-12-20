@@ -55,8 +55,8 @@ use crate::compiler_frontend::folded_value::{
     convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
-    HeaderBindingEnvironment, ResolvedQualifiedReference, ResolvedQualifiedTarget,
-    SourceDeclarationTarget, SourceFunctionTarget,
+    HeaderBindingEnvironment, NamespaceValueMember, ResolvedQualifiedReference,
+    ResolvedQualifiedTarget, SourceDeclarationTarget, SourceFunctionTarget,
 };
 
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -190,7 +190,10 @@ struct TemplateDeclarationSelection<'template> {
     referenced_names: FxHashSet<String>,
     selected_paths: FxHashSet<PathId>,
     declarations: Box<[StableDeclarationBinding]>,
+    free_calls: FxHashSet<String>,
     member_calls: FxHashSet<String>,
+    namespace_calls: FxHashSet<(String, String)>,
+    qualified_calls: FxHashSet<PathSyntaxId>,
     local_declarations: Box<[PathId]>,
     qualified_references: Vec<(PathSyntaxId, ResolvedQualifiedReference)>,
 }
@@ -876,6 +879,7 @@ impl ModuleMaterialisationCapture {
         let StableBodyNames {
             symbols: referenced_names,
             member_calls,
+            ..
         } = stable_body_symbol_names(body, capture_string_table)?;
         let mut selected_paths =
             self.selected_visible_paths(&source_file, &referenced_names, &member_calls, path_fork)?;
@@ -1047,7 +1051,10 @@ impl ModuleMaterialisationCapture {
             generic_parameters,
             referenced_names,
             selected_paths,
+            free_calls,
             member_calls,
+            namespace_calls,
+            qualified_calls,
             declarations,
             local_declarations,
             qualified_references,
@@ -1089,29 +1096,80 @@ impl ModuleMaterialisationCapture {
             resources,
             path_fork,
         )?;
-        // A generic receiver may become nominal only at instantiation. Keep the visible
-        // candidates for its authored member calls, without reparsing methods merely because
-        // a parameter, field or local binding shares their name.
-        let mut const_receiver_rows = Vec::new();
+        // Free const calls resolve by their visible name. A generic receiver becomes nominal only
+        // at instantiation, so retain method candidates only for authored member calls.
+        let source_visibility = self
+            .binding_environment
+            .visibility_for(&template.source_file)?;
+        let mut const_callable_rows = Vec::new();
         for path in &selected_paths {
+            let Some(resolved) = self.resolved_function_signatures_by_path.get(path) else {
+                continue;
+            };
+            if resolved.evaluation != CallableEvaluation::Const {
+                continue;
+            }
             let Some(name) = path_fork.component(*path) else {
                 continue;
             };
-            if !member_calls.contains(self.string_table.resolve(name)) {
+            let name = self.string_table.resolve(name);
+            if resolved.receiver.is_some() {
+                if !member_calls.contains(name) {
+                    continue;
+                }
+            } else if !source_visibility.visible_source_names.iter().any(
+                |(visible_name, target)| {
+                    target.local_path() == path
+                        && free_calls.contains(self.string_table.resolve(*visible_name))
+                },
+            ) && !source_visibility.visible_namespace_records.iter().any(
+                |(namespace, record)| {
+                    let namespace = self.string_table.resolve(*namespace);
+                    record.value_members.iter().any(|(member, target)| {
+                        let NamespaceValueMember::SourceDeclaration(target) = target else {
+                            return false;
+                        };
+                        let member = self.string_table.resolve(*member);
+                        target.local_path() == path
+                            && namespace_calls
+                                .iter()
+                                .any(|(called_namespace, called_member)| {
+                                    called_namespace == namespace && called_member == member
+                                })
+                    })
+                },
+            ) && !qualified_references.iter().any(|(syntax, reference)| {
+                qualified_calls.contains(syntax)
+                    && match &reference.target {
+                        ResolvedQualifiedTarget::Source { declaration_path } => {
+                            declaration_path == path
+                        }
+                        ResolvedQualifiedTarget::Imported { local_path, .. } => local_path == path,
+                        ResolvedQualifiedTarget::External { .. } => false,
+                    }
+            }) {
                 continue;
             }
-            if let Some(method) = self.receiver_methods.by_function_path.get(path)
-                && method.evaluation == CallableEvaluation::Const
-                && method.imported_origin.is_none()
+            // Imported functions use the provider registry, not this declaring context.
+            if self
+                .binding_environment
+                .imported_declarations_by_local_path
+                .contains_key(path)
+                || self
+                    .receiver_methods
+                    .by_function_path
+                    .get(path)
+                    .is_some_and(|method| method.imported_origin.is_some())
             {
-                let index = const_rows.binary_search_by_key(path, |row| row.function_path).map_err(|_| {
-                    InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                        format!("Declaring template selected const method {path:?} without a retained body"))
-                })?;
-                const_receiver_rows.push((*path, index));
+                continue;
             }
+            let index = const_rows.binary_search_by_key(path, |row| row.function_path).map_err(|_| {
+                InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
+                    format!("Declaring template selected const callable {path:?} without a retained body"))
+            })?;
+            const_callable_rows.push((*path, index));
         }
-        const_receiver_rows.sort_unstable();
+        const_callable_rows.sort_unstable();
         let callable_paths = selected_paths
             .iter()
             .copied()
@@ -1181,7 +1239,7 @@ impl ModuleMaterialisationCapture {
             visibility,
             declarations,
             local_declarations,
-            const_receiver_rows: const_receiver_rows.into_boxed_slice(),
+            const_callable_rows: const_callable_rows.into_boxed_slice(),
             callables,
             nominals,
             nominal_blueprints,
@@ -1254,7 +1312,10 @@ impl ModuleMaterialisationCapture {
             body.capture_string_table(self.donor_identity().strings().as_ref());
         let StableBodyNames {
             symbols: mut referenced_names,
+            free_calls,
             member_calls,
+            namespace_calls,
+            qualified_calls,
         } = stable_body_symbol_names(body, capture_string_table)?;
         self.retain_generic_bound_trait_names(
             &template.source_file,
@@ -1294,7 +1355,10 @@ impl ModuleMaterialisationCapture {
             self.stable_local_declaration_bindings(const_values, &selected_paths);
         Ok(TemplateDeclarationSelection {
             declarations: self.stable_declaration_bindings(&selected_paths, declarations),
+            free_calls,
             member_calls,
+            namespace_calls,
+            qualified_calls,
             template,
             generic_parameters,
             referenced_names,

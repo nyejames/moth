@@ -76,7 +76,7 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) local_declarations: Box<[PathId]>,
     /// Template-local call paths paired with dense const rows in the same declaring context.
-    pub(super) const_receiver_rows: Box<[(PathId, usize)]>,
+    pub(super) const_callable_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -155,7 +155,7 @@ impl GenericTemplateArtefact {
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
         }
-        for (path, _) in &mut self.const_receiver_rows {
+        for (path, _) in &mut self.const_callable_rows {
             *path = remap.get(*path);
         }
         for path in &mut self.local_declarations {

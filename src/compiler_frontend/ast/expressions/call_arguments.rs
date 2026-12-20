@@ -1076,8 +1076,9 @@ fn parse_call_arguments_inner(
                 };
                 match forward {
                     Some((class, fragment)) => {
-                        let typed_errors =
+                        let mut typed_errors =
                             fragment_typed_error_summary(expression_builder, &deferral.items)?;
+                        typed_errors.record_suffix(deferral.suffix);
                         let expression = deferred_numeric_expression(
                             deferral.items,
                             deferral.expected,

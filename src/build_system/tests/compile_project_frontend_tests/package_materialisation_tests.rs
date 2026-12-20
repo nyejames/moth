@@ -4827,6 +4827,56 @@ fn generated_generic_reconstructs_subset_of_imported_const_sites() {
     assert_eq!(output, "5");
 }
 
+#[test]
+fn imported_generic_uses_its_private_free_const_helper() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/private_generic_const",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "Box = (value I32)\n\
+                 shared #I32 = 6\n\
+                 read_value #{box Box -> I32: return box.value + shared}\n\
+                 $export\n\
+                 read type Item {unused Item -> I32: return read_value(Box(shared))}\n",
+            )],
+        )],
+        "@builder/test/private_generic_const read\n\
+         read_value #{value I32 -> I32: return value}\n\
+         $runtime\n\
+         [:donor=[read(1)] consumer=[read_value(9)]]\n",
+    );
+    assert_eq!(output, "donor=12 consumer=9");
+}
+
+#[test]
+fn imported_generic_uses_namespace_private_const_helper() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/namespace_generic_const",
+            PackageOrigin::Builder,
+            &[
+                (
+                    "@package.moth",
+                    "@helpers as util\n\
+                     read_value #{value I32 -> I32: return value + 10}\n\
+                     $export\n\
+                     read type Item {unused Item -> I32: return util.read_value(6)}\n",
+                ),
+                (
+                    "helpers.moth",
+                    "read_value #{value I32 -> I32: return value + 1}\n",
+                ),
+            ],
+        )],
+        "@builder/test/namespace_generic_const read\n\
+         $runtime\n\
+         [:answer=[read(1)]]\n",
+    );
+    assert_eq!(output, "answer=7");
+}
+
 /// A public generic can fold a routed const import after cross-module materialisation.
 #[test]
 fn registered_package_generic_folds_a_routed_const_import_across_modules() {

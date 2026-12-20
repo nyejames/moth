@@ -20,9 +20,11 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_complete_expression_until, create_expression_with_trailing_newline_policy,
+    fragment_typed_error_summary,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources, OrderedLiteralContext, OrderedLiteralReceiver,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
+    OrderedLiteralContext, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::fixed_capacity::check_exact_capacity;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -82,7 +84,11 @@ pub(crate) enum BracketLiteral {
 }
 
 fn missing_literal_type_error(span: SourceSpan) -> ExpressionParseError {
-    types_borrows_targets::empty_collection_type_ambiguity(Some(span)).into()
+    types_borrows_targets::empty_literal_error(
+        types_borrows_targets::EmptyLiteralProblem::MissingType,
+        Some(span),
+    )
+    .into()
 }
 
 impl IncompleteBracketLiteral {
@@ -187,7 +193,7 @@ pub(crate) fn check_entry_bracket(
             },
             &head,
             TypeMismatchContext::General,
-            false,
+            NumericFragmentRetention::UnresolvedOnly,
             None,
         )?
     {
@@ -220,7 +226,7 @@ pub(crate) fn parse_bracket_literal(
     mut resources: ExpressionParseResources<'_, '_, '_>,
     head: &BracketHead,
     mismatch_context: TypeMismatchContext,
-    retain: bool,
+    retain: NumericFragmentRetention,
     ordered: Option<OrderedLiteralContext>,
 ) -> CollectionParseResult<BracketLiteral> {
     let (ordered, pending_member) = match ordered {
@@ -271,6 +277,22 @@ pub(crate) fn parse_bracket_literal(
             expected.and_then(map_context),
         )
     };
+    // A concrete opposite receiver rules out this spelling, not just its inferred type.
+    if head.is_empty && ordered.is_none() {
+        use types_borrows_targets::EmptyLiteralProblem;
+        let problem = match head.direct_assignment.is_some() {
+            false if map.is_some() => Some(EmptyLiteralProblem::ExpectedMap),
+            true if collection.is_some() => Some(EmptyLiteralProblem::ExpectedSequence),
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            return Err(types_borrows_targets::empty_literal_error(
+                problem,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+    }
     let supplies_literal_shape = if head.direct_assignment.is_some() {
         map.is_some()
     } else {
@@ -306,7 +328,11 @@ pub(crate) fn parse_bracket_literal(
             collection,
             candidates,
             site,
-            retain || pending_member.is_some(),
+            if pending_member.is_some() {
+                NumericFragmentRetention::AllPending
+            } else {
+                retain
+            },
         )
     };
     if let Some(previous_limit) = previous_limit {
@@ -747,7 +773,7 @@ fn parse_literal_entry(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     expectation: &mut EntryExpectation,
     end: EntryEnd,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<DeferredLiteralValue> {
     let ExpressionParseResources {
         token_stream,
@@ -854,12 +880,8 @@ fn parse_literal_entry(
     input.ordered_literal_receiver = expectation.ordered;
     // The literal owns each complete entry. Nested producers must retain their own syntax before
     // the entry can retain the whole value, so a non-owning child deferral still propagates.
-    let input = input.with_numeric_deferral_owner();
-    let input = if retain {
-        input.with_retained_pending_numeric_fragment()
-    } else {
-        input
-    };
+    let mut input = input.with_numeric_deferral_owner();
+    input.numeric_retention = retain;
 
     let parsed = match end {
         EntryEnd::ItemOrKey => create_complete_expression_until(
@@ -1386,10 +1408,16 @@ fn settle_side_value(
             // natural result before any literal default chooses the class's type.
             match forward_class {
                 Some(class) => {
+                    let mut typed_errors =
+                        fragment_typed_error_summary(expression_builder, &fragment.items)?;
+                    typed_errors.record_suffix(fragment.suffix);
                     let producer = context
                         .numeric_state_mut()
                         .register_forward_producer(class, incoming, fragment)?;
-                    Ok(DeferredLiteralValue::Forward(producer))
+                    Ok(DeferredLiteralValue::Forward {
+                        producer,
+                        typed_errors,
+                    })
                 }
                 None => Ok(DeferredLiteralValue::Joined {
                     fragment,
@@ -1398,7 +1426,7 @@ fn settle_side_value(
                 }),
             }
         }
-        DeferredLiteralValue::Joined { .. } | DeferredLiteralValue::Forward(_) => Err(
+        DeferredLiteralValue::Joined { .. } | DeferredLiteralValue::Forward { .. } => Err(
             internal_literal_error("numeric literal entry reached settlement already joined"),
         ),
     }
@@ -1464,7 +1492,9 @@ fn complete_entry_value<'env>(
             .session_services()
             .expression_builder
             .own(expression),
-        DeferredLiteralValue::Forward(producer) => session.take_forward_producer(producer, None)?,
+        DeferredLiteralValue::Forward { producer, .. } => {
+            session.take_forward_producer(producer, None)?
+        }
         DeferredLiteralValue::Fragment(fragment)
         | DeferredLiteralValue::Joined { fragment, .. } => {
             let expected = {
@@ -1729,7 +1759,7 @@ fn complete_forward_value<'env>(
     receiver: ValueReceiverContext,
 ) -> Result<DeferredLiteralValue, ExpressionParseError> {
     match value {
-        DeferredLiteralValue::Forward(producer) => {
+        DeferredLiteralValue::Forward { producer, .. } => {
             let expected = forward_entry_expectation(session, explicit_type);
             let expression = session.take_forward_producer(producer, expected)?;
             session
@@ -1816,7 +1846,7 @@ fn parse_collection_literal(
     collection_context: Option<ExpectedCollectionContext>,
     candidates: Option<[ExpectedCollectionContext; 2]>,
     site: LiteralSite,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<BracketLiteral> {
     if site.is_empty && collection_context.is_none() {
         // A scalar member leaves only splice. A collection member might
@@ -1993,7 +2023,7 @@ fn parse_collection_entries(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut CollectionBuild,
     candidates: Option<[ExpectedCollectionContext; 2]>,
-    retain: bool,
+    retain: NumericFragmentRetention,
     site: &LiteralSite,
     position: &mut usize,
 ) -> CollectionParseResult<()> {
@@ -2306,13 +2336,14 @@ fn parse_map_literal(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     map_context: Option<ExpectedMapContext>,
     site: LiteralSite,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<BracketLiteral> {
     if site.is_empty {
         if map_context.is_none() {
-            return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
-                site.opening_span,
-            ))
+            return Err(types_borrows_targets::empty_literal_error(
+                types_borrows_targets::EmptyLiteralProblem::MissingType,
+                Some(site.opening_span),
+            )
             .into());
         }
         resources.token_stream.advance();
@@ -2454,7 +2485,7 @@ fn finish_map_literal(
 fn parse_map_entries(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut MapBuild,
-    retain: bool,
+    retain: NumericFragmentRetention,
     opening_span: SourceSpan,
     position: &mut usize,
 ) -> CollectionParseResult<()> {
@@ -2527,7 +2558,7 @@ fn finish_map_entry(
     build: &mut MapBuild,
     key: DeferredLiteralValue,
     mut value_expectation: EntryExpectation,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<()> {
     let parsed_value =
         match parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain) {

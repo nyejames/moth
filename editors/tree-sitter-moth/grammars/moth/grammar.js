@@ -27,7 +27,7 @@ module.exports = grammar({
         ...mothExternals($),
         $._const_type_marker, $._mutable_type_marker,
         $._const_binding, $._mutable_binding,
-        $._binding_type_gap,
+        $._binding_type_gap, $._binding_optional,
         $._type_comma, $._return_arrow, $._trait_receiver_open,
         $.assignment_operator, $._comparison_break, $._sum_break, $._continued_sum_operator,
         $._inline_branch_gap, $._match_is, $._arm_colon,
@@ -48,11 +48,14 @@ module.exports = grammar({
         [$.match_arm_body],
         [$.match_else_arm],
         [$.generic_type],
+        [$._binding_generic_type],
         // The gap before `into` can also begin an `of` application.
         [$._base_type, $.generic_type],
+        [$._binding_base_type, $._binding_generic_type],
         // In `[name ...]`, look past the gap to distinguish `[name of T]`
         // from a fixed collection whose capacity is `name`.
         [$.type_name, $._fixed_collection_type_tail],
+        [$.type_name, $._binding_fixed_collection_type_tail],
     ],
     rules: {
         source_file: $ => statementLines($, choice($._root_item, $.annotated_declaration)),

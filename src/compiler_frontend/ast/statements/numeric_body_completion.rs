@@ -1442,7 +1442,10 @@ impl Completion<'_, '_> {
         &mut self,
         continuation: ExpressionStatementContinuation,
     ) -> Result<Vec<AstNode>, ExpressionParseError> {
-        match self.complete_statement_expression_outcome(continuation.expression)? {
+        match self.complete_statement_expression_outcome(
+            continuation.expression,
+            TypeMismatchContext::General,
+        )? {
             CompletedExpression::Value(expression) => {
                 validate_resumed_statement_expression(
                     self.expression_builder.view_owned(expression)?,
@@ -1699,7 +1702,11 @@ impl Completion<'_, '_> {
     ) -> Result<Vec<AstNode>, ExpressionParseError> {
         let mut values: Vec<ExprId> = Vec::with_capacity(continuation.slots.len());
         for slot in continuation.slots {
-            values.push(self.complete_statement_expression(slot)?.id());
+            values.push(
+                self.complete_statement_expression_outcome(slot, TypeMismatchContext::ReturnValue)?
+                    .into_value()?
+                    .id(),
+            );
         }
         if continuation.is_error_return {
             let mut values = values.into_iter();
@@ -2146,6 +2153,7 @@ impl Completion<'_, '_> {
     fn complete_statement_expression_outcome(
         &mut self,
         expression: StatementExpression,
+        mismatch_context: TypeMismatchContext,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         match expression {
             StatementExpression::Built(built) => {
@@ -2162,7 +2170,12 @@ impl Completion<'_, '_> {
                     suffix,
                     ..
                 } = deferred;
-                match self.complete_items_inner_outcome(items, expected, &value_mode)? {
+                match self.complete_items_inner_outcome(
+                    items,
+                    expected,
+                    &value_mode,
+                    mismatch_context,
+                )? {
                     CompletedExpression::NeverCall(mut never_call) => {
                         if !matches!(suffix, DeferredExpressionSuffix::None) {
                             return Err(calls_data::invalid_call_shape(
@@ -2213,7 +2226,7 @@ impl Completion<'_, '_> {
         &mut self,
         expression: StatementExpression,
     ) -> Result<OwnedExpr, ExpressionParseError> {
-        self.complete_statement_expression_outcome(expression)?
+        self.complete_statement_expression_outcome(expression, TypeMismatchContext::General)?
             .into_value()
     }
 
@@ -2432,8 +2445,13 @@ impl Completion<'_, '_> {
         expected: ExpectedType,
         value_mode: &ValueMode,
     ) -> Result<OwnedExpr, ExpressionParseError> {
-        self.complete_items_inner_outcome(items, expected, value_mode)?
-            .into_value()
+        self.complete_items_inner_outcome(
+            items,
+            expected,
+            value_mode,
+            TypeMismatchContext::General,
+        )?
+        .into_value()
     }
 
     /// Complete one fragment while preserving a lone Never call as a named outcome.
@@ -2447,6 +2465,7 @@ impl Completion<'_, '_> {
         items: Vec<ExpressionRpnItem>,
         expected: ExpectedType,
         value_mode: &ValueMode,
+        mismatch_context: TypeMismatchContext,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         let items = self.substitute_bindings(items)?;
         let literal_destination = expected.known_type_id();
@@ -2473,7 +2492,7 @@ impl Completion<'_, '_> {
             self.expression_builder,
             self.const_values,
             &mut expected,
-            TypeMismatchContext::General,
+            mismatch_context,
             value_mode,
             self.string_table,
             self.path_fork,

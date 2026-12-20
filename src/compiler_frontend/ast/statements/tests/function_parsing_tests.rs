@@ -1385,6 +1385,24 @@ fn rejects_return_value_type_mismatch() {
 }
 
 #[test]
+fn deferred_template_return_mismatch_keeps_return_context() {
+    for declarations in [
+        "",
+        "Record = (value I32)\nnumber #{this Record -> I32: return this.value }\n",
+    ] {
+        assert_type_mismatch_context(
+            &format!(
+                "{declarations}run {{-> [String]:\n\
+                 counter ~= 2\n\
+                 output = [:[if counter > 0:A]]\n\
+                 return output\n}}\n"
+            ),
+            TypeMismatchContext::ReturnValue,
+        );
+    }
+}
+
+#[test]
 fn regular_division_return_type_mismatch_is_reported() {
     assert_type_mismatch_context(
         "render {  -> I32:\n    return 5 / 2\n}\n\nrender()\n",

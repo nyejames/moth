@@ -4160,6 +4160,60 @@ fn assert_only_exported_fold_changes(
 }
 
 #[test]
+fn routed_constant_views_keep_one_allocation_without_merging_distinct_constants() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = write_project_fixture(&[
+        (
+            "@entry.moth",
+            r"@facade word as direct
+@facade as one
+@facade/origin as two
+
+Duo = (left String, right String)
+probe #{value Duo -> I32:
+    owned ~= copy value
+    writer ~= owned.left
+    ~writer.push('x')
+    return owned.right.length()
+}
+
+same #= probe(Duo(one.word, one.word))
+routed #= probe(Duo(one.word, two.word))
+mixed #= probe(Duo(direct, two.word))
+distinct #= probe(Duo(one.word, two.other))
+$runtime
+[:[same]/[routed]/[mixed]/[distinct]]
+",
+        ),
+        (
+            "facade/@mod.moth",
+            "$export\n@provider word, other\n$export @origin\n@provider word, other\n",
+        ),
+        (
+            "facade/provider/@mod.moth",
+            "$export\nword #String = \"a\"\n$export\nother #String = \"a\"\n",
+        ),
+    ]);
+    let builder = RegisteredPackagesHtmlBuilder {
+        packages: Vec::new(),
+    };
+    for flags in CONST_GRAPH_PROFILES {
+        let mut built = successful_compilation_value(build_const_graph_project(
+            &builder,
+            project.path(),
+            flags,
+        ));
+        let rendered =
+            crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(
+                &mut built,
+            )
+            .expect("the routed constant consumer must execute");
+        assert_eq!(rendered.runtime_error_message(), None);
+        assert_eq!(rendered.combined_output(), "2/2/2/1", "{flags:?}");
+    }
+}
+
+#[test]
 fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer_results() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let project = write_project_fixture(&[

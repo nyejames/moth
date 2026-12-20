@@ -633,7 +633,7 @@ impl GenericTemplateArtefact {
             &[],
             AstEnvironmentInput {
                 module_symbols,
-                declaring_const_methods: Some((context, &self.const_receiver_rows)),
+                declaring_const_callables: Some((context, &self.const_callable_rows)),
                 binding_environment,
                 source_token_owners: FxHashMap::default(),
             },
@@ -921,43 +921,51 @@ impl GenericTemplateArtefact {
                         Some(&environment.type_environment),
                     )
                 })?;
-                let mut materialiser = GeneratedFoldedValueMaterialiser {
-                    type_environment: &mut environment.type_environment,
-                    external_registry: external_package_registry,
-                    nominal_source: self,
-                    module_resources: Rc::clone(&module_resources),
-                    path_fork,
-                };
                 let span = constant.span;
-                let value_id = import_folded_value(
-                    &mut materialiser,
-                    &constant.value,
-                    type_id,
-                    services.const_values,
-                    string_table,
-                    ImportedRootMetadata::new(
-                        services.budget_span,
-                        services.budget_owner.as_ref(),
-                        span,
-                    ),
-                )
-                .map_err(|error| {
-                    const_store_error_into_prepared_failure(
-                        error,
-                        string_table,
-                        Some(&environment.type_environment),
-                    )
-                })?;
-                services
-                    .const_values
-                    .bind_module_constant(local_path, value_id)
-                    .map_err(|error| {
-                        const_store_error_into_prepared_failure(
-                            error,
+                // The const callable closure may already have installed this exact donor binding.
+                // Reuse its value so shared allocations and the path's single binding stay intact.
+                let value_id =
+                    if let Some(value_id) = services.const_values.value_for_path(&local_path) {
+                        value_id
+                    } else {
+                        let mut materialiser = GeneratedFoldedValueMaterialiser {
+                            type_environment: &mut environment.type_environment,
+                            external_registry: external_package_registry,
+                            nominal_source: self,
+                            module_resources: Rc::clone(&module_resources),
+                            path_fork,
+                        };
+                        let value_id = import_folded_value(
+                            &mut materialiser,
+                            &constant.value,
+                            type_id,
+                            services.const_values,
                             string_table,
-                            Some(&environment.type_environment),
+                            ImportedRootMetadata::new(
+                                services.budget_span,
+                                services.budget_owner.as_ref(),
+                                span,
+                            ),
                         )
-                    })?;
+                        .map_err(|error| {
+                            const_store_error_into_prepared_failure(
+                                error,
+                                string_table,
+                                Some(&environment.type_environment),
+                            )
+                        })?;
+                        services
+                            .const_values
+                            .bind_module_constant(local_path, value_id)
+                            .map_err(|error| {
+                                const_store_error_into_prepared_failure(
+                                    error,
+                                    string_table,
+                                    Some(&environment.type_environment),
+                                )
+                            })?;
+                        value_id
+                    };
                 let declaration = Declaration {
                     id: local_path,
                     type_id,
@@ -995,7 +1003,7 @@ impl GenericTemplateArtefact {
             }
         }
 
-        for (path, _) in &self.const_receiver_rows {
+        for (path, _) in &self.const_callable_rows {
             let lookups = Rc::get_mut(&mut environment.lookups)
                 .expect("AST environment lookups are uniquely owned before materialisation");
             let resolved = lookups
@@ -1008,6 +1016,9 @@ impl GenericTemplateArtefact {
                         "Captured const method has no restored signature",
                     )
                 })?;
+            if resolved.receiver.is_none() {
+                continue;
+            }
             let receiver =
                 materialised_receiver_key(&resolved.signature, &environment.type_environment)?;
             register_materialised_receiver_method(

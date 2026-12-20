@@ -72,6 +72,8 @@ pub(in super::super) struct BindingRow {
     pub(super) wrapper: WrapperId,
     pub(super) alts: SmallSet<BindingAlt>,
     pub(super) coverage: Coverage,
+    /// Partial alternatives are restricted to projected cells.
+    pub(super) projected_only: bool,
     /// Named routes for attribution and effect provenance, not storage identity.
     pub(super) route_roots: RootSet,
     /// Slot provenance when the local's may-set cannot describe the owned cell on its own.
@@ -115,6 +117,7 @@ impl BindingRow {
             self.selection_prefix_coverage = Coverage::Partial;
         }
         self.union_alts(incoming.alts.as_slice());
+        self.projected_only &= incoming.projected_only;
         self.route_roots.union_with(&incoming.route_roots);
         if incoming.coverage == Coverage::Partial {
             self.coverage = Coverage::Partial;
@@ -122,6 +125,9 @@ impl BindingRow {
     }
 
     pub(super) fn union_alts(&mut self, incoming: &[BindingAlt]) {
+        self.projected_only &= incoming
+            .iter()
+            .all(|alt| matches!(alt.target, BindingTarget::Projected(..)));
         if incoming
             .iter()
             .all(|alt| self.alts.as_slice().contains(alt))
@@ -643,6 +649,7 @@ impl BorrowState {
 
     fn row_from_spec(&self, local: usize, spec: BindingSpec) -> Option<BindingRow> {
         let wrapper = WrapperId::current(local);
+        let projected_only = matches!(&spec, BindingSpec::Projected { .. });
         let (
             alts,
             coverage,
@@ -718,6 +725,7 @@ impl BorrowState {
             wrapper,
             alts,
             coverage,
+            projected_only,
             route_roots,
             slot_roots: None,
             routes,
@@ -767,6 +775,7 @@ impl BorrowState {
             wrapper,
             alts,
             coverage,
+            projected_only: false,
             route_roots: route_roots.unwrap_or_else(|| RootSet::empty(self.locals.len())),
             slot_roots: None,
             routes,

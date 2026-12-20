@@ -316,14 +316,22 @@ pub(crate) struct PublicAliasSemantics {
 
 /// The semantic facts for one exported constant: the canonical type identity and the owned
 /// fully folded value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicConstantSemantics {
     pub(crate) type_identity: CanonicalTypeIdentity,
     pub(crate) folded_value: PublicFoldedValue,
-    /// Diagnostic sites of each template in `folded_value`, in import order. They never change
-    /// what a consumer receives, so a fingerprint of the contract excludes them.
+    /// Diagnostic sites of each template in `folded_value`, in import order. They do not change
+    /// the semantic contract, so equality and fingerprints exclude them.
     pub(crate) template_sites: Vec<PublicTemplateSites>,
 }
+
+impl PartialEq for PublicConstantSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_identity == other.type_identity && self.folded_value == other.folded_value
+    }
+}
+
+impl Eq for PublicConstantSemantics {}
 
 /// The semantic facts for one exported trait: its ordered requirements with receiver access,
 /// parameter modes/types and return channels/types, plus the ordered, duplicate-free

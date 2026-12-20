@@ -598,6 +598,40 @@ pub(super) fn parse_signature_members_syntax(
                 .into());
             }
 
+            tag if member_context.braced()
+                && !expecting_member
+                && (tag.is_builtin_scalar_type_name() || tag == TokenTag::DATATYPE_NONE
+                    // A lone name before the body colon cannot start another typed parameter.
+                    || (tag == TokenTag::SYMBOL && member_context == SignatureMemberContext::FunctionParameter
+                        && {
+                            let mut cursor = token_stream.canonical_cursor();
+                            cursor.advance();
+                            advance_to_non_newline(&mut cursor) == Some(TokenTag::COLON)
+                        })) =>
+            {
+                if member_context.is_callback()
+                    || member_context == SignatureMemberContext::TraitRequirement
+                {
+                    return Err(names_declarations::invalid_signature_member(
+                        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary,
+                        current_source_span(token_stream),
+                    )
+                    .into());
+                }
+                let found =
+                    current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "signature diagnostic requested without a current token",
+                        )
+                    })?;
+                return Err(generics_traits_api::invalid_function_signature(
+                    InvalidFunctionSignatureReason::MissingArrowOrColon { found },
+                    current_source_span(token_stream),
+                )
+                .into());
+            }
+
             TokenTag::SYMBOL => {
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
                 let Some(member_name) = token_stream
@@ -783,33 +817,6 @@ pub(super) fn parse_signature_members_syntax(
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
                 return Err(names_declarations::invalid_signature_member(
                     InvalidSignatureMemberReason::ExpectedParameter,
-                    current_source_span(token_stream),
-                )
-                .into());
-            }
-
-            tag if member_context.braced()
-                && !expecting_member
-                && (tag.is_builtin_scalar_type_name() || tag == TokenTag::DATATYPE_NONE) =>
-            {
-                if member_context.is_callback()
-                    || member_context == SignatureMemberContext::TraitRequirement
-                {
-                    return Err(names_declarations::invalid_signature_member(
-                        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary,
-                        current_source_span(token_stream),
-                    )
-                    .into());
-                }
-                let found =
-                    current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::HeaderParsing,
-                            "signature diagnostic requested without a current token",
-                        )
-                    })?;
-                return Err(generics_traits_api::invalid_function_signature(
-                    InvalidFunctionSignatureReason::MissingArrowOrColon { found },
                     current_source_span(token_stream),
                 )
                 .into());

@@ -25,23 +25,26 @@ fn braced_signature_after_a_parameter_comma_rejects_parenthesized_parameters() {
 
 #[test]
 fn function_signature_reports_missing_arrow_before_return_type() {
-    let result = parse_single_file_headers_with_entry(
+    for source in [
         "f{x I32  I32:\n}\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    assert!(
-        matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "missing arrow before return type must fail"
-    );
-    let errors = expect_header_error(result, "expected parse errors");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<generics_traits_api::InvalidFunctionSignatureView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_function_signature.missing_arrow_or_colon")
-    }));
+        "f {x I32 String:}\n",
+        "Label as [Char]\nf {x I32 Label:}\n",
+        "Label as [Char]\nf {x I32 Label\n:}\n",
+        "Label as [Char]\nf {x I32 Label -- result\n:}\n",
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "expected missing return arrow");
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic.reason_key() == Some("invalid_function_signature.missing_arrow_or_colon")
+                    && (!source.contains("Label")
+                        || diagnostic_primary_span(diagnostic)
+                            == Some(source_span_for(source, "Label", 1)))
+            }),
+            "{source}"
+        );
+    }
 }
 
 #[test]

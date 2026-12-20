@@ -154,7 +154,27 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .binding_environment
             .imported_declarations_by_local_path
             .clone();
+        // Public routes are names for a declaration, not independent folded allocations.
+        let mut projected_by_origin: FxHashMap<OriginDeclarationId, Declaration> =
+            FxHashMap::default();
         for (local_path, origin) in imported {
+            if let Some(projected) = projected_by_origin.get(&origin) {
+                let mut declaration = projected.clone();
+                declaration.id = local_path;
+                let DeclarationValue::Default(id) = &declaration.value else {
+                    unreachable!("imported constants always have a folded value");
+                };
+                self.context
+                    .const_values
+                    .bind_module_constant(local_path, *id)?;
+                append_projected_constant(
+                    &mut self.declaration_table,
+                    &mut self.resolved_module_constants,
+                    declaration,
+                    self.path_fork,
+                )?;
+                continue;
+            }
             let (constant, declaration_provenance) = {
                 let Some(record) = self
                     .binding_environment
@@ -183,6 +203,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .copied()
                     .or(self.binding_environment.imported_projection_request_span),
             )?;
+            projected_by_origin.insert(origin, declaration.clone());
             append_projected_constant(
                 &mut self.declaration_table,
                 &mut self.resolved_module_constants,
