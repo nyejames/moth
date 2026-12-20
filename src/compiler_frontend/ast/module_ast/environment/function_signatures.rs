@@ -54,12 +54,20 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
+use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    FunctionSignatureSyntax, SignatureMemberKind,
+    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureDependency, SignatureMemberKind,
+};
+use crate::compiler_frontend::declaration_syntax::type_syntax::{
+    ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
+    for_each_named_type_in_parsed_ref,
 };
 use crate::compiler_frontend::headers::binding_environment::ReceiverMethodVisibility;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
+use crate::compiler_frontend::headers::{
+    VisibleNamedTypeResolution, resolve_visible_named_type_path,
+};
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::style_directives::source_constraints_from_annotations;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -444,9 +452,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 )?;
             } else {
                 self.record_pending_const_receiver(header, signature, traits, strings)?;
-                for path in dependencies {
+                for dependency in dependencies {
                     self.const_shapes_waiting_for_type_dependency
-                        .entry(path)
+                        .entry(dependency.path)
                         .or_default()
                         .push(id);
                 }
@@ -545,33 +553,82 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     pub(super) fn unresolved_const_signature_type_dependencies(
         &self,
         header: &Header,
-    ) -> Result<Vec<PathId>, ExpressionParseError> {
+    ) -> Result<Vec<RequiredDependency>, ExpressionParseError> {
         let visibility = self.header_visibility(header)?;
-        // Preserve authored capacity order when a single contract is requested.
+        let HeaderKind::Function { signature, .. } = &header.kind else {
+            return Ok(Vec::new());
+        };
         let mut dependencies = Vec::new();
-        for reference in &header.capacity_references {
-            if let Some(path) = visibility
-                .visible_source_names
-                .get(&reference.name)
-                .map(|binding| *binding.local_path())
-                && self.context.const_values.value_for_path(&path).is_none()
-                && self
-                    .declaration_table
-                    .get_by_path(&path)
-                    .is_some_and(|declaration| {
-                        matches!(declaration.value, DeclarationValue::PendingConstant)
-                    })
-            {
-                dependencies.push(path);
+        let mut collect_annotation = |annotation: &ParsedTypeRef| {
+            let mut capacities = Vec::new();
+            collect_capacity_references_in_parsed_ref(annotation, &mut capacities);
+            for reference in capacities {
+                if let Some(path) = visibility
+                    .visible_source_names
+                    .get(&reference.name)
+                    .map(|binding| *binding.local_path())
+                    && self.context.const_values.value_for_path(&path).is_none()
+                    && self
+                        .declaration_table
+                        .get_by_path(&path)
+                        .is_some_and(|declaration| {
+                            matches!(declaration.value, DeclarationValue::PendingConstant)
+                        })
+                {
+                    dependencies.push(RequiredDependency {
+                        path,
+                        site: reference.span,
+                        header_const_body: false,
+                    });
+                }
+            }
+            for_each_named_type_in_parsed_ref(annotation, &mut |reference| {
+                let path = reference.local_binding().or_else(|| {
+                    match resolve_visible_named_type_path(reference, &visibility) {
+                        VisibleNamedTypeResolution::Declaration(target) => {
+                            Some(*target.local_path())
+                        }
+                        VisibleNamedTypeResolution::External
+                        | VisibleNamedTypeResolution::Unresolved => None,
+                    }
+                });
+                let site = match reference {
+                    ParsedNamedTypeReference::Bare { span, .. }
+                    | ParsedNamedTypeReference::Qualified { span, .. } => span,
+                };
+                if let Some(path) = path
+                    && self.module_symbols.type_alias_paths.contains(&path)
+                    && !self.resolved_type_aliases_by_path.contains_key(&path)
+                {
+                    dependencies.push(RequiredDependency {
+                        path,
+                        site,
+                        header_const_body: false,
+                    });
+                }
+            });
+        };
+        for parameter in &signature.parameters {
+            parameter.visit_dependencies(&mut |dependency| {
+                if let SignatureDependency::Type(annotation) = dependency {
+                    collect_annotation(annotation);
+                }
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+        if let FunctionReturnContractSyntax::Returns(slots) = &signature.return_contract {
+            for slot in slots {
+                collect_annotation(&slot.value.type_annotation);
             }
         }
-        for hint in &header.local_ordering_hints {
-            let path = hint.path();
-            if self.module_symbols.type_alias_paths.contains(&path)
-                && !self.resolved_type_aliases_by_path.contains_key(&path)
-            {
-                dependencies.push(path);
-            }
+        if dependencies.len() > 1 {
+            dependencies.sort_by_key(|dependency| {
+                dependency.site.map_or((u32::MAX, u32::MAX), |span| {
+                    crate::compiler_frontend::headers::hint_span_order_range(span)
+                })
+            });
+            let mut seen = FxHashSet::default();
+            dependencies.retain(|dependency| seen.insert(dependency.path));
         }
         Ok(dependencies)
     }
@@ -766,6 +823,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         early.pending_defaults.remove(&member.id);
         drop(early);
 
+        let body_index = self
+            .prepared_const_function_bodies
+            .local_prepared_const_body_index(
+                header.declaration_path,
+                &self.const_function_executables,
+            );
         if let Some(executable) = self
             .const_function_executables
             .borrow_mut()
@@ -773,11 +836,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         {
             executable.set_parameter_default(index, default);
         }
-        if let Some(&body_index) = self
-            .prepared_const_function_paths
-            .get(&header.declaration_path)
+        if let Some(body_index) = body_index
             && let NodeKind::Function(_, signature, _) =
-                &mut self.prepared_const_function_bodies[body_index].kind
+                &mut self.prepared_const_function_bodies.nodes[body_index].kind
         {
             signature.parameters[index].default = Some(default);
         }

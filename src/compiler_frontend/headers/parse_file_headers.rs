@@ -38,7 +38,6 @@ use crate::compiler_frontend::headers::public_exports::build_public_exports;
 use crate::compiler_frontend::headers::symbol_collection::build_module_symbols;
 #[cfg(test)]
 pub use crate::compiler_frontend::headers::types::HeaderExportMode;
-pub(crate) use crate::compiler_frontend::headers::types::SourcePreparationDelta;
 pub use crate::compiler_frontend::headers::types::{
     BoundModuleHeaders, FileFrontendPrepareError, FileFrontendPrepareFailure,
     FileFrontendPrepareOutput, FileRole, Header, HeaderKind, HeaderParseOptions,
@@ -48,6 +47,7 @@ pub use crate::compiler_frontend::headers::types::{
 use crate::compiler_frontend::headers::types::{
     HeaderParseContext, HeaderParseFailure, SourceTokenOwner,
 };
+pub(crate) use crate::compiler_frontend::headers::types::{OrderingFact, SourcePreparationDelta};
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
@@ -614,7 +614,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         path_fork,
     )?;
 
-    let _constant_report = add_constant_initializer_dependencies(ConstantDependencyInput {
+    add_constant_initializer_dependencies(ConstantDependencyInput {
         headers: &mut headers,
         module_symbols: &module_symbols,
         binding_environment: &binding_environment,

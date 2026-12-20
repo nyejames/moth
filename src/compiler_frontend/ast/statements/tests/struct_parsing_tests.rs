@@ -411,15 +411,8 @@ fn unused_forward_default_checks_the_published_constant_type() {
     for declaration in [
         "Box = (n I32 = width)",
         "State = (: Ready = (n I32 = width), Empty)",
-        "Box = (enabled Bool = true or width)",
     ] {
-        let value = if declaration.contains("Bool") {
-            "3"
-        } else {
-            "true"
-        };
-        let failure =
-            parse_single_file_ast_diagnostic(&format!("{declaration}\nwidth #= {value}\n"));
+        let failure = parse_single_file_ast_diagnostic(&format!("{declaration}\nwidth #= true\n"));
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
         assert_eq!(
             diagnostic
@@ -429,6 +422,11 @@ fn unused_forward_default_checks_the_published_constant_type() {
             TypeMismatchContext::StructFieldDefault
         );
     }
+
+    // A published I32 operand makes `or` itself invalid, even when it short-circuits.
+    let failure =
+        parse_single_file_ast_diagnostic("Box = (enabled Bool = true or width)\nwidth #= 3\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0003", None);
 }
 
 #[test]

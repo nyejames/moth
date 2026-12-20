@@ -5,7 +5,7 @@
 //! `Rc<AstModuleEnvironment>` instead of depending on pass-order-specific builder state.
 //! Builder state lives in `builder.rs`; this file owns only the finished data contracts.
 
-use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration};
+use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
@@ -36,6 +36,30 @@ use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Locally prepared const bodies, retained in executable preparation order.
+#[derive(Default)]
+pub(crate) struct PreparedConstFunctionBodies {
+    pub(crate) nodes: Vec<AstNode>,
+}
+
+impl PreparedConstFunctionBodies {
+    pub(crate) fn local_prepared_const_body_index(
+        &self,
+        path: PathId,
+        executables: &ConstFunctionExecutables,
+    ) -> Option<usize> {
+        let index = executables.borrow().get(&path)?.preparation_order;
+        // Imported donor executables share the registry but their indices are donor-local.
+        match self.nodes.get(index) {
+            Some(AstNode {
+                kind: NodeKind::Function(body_path, ..),
+                ..
+            }) if *body_path == path => Some(index),
+            _ => None,
+        }
+    }
+}
 
 /// Immutable resolved lookups shared by AST body emission and downstream stages.
 ///
@@ -80,7 +104,7 @@ pub(crate) struct AstModuleLookups {
     ///
     /// WHY: a const call must be executable when its dependent constant folds. Emission later
     ///      moves these nodes into the compiler-only const owner instead of reparsing them.
-    pub(crate) prepared_const_function_bodies: Vec<AstNode>,
+    pub(crate) prepared_const_function_bodies: PreparedConstFunctionBodies,
     /// Canonical source views of every prepared const function body.
     ///
     /// WHY: cross-module const publication retains body syntax instead of provider expression

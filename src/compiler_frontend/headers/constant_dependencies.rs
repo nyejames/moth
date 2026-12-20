@@ -30,8 +30,8 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     Header, HeaderKind, HeaderPreparationFailure,
 };
 use crate::compiler_frontend::headers::types::{
-    LocalDeclarationOrderingHint, LocalDeclarationOrderingHintOrigin, SourceTokenOwners,
-    SyntheticContentPayload,
+    LocalDeclarationOrderingHint, LocalDeclarationOrderingHintOrigin, OrderingFact,
+    SourceTokenOwners, SyntheticContentPayload,
 };
 use crate::compiler_frontend::public_interface::{
     PublicDeclarationRecord, PublicDeclarationSemantics,
@@ -54,12 +54,6 @@ pub(crate) struct ConstantDependencyInput<'a> {
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) path_fork: &'a PathInternerFork,
     pub(crate) source_token_owners: &'a SourceTokenOwners,
-}
-
-pub(crate) struct ConstantDependencyReport {
-    pub(crate) added_edges: usize,
-    pub(crate) same_file_edges: usize,
-    pub(crate) cross_file_edges: usize,
 }
 
 /// Canonical source file and header index for one source constant.
@@ -249,7 +243,7 @@ fn qualified_reference_hints_in_diagnostic_order<'a>(
 
 pub(crate) fn add_constant_initializer_dependencies(
     input: ConstantDependencyInput<'_>,
-) -> Result<ConstantDependencyReport, HeaderPreparationFailure> {
+) -> Result<(), HeaderPreparationFailure> {
     let ConstantDependencyInput {
         headers,
         module_symbols,
@@ -260,11 +254,6 @@ pub(crate) fn add_constant_initializer_dependencies(
     } = input;
 
     let mut diagnostic_bag = DiagnosticBag::new();
-    let mut report = ConstantDependencyReport {
-        added_edges: 0,
-        same_file_edges: 0,
-        cross_file_edges: 0,
-    };
 
     // Build indexes for fast constant and struct/choice lookups.
     let mut constants_by_name: FxHashMap<StringId, Vec<PathId>> = FxHashMap::default();
@@ -324,6 +313,8 @@ pub(crate) fn add_constant_initializer_dependencies(
     for (header_index, header) in headers.iter_mut().enumerate() {
         let mut const_body_references: Vec<InitializerReference>;
         let mut default_references = Vec::new();
+        let mut field_default_references = Vec::new();
+        let mut nested_default_references = Vec::new();
         let current_is_const_function = matches!(
             &header.kind,
             HeaderKind::Function { signature, .. }
@@ -349,6 +340,38 @@ pub(crate) fn add_constant_initializer_dependencies(
             .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
 
         let fragment = matches!(header.kind, HeaderKind::ConstTemplate { .. });
+        if let HeaderKind::Custom { members, .. } = &header.kind
+            && members.has_field_defaults()
+        {
+            let owner = source_token_owners
+                .get(&header.tokens.source())
+                .ok_or_else(|| {
+                    HeaderPreparationFailure::Infrastructure(
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "custom field default has no canonical token owner",
+                        )
+                        .into(),
+                    )
+                })?;
+            members.visit_definitions(header.declaration_path, None, &mut |_, syntax, _| {
+                for field in syntax.all_fields() {
+                    if let Some(default) = field.default {
+                        let references =
+                            collect_default_references(default, owner.tokens_ref(), string_table)
+                                .map_err(|error| {
+                                HeaderPreparationFailure::Infrastructure(error.into())
+                            })?;
+                        field_default_references.extend(
+                            references
+                                .into_iter()
+                                .map(|reference| (reference, field.id)),
+                        );
+                    }
+                }
+                Ok::<_, HeaderPreparationFailure>(())
+            })?;
+        }
         let mut initializer_locals = BodyLocalBindings::default();
         let initializer_refs = match &mut header.kind {
             HeaderKind::Constant { declaration, .. } => {
@@ -417,12 +440,11 @@ pub(crate) fn add_constant_initializer_dependencies(
                 // any target deduplication. The scheduler requests them by parameter slot.
                 for parameter in &signature.parameters {
                     if let Some(default) = parameter.default {
-                        let references = collect_const_parameter_default_references(
-                            default,
-                            owner.tokens_ref(),
-                            string_table,
-                        )
-                        .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+                        let references =
+                            collect_default_references(default, owner.tokens_ref(), string_table)
+                                .map_err(|error| {
+                                HeaderPreparationFailure::Infrastructure(error.into())
+                            })?;
                         default_references.extend(
                             references
                                 .into_iter()
@@ -434,7 +456,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                         // scheduler entry. Preserve their existing hard prerequisites.
                         parameter.visit_dependencies(&mut |dependency| {
                             if let SignatureDependency::Default(default) = dependency {
-                                let references = collect_const_parameter_default_references(
+                                let references = collect_default_references(
                                     default,
                                     owner.tokens_ref(),
                                     string_table,
@@ -442,7 +464,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                                 .map_err(|error| {
                                     HeaderPreparationFailure::Infrastructure(error.into())
                                 })?;
-                                const_body_references.extend(references.into_iter().filter(
+                                nested_default_references.extend(references.into_iter().filter(
                                     |reference| !parameter_names.contains(&reference.name),
                                 ));
                             }
@@ -500,19 +522,34 @@ pub(crate) fn add_constant_initializer_dependencies(
         let all_refs = initializer_refs
             .iter()
             .filter(|reference| !initializer_locals.filters_reference(reference))
-            .map(|reference| (reference, current_is_const_function, None, None))
+            .map(|reference| {
+                let fact = if current_is_const_function {
+                    OrderingFact::ConstBody
+                } else {
+                    OrderingFact::TypeValue
+                };
+                (reference, current_is_const_function, None, fact)
+            })
             .chain(
-                default_references
+                nested_default_references
                     .iter()
-                    .map(|(reference, slot)| (reference, true, None, Some(*slot))),
+                    .map(|reference| (reference, true, None, OrderingFact::TypeValue)),
             )
-            .chain(
-                header
-                    .capacity_references
-                    .iter()
-                    .map(|reference| (reference, false, capacity_slots.next().flatten(), None)),
-            );
-        for (reference, is_const_required_reference, capacity_slot, default_slot) in all_refs {
+            .chain(default_references.iter().map(|(reference, slot)| {
+                (reference, true, None, OrderingFact::ParameterDefault(*slot))
+            }))
+            .chain(field_default_references.iter().map(|(reference, member)| {
+                (reference, true, None, OrderingFact::FieldDefault(*member))
+            }))
+            .chain(header.capacity_references.iter().map(|reference| {
+                (
+                    reference,
+                    false,
+                    capacity_slots.next().flatten(),
+                    OrderingFact::TypeValue,
+                )
+            }));
+        for (reference, is_const_required_reference, capacity_slot, fact) in all_refs {
             let resolution = classify_reference(
                 reference,
                 visibility,
@@ -539,19 +576,17 @@ pub(crate) fn add_constant_initializer_dependencies(
                             missing_constant_position_error(&path, path_fork, string_table).into(),
                         ));
                     };
-                    if position.source_file == current_source_file {
-                        if position.header_index > header_index && !is_const_required_reference {
-                            diagnostic_bag.push(same_file_forward_reference_error(
-                                &current_path,
-                                &path,
-                                reference,
-                                path_fork,
-                            ));
-                            continue;
-                        }
-                        report.same_file_edges += 1;
-                    } else {
-                        report.cross_file_edges += 1;
+                    if position.source_file == current_source_file
+                        && position.header_index > header_index
+                        && !is_const_required_reference
+                    {
+                        diagnostic_bag.push(same_file_forward_reference_error(
+                            &current_path,
+                            &path,
+                            reference,
+                            path_fork,
+                        ));
+                        continue;
                     }
 
                     if let Some(slot) = capacity_slot {
@@ -570,39 +605,17 @@ pub(crate) fn add_constant_initializer_dependencies(
                     if let Some(span) = reference.span {
                         hint = hint.with_occurrence_span(span);
                     }
-                    edges_to_add.push((
-                        header_index,
-                        match default_slot {
-                            Some(slot) => hint.with_default_slot(slot),
-                            None => hint,
-                        },
-                    ));
+                    edges_to_add.push((header_index, hint.with_fact(fact)));
                 }
 
                 // Const functions create ordering edges in either source direction. The graph
                 // walk owns direct and transitive cycles, including a self edge.
                 ConstantReferenceResolution::SourceConstFunction { path } => {
-                    let Some(position) = constant_positions.get(&path) else {
-                        return Err(HeaderPreparationFailure::Infrastructure(
-                            missing_constant_position_error(&path, path_fork, string_table).into(),
-                        ));
-                    };
-                    if position.source_file == current_source_file {
-                        report.same_file_edges += 1;
-                    } else {
-                        report.cross_file_edges += 1;
-                    }
                     let mut hint = LocalDeclarationOrderingHint::source_owned(path);
                     if let Some(span) = reference.span {
                         hint = hint.with_occurrence_span(span);
                     }
-                    edges_to_add.push((
-                        header_index,
-                        match default_slot {
-                            Some(slot) => hint.with_default_slot(slot),
-                            None => hint,
-                        },
-                    ));
+                    edges_to_add.push((header_index, hint.with_fact(fact)));
                 }
 
                 // Type aliases live in the type namespace. They do not create value dependency edges.
@@ -682,9 +695,9 @@ pub(crate) fn add_constant_initializer_dependencies(
     drop(capacity_slots);
 
     // Same-file forward and self-reference diagnostics apply to constant shells only.
-    // A parameter or field default may name a later constant in the same file; the ordering
-    // edge sorts that constant first, matching the unqualified default. Diagnosing it here
-    // would reject a program the unqualified form accepts.
+    // A parameter or field default may name a later constant in the same file. Its
+    // slot-owned prerequisite is completed by Stage 4 rather than the Stage 3 sort.
+    // Diagnosing it here would reject a program the unqualified form accepts.
     for (header_index, header) in headers.iter().enumerate() {
         let constant_shell = match &header.kind {
             HeaderKind::Constant { declaration } if declaration.config_contract.is_none() => true,
@@ -727,20 +740,17 @@ pub(crate) fn add_constant_initializer_dependencies(
             seen.clear();
             previous_header = Some(header_index);
         }
-        if !seen.insert((hint.path(), hint.default_slot())) {
+        if !seen.insert((hint.path(), hint.fact())) {
             continue;
         }
-        let header = &mut headers[header_index];
-        if header.local_ordering_hints.insert(hint) {
-            report.added_edges += 1;
-        }
+        headers[header_index].local_ordering_hints.insert(hint);
     }
 
     if diagnostic_bag.has_errors() {
         return Err(HeaderPreparationFailure::Diagnosed(diagnostic_bag));
     }
 
-    Ok(report)
+    Ok(())
 }
 
 /// Only a closed control at the initializer root introduces statement scopes. Do not assign
@@ -764,7 +774,7 @@ fn collect_initializer_locals(
 }
 
 /// Scan the same logical tokens AST sees, including defaults with physical line breaks.
-fn collect_const_parameter_default_references(
+fn collect_default_references(
     default: SignatureDefaultTokens,
     tokens: &SourceTokens,
     string_table: &StringTable,
@@ -775,9 +785,7 @@ fn collect_const_parameter_default_references(
             let cursor = sequence.cursor().map_err(|error| {
                 InfrastructureFailure::internal(
                     CompilerStage::HeaderParsing,
-                    format!(
-                        "const function parameter default token sequence could not be viewed: {error:?}"
-                    ),
+                    format!("signature default token sequence could not be viewed: {error:?}"),
                 )
             })?;
             collect_cursor_symbol_references(cursor, source_id, string_table)
@@ -786,9 +794,7 @@ fn collect_const_parameter_default_references(
             let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
                 InfrastructureFailure::internal(
                     CompilerStage::HeaderParsing,
-                    format!(
-                        "const function parameter default token range could not be viewed: {error:?}"
-                    ),
+                    format!("signature default token range could not be viewed: {error:?}"),
                 )
             })?;
             collect_scanned_symbol_references(view, source_id, string_table)

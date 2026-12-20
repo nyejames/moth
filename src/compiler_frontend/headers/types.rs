@@ -475,6 +475,16 @@ pub enum LocalDeclarationOrderingHintOrigin {
 pub(crate) struct RequiredDependency {
     pub path: PathId,
     pub site: Option<SourceSpan>,
+    /// The Stage 3 edge was authored in a const executable body.
+    pub header_const_body: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OrderingFact {
+    TypeValue,
+    ConstBody,
+    ParameterDefault(PathId),
+    FieldDefault(PathId),
 }
 
 /// A conservative declaration-shell ordering fact retained before provider binding.
@@ -497,8 +507,7 @@ pub struct LocalDeclarationOrderingHint {
     occurrence: Option<PathSyntaxId>,
     /// The exact authored span of the occurrence, when available.
     occurrence_span: Option<SourceSpan>,
-    /// Parameter default that requires this occurrence, rather than the callable body.
-    default_slot: Option<PathId>,
+    fact: OrderingFact,
 }
 
 impl LocalDeclarationOrderingHint {
@@ -509,7 +518,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::SourceOwned,
             occurrence: None,
             occurrence_span: None,
-            default_slot: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -520,7 +529,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ProviderSpelling,
             occurrence: None,
             occurrence_span: None,
-            default_slot: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -531,7 +540,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedTypeSpelling,
             occurrence: None,
             occurrence_span: None,
-            default_slot: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -542,7 +551,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ContentSource,
             occurrence: Some(occurrence),
             occurrence_span: None,
-            default_slot: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -558,7 +567,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedReference,
             occurrence: None,
             occurrence_span: None,
-            default_slot: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -568,13 +577,19 @@ impl LocalDeclarationOrderingHint {
         self
     }
 
-    pub(crate) fn with_default_slot(mut self, slot: PathId) -> Self {
-        self.default_slot = Some(slot);
+    pub(crate) fn with_fact(mut self, fact: OrderingFact) -> Self {
+        self.fact = fact;
         self
     }
 
-    pub(crate) fn default_slot(&self) -> Option<PathId> {
-        self.default_slot
+    pub(crate) fn fact(&self) -> OrderingFact {
+        self.fact
+    }
+
+    pub(crate) fn with_path(mut self, path: PathId) -> Self {
+        self.path = path;
+        self.origin = LocalDeclarationOrderingHintOrigin::SourceOwned;
+        self
     }
 
     /// The authored occurrence handle for content-source hints; absent for other origins.
@@ -601,7 +616,11 @@ impl LocalDeclarationOrderingHint {
     /// Remap the complete path identity after its path fork merges.
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.path = remap.get(self.path);
-        self.default_slot = self.default_slot.map(|slot| remap.get(slot));
+        self.fact = match self.fact {
+            OrderingFact::ParameterDefault(slot) => OrderingFact::ParameterDefault(remap.get(slot)),
+            OrderingFact::FieldDefault(slot) => OrderingFact::FieldDefault(remap.get(slot)),
+            fact => fact,
+        };
     }
 
     fn validate_required_source_prefix(
@@ -639,12 +658,15 @@ impl LocalDeclarationOrderingHint {
         Ok(Self {
             path,
             origin: self.origin,
-            default_slot: self
-                .default_slot
-                .map(|slot| {
-                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)
-                })
-                .transpose()?,
+            fact: match self.fact {
+                OrderingFact::ParameterDefault(slot) => OrderingFact::ParameterDefault(
+                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)?,
+                ),
+                OrderingFact::FieldDefault(slot) => OrderingFact::FieldDefault(
+                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)?,
+                ),
+                fact => fact,
+            },
             occurrence: self.occurrence,
             occurrence_span: self
                 .occurrence_span

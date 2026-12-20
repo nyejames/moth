@@ -26810,3 +26810,17 @@ path = "fixed_collection_authored_length_wasm_rejected"
 tags = ["integration", "collections", "diagnostics"]
 contract = "language.collections.fixed_capacity"
 role = "boundary"
+
+[[case]]
+id = "custom_field_default_supplied_dependency"
+path = "custom_field_default_supplied_dependency"
+tags = ["integration", "constants", "custom_types", "defaults"]
+contract = "language.custom_types.field_defaults"
+role = "boundary"
+
+[[case]]
+id = "custom_field_default_omitted_dependency_cycle"
+path = "custom_field_default_omitted_dependency_cycle"
+tags = ["integration", "constants", "custom_types", "defaults", "diagnostics"]
+contract = "language.custom_types.field_defaults"
+role = "boundary"

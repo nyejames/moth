@@ -16,9 +16,9 @@ use crate::compiler_frontend::ast::generic_functions::{
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironment, AstModuleLookups, BuildResolvedPublicTypeRootsInput,
-    DeclarationId, ResolvedConstantSet, ResolvedPublicTraitRoot, ResolvedPublicTypeRootKind,
-    ResolvedPublicTypeRootTable, TopLevelDeclarationTable, build_resolved_public_trait_roots,
-    build_resolved_public_type_roots,
+    DeclarationId, PreparedConstFunctionBodies, ResolvedConstantSet, ResolvedPublicTraitRoot,
+    ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable, TopLevelDeclarationTable,
+    build_resolved_public_trait_roots, build_resolved_public_type_roots,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, ReceiverMethodCatalog,
@@ -376,15 +376,13 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     /// Only const signature shapes whose parameter or return types await this local declaration.
     pub(super) const_shapes_waiting_for_type_dependency: FxHashMap<PathId, Vec<DeclarationId>>,
     /// Fully parsed const bodies retained for compiler execution, in Stage 3 order.
-    pub(crate) prepared_const_function_bodies: Vec<AstNode>,
+    pub(crate) prepared_const_function_bodies: PreparedConstFunctionBodies,
     /// Retained canonical source view of every prepared const function body.
     ///
     /// WHY: a downstream module that folds a call to this provider needs the body syntax, while
     ///      provider HIR and expression IDs stay module-local. One canonical token owner per
     ///      source means this map adds no token copy.
     pub(crate) const_function_body_tokens: FxHashMap<PathId, GenericFunctionBody>,
-    /// Index of the retained body whose signature receives each completed default.
-    pub(crate) prepared_const_function_paths: FxHashMap<PathId, usize>,
     /// Whether this module declared any const function, even if no executable was prepared.
     pub(crate) has_const_functions: bool,
     /// Directly executable const bodies shared with the constant-resolution session.
@@ -457,9 +455,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             deferred_receiver_methods: Vec::new(),
             early_const_function_signatures: Default::default(),
             const_shapes_waiting_for_type_dependency: FxHashMap::default(),
-            prepared_const_function_bodies: Vec::new(),
+            prepared_const_function_bodies: PreparedConstFunctionBodies::default(),
             const_function_body_tokens: FxHashMap::default(),
-            prepared_const_function_paths: FxHashMap::default(),
             const_function_executables: Rc::new(RefCell::new(FxHashMap::default())),
             materialised_const_provider_origins: FxHashMap::default(),
             materialised_const_function_paths: FxHashSet::default(),

@@ -31,8 +31,10 @@ use crate::compiler_frontend::ast::generic_functions::{
     with_generic_instantiation_context,
 };
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
-use crate::compiler_frontend::ast::module_ast::environment::AstModuleEnvironment;
 use crate::compiler_frontend::ast::module_ast::environment::TopLevelDeclarationTable;
+use crate::compiler_frontend::ast::module_ast::environment::{
+    AstModuleEnvironment, PreparedConstFunctionBodies,
+};
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableContract, EnclosingCallableOwner, ScopeContext,
 };
@@ -356,9 +358,7 @@ pub(in crate::compiler_frontend::ast) struct AstEmitter<'context, 'services, 'en
     generic_function_instances_by_key:
         FxHashMap<GenericFunctionInstanceKey, GenericFunctionInstance>,
     validated_generic_template_bodies: Vec<AstNode>,
-    const_function_bodies: Vec<AstNode>,
-    /// Const declarations already prepared in Stage 3 dependency order.
-    prepared_const_function_paths: FxHashSet<PathId>,
+    const_function_bodies: PreparedConstFunctionBodies,
     generic_call_site_identity_handle: Option<FrozenIdentityHandle>,
     doc_fragments: Rc<RefCell<Vec<AstDocFragment>>>,
     source_constraint_boundaries: Rc<RefCell<Vec<AstConstraintBoundary>>>,
@@ -378,13 +378,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let warnings = DiagnosticBag::from_diagnostics(std::mem::take(&mut lookups.warnings));
         let prepared_const_function_bodies =
             std::mem::take(&mut lookups.prepared_const_function_bodies);
-        let prepared_const_function_paths = prepared_const_function_bodies
-            .iter()
-            .filter_map(|node| match &node.kind {
-                NodeKind::Function(path, _, _) => Some(*path),
-                _ => None,
-            })
-            .collect();
         Self {
             context,
             path_fork,
@@ -399,7 +392,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_function_instances_by_key: FxHashMap::default(),
             validated_generic_template_bodies: Vec::new(),
             const_function_bodies: prepared_const_function_bodies,
-            prepared_const_function_paths,
             generic_call_site_identity_handle: None,
             doc_fragments: Rc::new(RefCell::new(Vec::new())),
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
@@ -448,7 +440,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_instance_count: self.generic_function_instances_by_key.len(),
             deferred_generic_requests,
             validated_generic_template_bodies: self.validated_generic_template_bodies,
-            const_function_bodies: self.const_function_bodies,
+            const_function_bodies: self.const_function_bodies.nodes,
             doc_fragments: std::mem::take(&mut self.doc_fragments.borrow_mut()),
             constraint_boundaries: std::mem::take(
                 &mut self.source_constraint_boundaries.borrow_mut(),
@@ -973,7 +965,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_instance_count: self.generic_function_instances_by_key.len(),
             deferred_generic_requests,
             validated_generic_template_bodies: self.validated_generic_template_bodies,
-            const_function_bodies: self.const_function_bodies,
+            const_function_bodies: self.const_function_bodies.nodes,
             doc_fragments: std::mem::take(&mut self.doc_fragments.borrow_mut()),
             constraint_boundaries: std::mem::take(
                 &mut self.source_constraint_boundaries.borrow_mut(),
@@ -1515,8 +1507,12 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let is_const = resolved_signature.evaluation == CallableEvaluation::Const;
         if is_const
             && self
-                .prepared_const_function_paths
-                .contains(&header.declaration_path)
+                .const_function_bodies
+                .local_prepared_const_body_index(
+                    header.declaration_path,
+                    &self.environment.lookups.const_function_executables,
+                )
+                .is_some()
         {
             return Ok(());
         }
@@ -1633,7 +1629,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             // A body whose early preparation needed contracts that resolve after the constant
             // walk is parsed here with the complete environment and still never enters runtime
             // output.
-            self.const_function_bodies.push(node);
+            self.const_function_bodies.nodes.push(node);
             increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
         } else {
             self.ast.push(node);

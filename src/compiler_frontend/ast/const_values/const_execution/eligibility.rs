@@ -298,6 +298,7 @@ pub(super) fn validate_const_body_expressions(
             executable.pending_dependencies.push(RequiredDependency {
                 path: owner,
                 site: view.span(),
+                header_const_body: false,
             });
         }
         if let ExpressionOperationView::Cast { facts, .. } = view.operation()

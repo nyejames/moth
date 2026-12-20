@@ -8,7 +8,7 @@
 use super::builder::DeclarationPassLanes;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ConstSignatureDependencyContext, EarlyConstFunctionSignatures,
+    ConstSignatureDependencyContext, EarlyConstFunctionSignatures, RequiredFact,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
@@ -23,13 +23,14 @@ use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DeclarationStep {
     Resolve,
     ResolveShape,
-    PrepareFields,
+    PrepareFields(PathId),
     ResolveField(PathId),
     PublishField(PathId),
     FinishDefaults,
@@ -45,7 +46,9 @@ enum Visit {
     EnterParameter(PathId, Option<SourceSpan>),
     LeaveParameter(PathId),
     EnterShape(DeclarationId),
-    EnterField(PathId),
+    EnterContract(DeclarationId, Option<SourceSpan>),
+    LeaveContract(DeclarationId),
+    EnterField(PathId, Option<SourceSpan>),
     LeaveField(PathId),
     Step(DeclarationId, DeclarationStep),
     Leave(DeclarationId),
@@ -85,37 +88,81 @@ pub(super) struct ConstDeclarationSchedule<'a> {
     stack: Vec<Visit>,
     early_signatures: &'a EarlyConstFunctionSignatures,
     states: Vec<Status>,
-    nominal_shapes_ready: Vec<bool>,
-    fields_prepared: Vec<bool>,
+    shape_states: Vec<Status>,
+    contract_active: Vec<bool>,
     parameters: FxHashMap<PathId, ParameterSlot>,
     fields: FxHashMap<PathId, DefaultSlot<'a>>,
 }
 
 fn cycle(
     ordering: &ConstSignatureDependencyContext,
-    path: PathId,
+    fact: RequiredFact,
     primary: Option<SourceSpan>,
-    parameter: Option<SourceSpan>,
-) -> ExpressionParseError {
-    let mut diagnostic = project_config::circular_dependency(path, primary.or(parameter));
-    if let Some(site) = parameter {
-        diagnostic = diagnostic.with_label(
-            Some(site),
-            Some(LabelDraftMessage::DependencyCycleParticipant),
-        );
-    }
-    for &(_, span) in ordering
+    declaration: Option<SourceSpan>,
+    parameters: &FxHashMap<PathId, ParameterSlot>,
+    lanes: &DeclarationPassLanes,
+    headers: &[Header],
+) -> Result<ExpressionParseError, InfrastructureFailure> {
+    let primary = primary.or(declaration);
+    let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
+    let start = ordering
         .active
         .iter()
-        .skip_while(|(p, _)| *p != path)
-        .skip(1)
-        // Keep the diagnostic bounded independently of declaration-stack depth.
-        .take(project_config::MAX_CYCLE_PARTICIPANTS)
+        .position(|(active, _)| *active == fact)
+        .map_or(ordering.active.len(), |index| index + 1);
+    let suffix = &ordering.active[start..];
+
+    // Preserve omission evidence before intermediate calls can exhaust the bound.
+    let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
+    let mut reserved_count = 0;
+    if let Some(site) = declaration
+        && Some(site) != primary
     {
+        reserved[reserved_count] = Some(site);
+        reserved_count += 1;
+    }
+    for &(active, span) in suffix {
+        if reserved_count == reserved.len() {
+            break;
+        }
+        let RequiredFact::Parameter(path) = active else {
+            continue;
+        };
+        let slot = parameters[&path];
+        let header = lanes.header(slot.declaration, headers)?;
+        let HeaderKind::Function { signature, .. } = &header.kind else {
+            unreachable!()
+        };
+        let authored = signature.parameters[slot.index].span;
+        for site in [authored, span].into_iter().flatten() {
+            if reserved_count == reserved.len() {
+                break;
+            }
+            if Some(site) != primary && !reserved[..reserved_count].contains(&Some(site)) {
+                reserved[reserved_count] = Some(site);
+                reserved_count += 1;
+            }
+        }
+    }
+    for site in reserved[..reserved_count].iter().copied() {
+        diagnostic =
+            diagnostic.with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+    }
+    let mut remaining = project_config::MAX_CYCLE_PARTICIPANTS - reserved_count;
+    for &(active, span) in suffix {
+        if remaining == 0 {
+            break;
+        }
+        if matches!(active, RequiredFact::Parameter(_))
+            || (span.is_some() && reserved[..reserved_count].contains(&span))
+        {
+            continue;
+        }
         diagnostic =
             diagnostic.with_label(span, Some(LabelDraftMessage::DependencyCycleParticipant));
+        remaining -= 1;
     }
-    diagnostic.into()
+    Ok(diagnostic.into())
 }
 
 impl<'a> ConstDeclarationSchedule<'a> {
@@ -198,8 +245,8 @@ impl<'a> ConstDeclarationSchedule<'a> {
             headers,
             roots: lanes.ordered.iter(),
             local_ids,
-            nominal_shapes_ready: vec![false; states.len()],
-            fields_prepared: vec![false; states.len()],
+            shape_states: vec![Status::Unseen; states.len()],
+            contract_active: vec![false; states.len()],
             fields,
             parameters,
             states,
@@ -257,7 +304,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
             match visit {
                 Visit::Enter(id, _) | Visit::EnterShape(id) => {
                     let shape_only = matches!(visit, Visit::EnterShape(_));
-                    if shape_only && self.nominal_shapes_ready[id.index()] {
+                    if shape_only && self.shape_states[id.index()] == Status::Complete {
                         continue;
                     }
                     let header = self.lanes.header(id, self.headers)?;
@@ -265,21 +312,32 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         Visit::Enter(_, site) => site,
                         _ => None,
                     };
-                    match self.states[id.index()] {
+                    let fact = if shape_only {
+                        RequiredFact::Shape(header.declaration_path)
+                    } else {
+                        RequiredFact::Declaration(header.declaration_path)
+                    };
+                    let state = if shape_only {
+                        &mut self.shape_states[id.index()]
+                    } else {
+                        &mut self.states[id.index()]
+                    };
+                    match *state {
                         Status::Complete => continue,
                         Status::Active => {
                             return Err(cycle(
                                 ordering,
-                                header.declaration_path,
+                                fact,
                                 site.or(header.name_span),
                                 None,
-                            ));
+                                &self.parameters,
+                                self.lanes,
+                                self.headers,
+                            )?);
                         }
-                        Status::Unseen => self.states[id.index()] = Status::Active,
+                        Status::Unseen => *state = Status::Active,
                     }
-                    ordering
-                        .active
-                        .push((header.declaration_path, site.or(header.name_span)));
+                    ordering.active.push((fact, site.or(header.name_span)));
                     if shape_only {
                         self.stack.push(Visit::LeaveShape(id));
                         self.stack
@@ -289,12 +347,13 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         self.stack.push(Visit::Step(id, DeclarationStep::Resolve));
                     }
                     if let Some(prerequisites) = hard_edges.get(&header.declaration_path) {
-                        // Stage 3 already checks recursion. Type calls against contracts;
-                        // the typed edge carries the site that demands an executable.
+                        // Type calls against contracts. Typed body edges later demand
+                        // executables and detect their own recursion.
                         if matches!(header.kind, HeaderKind::Function { .. }) {
                             self.require_for_typing(prerequisites, &signatures.signatures)?;
                         } else {
-                            for &dependency in prerequisites.iter().rev() {
+                            let prerequisites = self.ordered_dependencies(prerequisites);
+                            for dependency in prerequisites.iter().rev() {
                                 self.push_prerequisite(dependency.path, dependency.site, false)?;
                             }
                         }
@@ -315,11 +374,23 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     let authored = signature.parameters[slot.index].span;
                     match slot.status {
                         Status::Complete => continue,
-                        Status::Active => return Err(cycle(ordering, path, site, authored)),
+                        Status::Active => {
+                            return Err(cycle(
+                                ordering,
+                                RequiredFact::Parameter(path),
+                                site,
+                                authored,
+                                &self.parameters,
+                                self.lanes,
+                                self.headers,
+                            )?);
+                        }
                         Status::Unseen => {}
                     }
                     self.parameters.get_mut(&path).unwrap().status = Status::Active;
-                    ordering.active.push((path, site.or(authored)));
+                    ordering
+                        .active
+                        .push((RequiredFact::Parameter(path), site.or(authored)));
                     self.stack.push(Visit::LeaveParameter(path));
                     self.stack.push(Visit::Step(
                         id,
@@ -333,27 +404,67 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     ordering.active.pop();
                     self.parameters.get_mut(&path).unwrap().status = Status::Complete;
                 }
-                Visit::EnterField(path) => {
+                Visit::EnterContract(id, site) => {
+                    let header = self.lanes.header(id, self.headers)?;
+                    if signatures.signatures.contains_key(&header.declaration_path) {
+                        continue;
+                    }
+                    let fact = RequiredFact::Contract(header.declaration_path);
+                    if self.contract_active[id.index()] {
+                        return Err(cycle(
+                            ordering,
+                            fact,
+                            site.or(header.name_span),
+                            None,
+                            &self.parameters,
+                            self.lanes,
+                            self.headers,
+                        )?);
+                    }
+                    self.contract_active[id.index()] = true;
+                    ordering.active.push((fact, site.or(header.name_span)));
+                    self.stack.push(Visit::LeaveContract(id));
+                    self.stack
+                        .push(Visit::Step(id, DeclarationStep::RequireContract));
+                }
+                Visit::LeaveContract(id) => {
+                    ordering.active.pop();
+                    self.contract_active[id.index()] = false;
+                }
+                Visit::EnterField(path, site) => {
                     let slot = self.fields[&path];
                     let id = slot.declaration;
                     match slot.status {
                         Status::Complete => continue,
                         Status::Active => {
-                            return Err(cycle(ordering, path, slot.member.span, None));
+                            return Err(cycle(
+                                ordering,
+                                RequiredFact::Field(path),
+                                site.or(slot.member.span),
+                                slot.member.span,
+                                &self.parameters,
+                                self.lanes,
+                                self.headers,
+                            )?);
                         }
                         Status::Unseen => {}
                     }
                     self.fields.get_mut(&path).unwrap().status = Status::Active;
-                    ordering.active.push((path, slot.member.span));
+                    ordering
+                        .active
+                        .push((RequiredFact::Field(path), site.or(slot.member.span)));
                     self.stack.push(Visit::LeaveField(path));
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::ResolveField(path)));
-                    if !self.fields_prepared[id.index()] {
-                        self.stack
-                            .push(Visit::Step(id, DeclarationStep::PrepareFields));
-                        if !self.nominal_shapes_ready[id.index()] {
-                            self.stack.push(Visit::EnterShape(id));
-                        }
+                    self.stack
+                        .push(Visit::Step(id, DeclarationStep::PrepareFields(path)));
+                    if let Some(prerequisites) = hard_edges.get(&path) {
+                        self.require_for_typing(prerequisites, &signatures.signatures)?;
+                    }
+                    // The owning contract must be exact before a default prerequisite
+                    // constructs a value of this type.
+                    if self.shape_states[id.index()] != Status::Complete {
+                        self.stack.push(Visit::EnterShape(id));
                     }
                 }
                 Visit::LeaveField(path) => {
@@ -367,20 +478,10 @@ impl<'a> ConstDeclarationSchedule<'a> {
                 }
                 Visit::LeaveShape(id) => {
                     ordering.active.pop();
-                    self.nominal_shapes_ready[id.index()] = true;
-                    self.states[id.index()] = Status::Unseen;
+                    self.shape_states[id.index()] = Status::Complete;
                 }
             }
         }
-    }
-
-    pub(super) fn fields_prepared(&self, id: DeclarationId) -> bool {
-        self.fields_prepared[id.index()]
-    }
-
-    pub(super) fn mark_fields_prepared(&mut self, id: DeclarationId) {
-        self.nominal_shapes_ready[id.index()] = true;
-        self.fields_prepared[id.index()] = true;
     }
 
     pub(super) fn field(&self, path: PathId) -> DefaultSlot<'a> {
@@ -391,13 +492,13 @@ impl<'a> ConstDeclarationSchedule<'a> {
     // Actual omissions are scheduled separately and still require full publication.
     pub(super) fn require_contract_prerequisites(
         &mut self,
-        paths: &mut Vec<PathId>,
+        dependencies: &[RequiredDependency],
     ) -> Result<(), InfrastructureFailure> {
-        // Alias hints originate in a set. Match the deterministic Stage 3 order
-        // even when a single nested call, rather than the initial queue, wakes them.
-        paths.sort_unstable_by_key(|path| self.local_ids[path].index());
-        paths.dedup();
-        self.require_hard(paths)
+        let dependencies = self.ordered_dependencies(dependencies);
+        for dependency in dependencies.iter().rev() {
+            self.push_prerequisite(dependency.path, dependency.site, false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn require_hard(
@@ -410,6 +511,42 @@ impl<'a> ConstDeclarationSchedule<'a> {
         Ok(())
     }
 
+    fn dependency_order(&self, dependency: &RequiredDependency) -> ((u32, u32), usize) {
+        let Some(range) = dependency.site.and_then(|span| span.local().inline_range()) else {
+            // Extended and absent spans cannot be compared without their source
+            // owner. Stable sorting retains the producer's occurrence order.
+            return ((u32::MAX, u32::MAX), 0);
+        };
+        let order = self
+            .local_ids
+            .get(&dependency.path)
+            .copied()
+            .or_else(|| {
+                self.parameters
+                    .get(&dependency.path)
+                    .map(|slot| slot.declaration)
+            })
+            .or_else(|| {
+                self.fields
+                    .get(&dependency.path)
+                    .map(|slot| slot.declaration)
+            })
+            .map_or(usize::MAX, |id| id.index());
+        ((range.start(), range.end()), order)
+    }
+
+    fn ordered_dependencies<'b>(
+        &self,
+        dependencies: &'b [RequiredDependency],
+    ) -> Cow<'b, [RequiredDependency]> {
+        if dependencies.is_sorted_by_key(|dependency| self.dependency_order(dependency)) {
+            return Cow::Borrowed(dependencies);
+        }
+        let mut ordered = dependencies.to_vec();
+        ordered.sort_by_key(|dependency| self.dependency_order(dependency));
+        Cow::Owned(ordered)
+    }
+
     fn require_for_typing(
         &mut self,
         prerequisites: &[RequiredDependency],
@@ -418,7 +555,8 @@ impl<'a> ConstDeclarationSchedule<'a> {
             crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature,
         >,
     ) -> Result<(), InfrastructureFailure> {
-        for &RequiredDependency { path, site } in prerequisites.iter().rev() {
+        let prerequisites = self.ordered_dependencies(prerequisites);
+        for &RequiredDependency { path, site, .. } in prerequisites.iter().rev() {
             if !signatures.contains_key(&path) {
                 self.push_prerequisite(path, site, true)?;
             }
@@ -441,15 +579,14 @@ impl<'a> ConstDeclarationSchedule<'a> {
         let header = self.lanes.header(id, self.headers)?;
         match &header.kind {
             HeaderKind::Custom { .. } => {
-                if !self.nominal_shapes_ready[id.index()] {
+                if self.shape_states[id.index()] != Status::Complete {
                     self.stack.push(Visit::EnterShape(id));
                 }
             }
             HeaderKind::Function { signature, .. }
                 if contract_only && signature.evaluation == CallableEvaluation::Const =>
             {
-                self.stack
-                    .push(Visit::Step(id, DeclarationStep::RequireContract));
+                self.stack.push(Visit::EnterContract(id, site));
             }
             _ => self.stack.push(Visit::Enter(id, site)),
         }
@@ -467,8 +604,9 @@ impl<'a> ConstDeclarationSchedule<'a> {
     }
 
     pub(super) fn require(&mut self, dependencies: &[RequiredDependency]) {
+        let dependencies = self.ordered_dependencies(dependencies);
         // Imported implementations already finished during materialisation in the consumer.
-        for &RequiredDependency { path, site } in dependencies.iter().rev() {
+        for &RequiredDependency { path, site, .. } in dependencies.iter().rev() {
             if let Some(&id) = self.local_ids.get(&path) {
                 if self.states[id.index()] != Status::Complete {
                     self.stack.push(Visit::Enter(id, site));
@@ -476,7 +614,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
             } else if self.parameters.contains_key(&path) {
                 self.stack.push(Visit::EnterParameter(path, site));
             } else if self.fields.contains_key(&path) {
-                self.stack.push(Visit::EnterField(path));
+                self.stack.push(Visit::EnterField(path, site));
             }
         }
     }

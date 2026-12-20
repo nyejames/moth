@@ -52,6 +52,7 @@ pub(crate) fn visit_call_dependencies(
     visit(RequiredDependency {
         path: call.path,
         site,
+        header_const_body: false,
     })?;
     let Some(early) = scope.and_then(|s| s.shared.early_const_function_signatures.as_ref()) else {
         return ControlFlow::Continue(());
@@ -75,6 +76,7 @@ pub(crate) fn visit_call_dependencies(
                 visit(RequiredDependency {
                     path: parameter.id,
                     site,
+                    header_const_body: false,
                 })?;
             }
         }
@@ -179,6 +181,7 @@ fn visit_required_calls(
                 && visit(RequiredDependency {
                     path: owner,
                     site: view.span(),
+                    header_const_body: false,
                 })
                 .is_break()
             {

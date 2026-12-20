@@ -461,10 +461,31 @@ pub(crate) struct ConstSignaturePreparation {
     pub(crate) pending_defaults: FxHashMap<PathId, Option<ExprId>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RequiredFact {
+    Declaration(PathId),
+    Shape(PathId),
+    Contract(PathId),
+    Parameter(PathId),
+    Field(PathId),
+}
+
+impl RequiredFact {
+    pub(crate) fn path(self) -> PathId {
+        match self {
+            Self::Declaration(path)
+            | Self::Shape(path)
+            | Self::Contract(path)
+            | Self::Parameter(path)
+            | Self::Field(path) => path,
+        }
+    }
+}
+
 /// The ordered declaration prerequisites and active chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
     pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<RequiredDependency>>>,
-    pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
+    pub(crate) active: Vec<(RequiredFact, Option<SourceSpan>)>,
 }
 
 /// Shared state common to a scope and all its cloned children.

@@ -431,7 +431,7 @@ fn const_parameter_occurrences_keep_slot_indices_and_nested_requirements() {
             ("one", HeaderExpressionDemand::ConstParameter(0)),
             ("nested", HeaderExpressionDemand::Required),
             ("two", HeaderExpressionDemand::ConstParameter(2)),
-            ("body", HeaderExpressionDemand::Required),
+            ("body", HeaderExpressionDemand::ConstBody),
         ]
     );
 }

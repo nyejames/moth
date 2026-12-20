@@ -7,7 +7,7 @@
 use super::builder::{
     AstModuleEnvironmentBuilder, DeclarationPassLanes, field_definitions_from_declarations,
 };
-use super::const_declaration_schedule::{ConstDeclarationSchedule, DeclarationStep};
+use super::const_declaration_schedule::{ConstDeclarationSchedule, DeclarationStep, DefaultSlot};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationShell, DeclarationValue, NodeKind,
@@ -87,7 +87,6 @@ enum ConstantWalkScope {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberPass {
     Shape,
-    PrepareDefaults,
     Publish,
 }
 
@@ -662,6 +661,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     .map(|child| RequiredDependency {
                                         path: child.id,
                                         site: slot.member.span,
+                                        header_const_body: false,
                                     })
                                     .collect(),
                             };
@@ -740,25 +740,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         }
                         continue;
                     }
-                    if step == DeclarationStep::ResolveShape {
+                    if let DeclarationStep::PrepareFields(path) = step {
+                        self.prepare_scheduled_custom_field(
+                            header,
+                            schedule.field(path),
+                            string_table,
+                        )?;
+                    } else if step == DeclarationStep::ResolveShape {
                         self.complete_custom_members(
                             header,
                             Some(trait_environment),
                             MemberPass::Shape,
                             string_table,
                         )?;
-                    } else if members.has_field_defaults()
-                        && step != DeclarationStep::FinishDefaults
+                    } else if step != DeclarationStep::FinishDefaults
+                        && members.has_field_defaults()
                     {
-                        if !schedule.fields_prepared(declaration_id) {
-                            self.complete_custom_members(
-                                header,
-                                Some(trait_environment),
-                                MemberPass::PrepareDefaults,
-                                string_table,
-                            )?;
-                            schedule.mark_fields_prepared(declaration_id);
-                        }
                         if step == DeclarationStep::Resolve {
                             // An omitted slot may have been demanded early. The declaration root
                             // still visits every default, even on unconstructed variants.
@@ -780,6 +777,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                             .map(|field| RequiredDependency {
                                                 path: field.id,
                                                 site: field.span,
+                                                header_const_body: false,
                                             }),
                                     );
                                     Ok::<_, InfrastructureFailure>(())
@@ -809,9 +807,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 .resolved_function_signatures_by_path
                                 .contains_key(&header.declaration_path)
                             {
-                                let mut prerequisites =
+                                let prerequisites =
                                     self.unresolved_const_signature_type_dependencies(header)?;
-                                schedule.require_contract_prerequisites(&mut prerequisites)?;
+                                schedule.require_contract_prerequisites(&prerequisites)?;
                             }
                             continue;
                         }
@@ -1095,8 +1093,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<Vec<RequiredDependency>, ExpressionParseError> {
         self.has_const_functions = true;
         if self
-            .prepared_const_function_paths
-            .contains_key(&header.declaration_path)
+            .prepared_const_function_bodies
+            .local_prepared_const_body_index(
+                header.declaration_path,
+                &self.const_function_executables,
+            )
+            .is_some()
         {
             return Ok(Vec::new());
         }
@@ -1261,7 +1263,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if let Some(callees) = &reference_scope.declaration_const_callees {
             executable.declaration_callees = std::mem::take(&mut *callees.borrow_mut());
         }
-        executable.preparation_order = self.prepared_const_function_bodies.len();
+        executable.preparation_order = self.prepared_const_function_bodies.nodes.len();
         self.const_function_executables
             .borrow_mut()
             .insert(header.declaration_path, executable);
@@ -1270,11 +1272,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             span: header.name_span,
             scope: header.declaration_path,
         };
-        self.prepared_const_function_paths.insert(
-            header.declaration_path,
-            self.prepared_const_function_bodies.len(),
-        );
-        self.prepared_const_function_bodies.push(node);
+        self.prepared_const_function_bodies.nodes.push(node);
         increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
         Ok(dependencies)
     }
@@ -1397,13 +1395,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     ExpressionParseError::from(*error)
                                 }
                             })?;
-                            if pass != MemberPass::Shape {
-                                for (declaration, old) in declarations.iter_mut().zip(previous) {
-                                    if matches!(declaration.value, DeclarationValue::PendingDefault)
-                                        && matches!(old.value, DeclarationValue::Initializer(_) | DeclarationValue::Default(_)) {
-                                        declaration.value = old.value.clone();
-                                    }
+                            // A later shape pass must not discard a default completed in
+                            // the alias prefix or charge its execution a second time.
+                            for (declaration, old) in declarations.iter_mut().zip(previous) {
+                                if matches!(declaration.value, DeclarationValue::PendingDefault)
+                                    && matches!(old.value, DeclarationValue::Initializer(_) | DeclarationValue::Default(_)) {
+                                    declaration.value = old.value.clone();
                                 }
+                            }
+                            if pass != MemberPass::Shape {
                                 self.prepare_custom_field_defaults(
                                     fields,
                                     &mut declarations,
@@ -1616,6 +1616,75 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             declarations.push(declaration);
         }
         Ok(declarations)
+    }
+
+    fn prepare_scheduled_custom_field(
+        &mut self,
+        header: &Header,
+        slot: DefaultSlot<'_>,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let mut declaration = match slot.variant {
+            Some(tag) => {
+                self.choice_variant_shells_by_path[&slot.owner][tag].fields()[slot.index].clone()
+            }
+            None => self.resolved_struct_fields_by_path[&slot.owner][slot.index].clone(),
+        };
+        let owner = self.token_owner(header.tokens.source()).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Custom Type has no prepared source",
+            )
+        })?;
+        let range = owner.full_range().map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("invalid Custom Type source range: {error:?}"),
+            )
+        })?;
+        let source = AstCursor::from_source_tokens(&owner, range)?;
+        let scope = self
+            .environment_header_scope(header, strings)
+            .with_file_visibility(self.header_visibility(header)?)
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
+        let result = self.prepare_custom_field_defaults(
+            std::slice::from_ref(slot.member),
+            std::slice::from_mut(&mut declaration),
+            &source,
+            &scope,
+            strings,
+        );
+        drop(scope);
+        if let Err(error) = result {
+            return Err(match slot.variant {
+                Some(tag) => self.label_choice_payload_failure(
+                    error,
+                    self.choice_variant_shells_by_path[&slot.owner][tag].span,
+                ),
+                None => error,
+            });
+        }
+        let fields = match slot.variant {
+            None => Rc::make_mut(&mut self.resolved_struct_fields_by_path)
+                .get_mut(&slot.owner)
+                .unwrap(),
+            Some(tag) => {
+                let variants = Rc::make_mut(&mut self.choice_variant_shells_by_path)
+                    .get_mut(&slot.owner)
+                    .unwrap();
+                let ChoiceVariantPayload::Record { fields } = &mut variants[tag].payload else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "scheduled default belongs to a unit variant",
+                    )
+                    .into());
+                };
+                fields
+            }
+        };
+        fields[slot.index].value = declaration.value;
+        Ok(())
     }
 
     /// Type authored defaults once, only after their member types and callable shapes exist.

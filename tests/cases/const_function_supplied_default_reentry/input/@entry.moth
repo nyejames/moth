@@ -16,5 +16,12 @@ from_first #{ -> I32:
 }
 
 combined #I32 = choose()
+
+Box = (value I32 = make_box_default())
+make_box_default #{ -> I32:
+    return Box(value = 7).value
+}
+box #= Box()
+
 $runtime
-[:[observed]|[combined]]
+[:[observed]|[combined]|[box.value]]

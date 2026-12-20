@@ -1,0 +1,2 @@
+@model Box
+[:[Box(value = 1).value]]

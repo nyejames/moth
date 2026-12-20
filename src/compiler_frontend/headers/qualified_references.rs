@@ -41,14 +41,16 @@ pub enum HeaderExpressionDemand {
     Runtime,
     Required,
     ConstParameter(usize),
+    FieldDefault(usize),
+    ConstBody,
 }
 
 impl HeaderExpressionDemand {
     fn priority(self) -> u8 {
         match self {
             Self::Runtime => 0,
-            Self::Required => 1,
-            Self::ConstParameter(_) => 2,
+            Self::Required | Self::ConstBody => 1,
+            Self::ConstParameter(_) | Self::FieldDefault(_) => 2,
         }
     }
 }
@@ -552,8 +554,29 @@ pub(crate) fn push_const_required_expression_ranges(
         Ok::<_, InfrastructureFailure>(())
     })?;
 
-    let mut push = |range: TokenRange| {
-        ranges.push(HeaderExpressionRange::const_required(header_index, range));
+    if let HeaderKind::Custom { members, .. } = &header.kind {
+        let mut index = 0;
+        members.visit_definitions(header.declaration_path, None, &mut |_, syntax, _| {
+            for member in syntax.all_fields() {
+                if let Some(default) = member.default {
+                    ranges.push(HeaderExpressionRange {
+                        header_index,
+                        range: default.view(source)?.source_extent(),
+                        demand: HeaderExpressionDemand::FieldDefault(index),
+                    });
+                }
+                index += 1;
+            }
+            Ok::<_, InfrastructureFailure>(())
+        })?;
+    }
+
+    let mut push = |range: TokenRange, demand| {
+        ranges.push(HeaderExpressionRange {
+            header_index,
+            range,
+            demand,
+        });
     };
     match &header.kind {
         HeaderKind::Constant { declaration } => {
@@ -561,7 +584,7 @@ pub(crate) fn push_const_required_expression_ranges(
             // succeeds, but attached source-directive operands still fold during emission.
             if declaration.config_contract.is_none() {
                 if let Some(range) = declaration.initializer_range {
-                    push(range);
+                    push(range, HeaderExpressionDemand::Required);
                 } else if matches!(
                     header.synthetic_content_payload,
                     Some(SyntheticContentPayload::MothTemplate { .. })
@@ -569,7 +592,7 @@ pub(crate) fn push_const_required_expression_ranges(
                 {
                     // A Moth-template synthetic content constant keeps its body in
                     // `Header::tokens` while leaving the declaration initializer range empty.
-                    push(header.tokens);
+                    push(header.tokens, HeaderExpressionDemand::Required);
                 }
             }
         }
@@ -577,15 +600,14 @@ pub(crate) fn push_const_required_expression_ranges(
             // Const-template tokens cover the template head and body, including the top-level
             // compile-time fragments folded before body emission.
             if !header.tokens.is_empty() {
-                push(header.tokens);
+                push(header.tokens, HeaderExpressionDemand::Required);
             }
         }
         HeaderKind::Function { signature, .. } => {
-            // A const function body executes in the compiler. Its qualified provider selections
-            // and direct content-source paths are declaration-ordering dependencies exactly like
-            // a constant initializer, while an ordinary runtime body stays ordering-neutral.
+            // Keep const-body prerequisites distinct from declaration type and value facts.
+            // Ordinary runtime bodies stay ordering-neutral.
             if signature.evaluation == CallableEvaluation::Const && !header.tokens.is_empty() {
-                push(header.tokens);
+                push(header.tokens, HeaderExpressionDemand::ConstBody);
             }
         }
         HeaderKind::Custom { .. }
@@ -602,7 +624,7 @@ pub(crate) fn push_const_required_expression_ranges(
     // only typed expression operands contribute a range.
     for directive in &header.source_directives {
         if let Some(operand) = directive.operand.expression_range() {
-            push(operand);
+            push(operand, HeaderExpressionDemand::Required);
         }
     }
     Ok(())

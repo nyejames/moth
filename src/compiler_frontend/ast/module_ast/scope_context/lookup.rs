@@ -10,6 +10,7 @@
 //! (`builders`, `local_declarations`, `diagnostic_sinks`).
 
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, choices_control_flow, generics_traits_api, names_declarations, project_config,
@@ -587,15 +588,16 @@ impl ScopeContext {
             let active_positions: rustc_hash::FxHashMap<_, _> = active
                 .iter()
                 .enumerate()
-                .map(|(index, &(path, _))| (path, index))
+                .map(|(index, &(fact, _))| (fact, index))
                 .collect();
             let mut seen = rustc_hash::FxHashSet::default();
-            let mut remaining = vec![method];
-            while let Some(path) = remaining.pop() {
-                if !seen.insert(path) {
+            let mut remaining = vec![RequiredFact::Contract(method)];
+            while let Some(fact) = remaining.pop() {
+                if !seen.insert(fact) {
                     continue;
                 }
-                if let Some(&start) = active_positions.get(&path) {
+                let path = fact.path();
+                if let Some(&start) = active_positions.get(&fact) {
                     let mut diagnostic = project_config::circular_dependency(path, active[start].1);
                     // Keep the active suffix bounded while retaining the selected method site.
                     for &(_, site) in active[start + 1..]
@@ -611,7 +613,41 @@ impl ScopeContext {
                     ));
                 }
                 if let Some(prerequisites) = ordering.prerequisites.get(&path) {
-                    remaining.extend(prerequisites.iter().rev().map(|dependency| dependency.path));
+                    let is_function = |path| {
+                        self.top_level_declarations
+                            .get_by_path(&path)
+                            .is_some_and(|declaration| {
+                                matches!(
+                                    declaration.value,
+                                    DeclarationValue::Shell(DeclarationShell::Function { .. })
+                                )
+                            })
+                    };
+                    // An executable demand follows body calls transitively. Only a
+                    // contract or default's typing prerequisites request contracts.
+                    let contract_children = matches!(
+                        fact,
+                        RequiredFact::Contract(_)
+                            | RequiredFact::Parameter(_)
+                            | RequiredFact::Field(_)
+                    );
+                    remaining.extend(prerequisites.iter().rev().map(|dependency| {
+                        let target = dependency.path;
+                        if self.nominal_type_ids_by_path.contains_key(&target) {
+                            RequiredFact::Shape(target)
+                        } else if active_positions.contains_key(&RequiredFact::Parameter(target)) {
+                            RequiredFact::Parameter(target)
+                        } else if active_positions.contains_key(&RequiredFact::Field(target)) {
+                            RequiredFact::Field(target)
+                        } else if !dependency.header_const_body
+                            && contract_children
+                            && is_function(target)
+                        {
+                            RequiredFact::Contract(target)
+                        } else {
+                            RequiredFact::Declaration(target)
+                        }
+                    }));
                 }
             }
         }

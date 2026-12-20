@@ -1118,7 +1118,7 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
 
 #[test]
 fn pending_receiver_cycle_limits_active_suffix_in_order() {
-    use super::scope_context::ConstSignatureDependencyContext;
+    use super::scope_context::{ConstSignatureDependencyContext, RequiredFact};
     use crate::compiler_frontend::datatypes::ReceiverKey;
     use crate::compiler_frontend::headers::RequiredDependency;
     use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
@@ -1146,15 +1146,16 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
             let path = paths
                 .try_intern_portable_path(&format!("active_{index}"), &mut strings)
                 .expect("active path fits");
-            (path, Some(spans[index]))
+            (RequiredFact::Declaration(path), Some(spans[index]))
         })
         .collect();
     let mut prerequisites = FxHashMap::default();
     prerequisites.insert(
         method,
         vec![RequiredDependency {
-            path: active[1].0,
+            path: active[1].0.path(),
             site: Some(spans[23]),
+            header_const_body: false,
         }],
     );
     let signatures = EarlyConstFunctionSignatures::default();
@@ -1186,6 +1187,43 @@ fn pending_receiver_cycle_limits_active_suffix_in_order() {
         assert_eq!(diagnostic.label_span(index), Some(*span));
     }
     assert_eq!(diagnostic.label_span(16), Some(spans[22]));
+
+    use crate::compiler_frontend::tests::parse_support::{
+        assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+        parse_single_file_ast_diagnostic,
+    };
+    let mut source = String::from("make_default #{-> I32: return helper_0()}\n");
+    for index in 0..15 {
+        source.push_str(&format!(
+            "helper_{index} #{{-> I32: return helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    source.push_str(
+        "helper_15 #{-> I32: return select_value()}\n\
+         select_value #{value I32 = make_default() -> I32: return value}\n\
+         observed #I32 = select_value()\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let labels = ast_error_label_spans(cycle);
+    assert_eq!(
+        labels.len(),
+        crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+    );
+    let label_start = |index: usize| {
+        labels[index]
+            .expect("authored cycle site")
+            .local()
+            .inline_range()
+            .expect("short cycle site")
+            .start() as usize
+    };
+    assert_eq!(label_start(0), source.find("value I32").unwrap());
+    assert_eq!(label_start(1), source.find("select_value()").unwrap());
+    assert_eq!(label_start(2), source.find("helper_0()").unwrap());
+    assert_eq!(label_start(15), source.find("helper_13()").unwrap());
 }
 
 /// A scope's early const signature table is one live shared map, not a per-scope snapshot.

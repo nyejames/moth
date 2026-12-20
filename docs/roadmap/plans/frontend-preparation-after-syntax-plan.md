@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 1 in progress | Stage 3 reason split, required-fact stack and superseded storage | None | Finish auditing the Stage 3 prerequisite split and failed-fact propagation before Task 2 |
+| Task 1 closing | Cycle witness labels for omitted field and receiver paths | None | Reserve omitted-field declaration and omission sites in every cycle path, then start Task 2 with the acyclic capacity and `bridge` witnesses |
 
 ## Prerequisites and completion boundary
 
@@ -103,13 +103,13 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 - [x] Extend the existing supplied-default scenario and add the missing function-default D2 pair to the appropriate existing contract family. The supplied call through `make_default` must complete as `1`. Omitting that argument must report the real default cycle.
 - [x] Distinguish callable contract, body and individual default completion at their existing owners. Introduce only the fact keys needed by these consumers. A request for an already ready contract must not enter the declaration's unfinished default work.
-- [ ] Preserve body/default/slot reasons in `headers/constant_dependencies.rs` before its collectors merge references. Separate Stage 3 edges that are genuine type/value prerequisites from default-only or body-related prerequisites. Preserve structural provider/file edges, binding rules and same-file constant source order. Classify before target deduplication when one declaration occurs in both a capacity and a default.
+- [x] Preserve body/default/slot reasons in `headers/constant_dependencies.rs` before its collectors merge references. Separate Stage 3 edges that are genuine type/value prerequisites from default-only or body-related prerequisites. Preserve structural provider/file edges, binding rules and same-file constant source order. Classify before target deduplication when one declaration occurs in both a capacity and a default.
 - [x] Have typed call production retain call occurrence and omitted-slot demand. Replace path-only dependency collection where it loses necessary distinctions. Keep static const-body recursion checks, including uncalled bodies, separate from omission-dependent completion cycles.
 - [ ] Extend the current heap stack so required children finish or fail before a parent resumes. Cycle detection keys the active required fact, not just its enclosing declaration. Use stable authored order for the witness and report one cause per failed dependency group.
 - [x] Preserve validation of unused defaults and uncalled bodies at their owning checkpoint. Completing the supplied D2 path does not waive the default that was not used by that call.
 - [x] Complete required source calls in explicit body-local `#` bindings inside const functions before binding, including nested templates. Suspend the typed statement owner for missing executable prerequisites without restarting the body. Replace `const_call_in_const_body_local` only when earlier and later methods, unused declarations, real cycles and parameter rejection are covered.
 - [x] Use the same body readiness for slot defaults inside const functions. Cover required defaults in a slot loop with no iterations. Retire decorator-only obligations with the structural cutover. Replace `const_call_in_const_body_directive` only after preserving mandatory completion, including nested and unused declarations, for free functions and methods in both orders. Keep interpreted calls separate.
-- [ ] Delete superseded whole-declaration assumptions and duplicated dependency storage in the migrated path. Run genuine self/mutual/body/default-cycle controls and independent-error checks.
+- [x] Delete superseded whole-declaration assumptions and duplicated dependency storage in the migrated path. Run genuine self/mutual/body/default-cycle controls and independent-error checks.
 
 **Exit:** D2 is implemented through the shared owners. A required child cannot be parked as completed, and a failed fact never produces an unknown-name or not-constant cascade from every consumer.
 
@@ -119,7 +119,7 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 **Interfaces:** Receiver selection returns the selected callable identity and either its ready contract or the exact contract prerequisite with the authored call site. A suspended semantic consumer resumes at that same call before arguments are typed.
 
-- [ ] Establish the migrated acyclic capacity witness: `capacity_a -> calculate -> Point.size_b signature -> capacity_b` renders `2`. Changing only the call to `size_a` rejects the genuine cycle through `capacity_a`.
+- [ ] Establish the migrated acyclic capacity witness: `capacity_a -> calculate -> Point.size_b signature -> capacity_b` renders `2`. Changing only the call to `size_a` rejects the genuine cycle through `capacity_a`. Also cover the variant where `calculate` returns `bridge() + Point(1).size_b(items)` and `bridge #{-> I32: return capacity_b}`, which must render `4`. Before Task 1 it passed only because the `bridge` body edge sorted `capacity_b` first in Stage 3. Task 1 removes body edges from that sort, so the variant reports `MOTH-RULE-0047` until this task lands.
 - [ ] Inventory the live parser state at the missing-signature point. Reuse landed continuations where available. Retain only the frames, scopes, token positions, receiver expression and semantic scratch required by this consumer. Numeric deferral alone is insufficient because it already assumes a resolved signature.
 - [ ] Add the suspension/resumption boundary in the existing typed construction path. Release active mutable borrows before the scheduler runs. Resume the same consumer without restarting a body, reparsing prior operands, recursively invoking the declaration driver or parsing against an approximate signature.
 - [ ] Demand only the selected signature's exact type dependencies. Resolve a bound alias/capacity through its existing semantic owner. A nominal element's identity must not demand unrelated members or defaults. Keep lookup failure, readiness wait and diagnosed failure distinct.

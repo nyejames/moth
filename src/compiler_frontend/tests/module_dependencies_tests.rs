@@ -189,13 +189,14 @@ struct ConstDependencyCase {
 enum ExpectedOrder {
     /// Every non-start declaration, in exactly this order.
     Exact(&'static [&'static str]),
-    /// This declaration must sort first.
-    First(&'static str),
     /// The first declaration must sort before the second.
     Before(&'static str, &'static str),
+    /// The second declaration retains the first as a Stage 4 prerequisite.
+    Prerequisite(&'static str, &'static str),
+    NoPrerequisite(&'static str, &'static str),
 }
 
-/// A const-body spelling must never hide a real dependency edge, and a real edge must still order.
+/// A const-body spelling must never hide a retained prerequisite.
 ///
 /// WHAT: one row per spelling the const dependency graph must read: a later const function, a later
 ///       constant, a shadowing local, a loop binding, a multi-bind target, a named argument, a map
@@ -222,7 +223,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "}\n",
             "later_constant #I32 = 7\n",
         ),
-        order: &[ExpectedOrder::Exact(&["later_constant", "read_later"])],
+        order: &[
+            ExpectedOrder::Prerequisite("later_constant", "read_later"),
+            ExpectedOrder::Before("read_later", "later_constant"),
+        ],
     },
     ConstDependencyCase {
         what: "a body-local name must not create a dependency edge",
@@ -233,7 +237,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    return imports\n",
             "}\n",
         ),
-        order: &[ExpectedOrder::Exact(&["reader", "imports"])],
+        order: &[
+            ExpectedOrder::Exact(&["reader", "imports"]),
+            ExpectedOrder::NoPrerequisite("imports", "reader"),
+        ],
     },
     ConstDependencyCase {
         what: "a typed body-local name must not create a dependency edge",
@@ -244,7 +251,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    return imports\n",
             "}\n",
         ),
-        order: &[ExpectedOrder::Exact(&["reader", "imports"])],
+        order: &[
+            ExpectedOrder::Exact(&["reader", "imports"]),
+            ExpectedOrder::NoPrerequisite("imports", "reader"),
+        ],
     },
     ConstDependencyCase {
         what: "a loop binding must not create a dependency edge",
@@ -257,7 +267,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    return 0\n",
             "}\n",
         ),
-        order: &[ExpectedOrder::Exact(&["reader", "imports"])],
+        order: &[
+            ExpectedOrder::Exact(&["reader", "imports"]),
+            ExpectedOrder::NoPrerequisite("imports", "reader"),
+        ],
     },
     ConstDependencyCase {
         what: "a multi-bind target must not create a dependency edge",
@@ -268,7 +281,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "    return imports + other\n",
             "}\n",
         ),
-        order: &[ExpectedOrder::Exact(&["reader", "imports"])],
+        order: &[
+            ExpectedOrder::Exact(&["reader", "imports"]),
+            ExpectedOrder::NoPrerequisite("imports", "reader"),
+        ],
     },
     ConstDependencyCase {
         what: "a named argument must not hide a constant reference",
@@ -282,8 +298,8 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "a #I32 = 1\n",
         ),
         order: &[
-            ExpectedOrder::Before("a", "use_name"),
-            ExpectedOrder::Before("sum", "use_name"),
+            ExpectedOrder::Prerequisite("a", "use_name"),
+            ExpectedOrder::Prerequisite("sum", "use_name"),
         ],
     },
     ConstDependencyCase {
@@ -296,7 +312,7 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "}\n",
             "x #I32 = 1\n",
         ),
-        order: &[ExpectedOrder::Exact(&["x", "holder"])],
+        order: &[ExpectedOrder::Prerequisite("x", "holder")],
     },
     ConstDependencyCase {
         what: "map entry spellings must not hide constant references",
@@ -308,10 +324,7 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "a #I32 = 1\n",
             "b #I32 = 2\n",
         ),
-        order: &[
-            ExpectedOrder::First("a"),
-            ExpectedOrder::Before("a", "map_user"),
-        ],
+        order: &[ExpectedOrder::Prerequisite("a", "map_user")],
     },
     ConstDependencyCase {
         what: "a renamed payload field must not create a dependency edge",
@@ -327,7 +340,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "}\n",
             "value #I32 = 1\n",
         ),
-        order: &[ExpectedOrder::Before("holder", "value")],
+        order: &[
+            ExpectedOrder::Before("holder", "value"),
+            ExpectedOrder::NoPrerequisite("value", "holder"),
+        ],
     },
     ConstDependencyCase {
         what: "a guard argument must remain a dependency reference",
@@ -347,8 +363,8 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "}\n",
         ),
         order: &[
-            ExpectedOrder::Before("threshold", "holder"),
-            ExpectedOrder::Before("positive", "holder"),
+            ExpectedOrder::Prerequisite("threshold", "holder"),
+            ExpectedOrder::Prerequisite("positive", "holder"),
         ],
     },
     ConstDependencyCase {
@@ -360,7 +376,10 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
             "}\n",
             "later #I32 = 2\n",
         ),
-        order: &[ExpectedOrder::Exact(&["later", "bridge", "first"])],
+        order: &[
+            ExpectedOrder::Prerequisite("later", "bridge"),
+            ExpectedOrder::Before("bridge", "first"),
+        ],
     },
 ];
 
@@ -394,6 +413,20 @@ fn const_parameter_defaults_keep_slot_prerequisites_separate_from_callable_edges
     let capacity = header("capacity").declaration_path;
     let make_default = header("make_default").declaration_path;
 
+    for fact in [
+        OrderingFact::TypeValue,
+        OrderingFact::ConstBody,
+        OrderingFact::ParameterDefault(items_slot),
+    ] {
+        assert!(
+            select
+                .local_ordering_hints
+                .iter()
+                .any(|hint| hint.path() == capacity && hint.fact() == fact),
+            "the capacity, body and default occurrences retain their distinct owners"
+        );
+    }
+
     let sorted = resolve_module_dependencies(
         headers,
         &ContentSourceTargets::empty(),
@@ -412,6 +445,57 @@ fn const_parameter_defaults_keep_slot_prerequisites_separate_from_callable_edges
     assert!(has(value_slot, make_default));
     assert!(!has(select_path, make_default));
     assert!(has(make_default, select_path));
+}
+
+#[test]
+fn field_defaults_retain_bare_qualified_and_namespace_prerequisites() {
+    let (headers, mut string_table, mut path_fork) = parse_module_headers(
+        &[
+            ("src/@entry.moth", "@shapes ShapeBox\n"),
+            (
+                "src/shapes.moth",
+                "@numbers as data\n\
+                 Point = (value I32)\n\
+                 ShapeBox = (first I32 = later.value, second I32 = @shapes later.value, third I32 = data.shared)\n\
+                 later #= Point(7)\n",
+            ),
+            ("src/numbers.moth", "shared #I32 = 8\n"),
+        ],
+        "src/@entry.moth",
+    );
+    let header = |name| {
+        headers
+            .headers
+            .iter()
+            .find(|header| header_name(header, &string_table, &path_fork) == name)
+            .expect("expected declaration")
+    };
+    let HeaderKind::Custom { members, .. } = &header("ShapeBox").kind else {
+        panic!("expected Custom Type");
+    };
+    let fields: Vec<_> = members.fields.iter().map(|field| field.id).collect();
+    let later = header("later").declaration_path;
+    let shared = header("shared").declaration_path;
+
+    let sorted = resolve_module_dependencies(
+        headers,
+        &ContentSourceTargets::empty(),
+        &mut string_table,
+        &mut path_fork,
+    )
+    .expect("field defaults must retain independent prerequisites");
+    let prerequisites = sorted
+        .module_symbols
+        .const_declaration_prerequisites
+        .as_ref()
+        .expect("expected default prerequisites");
+    for (field, target) in [(fields[0], later), (fields[1], later), (fields[2], shared)] {
+        assert!(
+            prerequisites
+                .get(&field)
+                .is_some_and(|edges| edges.iter().any(|edge| edge.path == target))
+        );
+    }
 }
 
 #[test]
@@ -449,17 +533,36 @@ fn const_declaration_dependencies_order_by_the_declaration_graph() {
                     "{}",
                     case.what
                 ),
-                ExpectedOrder::First(first) => assert_eq!(
-                    order.first().map(String::as_str),
-                    Some(*first),
-                    "{}: {order:?}",
-                    case.what
-                ),
                 ExpectedOrder::Before(first, second) => assert!(
                     position(first) < position(second),
                     "{}: {first} must sort before {second}: {order:?}",
                     case.what
                 ),
+                ExpectedOrder::Prerequisite(target, owner)
+                | ExpectedOrder::NoPrerequisite(target, owner) => {
+                    let path = |name: &str| {
+                        sorted
+                            .headers
+                            .iter()
+                            .find(|header| header_name(header, &string_table, &path_fork) == name)
+                            .expect("expected dependency declaration")
+                            .declaration_path
+                    };
+                    let prerequisites = sorted
+                        .module_symbols
+                        .const_declaration_prerequisites
+                        .as_ref()
+                        .expect("expected retained prerequisites");
+                    let retained = prerequisites
+                        .get(&path(owner))
+                        .is_some_and(|edges| edges.iter().any(|edge| edge.path == path(target)));
+                    let expected = matches!(expectation, ExpectedOrder::Prerequisite(..));
+                    assert_eq!(
+                        retained, expected,
+                        "{}: unexpected prerequisite {owner} -> {target}",
+                        case.what
+                    );
+                }
             }
         }
     }
@@ -1939,7 +2042,7 @@ fn const_parameter_content_and_qualified_references_keep_slot_ownership() {
 }
 
 #[test]
-fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
+fn content_value_in_parameter_and_field_defaults_keeps_prerequisites() {
     let (headers, content_source_targets, mut string_table, mut path_fork) =
         parse_module_headers_with_content_sources(
             &[(
@@ -1966,7 +2069,15 @@ fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
 
     let render_index =
         sorted_header_index(&sorted, "@entry.moth/render", &string_table, &path_fork);
-    let card_index = sorted_header_index(&sorted, "@entry.moth/Card", &string_table, &path_fork);
+    let card = sorted
+        .headers
+        .iter()
+        .find(|header| header_name(header, &string_table, &path_fork) == "Card")
+        .expect("expected Card");
+    let HeaderKind::Custom { members, .. } = &card.kind else {
+        panic!("expected Custom Type");
+    };
+    let field = members.fields[0].id;
     let intro_content_index =
         sorted_header_index(&sorted, "docs/intro.mtf/content", &string_table, &path_fork);
     let notice_content_index = sorted_header_index(
@@ -1975,14 +2086,20 @@ fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
         &string_table,
         &path_fork,
     );
+    let notice = sorted.headers[notice_content_index].declaration_path;
 
     assert!(
         intro_content_index < render_index,
         "the parameter default's content constant must sort before the function that folds it"
     );
     assert!(
-        notice_content_index < card_index,
-        "the field default's content constant must sort before the struct that folds it"
+        sorted
+            .module_symbols
+            .const_declaration_prerequisites
+            .as_ref()
+            .and_then(|prerequisites| prerequisites.get(&field))
+            .is_some_and(|edges| edges.iter().any(|edge| edge.path == notice)),
+        "the field default retains its content prerequisite under the field"
     );
 }
 

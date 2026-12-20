@@ -118,6 +118,64 @@ fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
 }
 
 #[test]
+fn pending_receiver_cycle_tracks_the_required_callable_body() {
+    let source = "Point = (value I32)\n\
+        capacity_a #I32 = calculate()\n\
+        capacity_b #I32 = calculate()\n\
+        calculate #{-> I32:\n\
+            items [2 I32] = [1, 2]\n\
+            return Point(1).size_b(items)\n\
+        }\n\
+        size_a #{this Point, items [capacity_a I32] -> I32: return items.length()}\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "calculate()", 9);
+
+    let indirect = source.replace(
+        "capacity_b #I32 = calculate()",
+        "capacity_b #I32 = bridge()\nbridge #{-> I32: return calculate()}",
+    );
+    let failure = parse_single_file_ast_diagnostic(&indirect);
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+
+    let method_body = source
+        .replace("capacity_b #I32 = calculate()", "capacity_b #I32 = 2")
+        .replace(
+            "size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}",
+            "size_b #{this Point, items [capacity_b I32] -> I32: return calculate()}",
+        );
+    let failure = parse_single_file_ast_diagnostic(&method_body);
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+}
+
+#[test]
+fn default_prerequisite_uses_its_owner_exact_shape() {
+    let source = "width #I32 = 2\n\
+        input #[2 U16] = [65535]\n\
+        Buffer = (items [width U16], score I32 = answer)\n\
+        answer #I32 = Buffer(items = input, score = 7).score\n\
+        values #[I32] = [answer]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[7]);
+}
+
+#[test]
+fn custom_default_completes_once_across_alias_prefix() {
+    let source = "width #I32 = 2\n\
+        seed #{-> I32: return 1}\n\
+        Holder = (n I32 = seed())\n\
+        Words as [width I32]\n\
+        values #[I32] = [1]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1]);
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
 fn typed_slot_defaults_complete_once_before_application() {
     for method_first in [false, true] {
         let method = "number #{this Record -> I32: return this.value}\n";
@@ -195,11 +253,32 @@ fn a_default_call_needs_its_exact_signature_before_operand_typing() {
         "MOTH-RULE-0053",
         Some("compile_time_evaluation_error.divide_by_zero"),
     );
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "// 0", 2);
+    let primary = ast_error_primary_span(diagnostic)
+        .expect("authored diagnostic span")
+        .local()
+        .inline_range()
+        .expect("short span");
+    let second_capacity = source.find("capacity_c #I32 = 2 // 0").unwrap();
+    assert_eq!(
+        primary.start() as usize,
+        second_capacity + "capacity_c #I32 = 2 ".len()
+    );
+    assert_eq!(primary.end(), primary.start() + 2);
 }
 
 #[test]
 fn omitted_parameter_cycle_labels_the_intermediate_call() {
+    let reordered = "make_default #{-> I32: return select_value()}\n\
+        select_value #{value I32 = make_default() -> I32: return value}\n\
+        observed #I32 = select_value()\n";
+    let failure = parse_single_file_ast_diagnostic(reordered);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 2);
+    assert_inline_span_at_marker(labels[0], reordered, "value I32", 5);
+    assert_inline_span_at_marker(labels[1], reordered, "select_value()", 12);
+
     let source = "select_value #{first I32 = select_value(first = 1),\n    second I32 = select_value(second = 2) -> I32: return first}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
@@ -211,9 +290,10 @@ fn omitted_parameter_cycle_labels_the_intermediate_call() {
         12,
     );
     let labels = ast_error_label_spans(diagnostic);
-    assert_eq!(labels.len(), 2);
+    assert_eq!(labels.len(), 3);
     assert_inline_span_at_marker(labels[0], source, "first I32", 5);
-    assert_inline_span_at_marker(labels[1], source, "select_value(first", 12);
+    assert_inline_span_at_marker(labels[1], source, "second I32", 6);
+    assert_inline_span_at_marker(labels[2], source, "select_value(first", 12);
 
     let source = "select_value #{value I32 = make_default() -> I32: return value}\n\
         make_default #{-> I32: return middle()}\n\
@@ -255,6 +335,27 @@ fn omitted_parameter_cycle_labels_the_intermediate_call() {
     let labels = ast_error_label_spans(diagnostic);
     assert_eq!(labels.len(), 2);
     assert_inline_span_at_marker(labels[1], source, "seed +", 4);
+
+    // Extended span table indices are not source offsets. The first authored
+    // requirement is right(), although left is declared first.
+    let wide_order = format!(
+        "choose #{{value I32 = {}right() + left() -> I32: return value}}\n\
+         left #{{-> I32: return choose()}}\n\
+         right #{{-> I32: return choose()}}\n",
+        " ".repeat(1 << 22)
+    );
+    let failure = parse_single_file_ast_diagnostic(&wide_order);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let primary = ast_error_primary_span(diagnostic);
+    // Keep every earlier token's span unchanged while breaking only left's cycle.
+    let right_only = wide_order.replace(
+        "left #{-> I32: return choose()}",
+        "left #{-> I32: return otherx()}",
+    ) + "otherx #{-> I32: return 1}\n";
+    let control = parse_single_file_ast_diagnostic(&right_only);
+    let control_diagnostic = assert_ast_diagnostic(&control, "MOTH-RULE-0033", None);
+    assert_eq!(primary, ast_error_primary_span(control_diagnostic));
 }
 
 #[test]
