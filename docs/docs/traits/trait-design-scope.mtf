@@ -1,21 +1,17 @@
-Moth traits stay static. They name behaviour before runtime begins and stay out of the type system as runtime values.
+Moth checks field and method requirements at compile time.
 
 ### Static model
 
-Ordinary traits appear in declarations, conformance declarations,
-incompatibilities and generic limits. Use the builtin `ANY` only as a
-generic limit.
+Use a trait as a named generic limit or directly in a required shared
+or mutable parameter of an ordinary free function. Each direct occurrence
+introduces a new anonymous generic parameter. Neither `{}` nor a numeric
+family can appear directly. A named generic can link positions or name a
+result determined by the caller's receiving type.
 
-Trait names are invalid as ordinary:
-
-- variables
-- parameters
-- fields
-- returns
-- collection elements
-- map types
-- variant payloads
-- alias targets
+Direct trait syntax excludes defaulted inputs, receiver methods, callbacks,
+trait requirements, const functions, foreign signatures, success and error
+results, fields, payloads and nested types. A trait cannot be a local value
+type, alias target, applied argument or opaque result.
 
 Use a generic limit for static reuse. Use a Custom Type with variants for
 runtime heterogeneity.
@@ -45,12 +41,11 @@ runtime heterogeneity.
 - trait aliases and composition
 - generic traits and generic methods
 - blanket, conditional, negative or specialised conformance
-- structural conformance
+- marker traits, explicit claims and user-defined incompatibilities
 - dynamic trait values and trait objects
 - downcasting and reflection
 - output coercion
 - operator integration
-- automatic conformance to user traits, including for primitive types
 - derive-style hashing, ordering, formatting, iteration or serialization families
 
 ### Concepts related to trait design scope

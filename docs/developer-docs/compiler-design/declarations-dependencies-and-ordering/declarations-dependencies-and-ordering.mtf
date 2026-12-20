@@ -8,9 +8,9 @@ Header work finds that shape **once**. Later stages bind and consume retained sy
 
 From located tokens, syntax preparation extracts **shells**:
 
-- declaration shells for constants, functions, Custom Types, aliases, traits and conformances
+- declaration shells for constants, functions, Custom Types, aliases, traits and reusable generics
 - dependency shells, direct selections and aliases
-- const-template, entry-root body and trait-incompatibility shells
+- const-template and entry-root body shells
 - entry-root activity and fragment-placement metadata
 - structural provider references and structural file references for the graph
 - retained runs of independently attached source directives with unique names, `$config` input contracts, per-item `$export` visibility and `$doc`/`$todo` operand ranges
@@ -109,7 +109,7 @@ Edges include facts AST needs before linear consumption:
 - local explicit constant type references
 - fixed collection capacities that use local constants
 - local constant initializer references
-- local trait and conformance ordering where required
+- local trait and generic limit ordering where required
 
 **Function-body references do not create ordering edges.** Bodies may call functions declared later in the file. Only the top-level shape needs a stable process order.
 

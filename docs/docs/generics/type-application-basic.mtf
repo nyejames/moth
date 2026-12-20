@@ -4,7 +4,7 @@ In a type annotation, `of` supplies the types in that same order.
 ### One argument
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Box of A = (
         value A,
     )
@@ -18,8 +18,8 @@ would leave the constructor without a receiving type.
 ### Several arguments
 
 [codeblock, $code "moth":
-    First = ANY
-    Second = ANY
+    First = {}
+    Second = {}
     Pair of First, Second = (
         first First,
         second Second,

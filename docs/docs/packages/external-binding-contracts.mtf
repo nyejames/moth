@@ -1,4 +1,4 @@
-External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript files.
+External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript and scalar WAT files. See @../progress/packages-and-builders/ (package progress) for current support.
 
 Foreign bindings include native Rust host bindings
 through Lappet, browser-only JavaScript bindings and Wasm bindings. User-owned
@@ -202,6 +202,29 @@ thrown by the export into builtin `Error` values with code `0`. Their message
 uses a truthy `message` property or stringifies the thrown value, including
 `null` and `undefined`. Implicit numeric failure cannot recover from unexpected foreign exceptions
 or violations of the declared value contract.
+
+### Scalar WAT dependencies
+
+An annotated `.wat` dependency supplies one core Wasm module. Put a
+`@moth.sig` comment immediately before a function with an inline export
+or its explicit function export. Use the same concrete signature grammar
+as JavaScript. Moth validates the assembled module, actual export type,
+imports and target capabilities before the builder loads the asset.
+
+The scalar profile covers `I32`, `U32`, `I64`, `U64`, `F32` and `F64`.
+Signedness comes from the signature. A machine carrier alone never
+authorises another type, a memory layout or an error channel. The profile
+does not permit an authored start function, arbitrary host dependencies,
+WAT constants or generic annotations.
+
+### Trusted Core bindings
+
+Compiler registration can relate scalar parameters and results using
+one closed numeric limit per parameter. Ordinary source inference fixes
+the concrete instance. Registration must supply an unambiguous implementation
+and a validated adapter for the target. Failure and access contracts remain
+the same across targets. A file annotation cannot grant itself trust or
+change a public generic signature. See @./core/math/ (Core math).
 
 ### Wasm components
 

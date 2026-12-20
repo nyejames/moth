@@ -38,11 +38,12 @@ The directive can mark a function, Custom Type, transparent type alias,
 trait or compile-time `#` constant. The `#` marker controls when a constant is
 evaluated, not whether it is public.
 
-Runtime bindings, mutable bindings, executable statements, templates, page
-fragments, trait conformances and incompatibilities cannot be exported.
-A reusable generic such as `Item = ANY` also stays file-private. Exporting
+Runtime bindings, mutable bindings, executable statements, templates and page
+fragments cannot be exported.
+A reusable generic such as `Item = {}` also stays file-private. Exporting
 a generic function or Custom Type publishes its parameters and their
-limits. Any user trait used as a public limit must be accessible.
+limits. Any trait used as a public limit, including a direct input,
+must be accessible. Matching needs no separate export.
 Receiver methods are exposed through their public receiver type, not exported
 independently. A routed receiver type carries its methods for callers.
 
@@ -216,7 +217,7 @@ turn a type into a value-style name. See
 
 An exported signature must not expose private types, inaccessible trait requirements or project-private context. Exported functions and public receiver methods also need closed error contracts: implicit built-in failures must be handled or delivered through an explicit built-in `Error!` result. A custom error result needs local recovery or explicit mapping. The same rules apply to re-exports and routed publications.
 
-A named public Custom Type carries the hidden identities of its declared anonymous children. Exported anonymous constants and re-exports retain their defining identity. These are reachable parts of the public value contract, not independently authored public type names. Their inclusion does not expose an unrelated private named type or permit a hidden type as an independent signature or conformance. See @../custom-types/#anonymous-custom-types (Anonymous custom types).
+A named public Custom Type carries the hidden identities of its declared anonymous children. Exported anonymous constants and re-exports retain their defining identity. These are reachable parts of the public value contract, not independently authored public type names. Their inclusion does not expose an unrelated private named type or permit a hidden type as an independent signature type. See @../custom-types/#anonymous-custom-types (Anonymous custom types).
 
 See @../functions/#returns-and-multiple-values (Returns and multiple values) and @../errors/#propagation (Error propagation) for error handling.
 

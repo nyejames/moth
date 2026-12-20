@@ -9,20 +9,25 @@ A receiver method aligns with the parameters of its Custom Type.
         display {This -> String},
     }
 
-    Item = ANY
+    Item = {}
     Number = NUMERIC
     Textual = DISPLAY_TEXT
 ]
 
-`ANY` accepts every eligible generic argument. `NUMERIC` names a closed
+`{}` accepts every eligible generic argument. `NUMERIC` names a closed
 numeric family. `DISPLAY_TEXT` requires conformance to the visible trait.
 See @#generic-limits (Generic limits) for the operations each permits.
 
-Write a single limit name after `=`. Lists, `and`, `or` and expressions
-cannot combine or compute limits. Omitting the limit never implies `ANY`.
+Write one limit after `=`. Lists, `and`, `or` and expressions
+cannot combine or compute limits. An omitted limit is invalid.
 A generic declaration has no runtime value or folded constant. It cannot
 use `#=` or `~=`, be reassigned or supply the target of an alias.
 Neither `type` nor `Type` has a special meaning here.
+
+An empty requirement list, including one containing only comments, is
+unrestricted. A nonempty list declares a trait. Parentheses declare a
+Custom Type in `Box = ()`. In a callback slot, `{}` still means a
+zero-input signature.
 
 Moth resolves the limit before checking the declaration's `PascalCase`
 name and the ordinary no-shadowing rules. A visible value on the right of
@@ -32,8 +37,8 @@ make it a generic.
 ### Function parameters
 
 [codeblock, $code "moth":
-    Item = ANY
-    Other = ANY
+    Item = {}
+    Other = {}
 
     identity {
         value Item -> Item
@@ -82,11 +87,31 @@ A generic function can declare `-> !`. Its contract stays exact after
 specialisation. Exported callables without an error slot must discharge
 implicit failure. See @../functions/#returns-and-multiple-values (Returns and multiple values).
 
+### Direct trait inputs
+
+[codeblock, $code "moth":
+    render_both {
+        left DISPLAY_TEXT, right DISPLAY_TEXT -> String
+    :
+        return [..left.display(), ..right.display()]
+    }
+]
+
+Using `DISPLAY_TEXT` from above, each argument must supply `display`.
+They can have different types. Each direct occurrence gets its own
+parameter in signature order. It has no name for use in the body.
+To link inputs or a result, repeat a named generic such as `Textual`.
+A named result-only generic needs a concrete receiving context.
+
+Only required shared or mutable inputs of ordinary free functions allow
+this shorthand. See @../traits/#trait-design-scope (Trait design scope)
+for excluded positions. The same visibility rules apply to both forms.
+
 ### Custom Type parameters
 
 [codeblock, $code "moth":
-    First = ANY
-    Second = ANY
+    First = {}
+    Second = {}
 
     Pair of First, Second = (
         first First,
@@ -110,7 +135,7 @@ Declare generics at the top level of a `.moth` file that permits declarations,
 including a module or package facade. Configuration, templates and executable
 scopes cannot declare them. They are visible throughout
 their file, regardless of order. A good place for a single-use declaration
-is immediately above its consumer. Each file may declare its own `Item = ANY`.
+is immediately above its consumer. Each file may declare its own `Item = {}`.
 
 A reusable generic cannot be imported, exported, re-exported or selected
 through a namespace, even within one module. A public declaration exposes
@@ -120,7 +145,7 @@ public at its owner. See @../traits/#generic-trait-bounds (Generic trait limits)
 For example, the facade `helpers/@mod.moth` publishes `identity`.
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
 
     $export
     identity {

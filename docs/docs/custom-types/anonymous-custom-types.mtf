@@ -194,7 +194,7 @@ imports, aliases and re-exports. Eligible whole constants can become runtime
 values. See @../constants/#constant-custom-values (Constant Custom Type values).
 
 These boundaries introduce no spelling for an independently authored hidden
-parameter type, result type, alias or trait-conformance target. Anonymous
+parameter type, result type or alias. Anonymous
 types have no directly attached methods.
 
 A hidden value cannot independently determine a collection or map element type,
@@ -215,7 +215,7 @@ specialisation. Corresponding children of `Envelope of String` and
 are concrete.
 
 [codeblock, $code "moth":
-    T = ANY
+    T = {}
     Envelope of T = (
         payload = (
             value T,

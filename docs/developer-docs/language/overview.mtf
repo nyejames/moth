@@ -187,9 +187,9 @@ project-structure references. Root file roles are fixed at `@mod.moth`,
 - `docs/docs/generics/generic-instances.mtf`
 - `docs/docs/generics/generic-limits.mtf`
 
-Generic declarations bind one named limit with `=`. The generic references
-own file privacy, parameter identity and application. Traits owns the exact
-builtin `ANY` and the boundary between universal and explicit conformance.
+The generic references own file-private names, empty limits (`Item = {}`),
+direct trait input slots, parameter identity and application. Traits owns
+structural matching, forwarding and conversion conflicts.
 
 ### Traits
 
@@ -197,7 +197,7 @@ builtin `ANY` and the boundary between universal and explicit conformance.
 - `docs/docs/traits/trait-requirements.mtf`
 - `docs/docs/traits/conformance.mtf`
 - `docs/docs/traits/generic-trait-bounds.mtf`
-- `docs/docs/traits/trait-incompatibility.mtf`
+- `docs/docs/traits/conversion-conflicts.mtf`
 - `docs/docs/traits/core-cast-traits.mtf`
 - `docs/docs/traits/trait-design-scope.mtf`
 

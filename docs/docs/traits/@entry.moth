@@ -6,13 +6,14 @@
 @conformance-basic content as conformance_basic
 @generic-trait-bounds content as generic_trait_bounds
 @generic-trait-bounds-basic content as generic_trait_bounds_basic
-@trait-incompatibility content as trait_incompatibility
-@trait-incompatibility-basic content as trait_incompatibility_basic
+@conversion-conflicts content as conversion_conflicts
+@conversion-conflicts-basic content as conversion_conflicts_basic
 @core-cast-traits content as core_cast_traits
 @core-cast-traits-basic content as core_cast_traits_basic
 @trait-design-scope content as trait_design_scope
 @trait-design-scope-basic content as trait_design_scope_basic
 @docs_styles navbar,
+    codeblock,
     section,
     language_theme_head,
     doc_level,
@@ -22,7 +23,7 @@
     sidebar_id
 
 [in title:["Traits"]]
-[in description:["Static trait contracts, explicit conformance and generic limits in Moth."]]
+[in description:["Static trait contracts, structural matching and generic limits in Moth."]]
 [in head:[language_theme_head]]
 
 [:[navbar]]
@@ -31,16 +32,57 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits
 
-    A trait names a set of methods. A type declares that it provides those
-    methods with `must`. A generic function can then use the trait as a
-    @#generic-trait-bounds (limit) and call those methods on its argument.
-    Moth checks each concrete argument type at compile time.
+    See the @../progress/ (progress matrix) for current compiler support.
 
-    Every eligible generic argument satisfies the builtin trait `ANY`.
-    This is the only trait with universal implicit conformance.
+    A trait describes the members a function needs. A type can meet that
+    contract even if its author has never imported the trait. Two types
+    with the same members still have distinct identities.
 
-    The @#core-cast-traits (core cast traits) use the same mechanism to let
-    `cast` convert a Custom Type to a builtin type.
+    [codeblock, $code "moth":
+        POSITIONED = {
+            position Position,
+        }
+
+        Position = (x F64, y F64)
+        Unit = (position Position, speed F64)
+
+        move_to {
+            entity ~POSITIONED,
+            destination Position
+        :
+            ~entity.position = destination
+        }
+    ]
+
+    `Unit` qualifies because every value has a `position` field of exactly
+    the required type. A field in a variant payload or a method returning
+    a position cannot supply it. The `~` on the parameter permits the
+    write. A shared parameter permits reads only.
+
+    Builtin methods qualify by their public signatures. Maps and collections
+    use `length()` in V1. A fixed collection can fail on `push`, so it
+    cannot satisfy a requirement for a growable collection's infallible
+    `push`. A custom method called `clear` promises only what its contract
+    says. Its name grants no builtin storage or cleanup behaviour.
+
+    Each direct trait input introduces an independent type. Use a named
+    generic such as `Entity = POSITIONED` to require two inputs or an input
+    and its result to share one type. Write `Item = {}` for an unrestricted
+    generic. V1 has no marker traits or explicit conformance declarations.
+
+    Direct trait names are limited to required inputs of ordinary free
+    functions. They cannot stand for results, errors, fields, nested types,
+    callback inputs, trait method parameters or extra receiver method
+    parameters. Defaulted, const and foreign inputs also need their ordinary
+    declared types. Traits have no runtime values. Use a Custom Type with
+    variants to return different kinds of values.
+
+    Exact conversion methods enable explicit `cast`. A type cannot
+    offer both `to_string` and `try_to_string` with the recognised
+    signatures for the same target. The compiler rejects a conflict as soon
+    as it knows both signatures, even if the program never casts the value.
+    For a generic type that can happen when you supply its type arguments.
+    Ordinary traits can overlap freely.
 ]
 
 [section:
@@ -85,11 +127,11 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [in key:trait-incompatibility]
-        [in title:Trait incompatibility]
-        [in advanced:[trait_incompatibility]]
+        [in key:conversion-conflicts]
+        [in title:Conversion conflicts]
+        [in advanced:[conversion_conflicts]]
 
-        [trait_incompatibility_basic]
+        [conversion_conflicts_basic]
     ]
 ]
 

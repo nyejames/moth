@@ -1,4 +1,5 @@
-Trait requirements describe the methods a conforming type must have. The receiver has a special name.
+A field requirement such as `text String` asks for a field on every value.
+A method requirement gives a signature without a body.
 
 ### `This` means the implementing type
 
@@ -8,7 +9,7 @@ Trait requirements describe the methods a conforming type must have. The receive
     }
 ]
 
-`This` is a placeholder for whatever type later declares conformance.
+`This` is a placeholder for the type being checked.
 
 ### Mutable receiver
 

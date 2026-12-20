@@ -123,7 +123,7 @@ never receives a runtime body.
   `return`, or through `break` or `continue` when it is inside a loop.
 - A const function can receive, store and return an existing constant map.
   Its body cannot construct a map, including in a local constant or a record
-  field, and cannot use a map operation such as `length`.
+  field, and cannot use a map operation such as `length()`.
 - A call in an ordinary function is folded during compilation. A call that
   cannot be evaluated is a source error rather than a runtime fallback.
 - Invalid const operations and unresolved runtime arguments report the source
@@ -283,7 +283,7 @@ Declare a reusable generic at file level. Its first use in a function's
 signature introduces a parameter for that function.
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
 
     identity {
         value A -> A
@@ -292,7 +292,9 @@ signature introduces a parameter for that function.
     }
 ]
 
-Generic inference and limits are documented by @../generics (Generics).
+A required parameter of an ordinary free function can also use a trait
+directly. Each occurrence introduces an independent parameter. See
+@../generics/#generic-declarations (Generic declarations) for both forms.
 
 ### Function values
 

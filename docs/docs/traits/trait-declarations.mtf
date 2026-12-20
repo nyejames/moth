@@ -1,48 +1,23 @@
-A trait names a contract that types can promise to meet. Write its
-`UPPER_CASE` name at the top level, then `=` and a comma-separated list
-of method signatures in braces.
+Give the trait an `UPPER_CASE` name at the top level. Write `=` and one or
+more requirements in braces. Separate them with commas. A trailing comma
+is optional. Newlines alone do not separate members.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT = {
+    CAPTIONED = {
+        caption String,
         display {This -> String},
     }
 ]
 
-The signature stops before the colon. The type that declares conformance
-supplies the body. A matching method alone doesn't establish conformance.
+The first requirement describes a common field. The second describes a
+receiver method. Each name can occur only once across both kinds. Traits
+and their requirements have no type parameters or implementations.
 
-Use `Label must DISPLAY_TEXT` to make that promise and `must not` to declare
-incompatibility. Traits and their requirements have no generic parameters.
-See @../language-overview/#blocks-and-statements (Blocks and statements)
-for declaration placement.
+`Item = {}` declares an unrestricted reusable generic. Whitespace and
+comments inside the braces do not add a requirement. Moth classifies the
+declaration before checking its name. Capitalisation cannot turn an empty
+list into a marker trait. `ANY` has no special meaning.
 
-### Marker traits
-
-[codeblock, $code "moth":
-    SERIALIZABLE = {}
-]
-
-A marker trait carries no requirements but still represents a deliberate contract that a type may declare.
-
-### The builtin trait `ANY`
-
-Every eligible generic argument satisfies `ANY` implicitly. This is
-the only universal trait. It has no requirements and provides no methods.
-A user-defined marker trait still requires explicit conformance even
-though its requirement list is empty.
-
-Moth supplies `ANY` directly. You cannot redeclare, import, export, alias
-or shadow it. Only that exact spelling names the builtin. Names such as
-`Any`, `any` and `_ANY` follow the ordinary naming rules. MON has no such
-binding. See @#generic-trait-bounds (Generic trait limits).
-
-### Traits are not value types
-
-Use a trait name as a generic limit. It cannot serve as a concrete type
-argument or as the type of a variable, parameter, field, return, collection
-element, variant payload or alias target.
-
-### Concepts related to trait declarations
-
-- For requirement syntax see @#trait-requirements (Trait requirements).
-- For conformance see @#conformance (Conformance).
+Use a trait as a @#generic-trait-bounds (generic limit) or directly on a
+required input of an ordinary free function. See @#trait-design-scope
+(Trait design scope) for the exact boundary.

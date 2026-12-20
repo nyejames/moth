@@ -27,7 +27,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics
 
-    Use `Item = ANY` to name a generic that accepts any eligible type.
+    Use `Item = {}` to name a generic that accepts any eligible type.
     A function uses the name in its signature. A Custom Type lists it
     after `of`. Each declaration gets its own parameter and each use
     resolves to a concrete instance at compile time.

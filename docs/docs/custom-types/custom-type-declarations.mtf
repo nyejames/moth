@@ -161,7 +161,7 @@ ordinary import binding rules. See @../aliases/#type-aliases (Type aliases).
 List the reusable generics after `of` in parameter order.
 
 [codeblock, $code "moth":
-    T = ANY
+    T = {}
     Envelope of T = (
         payload = (
             value T,

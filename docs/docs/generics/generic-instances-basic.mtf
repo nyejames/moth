@@ -3,7 +3,7 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 ### A concrete field-only type
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Box of A = (
         value A,
     )
@@ -17,7 +17,7 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 ### A concrete type with variants
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Maybe of A = (:
         Some = (value A),
         Empty,

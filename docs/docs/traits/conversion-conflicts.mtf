@@ -1,0 +1,22 @@
+Only compiler-owned contracts can impose incompatibility. Moth provides
+no user-defined exclusion or negative limit. The core cast traits require
+one conversion per source and target because `cast` must determine both
+the operation and whether the caller needs to handle failure.
+
+For example, `to_string {This -> String}` and
+`try_to_string {This -> String, Error!}` conflict for the same receiver.
+Moth reports both signatures and the target. Keep the infallible method
+if it can handle all failures. Otherwise keep the fallible method.
+Rename the other operation if callers need to invoke it directly.
+
+- Moth rejects a conflict evident from the declarations even without a cast.
+- If `to_string` on `Box of Item` returns `Item` and `try_to_string`
+  returns `String, Error!`, they conflict only for `Box of String`,
+  including its aliases. Even an annotation can establish that application.
+- Moth checks the effects of a concrete generic method when it materialises
+  the method. An escaping failure invalidates an infallible conversion.
+  Moth never silently falls back to another method.
+
+A method with a different signature remains an ordinary method. Offering
+conversions to two different targets is legal. See @#core-cast-traits
+(Core cast traits) for the supported pairs.

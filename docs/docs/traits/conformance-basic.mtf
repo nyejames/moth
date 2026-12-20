@@ -1,8 +1,5 @@
-Use `must` to declare that a type satisfies a trait you define.
-Matching methods alone are insufficient. Moth supplies `ANY` automatically
-for every eligible type, so `Label must ANY` is invalid.
-
-### Method plus conformance
+A type meets a trait when its available members match the requirements.
+The type's author does not have to know about the trait.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
@@ -18,16 +15,12 @@ for every eligible type, so `Label must ANY` is invalid.
     :
         return this.text
     }
-
-    Label must DISPLAY_TEXT
 ]
 
-`Label must DISPLAY_TEXT` is the explicit promise. Without it, the compiler does not treat `Label` as `DISPLAY_TEXT`.
+`Label` satisfies `DISPLAY_TEXT`. A consumer can ask for that trait even
+in another package. A method returning `String?` would fail the check
+because the consumer needs a `String`.
 
-### Shape must match exactly
-
-The method must have the same receiver mutability, parameter types, return type and return channel. Parameter names do not matter.
-
-### Only same-file nominal types
-
-You can conform named Custom Types and aligned generic constructors declared in the same file. You cannot conform builtins, imported types or types from another file.
+Two types can satisfy the same trait and still represent different things.
+Use separate Custom Types for world and screen positions when a function
+must accept only one of them.

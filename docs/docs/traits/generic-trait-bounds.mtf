@@ -1,4 +1,4 @@
-A trait limit tells Moth which methods a generic declaration can use.
+A trait limit tells Moth which fields and methods a generic declaration can use.
 The limit applies to every concrete instance.
 
 ### One limit per generic
@@ -22,9 +22,9 @@ The limit belongs to that declaration and applies wherever a function or
 Custom Type uses `Textual`. To require several methods, put the requirements
 in one trait. Trait lists, `and`, `or` and `where` cannot combine limits.
 
-The builtin `ANY` admits every eligible argument and provides no method
-requirements. A closed numeric family such as `NUMERIC` is a separate kind
-of limit. Types cannot join it by declaring conformance.
+`Item = {}` admits every eligible argument and promises no members.
+A closed numeric family such as `NUMERIC` is a separate kind of limit.
+Matching methods give no arithmetic privileges.
 See @../generics/#generic-limits (Generic limits).
 
 ### Two parameters with the same limit
@@ -33,24 +33,39 @@ Using `DISPLAY_TEXT` from above, two names allow the arguments to have
 different types.
 
 [codeblock, $code "moth":
-    Left = DISPLAY_TEXT
-    Right = DISPLAY_TEXT
-
     render_pair {
-        left Left, right Right -> String
+        left DISPLAY_TEXT, right DISPLAY_TEXT -> String
     :
         return [..left.display(), ..right.display()]
     }
+
+    choose_first {
+        left Textual, right Textual -> Textual
+    :
+        return left
+    }
 ]
 
-Using `Left` for both parameters would require one concrete type for both.
+Each direct input introduces a fresh parameter. `render_pair` accepts
+different types or the same type twice. Repeating `Textual` in
+`choose_first` ties both inputs and the result to one concrete type.
+
+### Forwarding a limit
+
+A body can pass its parameter to a weaker limit if the declared members
+and guarantees already suffice. A trait requiring `display` and a `caption`
+field implies `DISPLAY_TEXT`. The reverse fails even when every caller
+currently supplies a caption. Compare both sides with the same `This`.
+The two traits keep their own names and identities.
+
+A method signature alone cannot prove a builtin conversion guarantee.
+A builtin conversion also gives no ordinary receiver method. Use the
+core limit when the body needs a cast.
 
 ### Evidence travels with values @#evidence-travels-with-values
 
-Each concrete argument must satisfy its limit. For an ordinary user trait,
-Moth uses the same-file conformance of the named type. A caller can use
-that evidence wherever it receives the value, even without the type name
-or trait in scope. For example, this type can be passed to `render` above.
+The compiler can check a value from another package without a local name
+for its type. For example, this type can be passed to `render` above.
 
 [codeblock, $code "moth":
     Label = (text String)
@@ -61,24 +76,16 @@ or trait in scope. For example, this type can be passed to `render` above.
         return this.text
     }
 
-    Label must DISPLAY_TEXT
-
     value = render(Label("ok"))
 ]
 
-The compiler supplies evidence for `ANY` directly and for the
-@#core-cast-traits (core cast traits) according to the builtin cast table.
-Neither establishes conformance to a user trait.
-
-A required receiver call resolves statically to one concrete method.
-A file cannot substitute local evidence for that conformance. Dispatch keeps
-the declared error contract. A private method can propagate inferred failure
-within its module through the resolved evidence. An exposed method must
-discharge it at the declared boundary. See @#conformance (Conformance).
+Each requirement selects a concrete method, public builtin operation or
+field at compile time. Access and failure follow the concrete operation.
+See @#conformance (Conformance).
 
 ### Public limits
 
-A trait used as the limit of a public function, Custom Type or receiver
+A trait used directly or as the limit of a public function, Custom Type or receiver
 method must be public at its owner. It may be exported directly, re-exported
 or supplied through a provider's public interface. The publishing module
 needn't re-export an imported public trait. A file-private generic cannot hide

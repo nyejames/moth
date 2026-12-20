@@ -207,7 +207,7 @@ listed = sync_navigation(sidebar_id)!
             [: Partial]
             [$md: Broad runtime and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_basic_functions (core_math_basic_functions) and transcendental fixtures cover all thirty-one registered functions. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_constants (core_math_constants) checks all six nearest F64 constants. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_float_boundary_validation (core_math_float_boundary_validation) covers domain and finite-result failures.]
             [: JS / HTML-Wasm validation]
-            [$md: @../../packages/core/math (Core Math) owns the delivered F64 function and constant contracts, including domains, units and finite-result delivery. Calls require an explicit dependency. HTML-Wasm function lowering and compile-time evaluation of function calls remain unsupported. The six constants remain compile-time values. Richer and generic Math APIs remain accepted later work, not part of this scalar migration.]
+            [$md: @../../packages/core/math (Core Math) owns the delivered F64 function and constant contracts, including domains, units and finite-result delivery. Calls require an explicit dependency. Generic `min`, `max`, `clamp` and uniformly fallible `abs` await trusted scalar bindings and file-backed JS/WAT delivery. HTML-Wasm function lowering and compile-time evaluation of function calls remain unsupported. The six constants remain compile-time values. Richer and generic Math APIs remain accepted later work, not part of this scalar migration.]
         ]
 
         [data:

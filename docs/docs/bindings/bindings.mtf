@@ -19,8 +19,8 @@ A binding gives a value a visible name.
 - `=` binds a value to a new name.
 - An existing mutable place requires `~` before the whole target for a direct or compound write, as in `~count = 1` or `~point.x += 1`.
 
-At file scope, a single trait or numeric family on the right of `=`
-declares a reusable generic. For example, `Item = ANY` gives `Item` a
+At file scope, `{}`, a trait or a numeric family on the right of `=`
+declares a reusable generic. For example, `Item = {}` gives `Item` a
 limit and creates no runtime value. See @../generics/#generic-declarations
 (Generic declarations).
 

@@ -2,7 +2,7 @@ A function call can get a type from its arguments or from the place
 that receives its result.
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
 
     identity {
         value Item -> Item
@@ -42,7 +42,7 @@ A generic Custom Type also needs a receiving type. Its constructor
 arguments alone cannot choose the type.
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
     Envelope of Item = (payload = (value Item))
 
     envelope Envelope of String = Envelope(payload = (value = "Hello"))

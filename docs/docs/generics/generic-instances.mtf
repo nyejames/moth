@@ -5,7 +5,7 @@ parameter's limit. The resulting type follows the ordinary access rules.
 ### Field and payload substitution
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Box of A = (
         value A,
     )
@@ -19,7 +19,7 @@ parameter's limit. The resulting type follows the ordinary access rules.
 ### Generic variants
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Maybe of A = (:
         Some = (value A),
         Empty,
@@ -35,7 +35,7 @@ Variant pattern captures use the substituted field types.
 
 The same generic declaration and the same ordered concrete arguments
 identify one instance, even through imports and re-exports. Each declaration
-owns its parameters. Reusing `A = ANY` across functions and types never
+owns its parameters. Reusing `A = {}` across functions and types never
 ties their instances together. A transparent alias preserves identity, so
 `Box of String` and `Box of ["[Char]"]` name the same instance.
 
@@ -53,7 +53,7 @@ Declare a receiver method in the same file as its Custom Type. Its
 parameters align with the type's parameters in both order and limit.
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
     Box of A = (
         value A,
     )

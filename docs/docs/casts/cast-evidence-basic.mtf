@@ -23,6 +23,6 @@ Every `U8` fits in a `U16`, so `wide` holds 255. The reverse cast needs a
 range check. The second call passes 300, which exceeds the largest `U8`,
 so `small` holds the fallback of zero.
 
-For a named Custom Type, the compiler looks for an explicit promise that its
-receiver method supplies the conversion. See
+For a named Custom Type, the compiler looks for a receiver method with
+the exact conversion signature. See
 @../traits/#core-cast-traits (Core cast traits) for a complete example.

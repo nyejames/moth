@@ -269,7 +269,7 @@ Unicode scalar. Strings compare by content. A fixed buffer such as
     scores ~[String = I32] = [=]
     ~scores.set("Priya", 10)!
     score = scores.get("Priya") catch then 0
-    entries = scores.length        -- map property
+    entries = scores.length()      -- map method
     length = first.length()        -- collection method
 ]
 
@@ -324,17 +324,17 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 An alias gives a type another name. A file-private generic declaration
 uses `=` to name one limit. It has no value to fold with `#=`.
-`ANY` accepts every eligible type and promises no operations. `NUMERIC`
+`{}` accepts every eligible type and promises no operations. `NUMERIC`
 limits the choice to numbers. A trait like `DISPLAY_TEXT` requires
-explicit conformance. Each function signature introduces its own
+matching members. Each function signature introduces its own
 parameters. A generic Custom Type lists its parameters after `of`.
 Its constructor needs a receiving type even when all the arguments have
 known types.
 
 [codeblock, $code "moth":
     UserId as I32
-    Item = ANY
-    Other = ANY
+    Item = {}
+    Other = {}
     Pair of Item, Other = (first Item, second Other)
     pair Pair of String, I32 = Pair("count", 3)
     -- Rejected: missing = Pair("count", 3)
@@ -372,11 +372,9 @@ two arguments must agree on one concrete numeric type.
     :
         return this.text
     }
-    Label must DISPLAY_TEXT
 
-    Textual = DISPLAY_TEXT
     render {
-        item Textual -> String
+        item DISPLAY_TEXT -> String
     :
         return item.display()
     }
@@ -384,7 +382,10 @@ two arguments must agree on one concrete numeric type.
     title = render(Label("Moth"))
 ]
 
-Write `MARKER = {}` for a trait without requirements. A callback also
+Each direct trait input of an ordinary free function introduces a fresh
+parameter. Use `Textual = DISPLAY_TEXT` and repeat `Textual` to link
+inputs and results. Traits can require common fields and receiver methods.
+They never change type identity. A callback also
 declares its signature in braces. The receiving parameter supplies the
 types and the caller supplies the body.
 

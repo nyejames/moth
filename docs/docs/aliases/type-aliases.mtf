@@ -46,7 +46,7 @@ An alias target may be:
 - a dependency-bound type, dependency-bound type alias or external package type
 
 An alias such as `TextBox as Box of String` supplies every argument.
-Aliases cannot declare parameters. After `Item = ANY`, `Item` names a
+Aliases cannot declare parameters. After `Item = {}`, `Item` names a
 reusable generic. It supplies neither a concrete type for `Other as Item`
 nor a limit for `Other = Item`.
 

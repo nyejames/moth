@@ -53,7 +53,11 @@ The [integrated corpus and qualification evidence](./evidence/syntax-corpus.md#i
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `must NOT_USE_FAST_MATH` and `must NOT_FAIL` remain accurate across foreign calls.
 
-- [Reusable generics, type-parametric Core bindings and file-backed JS/WAT](./plans/generics-core-bindings-and-file-backed-js-wat-plan.md) - Queued. Replace declaration-local `type` with file-private declarations such as `Item = ANY`, `Number = NUMERIC` and `Textual = DISPLAY_TEXT`. Use `=` and one limit. Only the builtin trait `ANY` admits all eligible types automatically. Release `type` in Moth and MON. Deliver closed numeric-family limits, bounded nested-call context, trusted scalar-parametric Core bindings and file-backed JS/WAT implementations. Deliver generic min, max, clamp and uniformly fallible abs. Consume exact numeric semantics and existing backend capabilities without waiting for the later mixed-Wasm implementation.
+- [Structural trait conformance](./plans/structural-trait-conformance-plan.md) - **Accepted design, queued.** After trusted binding evidence, match exact common fields and public methods at use, including builtin operations and applied generic instances. Standardise map `length()`. Preserve nominal types and static calls. Replace claims, markers and user incompatibilities. Reserve exclusivity for compiler-owned conversion pairs with dedicated diagnostics. Carry selected members across packages.
+
+- [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Accepted design, queued.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent required trait inputs on ordinary free functions. Keep linked results named. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
+
+- [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
 
 - TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged. Needs to be done before Wasm backend hardening.
 
@@ -281,10 +285,9 @@ Separately deferred:
 
 ## Trait ecosystem follow-ups
 
-After the initial trait surface:
+After the structural migration, review these extensions separately:
 
-- static non-method requirements
-- compiler-owned builtin conformance facts
+- opaque trait results only as future research, separate from caller-selected named results
 - diagnostics and tooling polish
 - broader standard trait taxonomy that keeps traits as static contracts only
 
@@ -375,7 +378,7 @@ until their contracts are settled.
   define an ABI, and splitting fields into arrays requires separate design.
   Keep test-root purpose separate from `$export`. Custom metadata is open.
   The `project` schema stays closed.
-- The [generics plan](plans/generics-core-bindings-and-file-backed-js-wat-plan.md)
+- The [generics plan](plans/reusable-generics-and-core-bindings-plan.md)
   owns closed numeric capabilities, immediate concrete context for nested
   calls and type-parametric bindings. Preserve real division, decimal scale
   and declared failure boundaries. Avoid body-inferred limits, arbitrary
