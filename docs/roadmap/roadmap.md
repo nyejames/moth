@@ -59,9 +59,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - Queued: secure the compiler-controlled distinction between user foreign packages and approved vendored implementations. Extend the existing Core-only per-callable evidence through registration, linking and public summaries so `must NOT_USE_FAST_MATH` and `must NOT_FAIL` remain accurate across foreign calls.
 
-- [Structural trait conformance](./plans/structural-trait-conformance-plan.md) - **Design draft.** After trusted binding evidence, match named requirements at use, including applied generic instances. Preserve nominal types and static calls. Replace claims, markers and user incompatibilities. Check core conversion conventions and carry selected methods across packages.
+- [Structural trait conformance](./plans/structural-trait-conformance-plan.md) - **Design draft.** After trusted binding evidence, match exact common fields and public methods at use, including builtin operations and applied generic instances. Standardise map `length()`. Preserve nominal types and static calls. Replace claims, markers and user incompatibilities. Check core conversion conventions and carry selected methods across packages.
 
-- [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Design draft.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent direct trait inputs. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
+- [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Design draft.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent required trait inputs on ordinary free functions. Keep linked results named. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
 
 - [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Design draft.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
 
@@ -293,8 +293,7 @@ Separately deferred:
 
 After the structural migration, review these extensions separately:
 
-- exact common-field requirements with ordinary projected access
-- additional builtin operations with complete callable contracts
+- opaque trait results only as future research, separate from caller-selected named results
 - diagnostics and tooling polish
 - broader standard trait taxonomy that keeps traits as static contracts only
 

@@ -30,7 +30,8 @@ listed = sync_navigation(sidebar_id)!
     bracket construction and the `$runtime` fragment directive. Moth and MON
     reserve `from`, `in`, `case`, `when` and `through`. `select` remains a name.
     Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
-    such as `Item = ANY` and the release of `type` as a name come later.
+    and the release of `type` as a name come later. The V1 draft uses
+    `Item = {}` for an unrestricted generic.
     Channel execution, closure execution and declared regions have their own rows.
 
     See @../design-scope/ (Design scope) for the language boundaries and
@@ -387,6 +388,14 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Broad declaration, conformance, visibility, generic-bound receiver-call, trait-name rejection, core cast trait metadata covering all eleven fixed numeric targets, incompatibility metadata, public API leak and diagnostics coverage.]
             [: Frontend static semantics]
             [: Traits use [$html:<code>NAME = { ... }</code>] with comma-separated requirements or an empty marker body. Conformance and incompatibility retain [$html:<code>must</code>]. Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. Accepted incomplete work covers static non-method requirements, additional compiler-owned builtin conformance families and a broader standard trait taxonomy that remains static.]
+        ]
+
+        [data:
+            [: Structural traits and direct inputs]
+            [: Design preview]
+            [: Alpha tests cover the explicit model in the Traits row.]
+            [: No target support yet]
+            [$md: The @../traits/ (V1 preview) proposes exact common fields and public methods, including builtin operations. Maps would use `length()` instead of Alpha's `length` property. No payload-only fields, marker traits, explicit claims or runtime trait values. Custom methods inherit no builtin effects. An explicit cast needs one matching conversion per target. Signature conflicts are checked at declaration or type application. Generic effects are checked at materialisation. Direct trait syntax covers independent required free-function inputs only. Use named generics for linked types. Direct results, error slots, fields, nested types, callbacks, trait requirements, defaulted, const, foreign and additional method parameters are outside V1.]
         ]
 
         [data:

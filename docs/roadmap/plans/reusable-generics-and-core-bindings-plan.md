@@ -366,7 +366,9 @@ choose {
 
 Two different printable types can call `render_pair`. The inputs and result of `choose` share one exact concrete type. Do not unify anonymous slots by trait identity. A body cannot name a synthetic parameter. Use a named generic for relationships, local annotations or nested shapes.
 
-For the initial scope, keep this shorthand out of receiver methods with aligned parameters, callback and trait heads, const and foreign declarations, defaults on anonymous slots, results, fields and nested applications. No direct family or empty-set inputs. A callback already uses `{}` for its own empty signature. Leave heterogeneous composition syntax for separate design. Review this boundary before approval.
+V1 permits only required, direct inputs of ordinary free functions, shared or mutable. Reject direct trait names as success or error results, fields, nested types, callback or trait requirement parameters, additional receiver method parameters, const or foreign inputs and defaulted slots. Numeric families and `{}` still need named declarations. Empty callback signatures keep their ordinary meaning.
+
+A named result-only parameter still requires a concrete receiving context. A bare trait result would leave unclear who chooses the type. V1 introduces neither opaque results nor runtime trait values. Diagnose a linked result by suggesting a shared named generic. Suggest a concrete type or declared variants when the function chooses what to return.
 
 ## 4. Closed numeric-family limits
 
@@ -931,7 +933,7 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | T02 | Same calls with one repeated named generic and matching result | Reject unequal concrete types, preserve equality on success |
 | T03 | Direct, named, direct, repeated named, named result | Parameter indices 0, 1, 2, 1 and 1 survive import, alias and materialisation |
 | T04 | Mutable direct slot, missing method in second argument or private public limit | Preserve ordinary access checks, locate the failing argument or exposure |
-| T05 | Direct result, field, nested collection, callback or family shorthand | Reject outside the agreed input grammar, preserve named forms |
+| T05 | Direct success/error, field, nested type, callback, requirement, receiver, const, foreign, defaulted, empty or numeric shorthand | Reject outside the agreed input grammar, preserve named forms |
 | T06 | Equivalent independent named inputs vs direct inputs | Same relationships and ordinary static calls, no runtime trait values |
 
 ### 10.1 Declaration grammar and reusable identity
@@ -1089,6 +1091,8 @@ Beyond the named rows, preserve these properties wherever the new paths touch th
 - Matching source semantics on debug/release and supported targets produces the same accepted types and specified values. Optional optimisation cannot remove a declared error-handling requirement.
 
 ## 11. Required documentation and roadmap edits
+
+- [ ] Update the V1 preview in the Traits guide and progress matrix at this cutover. Show two independent direct arguments, one linked named result and an excluded bare return. Distinguish unsupported positions from accepted syntax awaiting implementation. Verify the same restrictions in Basic and Advanced examples, diagnostics, the cheatsheet and editor samples.
 
 ### 11.1 Permanent semantic and architecture owners
 
