@@ -10,4 +10,4 @@ render {  -> String:
 }
 
 $runtime
-[render()]
+[:[render()]]

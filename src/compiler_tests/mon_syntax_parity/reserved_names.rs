@@ -247,7 +247,10 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         },
     ));
 
-    let control_literal = "dec_box = 1, configuration = 2, _configuration = 3".to_owned();
+    let control_literal = concat!(
+        "dec_box = 1, configuration = 2, _configuration = 3, ",
+        "select = 4, async = 5, yield = 6, checked = 7, on = 8"
+    );
     fixtures.push(fixture(
         "nonreserved_identifier_controls",
         control_literal,
@@ -256,12 +259,22 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             Field::required("dec_box", SchemaType::I32),
             Field::required("configuration", SchemaType::I32),
             Field::required("_configuration", SchemaType::I32),
+            Field::required("select", SchemaType::I32),
+            Field::required("async", SchemaType::I32),
+            Field::required("yield", SchemaType::I32),
+            Field::required("checked", SchemaType::I32),
+            Field::required("on", SchemaType::I32),
         ]),
         SourceExpectation::Accept,
         MonExpectation::Accept(Value::Record(vec![
             ("dec_box".into(), Value::I32(1)),
             ("configuration".into(), Value::I32(2)),
             ("_configuration".into(), Value::I32(3)),
+            ("select".into(), Value::I32(4)),
+            ("async".into(), Value::I32(5)),
+            ("yield".into(), Value::I32(6)),
+            ("checked".into(), Value::I32(7)),
+            ("on".into(), Value::I32(8)),
         ])),
     ));
 
@@ -314,13 +327,19 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ])),
     ));
 
-    let map_value = r#"["if" = 1, "true" = 2]"#;
+    let map_value = r#"["if" = 1, "true" = 2, "case" = 3, "from" = 4, "in" = 5, "into" = 6, "through" = 7, "when" = 8]"#;
     let map_literal = format!("map = {map_value}");
     let map_expected = Value::Record(vec![(
         "map".into(),
         Value::Map(vec![
             (Value::String("if".into()), Value::I32(1)),
             (Value::String("true".into()), Value::I32(2)),
+            (Value::String("case".into()), Value::I32(3)),
+            (Value::String("from".into()), Value::I32(4)),
+            (Value::String("in".into()), Value::I32(5)),
+            (Value::String("into".into()), Value::I32(6)),
+            (Value::String("through".into()), Value::I32(7)),
+            (Value::String("when".into()), Value::I32(8)),
         ]),
     )]);
     let string_keyed_map = fixture(

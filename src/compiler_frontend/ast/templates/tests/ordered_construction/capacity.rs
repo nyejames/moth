@@ -452,6 +452,17 @@ fn fixed_char_construction_counts_each_routed_slot_emission() {
     let (diagnostic, facts) = assert_capacity_overflow(&failure);
     assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
     assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "[repeat:", 1);
+
+    // The receiver needs a bound on both emissions, not just the deferred fill.
+    let source =
+        format!("{wrapper}render {{flag Bool -> [24 Char]: return [repeat:[if flag:[@/]]]}}\n");
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.unproven_fixed_capacity"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "[repeat:", 1);
 }
 
 #[test]

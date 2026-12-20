@@ -48,6 +48,35 @@ fn i32_value(value: i64) -> FixedScalarValue {
 }
 
 #[test]
+fn retired_brace_collection_and_map_literals_reject_at_the_opener() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+        UnexpectedTokenShape, UnexpectedTokenView,
+    };
+    use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+    for source in [
+        "values [I32] = {1, 2}\n",
+        "scores [String = I32] = {\"a\" = 1}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(matches!(
+            diagnostic.family_view::<UnexpectedTokenView>().unwrap().shape,
+            UnexpectedTokenShape::Token(found)
+                if found == DiagnosticToken::from_static_tag(TokenTag::OPEN_CURLY)
+        ));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("{").span_in(source)),
+            "{source}"
+        );
+    }
+
+    parse_single_file_ast("values [I32] = [1, 2]\nscores [String = I32] = [\"a\" = 1]\n");
+}
+
+#[test]
 fn bracket_operands_continue_entry_expressions_across_newlines() {
     parse_single_file_ast(concat!(
         "measure { offset I32, values [I32] -> I32:\n",

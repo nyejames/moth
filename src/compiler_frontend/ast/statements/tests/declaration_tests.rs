@@ -952,6 +952,8 @@ fn assert_declaration_type_mismatch(source: &str) {
 fn rejects_capacity_without_element_for_new_and_visible_body_bindings() {
     for source in [
         "run { :\n    items [8] = [1]\n}\n",
+        "run { :\n    items [8] = []\n}\n",
+        "make {-> [String]: return [\"a\"]}\nrun {:\n    items [8] = make()\n}\n",
         "run { :\n    known = [1]\n    known [8] = [1]\n}\n",
         "run { :\n    known = [1]\n    known [8]? = none\n}\n",
     ] {

@@ -22,6 +22,36 @@ fn assert_declared_region_is_deferred(source: &str) {
 }
 
 #[test]
+fn retired_named_region_brace_spellings_reject_the_colon() {
+    use crate::compiler_frontend::tests::parse_support::LayoutSite;
+
+    for source in ["{scratch: }\n", "scratch: {}\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0014",
+            Some("invalid_type_annotation.unexpected_colon"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first(":").span_in(source)),
+            "{source}"
+        );
+    }
+
+    let source = "run {:\n    {: value = 1 }\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth(":", 1).span_in(source))
+    );
+
+    parse_single_file_ast("{ value = 1 }\n");
+    assert_declared_region_is_deferred("$region scratch\n{ value = 1 }\n");
+}
+
+#[test]
 fn region_binds_only_the_immediate_runtime_statement() {
     for target in [
         "{ value = 1 }",

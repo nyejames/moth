@@ -542,7 +542,7 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Deferred]
             [: Braced callback signatures in callable parameters, trait requirements and Custom Type fields, plus contextual closure arguments, reach deferred diagnostics. No closure execution coverage.]
             [: No target implements closures.]
-            [$md: The former Wire and Route parameter contracts have been removed from all targets. Both spellings are ordinary names. The coordinated syntax migration is still pending. Implementation of the accepted @../closures/ (Closures V1 design) follows that migration.]
+            [$md: The former Wire and Route parameter contracts have been removed from all targets. Both spellings are ordinary names. The braced syntax reaches the deferred boundary, but implementation of the accepted @../closures/ (Closures V1 design) follows the coordinated syntax migration.]
         ]
 
         [data:

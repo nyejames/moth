@@ -448,13 +448,17 @@ fn rejects_numeric_categories_and_container_kind_changes() {
             .code,
         MonErrorCode::MapKind
     );
-    assert_eq!(
-        decode_document("value = {1}", &collection_schema)
-            .unwrap_err()
-            .code,
-        MonErrorCode::UnexpectedToken
-    );
+    for (source, schema) in [
+        ("value = {1}", &collection_schema),
+        (r#"value = {"key" = 1}"#, &map_schema),
+    ] {
+        let error = decode_document(source, schema).unwrap_err();
+        assert_eq!(error.code, MonErrorCode::UnexpectedToken);
+        let opener = source.find('{').unwrap();
+        assert_eq!(error.span, Some(Span::new(opener, opener + 1)));
+    }
 }
+
 #[test]
 fn accepts_horizontal_whitespace_before_constructor_payloads_but_not_around_separator() {
     let struct_schema = schema(vec![Field::required(

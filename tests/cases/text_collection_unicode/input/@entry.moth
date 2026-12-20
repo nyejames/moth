@@ -43,3 +43,14 @@ render_linear {c Char, enabled Bool -> String:
 }
 $runtime
 [:[render_linear('🙂', true)]|[render_linear('🙂', false)]]
+
+empty_text {-> String:
+    empty [Char] = []
+    blank String = ""
+    if empty is blank {
+        return [:equal/[empty.length()]]
+    }
+    return "different"
+}
+$runtime
+[:[empty_text()]]

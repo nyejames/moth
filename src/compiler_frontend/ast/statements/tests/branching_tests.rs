@@ -127,6 +127,33 @@ fn parses_if_else_statements() {
 }
 
 #[test]
+fn retired_braced_control_and_outer_match_is_reject_at_the_authored_boundary() {
+    let braced = "if {true: }\n";
+    let failure = parse_single_file_ast_diagnostic(braced);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0042",
+        Some("invalid_control_flow_statement.expected_case_or_when_after_if"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("true").span_in(braced))
+    );
+
+    let outer_is = "if true is { case true: }\n";
+    let failure = parse_single_file_ast_diagnostic(outer_is);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0024", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("is").span_in(outer_is))
+    );
+    assert!(
+        ast_first_error_rendered_message(&failure).contains("right-hand operand"),
+        "outer `is` must fail as a missing operator operand"
+    );
+}
+
+#[test]
 fn rejects_same_line_else_if_statement() {
     let failure = parse_single_file_ast_diagnostic(
         "if true {\n    io.line([: [\"selected\"]])\nelse if false { io.line([: [\"unsupported\"]]) }\n}\n",

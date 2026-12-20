@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `moth-new-syntax` | Phase 12 | None awaiting a decision. | Finish naming, region attachment and direct entry roles. |
+| Active on `moth-new-syntax` | Phase 13 | None awaiting a decision. | Verify the [corpus ledger](../evidence/syntax-corpus.md) and close the phase audit. |
 
 ## Resume here
 
