@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Queued, required immediately after the coordinated syntax cutover | Activation and owner reconciliation | Delivered syntax, bracket, Custom Type, MON and corpus migration on the verified integration tree | Rebase the evidence by semantic intent, then complete the fact-specific dependency and continuation work |
+| Active on the delivered syntax tree | Task 1: supplied defaults and callable readiness | None identified at activation | Separate contract, body and per-slot demand using the existing declaration scheduler |
 
 ## Prerequisites and completion boundary
 
@@ -84,14 +84,16 @@ At a fail-fast owner, a failed required request returns immediately through the 
 
 **Produces:** A compact working inventory of current owners, existing primary tests, measured repeated operations and the exact expected semantic outcomes for this execution.
 
-- [ ] Read AGENTS.md and all routed authorities. Establish the actual revision, toolchain, targets, features and worker counts in working notes, not a speculative baseline in this queued plan.
-- [ ] Trace one alias/capacity, early nominal constructor, ordinary default, derived inline default, selected const receiver and imported callable through their current owners. Identify which old paths the syntax migration already deleted.
-- [ ] Migrate the recorded witnesses by semantic intent. Re-derive fixed/bracket receiving expectations from the new canonical rules. Do not copy the old growable-literal rejection merely because the old compiler produced it.
-- [ ] Verify the retained binding slice and existing foundation gates. Record remaining D1, D2, exact-field and selected-signature gaps without calling them syntax failures or declaring the entire const programme complete.
-- [ ] Establish counts at actual parser entries, signature attempts, nominal completion and prefix visits. Keep grammar visits separate from typed semantic parses and necessary per-context materialisation.
-- [ ] Run the focused baseline cases and mixed-error controls. Record counts selected, primary/related sites and successful values. Keep raw inputs, profiles and logs under `tmp`.
+- [x] Read AGENTS.md and all routed authorities. Establish the actual revision, toolchain, targets, features and worker counts in working notes, not a speculative baseline in this queued plan.
+- [x] Trace one alias/capacity, early nominal constructor, ordinary default, derived inline default, selected const receiver and imported callable through their current owners. Identify which old paths the syntax migration already deleted.
+- [x] Migrate the recorded witnesses by semantic intent. Re-derive fixed/bracket receiving expectations from the new canonical rules. Do not copy the old growable-literal rejection merely because the old compiler produced it.
+- [x] Verify the retained binding slice and existing foundation gates. Record remaining D1, D2, exact-field and selected-signature gaps without calling them syntax failures or declaring the entire const programme complete.
+- [x] Establish counts at actual parser entries, signature attempts, nominal completion and prefix visits. Keep grammar visits separate from typed semantic parses and necessary per-context materialisation.
+- [x] Run the focused baseline cases and mixed-error controls. Record counts selected, primary/related sites and successful values. Keep raw inputs, profiles and logs under `tmp`.
 
 **Exit:** Every required task has a current producer, consumer, deletion target and regression owner. No redesign based solely on obsolete curly or pipe grammar.
+
+Activation evidence: [current owners, diagnostic sites and operation counts](../evidence/frontend-preparation-findings.md#post-syntax-activation-at-73e4af1dc).
 
 ## Task 1: Separate required facts and implement the supplied-default rule
 

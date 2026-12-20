@@ -1052,6 +1052,44 @@ and anchors and three new rendered fixture links resolving at the merge revision
 - One optional efficiency lead from the independent QA pass is recorded in
   [bug reports](../../bug-reports.md).
 
+## Post-syntax activation at `73e4af1dc`
+
+The coordinated syntax cutover passed `just validate-full`, Boracle and development/release replay. On the same tree, Rust 1.99.0 (`aarch64-apple-darwin`), Node 24.21.0, debug CLI, default features, `CARGO_BUILD_JOBS`, `MOTH_TEST_THREADS`, `RUST_TEST_THREADS`, `RAYON_NUM_THREADS` and `MATRIX_WORKERS` all set to one:
+
+- Eight Rust occurrence, range and remapping tests passed, including `binds_each_supported_type_capacity_occurrence_before_edge_deduplication`. The HTML const/receiver intersection passed 26/26. Thirteen individual HTML controls passed, including `const_function_folded_graph_import_success`, `const_function_generational_access_success`, `const_function_memory_limit_rejected`, `custom_type_guard_disjoint_alias`, its overlap refusal and `custom_type_derived_default_graph`. No Wire or Route type or token variants were found. Borrow-analysis routes are not source types.
+- All eight D1 outcomes agree with the [cutover ledger](syntax-corpus.md#integrated-qualification). Child reuse and sibling bindings pass. Forward, own-initialiser and escaped reads give `MOTH-RULE-0034` at 2:18, 2:17 and 6:12; visible parent and file collisions give `MOTH-RULE-0002` at 4:9 and 2:5; a forward file constant gives `MOTH-RULE-0053` at 1:16.
+- Both [D2 pairs](frontend-preparation-semantic-rules.md#d2-default-demand-and-declaration-cycles) with `observed #I32 = select_value()` give three `MOTH-RULE-0033` primaries at 5:1, 1:1, 5:1, each labelling the opposite declaration. The supplied call must instead yield `1`. Only the omitted call needs the active default.
+- The selected `size_b` signature fails at 8:21 (`MOTH-RULE-0047`). Selecting `size_a` gives `MOTH-RULE-0033` at 3:1 with 6:1 then 11:1. Giving both methods `capacity_b` renders `2`. An unknown capacity initializer in that control fails at 4:19.
+- Early `Buffer(items = input)` rejects `[2 U16]` at 3:28 expecting `[U16]`; early `[65535]` fails later at 5:26 when assigned back to `[2 U16]`. Both late controls render `65535`. Both early forms must receive the fixed contract. The missing own prerequisite and independent field controls both stop at 1:21. Repairing the capacity exposes `missing_default` at 2:35 and the bad field at 2:20 respectively.
+- The qualified `Wrapper(w = "wrong")` example above now stops at `first_missing` (1:18); removing that declaration exposes `second_missing` (6:14); repairing both exposes the exact `[2 Inner]` mismatch (5:30). The separate nested `Outer().value` capacity probe fails at 3:29 (`MOTH-RULE-0053`). With a successful capacity and bad trait, the unrelated constant currently wins at 1:16. Repairing it exposes `Unknown` at 7:20; repairing only the trait retains 1:16.
+
+### Work to remove on this tree
+
+- `headers/constant_dependencies.rs` merges const-body and parameter-default references before `module_dependencies.rs` reduces targets. Split semantic demand before this reduction, including qualified and content-source hints from shared required ranges in `headers/ordering_hints.rs`. Preserve structural and directive edges. Stage 3 retains the schedule only for const methods or Custom Type defaults. Task 1 must enable waits for free const functions too: keep the D2 regression free of receivers and nominal defaults. `ConstDeclarationSchedule` already tracks individual nominal slots; its callable visit still completes all defaults before the body. `required_calls.rs` reduces calls to paths even though `call_validation.rs` retains supplied positions. Replace the two const-body refusals in `validate_const_call_arguments` through the existing retained local and template frames, not a new body parser.
+- `pending_const_receiver_diagnostic` walks the missing signature instead of waiting. `DirectiveFrame::Postfix` already retains the receiver and outer frames; resume before argument parsing. Imported callable projection rebases published signatures, defaults and executable closure through `const_materialisation.rs`. Keep provider identity distinct from consumer-local IDs.
+- Bound capacities reach `resolve_one_type_alias` and `fold_collection_capacity`. `complete_custom_members` still exposes provisional shape types to constructor views. Field scheduling already retains authored roots and derives inline records children-first; replace omission-as-reference and repeated member passes, not that derived-value owner. Keep alias completeness before traits while removing `UntilAliasesPublished` replay. Recheck final publication and D1 scope evidence before measuring either parked grammar experiment.
+
+An isolated copy counted `parse_signature_member_syntax`, the expression parser call in `parse_signature_default_expression`, `resolve_signature_contract` entry and construction after the ready check, `complete_custom_members` by pass, and each step returned by `schedule.next()` across a configured HTML project. Steps include project preparation and resumptions, not unique declarations. These are counts, not timings or per-use estimates.
+
+| Input | Grammar members | Typed defaults | Contract attempts / constructions | Shape / prepare / publish entries | Prefix / ordinary steps |
+|---|---:|---:|---:|---:|---:|
+| `custom_type_derived_default_graph` | 10 | 7 | 0 / 0 | 5 / 4 / 5 | 0 / 59 |
+| `struct_default_pending_constructor_success` | 5 | 3 | 0 / 0 | 4 / 2 / 2 | 0 / 50 |
+| `const_function_default_call_success` | 5 | 3 | 3 / 2 | 1 / 0 / 1 | 0 / 35 |
+| Alias control below | 2 | 2 | 3 / 1 | 1 / 2 / 2 | 6 / 40 |
+
+```moth
+width #I32 = 2
+Holder = (n I32 = 1)
+Words as [width I32]
+read #{x I32 = Holder().n -> I32: return x}
+value #I32 = read()
+$runtime
+[:[value]]
+```
+
+This control rendered `1`. Each authored default entered semantic parsing once, despite the two nominal publication visits. The old three-parse description is not a baseline for this tree.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
