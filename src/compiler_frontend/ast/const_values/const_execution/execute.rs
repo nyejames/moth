@@ -36,13 +36,14 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstTextCursor, ConstValueId, ConstValueMetadata, ConstValuePayload,
-    ConstValueStore, PlainTextCursor,
+    ConstMemoryCharge, ConstStringValue, ConstTextCursor, ConstValueId, ConstValueMetadata,
+    ConstValuePayload, ConstValueStore, PlainTextCursor,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
+use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::statements::value_production::expression_build::{
     constant_result_block_slots, validate_result_slots,
 };
@@ -51,12 +52,12 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    ConstRangeCursor, ConstRangeOperands, TemplateBindingValue, const_iteration_index,
-    const_range_operand_value,
+    ConstRangeCursor, ConstRangeOperands, TemplateBindingValue, TemplateFoldBinding,
+    const_iteration_index, const_range_operand_value,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
-    OrderedTemplateItems, RequiredCallSiteRewriter, TemplateEmission, TirCallExecution,
-    TirSiteInputs,
+    OrderedTemplateItems, PatternSelection, RequiredCallSiteRewriter, TemplateEmission,
+    TirCallExecution, TirSiteInputs,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateFoldOutcome, TemplatePreparationMode, TemplatePreparationOutcome, TemplateTirPhase,
@@ -1512,6 +1513,7 @@ impl ConstInterpreter<'_> {
             let mut fold_context =
                 self.scope
                     .new_tir_fold_context(string_table, builder, constants);
+            fold_context.eager_ordered_types = Some(self.types);
             fold_context.template_output_limits = Some(template_output_limits);
             fold_context.template_work = Some(template_work);
             fold_context.required_call_rewriter = Some(TirCallExecution::Body(&mut site_rewriter));
@@ -1641,7 +1643,9 @@ pub(crate) struct TirCollectionCapture {
 #[derive(Clone)]
 pub(crate) struct TirLiveItem {
     binding: LiveBinding,
-    pub(crate) provenance: SyntheticInterfaceProvenance,
+    pub(crate) provenance: Rc<SyntheticInterfaceProvenance>,
+    // Live bindings carry their allocation charge through TIR scope restoration.
+    binding_charge: Option<Rc<ConstMemoryCharge>>,
 }
 
 /// Attempt-local witness for one evaluated ordered contribution.
@@ -1652,6 +1656,26 @@ impl TirOrderedValue {
     pub(crate) fn folded_scalar(id: ConstValueId) -> Self {
         Self(LiveValue::leaf(id, Permission::Writable))
     }
+}
+
+fn reserve_live_binding_charge(
+    budget: &mut ExecutionBudget,
+    count: usize,
+    provenance: &SyntheticInterfaceProvenance,
+    span: Option<SourceSpan>,
+) -> Result<Option<Rc<ConstMemoryCharge>>, ConstantFoldError> {
+    if count == 0 {
+        return Ok(None);
+    }
+    let per_item = std::mem::size_of::<TemplateFoldBinding>()
+        .saturating_add(std::mem::size_of::<SyntheticInterfaceProvenance>())
+        .saturating_add(2 * std::mem::size_of::<usize>())
+        .saturating_add(provenance.owned_allocation_bytes());
+    let bytes = count.saturating_mul(per_item).saturating_add(
+        std::mem::size_of::<ConstMemoryCharge>() + 2 * std::mem::size_of::<usize>(),
+    );
+    budget.retain_memory_bytes(bytes, span)?;
+    Ok(Some(Rc::new(budget.memory_charge(bytes))))
 }
 
 /// Executes required const calls at the selected TIR expression site with its active bindings.
@@ -1754,6 +1778,7 @@ impl ExecutorSiteRewriter<'_> {
         mut value: LiveValue,
         span: Option<SourceSpan>,
         provenance: &SyntheticInterfaceProvenance,
+        binding_charge: Option<Rc<ConstMemoryCharge>>,
     ) -> Result<TirLiveItem, ConstantFoldError> {
         interpreter.budget.span = span;
         value.shape = attach_live_provenance(
@@ -1763,11 +1788,15 @@ impl ExecutorSiteRewriter<'_> {
             value.shape,
             provenance,
         )?;
-        let provenance = interpreter
-            .constants
-            .metadata(value.shape)
-            .map(|metadata| metadata.synthetic_interface_provenance.clone())
-            .unwrap_or_default();
+        let metadata = interpreter.constants.metadata(value.shape);
+        let provenance = metadata
+            .map(|metadata| &metadata.synthetic_interface_provenance)
+            .unwrap_or(provenance);
+        let binding_charge = match binding_charge {
+            Some(charge) => Some(charge),
+            None => reserve_live_binding_charge(interpreter.budget, 1, provenance, span)?,
+        };
+        let provenance = provenance.clone();
         let site = interpreter.access_site(span);
         let binding = interpreter.state.storage.bind_slot(
             value,
@@ -1777,7 +1806,8 @@ impl ExecutorSiteRewriter<'_> {
         )?;
         Ok(TirLiveItem {
             binding,
-            provenance,
+            provenance: Rc::new(provenance),
+            binding_charge,
         })
     }
 }
@@ -1833,7 +1863,7 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                 if let Some(metadata_provenance) = metadata_provenance {
                     provenance.merge(&metadata_provenance);
                 }
-                Self::live_item(interpreter, value.0, span, &provenance)
+                Self::live_item(interpreter, value.0, span, &provenance, None)
             },
         )
     }
@@ -2067,54 +2097,77 @@ impl RequiredCallSiteRewriter for ExecutorSiteRewriter<'_> {
                     "TIR collection index left the captured source",
                 )
             })?;
-            Self::live_item(interpreter, value, span, provenance)
+            Self::live_item(interpreter, value, span, provenance, None)
         })
     }
 
-    fn capture_option(
+    fn capture_pattern(
         &mut self,
         expression: ExprId,
+        pattern: &MatchPattern,
         source_provenance: &SyntheticInterfaceProvenance,
         inputs: TirSiteInputs<'_>,
-    ) -> Result<Option<(Option<TirLiveItem>, SyntheticInterfaceProvenance)>, ConstantFoldError>
-    {
+    ) -> Result<Option<PatternSelection>, ConstantFoldError> {
         self.with_bindings(inputs, |interpreter, bindings| {
             let span = interpreter.builder.view(expression)?.span();
-            let Some(value) = interpreter.evaluate_expression(expression, bindings)? else {
+            let Some((value, _, _)) = interpreter.select_subject(expression, bindings)? else {
                 return Ok(None);
             };
-            interpreter.validate_live_value(value, span)?;
             let mut provenance = interpreter
                 .constants
                 .metadata(value.shape)
                 .map(|metadata| metadata.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
-            match interpreter.constants.payload(value.shape) {
-                Some(ConstValuePayload::OptionNone) => Ok(Some((None, provenance))),
-                Some(ConstValuePayload::OptionSome(_) | ConstValuePayload::Coerced(_)) => {
-                    let place = interpreter
-                        .state
-                        .storage
-                        .project(value, 0)?
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::ConstantEvaluation,
-                                "TIR option capture has no payload",
-                            )
-                        })?;
-                    let value = interpreter.read_place(place, span)?;
-                    if let Some(metadata) = interpreter.constants.metadata(value.shape) {
-                        provenance.merge(&metadata.synthetic_interface_provenance);
-                    }
-                    provenance.merge(source_provenance);
-                    let item = Self::live_item(interpreter, value, span, &provenance)?;
-                    Ok(Some((Some(item), provenance)))
-                }
-                _ => Err(ConstantFoldError::Diagnostic(invalid_template_structure(
-                    InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
-                    span,
-                ))),
+            let mut captures = ScratchVec::new();
+            // Guard views belong to this selection only. The TIR body installs
+            // its returned bindings separately for each selected scope.
+            let mut selection_bindings = FrameBindings::default();
+            if !interpreter.pattern_matches(
+                pattern,
+                value,
+                &mut selection_bindings,
+                &mut captures,
+            )? {
+                return Ok(Some((None, provenance)));
             }
+            provenance.merge(source_provenance);
+            for capture in captures.iter() {
+                if let Some(metadata) = interpreter.constants.metadata(capture.value.shape) {
+                    provenance.merge(&metadata.synthetic_interface_provenance);
+                }
+            }
+            let count = captures.len();
+            let charge = reserve_live_binding_charge(interpreter.budget, count, &provenance, span)?;
+            let mut items = Vec::with_capacity(count);
+            for capture in captures.iter() {
+                let mut item = if capture.mutable {
+                    let site = interpreter.access_site(span);
+                    let binding = interpreter.state.storage.acquire_alias(
+                        capture.place,
+                        site,
+                        interpreter.budget,
+                    )?;
+                    TirLiveItem {
+                        binding,
+                        provenance: Rc::new(provenance.clone()),
+                        binding_charge: None,
+                    }
+                } else {
+                    Self::live_item(
+                        interpreter,
+                        capture.value,
+                        span,
+                        &provenance,
+                        charge.clone(),
+                    )?
+                };
+                item.binding_charge = charge.clone();
+                items.push(TemplateFoldBinding {
+                    path: capture.path,
+                    value: TemplateBindingValue::Live(item),
+                });
+            }
+            Ok(Some((Some(items), provenance)))
         })
     }
 }

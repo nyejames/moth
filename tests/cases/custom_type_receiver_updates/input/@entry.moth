@@ -1,0 +1,21 @@
+Point = (x I32)
+first {x I32 -> Point, I32: return Point(x), x + 1}
+second {x I32 -> I32, Point: return x + 1, Point(x)}
+failing { -> Point, I32, Error!: return! Error("stop", 1)}
+apply {this ~Point -> I32:
+    ~this, count = first(2)
+    n, ~this = second(count)
+    return n + this.x
+}
+try_pair {this ~Point -> I32, Error!:
+    ~this, count = failing()!
+    return count
+}
+run { -> String:
+    point ~= Point(0)
+    alias ~= point
+    result = ~alias.apply()
+    code = ~alias.try_pair() catch then 5
+    return [:[result]/[code]/[point.x]]
+}
+~[:[run()]]

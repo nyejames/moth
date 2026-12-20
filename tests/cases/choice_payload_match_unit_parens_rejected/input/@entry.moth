@@ -9,5 +9,5 @@ r = Response::Success
 
 if r {
     case Success(): io.line("ok")
-    case Err(message): io.line([: [message]])
+    case Err |message|: io.line([: [message]])
 }

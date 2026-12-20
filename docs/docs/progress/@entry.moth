@@ -290,7 +290,7 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Supported]
             [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and equality coverage. Runtime tests distinguish the written order of named payload operands from payload layout. Adversarial traces exercise every loop variant, nested handlers and successful/caught choice results.]
             [: JS / HTML]
-            [: A variant may have a payload as well as shared fields. Dot access selects common fields only. Selective mutable captures are pending. Nested patterns and recursive types remain deferred.]
+            [: A variant may have a payload as well as shared fields. Dot access selects common fields only. Match arms and predicates can select common and active payload fields by name. Mutable captures write through to an existing mutable place. Nested patterns and recursive types remain deferred.]
         ]
 
         [data:
@@ -304,9 +304,9 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         [data:
             [: Pattern matching]
             [: Partial]
-            [$md: Broad literal, choice, payload-capture, relational, guard, exhaustiveness, warning and value-if coverage. The nested option match runs both inner arms, a later outer case and the outer fallback. Parser tests reject a stray delimiter, a missing colon and a same-line sibling. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
+            [$md: Coverage includes literal and relational patterns, exhaustive decisions, selective captures and guard effects. @https://github.com/nyejames/moth/tree/main/tests/cases/custom_type_pattern_hosts (custom_type_pattern_hosts) checks option writes, ordered predicates, repeated matches and conditional template output. The nested option match runs both inner arms, a later outer case and the outer fallback. Parser tests reject a stray delimiter, a missing colon and a same-line sibling. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
             [: Frontend / HIR / JS / HTML]
-            [: Literal patterns, choice variants, payload extraction, relational patterns, guards and fallback arms work on HTML-JS. Option captures and declared choice payload captures remain valid, while general bare-name captures and String relational subjects receive diagnostics. Closed receivers support inline and block single-predicate value matches. Full relational overlap analysis and nested choice payload patterns remain deferred. Fixed numeric scalar patterns do not grant HTML-Wasm aggregate support.]
+            [: Literal patterns, choice variants, payload extraction, relational patterns, guards and fallback arms work on HTML-JS. Pipes select common fields, active payload fields or an option’s present value. A guard sees readonly captures. Only unguarded arms count toward coverage. General bare-name captures and String relational subjects receive diagnostics. Closed receivers support inline and block single-predicate value matches. Full relational overlap analysis and nested choice payload patterns remain deferred. Fixed numeric scalar patterns do not grant HTML-Wasm aggregate support.]
         ]
 
         [data:
@@ -755,7 +755,7 @@ See @../directives (Directives).]
             [: Supported]
             [: Broad same-file struct/choice receiver, aligned generic receiver, imported generic receiver, namespace receiver type, module-boundary exposure, nonlocal/builtin/external receiver rejection, duplicate, collision and mutability coverage. Mutable self calls and nested collection-field mutation execute through reserved receiver roots. Invalid mutable operands retain the offending token's exact span.]
             [: JS / HTML]
-            [: Source-authored receiver methods travel with values of their receiver type, including retained generic receiver templates across module and package boundaries. They are never selected independently, aliased or exposed as namespace-record fields.]
+            [: A mutable method can replace its receiver through [$html:<code>~this = value</code>]. Source-authored receiver methods travel with values of their receiver type, including retained generic receiver templates across module and package boundaries. They are never selected independently, aliased or exposed as namespace-record fields.]
         ]
 
         [data:
@@ -890,17 +890,10 @@ See @../directives (Directives).]
         ]
 
         [data:
-            [: Custom Type payload mutation and selective captures]
-            [: Deferred]
-            [: Targeted direct-field-access diagnostic coverage.]
-            [: Accepted access selects common or active payload fields by name in pipes, with mutable aliases from eligible existing places. Direct payload dot access and flow narrowing are outside V1. Current Alpha captures remain immutable and positional.]
-        ]
-
-        [data:
             [: Custom Type nested payload patterns]
             [: Deferred]
             [: Targeted nested-pattern deferred diagnostics.]
-            [: Nested patterns remain deferred. Selective field captures, common-only patterns and guarded-then-unguarded coverage belong to the accepted unified Custom Type work above.]
+            [: Select fields by name in one pattern. A nested pattern inside a field selection receives a deferred-feature diagnostic.]
         ]
 
         [data:

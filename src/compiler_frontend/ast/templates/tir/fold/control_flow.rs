@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldInterrupt, FoldStep, FoldedCondition, OrderedTemplateItems, TemplateEmission,
     TemplateFoldResult, TirFoldContext, TirSiteInputs, fold_condition_with_provenance,
-    resolve_fold_bindings_in_expression, selected_option_capture_payload_with_provenance,
+    resolve_fold_bindings_in_expression, selected_pattern_captures_with_provenance,
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateIrNodeId};
@@ -433,20 +433,44 @@ pub(super) fn fold_tir_conditional_with_insertion(
                     .map_err(FoldInterrupt::from)
             }
         }
-        TemplateBranchSelector::OptionPresentCapture { pattern, .. } => {
-            let (payload, capture_provenance) = selected_option_capture_payload_with_provenance(
+        TemplateBranchSelector::Pattern { pattern, .. } => {
+            output_state.record_selected_provenance(expression_provenance(
+                fold_context.expression_builder.view(effective_expression)?,
+            ))?;
+            let effective_expression = if matches!(
+                pattern.as_ref(),
+                crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }
+            ) && !matches!(
+                fold_context.required_call_rewriter.as_ref(),
+                Some(crate::compiler_frontend::ast::templates::template_folding::TirCallExecution::Body(_))
+            ) {
+                let resolved = resolve_fold_bindings_in_expression(effective_expression, fold_context)?;
+                if let Some(refusal) = resolved.refusal {
+                    output_state.refusal = Some(refusal);
+                    return Ok(());
+                }
+                let Some(materialized) = super::reducer::materialize_pattern_subject(
+                    resolved.expression, output_state, fold_context, fold_input,
+                )? else {
+                    return Ok(());
+                };
+                materialized
+            } else {
+                effective_expression
+            };
+            let (captures, capture_provenance) = selected_pattern_captures_with_provenance(
                 effective_expression,
                 pattern,
                 fold_input.view.store(),
                 fold_context,
             )?;
             output_state.record_selected_provenance(&capture_provenance)?;
-            let Some(payload) = payload else {
+            let Some(captures) = captures else {
                 return prove_skipped_body(fold_input.view, body_id, None, fold_context)
                     .map_err(FoldInterrupt::from);
             };
 
-            let previous_bindings_len = fold_context.push_bindings([payload]);
+            let previous_bindings_len = fold_context.push_bindings(captures)?;
             let result = fold_tir_node_into_buffer(
                 body_id,
                 output_state,
@@ -1084,7 +1108,7 @@ pub(super) fn fold_tir_loop(
                         value: TemplateBindingValue::LoopIndex { level },
                     });
                 }
-                let previous_bindings = fold_context.push_bindings(projected_bindings);
+                let previous_bindings = fold_context.push_bindings(projected_bindings)?;
                 fold_context.open_slot_loops = level + 1;
                 let body_result = fold_tir_node_into_buffer(
                     body_id,
@@ -1386,7 +1410,7 @@ fn fold_tir_loop_iteration(
     insertion: FoldInsertion<'_>,
 ) -> FoldStep<()> {
     charge_template_iteration(fold_context)?;
-    let previous_bindings_len = fold_context.push_bindings(iteration_bindings);
+    let previous_bindings_len = fold_context.push_bindings(iteration_bindings)?;
     if aggregate_state.is_ordered() {
         let result = fold_tir_node_into_buffer(
             body_id,

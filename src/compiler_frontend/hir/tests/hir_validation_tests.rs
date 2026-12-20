@@ -30,6 +30,7 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
     OPTION_SOME_VARIANT_INDEX, ValueKind,
@@ -557,6 +558,98 @@ fn validator_checks_choice_common_field_owner() {
             );
         } else {
             result.expect("own common field must validate");
+        }
+    }
+}
+
+#[test]
+fn validator_checks_payload_and_option_place_projections() {
+    for case in 0..7 {
+        let (mut strings, mut module, mut types) = minimal_lowered_hir_module();
+        let mut paths = PathInternerFork::empty();
+        let owner_path = super::symbol("PayloadOwner", &mut paths, &mut strings);
+        let other_path = super::symbol("PayloadOther", &mut paths, &mut strings);
+        let field_path = super::symbol("value", &mut paths, &mut strings);
+        let variant_name = strings.intern("Ready");
+        let field_name = strings.intern("value");
+        let definition = |path| CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            fields: Box::new([]),
+            variants: vec![CustomVariantDefinition {
+                name: variant_name,
+                tag: 0,
+                payload: vec![FieldDefinition {
+                    name: field_path,
+                    type_id: builtin_type_ids::BOOL,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            }]
+            .into_boxed_slice(),
+            generic_parameters: None,
+        };
+        let (_, owner) = types.register_nominal_custom(definition(owner_path));
+        let (_, other) = types.register_nominal_custom(definition(other_path));
+        for type_id in [owner, other] {
+            module.choices.push(HirChoice {
+                frontend_type_id: type_id,
+                common_fields: vec![],
+                variants: vec![HirChoiceVariant {
+                    name: variant_name,
+                    fields: vec![HirChoiceField {
+                        name: field_name,
+                        ty: builtin_type_ids::BOOL,
+                    }],
+                }],
+            });
+        }
+        let option = types.intern_option(builtin_type_ids::BOOL);
+        let root_type = if case == 5 { option } else { owner };
+        let local = LocalId(9000);
+        add_entry_parameter(&mut module, local, root_type, false);
+        let projection = match case {
+            0 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 0,
+                field: 0,
+            },
+            1 => HirProjection::Payload {
+                choice: ChoiceId(20),
+                variant: 0,
+                field: 0,
+            },
+            2 => HirProjection::Payload {
+                choice: ChoiceId(1),
+                variant: 0,
+                field: 0,
+            },
+            3 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 1,
+                field: 0,
+            },
+            4 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 0,
+                field: 1,
+            },
+            _ => HirProjection::OptionInner,
+        };
+        let place = HirPlace::local(local)
+            .with_projection(projection, &mut module.expressions, None)
+            .expect("projection fits");
+        append_place_load_for_validation(&mut module, place, builtin_type_ids::BOOL, None);
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if case == 0 || case == 5 {
+            result.expect("valid projection must resolve");
+        } else {
+            assert_eq!(
+                result.expect_err("invalid projection must fail").kind,
+                InfrastructureFailureKind::HirTransformation
+            );
         }
     }
 }
@@ -3570,7 +3663,6 @@ fn validator_rejects_non_literal_match_pattern() {
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: HirPattern::Literal(pattern_value),
-            guard: None,
             body: entry_block_id,
         }],
     };
@@ -3636,7 +3728,6 @@ fn validator_rechecks_shared_expression_in_match_pattern_context() {
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: HirPattern::Literal(shared_value),
-            guard: None,
             body: entry_block_id,
         }],
     };
@@ -3706,7 +3797,6 @@ fn inject_fixed_scalar_match_pattern(
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: build_pattern(pattern_value),
-            guard: None,
             body: entry_block_id,
         }],
     };

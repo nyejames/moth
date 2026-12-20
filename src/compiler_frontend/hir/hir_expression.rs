@@ -20,7 +20,6 @@
 
 use std::num::NonZeroU32;
 
-use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ArgumentListView, CallView, CastFacts, CollectionCall, ConstructorFieldView,
     ExpressionListView, ExpressionOperationView, ExpressionView, FieldListView, HandlingRecord,
@@ -1343,59 +1342,6 @@ impl<'a> HirBuilder<'a> {
             Operation::Compare { .. } => self.active_catch_handler.is_some(),
             _ => false,
         }
-    }
-
-    /// Whether a guard needs statements after pattern dispatch.
-    pub(super) fn match_guard_needs_definitions(
-        &self,
-        guard: ExpressionView<'_>,
-    ) -> Result<bool, HirConstructionFailure> {
-        use ExpressionOperationView as Operation;
-
-        let mut pending = Vec::new();
-        let mut next = Some(guard);
-        while let Some(node) = next.take().or_else(|| pending.pop()) {
-            if matches!(
-                node.operation(),
-                Operation::FieldAccess { .. }
-                    | Operation::CollectionBuiltin { .. }
-                    | Operation::MapBuiltin { .. }
-            ) {
-                return Ok(true);
-            }
-            if matches!(
-                node.operation(),
-                Operation::Call(_) | Operation::MethodCall { .. }
-            ) || matches!(
-                node.operation(),
-                Operation::Struct { fields } | Operation::Choice { fields, .. }
-                    if !constructor_fields_are_ordered(fields)
-            ) {
-                return Ok(true);
-            }
-            let root = match node.operation() {
-                Operation::Constant(root) => Some(root),
-                Operation::Reference(name) => self.match_guard_constant_binding(name),
-                Operation::Copy(place) => self.match_guard_constant_binding(place.metadata().root),
-                _ => None,
-            };
-            if let Some(root) = root
-                && self
-                    .module_const_values
-                    .value_graph_needs_definitions(root)?
-            {
-                return Ok(true);
-            }
-            node.visit_children(|child| pending.push(child));
-        }
-        Ok(false)
-    }
-
-    fn match_guard_constant_binding(&self, name: PathId) -> Option<ConstValueId> {
-        if self.locals_by_name.contains_key(&name) {
-            return None;
-        }
-        self.module_const_values.value_for_path(&name)
     }
 
     // -------------------------

@@ -6,8 +6,8 @@ ResultShape type T, E = (:
 get_value ResultShape of String, Error = ResultShape::Ok("hello")
 
 if get_value {
-    case Ok(value): io.line([: [value]])
-    case Err(error): io.line([: [error.message]])
+    case Ok |value|: io.line([: [value]])
+    case Err |error|: io.line([: [error.message]])
 }
 
 ~[: generic choice match success]

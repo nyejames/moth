@@ -13,7 +13,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantField,
 };
-use crate::compiler_frontend::hir::ids::{FieldId, HirValueId, RegionId};
+use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, HirValueId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
@@ -77,9 +77,9 @@ macro_rules! define_hir_range {
 }
 
 define_hir_range!(HirValueRange, empty, len);
-define_hir_range!(HirStructFieldRange, len);
-define_hir_range!(HirVariantFieldRange, empty, len);
-define_hir_range!(HirMapEntryRange, len);
+define_hir_range!(HirStructFieldRange);
+define_hir_range!(HirVariantFieldRange, empty);
+define_hir_range!(HirMapEntryRange);
 define_hir_range!(HirStringPieceRange);
 define_hir_range!(HirProjectionRange, empty, len, is_empty);
 
@@ -87,6 +87,12 @@ define_hir_range!(HirProjectionRange, empty, len, is_empty);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HirProjection {
     Field(FieldId),
+    Payload {
+        choice: ChoiceId,
+        variant: usize,
+        field: usize,
+    },
+    OptionInner,
     Index(HirValueId),
 }
 
@@ -678,38 +684,6 @@ impl HirExpressionStore {
         Ok(range)
     }
 
-    pub(crate) fn append_projections(
-        &mut self,
-        projections: &[HirProjection],
-        span: Option<SourceSpan>,
-    ) -> Result<HirProjectionRange, HirConstructionFailure> {
-        let resource = HirCapacityResource::PlaceProjections;
-        let range = self.checked_side_range(
-            self.projection_slice().len(),
-            projections.len(),
-            resource,
-            span,
-            self.test_limit(resource),
-        )?;
-        let building = self.building_mut()?;
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        let old_capacity = building.projections.capacity();
-        building
-            .projections
-            .try_reserve(projections.len())
-            .map_err(|error| {
-                Self::infrastructure_failure(format!(
-                    "could not reserve HIR place projections: {error}"
-                ))
-            })?;
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        if building.projections.capacity() > old_capacity {
-            building.accounting.growths[6] += 1;
-        }
-        building.projections.extend_from_slice(projections);
-        Ok(range)
-    }
-
     /// Reuse an append-contiguous place prefix or copy a branched prefix before extending it.
     ///
     /// Field chains are lowered one projection at a time. Reusing a tail range keeps that common
@@ -1270,7 +1244,9 @@ impl DoubleEndedIterator for PlaceIndexValues<'_> {
 fn index_value(projection: &HirProjection) -> Option<HirValueId> {
     match projection {
         HirProjection::Index(index) => Some(*index),
-        HirProjection::Field(_) => None,
+        HirProjection::Field(_) | HirProjection::Payload { .. } | HirProjection::OptionInner => {
+            None
+        }
     }
 }
 

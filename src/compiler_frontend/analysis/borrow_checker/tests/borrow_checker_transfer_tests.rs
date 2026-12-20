@@ -739,7 +739,7 @@ fn escaping_scalar_call_writes_both_projected_cells() {
     for (cell, source) in cells.into_iter().zip(&indices[2..]) {
         let old = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(state.local_alloc_ids(*source).0[0]),
                 coverage: Coverage::Complete,
             }],
@@ -1067,4 +1067,133 @@ probe {  -> I32:\n\
     );
     run_borrow_checker_with_types(&module, &types, &packages, &paths, &strings)
         .expect("the consumer only transports Box across the calls, using its ordinal selector");
+}
+
+#[test]
+fn selection_survives_subject_alias_scope_until_last_use() {
+    let source = |use_before_replace: bool| {
+        let before = if use_before_replace {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if use_before_replace {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+probe {{ -> I32:
+    event ~= Event::Open(Cell(4))
+    held ~= Box(Cell(0))
+    {{
+        view = event
+        ~held = if view {{
+            case Open |saved|: then Box(saved)
+            case Closed: then Box(Cell(1))
+        }}
+    }}
+    {before}
+    ~event = Event::Closed
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true))
+        .expect("replacement is valid after the retained capture's last use");
+}
+
+#[test]
+fn selection_of_projected_alias_retains_holder_prefix() {
+    let source = |snapshot: bool| {
+        let before = if snapshot {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if snapshot {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event)
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)))
+    held ~= Box(Cell(0))
+    {{
+        view = holder.event
+        ~held = if view {{
+            case Open |saved|: then Box(saved)
+            case Closed: then Box(Cell(1))
+        }}
+    }}
+    {before}
+    ~holder = Holder(Event::Closed)
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~holder = Holder(Event::Closed)",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true)).expect("the copied snapshot ends the capture's use");
+}
+
+#[test]
+fn selection_dependencies_follow_only_retained_aggregate_fields() {
+    let disjoint = r#"
+Cell = (n I32)
+Pair = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+probe { -> I32:
+    event ~= Event::Open(Cell(4))
+    held = if event {
+        case Open |saved|: then Pair(saved, Cell(7))
+        case Closed: then Pair(Cell(0), Cell(1))
+    }
+    other = held.other
+    ~event = Event::Closed
+    return other.n
+}
+"#;
+    check_source(disjoint).expect("an independent sibling must not retain the capture");
+
+    let forwarded = r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+wrap {value Cell -> Box: return Box(value)}
+probe { -> I32:
+    event ~= Event::Open(Cell(4))
+    held = if event {
+        case Open |saved|: then wrap(saved)
+        case Closed: then Box(Cell(1))
+    }
+    ~event = Event::Closed
+    return held.saved.n
+}
+"#;
+    check_rejection(
+        forwarded,
+        "~event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
 }

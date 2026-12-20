@@ -8,7 +8,7 @@ Response = (:
 r = Response::Err("bad")
 
 if r {
-    case Err(message) if message is not "": io.line([: match-guarded-capture=[message]])
+    case Err |message| if message is not "": io.line([: match-guarded-capture=[message]])
     case Success: io.line("ok")
     else: io.line("else")
 }

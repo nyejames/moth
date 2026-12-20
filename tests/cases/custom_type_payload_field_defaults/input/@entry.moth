@@ -10,6 +10,6 @@ if first is Response::Err(4, message = "bad") {
     io.line([: default=[first.detail.base.label]])
 }
 if second {
-    case Err(message): io.line([: [second.serial]:[second.detail.base.label]:[message]])
+    case Err |message|: io.line([: [second.serial]:[second.detail.base.label]:[message]])
     case Success: io.line("wrong tag")
 }

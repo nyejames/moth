@@ -20,7 +20,7 @@ use crate::compiler_frontend::ast::statements::asserts::parse_assert_statement;
 use crate::compiler_frontend::ast::statements::body_expr_stmt::push_statement_expression;
 use crate::compiler_frontend::ast::statements::body_return::parse_return_statement;
 use crate::compiler_frontend::ast::statements::body_symbol::{
-    parse_symbol_statement, parse_this_statement, reject_numeric_dependency_in_multi_bind,
+    parse_symbol_statement, reject_numeric_dependency_in_multi_bind,
 };
 use crate::compiler_frontend::ast::statements::branching::create_branch;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
@@ -656,7 +656,10 @@ fn parse_body_draft(
 
         // Give the single target-list parser the original marker before ordinary write dispatch.
         if current_tag == TokenTag::MUTABLE
-            && token_stream.peek_next_tag() == Some(TokenTag::SYMBOL)
+            && matches!(
+                token_stream.peek_next_tag(),
+                Some(TokenTag::SYMBOL | TokenTag::THIS)
+            )
             && let Some(multi_bind) = parse_multi_bind_statement(
                 token_stream,
                 context,
@@ -681,18 +684,7 @@ fn parse_body_draft(
             }
 
             // Symbol statements (declarations, assignments, calls)
-            TokenTag::SYMBOL => parse_symbol_statement(
-                token_stream,
-                draft,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            )?,
-
-            TokenTag::THIS => parse_this_statement(
+            TokenTag::SYMBOL | TokenTag::THIS => parse_symbol_statement(
                 token_stream,
                 draft,
                 context,
@@ -705,29 +697,16 @@ fn parse_body_draft(
 
             TokenTag::MUTABLE if starts_prefixed_write(token_stream) => {
                 token_stream.advance();
-                if token_stream.current_tag() == TokenTag::THIS {
-                    parse_this_statement(
-                        token_stream,
-                        draft,
-                        context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        string_table,
-                        path_fork,
-                    )?;
-                } else {
-                    parse_symbol_statement(
-                        token_stream,
-                        draft,
-                        context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        string_table,
-                        path_fork,
-                    )?;
-                }
+                parse_symbol_statement(
+                    token_stream,
+                    draft,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?;
             }
             TokenTag::MUTABLE if prefixed_nonplace_write(token_stream) => {
                 return Err(names_declarations::invalid_assignment_target(

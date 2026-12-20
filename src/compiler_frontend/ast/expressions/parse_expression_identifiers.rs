@@ -308,24 +308,53 @@ pub(super) fn parse_identifier_or_call(
     if matches!(
         token_stream.peek_next_tag(),
         Some(TokenTag::OPEN_PARENTHESIS | TokenTag::DOUBLE_COLON)
-    ) && context.file_visibility.as_ref().is_some_and(|visibility| {
-        visibility
-            .visible_type_alias_names
-            .contains_key(&identifier)
-    }) {
-        return Err(choices_control_flow::invalid_choice_variant(
-            crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
-            Some(identifier),
-            None,
-            vec![],
-            Some(token_stream.current_span()),
-        )
-        .into());
+    ) && let Some(target) = context
+        .file_visibility
+        .as_ref()
+        .and_then(|visibility| visibility.visible_type_alias_names.get(&identifier))
+        && let Some(alias) = context
+            .resolved_type_aliases
+            .as_deref()
+            .and_then(|aliases| aliases.get(target.local_path()))
+    {
+        return Err(alias_constructor_error(
+            identifier,
+            alias.target_type_id,
+            token_stream,
+            type_interner,
+        ));
     }
 
     Err(context
         .unresolved_unqualified_value_name(identifier, token_stream.current_span(), string_table)
         .into())
+}
+
+fn alias_constructor_error(
+    identifier: StringId,
+    target: TypeId,
+    token_stream: &AstCursor<'_>,
+    type_interner: &AstTypeInterner<'_>,
+) -> ExpressionParseError {
+    let span = Some(token_stream.current_span());
+    if type_interner
+        .environment()
+        .custom_type_for(target)
+        .is_some()
+    {
+        choices_control_flow::invalid_choice_variant(
+            crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
+            Some(identifier), None, vec![], span,
+        ).into()
+    } else {
+        names_declarations::namespace_misuse(
+            identifier,
+            NameNamespace::Value,
+            NameNamespace::Type,
+            span,
+        )
+        .into()
+    }
 }
 
 /// Lowers one visible external constant as an ordinary value expression.
@@ -501,10 +530,12 @@ pub(super) fn lower_resolved_declaration_expression(
             declaration.value,
             DeclarationValue::Shell(DeclarationShell::TypeAlias)
         ) {
-            return Err(choices_control_flow::invalid_choice_variant(
-                crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
-                Some(identifier), None, vec![], Some(token_stream.current_span()),
-            ).into());
+            return Err(alias_constructor_error(
+                identifier,
+                declaration.type_id,
+                token_stream,
+                type_interner,
+            ));
         }
         if matches!(
             declaration.value,

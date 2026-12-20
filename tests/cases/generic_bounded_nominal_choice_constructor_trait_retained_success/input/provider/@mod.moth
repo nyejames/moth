@@ -28,5 +28,5 @@ Label must DISPLAY_TEXT
 
 caption type T {this Wrapper of T  -> String:
     selected = Pick::Some(Label(this.name))
-    return if selected is Some(value) then value.display() else "missing"
+    return if selected is Some |value| then value.display() else "missing"
 }

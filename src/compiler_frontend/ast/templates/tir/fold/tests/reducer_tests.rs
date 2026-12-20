@@ -31,6 +31,7 @@ fn template_iterations_consume_the_shared_work_meter() {
         const_values: &mut ConstValueStore::default(),
         template_const_loop_iteration_limit: 10,
         template_output_limits: None,
+        binding_charge: None,
         template_work: Some(TemplateWorkBudget {
             meter: Rc::clone(&meter),
             attempt: Rc::new(ConstAttemptCounters {

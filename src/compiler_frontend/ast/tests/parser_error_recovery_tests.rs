@@ -123,7 +123,7 @@ fn reports_invalid_match_pattern_forms_as_permanent_rule_errors() {
         },
         InvalidMatchPatternCase {
             name: "choice payload wildcard capture",
-            source: "Result = (:Ok, Err = ( message String ))\n\nresult = Result::Err(\"bad\")\nif result {\n    case Err(_): io.line([: [\"err\"]])\n}\n",
+            source: "Result = (:Ok, Err = ( message String ))\n\nresult = Result::Err(\"bad\")\nif result {\n    case Err |_|: io.line([: [\"err\"]])\n}\n",
             expected_reason: InvalidMatchPatternReason::WildcardNotSupported,
         },
     ];

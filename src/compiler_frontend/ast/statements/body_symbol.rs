@@ -64,13 +64,13 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations, token_lexical,
+    calls_data, choices_control_flow, names_declarations, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticCompoundAssignmentOperator, InvalidAssignmentTargetReason, InvalidDeclarationReason,
     InvalidFieldAccessReason, InvalidMultiBindReason, InvalidStandaloneStatementReason,
-    InvalidThisUsageReason, ReservedNameOwner, ValueReceiverContext,
+    ReservedNameOwner, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
@@ -277,151 +277,6 @@ fn push_retained_accessed_symbol_statement(
     )?;
     draft.push_pending(continuation);
     Ok(())
-}
-
-// --------------------------
-//  `this` statement parsing
-// --------------------------
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "this statement keeps stream, body draft, scope and mutable parse resources apart"
-)]
-pub(crate) fn parse_this_statement(
-    token_stream: &mut AstCursor,
-    draft: &mut BodyDraft,
-    context: &mut ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<(), ExpressionParseError> {
-    let prefixed = token_stream
-        .previous()
-        .is_some_and(|token| token.tag() == TokenTag::MUTABLE);
-    let this_id = string_table.intern("this");
-    let this_reference = context.resolve_this_reference(this_id, token_stream.current_span())?;
-    // `this` is a receiver declaration, never a body-owned numeric origin.
-    let this_declaration = this_reference
-        .ready_declaration()
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "`this` resolved to a pending numeric binding",
-            )
-        })?
-        .to_owned();
-
-    match token_stream.peek_next_tag() {
-        // Direct reassignment of `this` is never allowed.
-        Some(next_tag) if next_tag.is_assignment_operator() => {
-            Err(generics_traits_api::invalid_this_usage(
-                InvalidThisUsageReason::Reassignment,
-                Some(token_stream.current_span()),
-            )
-            .into())
-        }
-
-        // Field access on `this`: may be a mutation (`this.x = ...`) or a
-        // method/collection call (`this.x()`).
-        Some(TokenTag::DOT) => {
-            token_stream.advance();
-            let accessed_node = parse_field_access(
-                token_stream,
-                &this_declaration,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            )?;
-            let accessed_node = match accessed_node {
-                ParsedPostfixExpression::Value(node) => node,
-                ParsedPostfixExpression::Terminating(never_call) => {
-                    return push_terminating_accessed_symbol_statement(
-                        never_call,
-                        draft,
-                        context,
-                        token_stream,
-                    );
-                }
-                ParsedPostfixExpression::RetainedOperand(item) => {
-                    return push_retained_accessed_symbol_statement(
-                        item,
-                        draft,
-                        context,
-                        token_stream,
-                        expression_builder,
-                    );
-                }
-            };
-
-            if token_stream.current_tag().is_assignment_operator() {
-                if let Some(diagnostic) = c_family_operator_mistake_near(token_stream) {
-                    return Err(diagnostic.into());
-                }
-                let Some(target) =
-                    place_expression_from_expression(expression_builder, accessed_node)?
-                else {
-                    expression_builder
-                        .view_owned(accessed_node)?
-                        .require_single(ValueReceiverContext::ReceiverBase)?;
-                    return Err(names_declarations::invalid_assignment_target(
-                        InvalidAssignmentTargetReason::TemporaryNotAssignable,
-                        None,
-                        None,
-                        None,
-                        Some(token_stream.current_span()),
-                    )
-                    .into());
-                };
-                if !prefixed && this_declaration.value_mode.is_mutable() {
-                    return Err(missing_write_prefix(token_stream, this_id, string_table)?.into());
-                }
-
-                let mutation = handle_mutation_target(
-                    token_stream,
-                    &this_declaration,
-                    target,
-                    this_reference.binding_span(),
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    path_fork,
-                )?;
-
-                push_mutation_outcome(mutation, draft);
-                return Ok(());
-            }
-
-            push_accessed_symbol_statement(
-                accessed_node,
-                draft,
-                context,
-                token_stream,
-                this_id,
-                string_table,
-                expression_builder,
-            )?;
-            Ok(())
-        }
-
-        // Bare `this` or `this` used as the start of a general expression.
-        _ => push_statement_expression(
-            token_stream,
-            draft,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        ),
-    }
 }
 
 // --------------------------
@@ -689,6 +544,22 @@ fn retain_pending_mutation(
     });
 
     if operator_tag == TokenTag::ASSIGN {
+        let reference_shape = {
+            let state = context.numeric_state();
+            binding_reference_shape(&state, binding)
+        };
+        let selected_target = match reference_shape {
+            Some(shape) => {
+                let mut state = context.numeric_state_mut();
+                exact_shape_type(
+                    &mut state,
+                    type_interner.environment_mut_for_derived_types(),
+                    shape,
+                )?
+            }
+            None => None,
+        };
+
         token_stream.advance();
         let value = parse_pending_mutation_rhs(
             token_stream,
@@ -697,7 +568,7 @@ fn retain_pending_mutation(
             expression_builder,
             const_values,
             &value_mode,
-            None,
+            selected_target,
             string_table,
             path_fork,
         )?;
@@ -1095,89 +966,100 @@ pub(crate) fn parse_symbol_statement(
     let prefixed = token_stream
         .previous()
         .is_some_and(|token| token.tag() == TokenTag::MUTABLE);
-    let Some(symbol_id) = token_stream.current_string_id_in(string_table)? else {
-        return Err(
-            token_lexical::expected_symbol_statement(Some(token_stream.current_span())).into(),
-        );
-    };
-    // Declaration shape takes precedence over visible-name expression dispatch.
-    let next = token_stream.peek_next_tag();
-    if matches!(next, Some(TokenTag::OPEN_CURLY | TokenTag::TYPE))
-        || (!prefixed
-            && next == Some(TokenTag::ASSIGN)
-            && token_stream
-                .token_ref_at_offset(2)
-                .is_some_and(|token| token.tag() == TokenTag::OPEN_PARENTHESIS)
-            && crate::compiler_frontend::headers::starts_custom_members(
-                (3..).map_while(|offset| {
-                    token_stream
-                        .token_ref_at_offset(offset)
-                        .map(|token| token.tag())
-                }),
-                false,
+    // `this` is already bound. Resolve its availability before entering the same
+    // access, receiving and write-through path as every other existing place.
+    let (symbol_id, reference) = if token_stream.current_tag() == TokenTag::THIS {
+        let name = string_table.intern("this");
+        (
+            name,
+            Some(context.resolve_this_reference(name, token_stream.current_span())?),
+        )
+    } else {
+        let Some(symbol_id) = token_stream.current_string_id_in(string_table)? else {
+            return Err(token_lexical::expected_symbol_statement(Some(
+                token_stream.current_span(),
             ))
-        || (next == Some(TokenTag::HASH)
-            && token_stream
-                .token_ref_at_offset(2)
-                .is_some_and(|token| token.tag() == TokenTag::OPEN_CURLY))
-    {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::DeclarationRequiresModuleTopLevel,
-            Some(symbol_id),
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // Reject symbols that look like keywords in statement position.
-    if let Some(error) = check_mistaken_keyword_symbol(symbol_id, token_stream, string_table) {
-        return Err(error.into());
-    }
-
-    // Built-in type names cannot be used as value-level symbols.
-    if is_reserved_builtin_symbol(string_table.resolve(symbol_id)) {
-        return Err(names_declarations::reserved_name_collision(
-            symbol_id,
-            ReservedNameOwner::BuiltinType,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // Assignment targets are forbidden while recovering inside a catch block.
-    if context.is_assignment_target_unavailable(symbol_id) {
-        return Err(names_declarations::invalid_assignment_target(
-            InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
-            Some(symbol_id),
-            None,
-            None,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    if !prefixed
-        && let Some(multi_bind) = parse_multi_bind_statement(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            path_fork,
-        )
-        .map_err(reject_numeric_dependency_in_multi_bind)?
-    {
-        match multi_bind {
-            MultiBindStatement::Completed(node) => draft.push_node(node),
-            MultiBindStatement::Retained(continuation) => draft.push_pending(continuation),
+            .into());
+        };
+        // Declaration shape takes precedence over visible-name expression dispatch.
+        let next = token_stream.peek_next_tag();
+        if matches!(next, Some(TokenTag::OPEN_CURLY | TokenTag::TYPE))
+            || (!prefixed
+                && next == Some(TokenTag::ASSIGN)
+                && token_stream
+                    .token_ref_at_offset(2)
+                    .is_some_and(|token| token.tag() == TokenTag::OPEN_PARENTHESIS)
+                && crate::compiler_frontend::headers::starts_custom_members(
+                    (3..).map_while(|offset| {
+                        token_stream
+                            .token_ref_at_offset(offset)
+                            .map(|token| token.tag())
+                    }),
+                    false,
+                ))
+            || (next == Some(TokenTag::HASH)
+                && token_stream
+                    .token_ref_at_offset(2)
+                    .is_some_and(|token| token.tag() == TokenTag::OPEN_CURLY))
+        {
+            return Err(names_declarations::invalid_declaration(
+                InvalidDeclarationReason::DeclarationRequiresModuleTopLevel,
+                Some(symbol_id),
+                Some(token_stream.current_span()),
+            )
+            .into());
         }
-        return Ok(());
-    }
 
-    // If the symbol already names a visible local, treat it as a use
-    // (assignment, field access, or expression) rather than a new declaration.
-    if let Some(existing_reference) = context.get_reference(&symbol_id) {
+        // Reject symbols that look like keywords in statement position.
+        if let Some(error) = check_mistaken_keyword_symbol(symbol_id, token_stream, string_table) {
+            return Err(error.into());
+        }
+
+        // Built-in type names cannot be used as value-level symbols.
+        if is_reserved_builtin_symbol(string_table.resolve(symbol_id)) {
+            return Err(names_declarations::reserved_name_collision(
+                symbol_id,
+                ReservedNameOwner::BuiltinType,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+
+        // Assignment targets are forbidden while recovering inside a catch block.
+        if context.is_assignment_target_unavailable(symbol_id) {
+            return Err(names_declarations::invalid_assignment_target(
+                InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
+                Some(symbol_id),
+                None,
+                None,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+
+        if !prefixed
+            && let Some(multi_bind) = parse_multi_bind_statement(
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )
+            .map_err(reject_numeric_dependency_in_multi_bind)?
+        {
+            match multi_bind {
+                MultiBindStatement::Completed(node) => draft.push_node(node),
+                MultiBindStatement::Retained(continuation) => draft.push_pending(continuation),
+            }
+            return Ok(());
+        }
+
+        (symbol_id, context.get_reference(&symbol_id))
+    };
+
+    if let Some(existing_reference) = reference {
         let reference_span = Some(token_stream.current_span());
         match token_stream.peek_next_tag() {
             // Direct reassignment of an existing binding.

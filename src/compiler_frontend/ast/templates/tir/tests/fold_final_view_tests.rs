@@ -86,6 +86,7 @@ fn build_test_fold_context<'a>(
         template_const_loop_iteration_limit:
             crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         bindings: vec![],
         source_scope: None,

@@ -8,6 +8,6 @@ Response = (:
 response = Response::Err("bad")
 
 if response {
-    case Err(message as message): io.line([: match-self-alias-rename=[message]])
+    case Err |message as message|: io.line([: match-self-alias-rename=[message]])
     case Success: io.line("ok")
 }

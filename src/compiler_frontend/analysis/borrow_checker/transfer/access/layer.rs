@@ -49,6 +49,8 @@ use std::borrow::Cow;
 pub(super) fn projection_key(projection: &HirProjection) -> FieldKey {
     match projection {
         HirProjection::Field(field) => FieldKey::Field(field.0),
+        HirProjection::Payload { variant, field, .. } => payload_key(*variant, *field),
+        HirProjection::OptionInner => payload_key(OPTION_SOME_VARIANT_INDEX, 0),
         HirProjection::Index(_) => FieldKey::Elem,
     }
 }

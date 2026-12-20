@@ -622,7 +622,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "Unexpected token after template control-flow suffix.".to_string()
         }
         InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported => {
-            "Template `if` heads support Bool conditions and option-present capture only. Use ordinary statement/value `if value { ... }` blocks for pattern matching outside templates.".to_string()
+            "A template `if` accepts a Bool condition or one pattern predicate. Use an ordinary `if value { ... }` block for multiple arms.".to_string()
         }
 
         // Const-required selectors and loop contents.
@@ -632,8 +632,8 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::TemplateIfBranchNotConst => {
             "This template must be fully evaluated at compile time, so its `if` body must be a compile-time value even when it is not selected.".to_string()
         }
-        InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred => {
-            "This template must be fully evaluated at compile time, but the optional value's presence cannot be determined at compile time.".to_string()
+        InvalidTemplateStructureReason::TemplatePatternSubjectNotConst => {
+            "This template must be fully evaluated at compile time, but the pattern subject cannot be evaluated at compile time.".to_string()
         }
         InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst => {
             "This template must be fully evaluated at compile time, so its range-loop bounds must fold to numeric values.".to_string()

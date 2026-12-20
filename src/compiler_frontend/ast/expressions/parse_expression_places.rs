@@ -345,7 +345,7 @@ pub(super) fn parse_copy_place_expression(
                         token_stream,
                         reference_expression,
                         reference_span,
-                        PostfixChainAccess::shared(),
+                        PostfixChainAccess::copy_place(),
                         // A `copy` operand is a place: an authored boundary catch never attaches to
                         // a retained receiver call here.
                         false,

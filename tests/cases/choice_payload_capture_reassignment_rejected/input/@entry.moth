@@ -2,6 +2,6 @@ Response = (: Success, Err = ( message String ))
 
 e = Response::Err("bad")
 if e {
-    case Err(message): ~message = "reassigned"
+    case Err |message|: ~message = "reassigned"
     else: io.line("other")
 }

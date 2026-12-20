@@ -17,7 +17,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum Overlap {
     Unknown,
 }
 
-fn cell_relation(
+pub(in super::super) fn cell_relation(
     state: &BorrowState,
     a: &[CellId],
     a_coverage: Coverage,

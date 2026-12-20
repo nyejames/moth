@@ -1,0 +1,38 @@
+Event = (tries I32 : Open = (id I32), Closed)
+mark {log ~I32, digit I32, answer Bool -> Bool:
+    ~log = log * 10 + digit
+    return answer
+}
+produce {log ~I32 -> Event:
+    ~log = log * 10 + 1
+    return Event::Open(0, 5)
+}
+choose #{event Event -> I32:
+    return if event {
+        case Open |id| if id < 0: then 0
+        case Open |id, tries|: then id + tries
+        case Closed: then 0
+    }
+}
+folded #= choose(Event::Open(2, 5))
+run { -> String:
+    log ~= 0
+    selected I32 = if produce(~log) {
+        case Closed if mark(~log, 9, true): then 0
+        case Open |id| if mark(~log, 2, false): then id
+        case Open |id|: then id + 1
+        case Closed: then 0
+    }
+    event ~= Event::Open(0, 4)
+    if event {
+        case Open |~id| if mark(~event.tries, 3, false): ~id = 99
+        case Open |~id| if id is 4 and mark(~event.tries, 4, true): ~id += 5
+        case Open: ~event.tries = 999
+        case Closed: ~event.tries = 998
+    }
+    return if event {
+        case Open |id, tries|: then [:[log]/[selected]/[tries]/[id]/[folded]]
+        case Closed: then "closed"
+    }
+}
+~[:[run()]]

@@ -35,7 +35,7 @@ CodeChoice = (:
 
 describe_code {chosen CodeChoice  -> String:
     if chosen {
-        case Filled(code): return receive_u64(code)
+        case Filled |code|: return receive_u64(code)
         case Empty: return "empty"
     }
 }

@@ -611,7 +611,7 @@ fn choice_predicate_distinguishes_value_operands_from_contextual_variants() {
              return 0\n\
          }\n\
          capture {value Response -> String:\n\
-             return if value is Response::Failed(message) then message else \"\"\n\
+             return if value is Response::Failed |message| then message else \"\"\n\
          }\n",
     );
     let [binding, call, constructor, variant, ..] =
@@ -633,7 +633,7 @@ fn choice_predicate_distinguishes_value_operands_from_contextual_variants() {
     };
     assert!(matches!(
         arms[0].pattern,
-        MatchPattern::ChoiceVariant { tag: 0, .. }
+        MatchPattern::Custom { tag: Some(0), .. }
     ));
 }
 
@@ -805,11 +805,11 @@ fn parses_choice_match_arms_with_bare_and_qualified_variants() {
     );
     assert_eq!(arms.len(), 2);
     assert!(
-        matches!(arms[0].pattern, MatchPattern::ChoiceVariant { tag: 0, .. }),
+        matches!(arms[0].pattern, MatchPattern::Custom { tag: Some(0), .. }),
         "expected first arm to match Ready (tag 0)"
     );
     assert!(
-        matches!(arms[1].pattern, MatchPattern::ChoiceVariant { tag: 1, .. }),
+        matches!(arms[1].pattern, MatchPattern::Custom { tag: Some(1), .. }),
         "expected second arm to match Busy (tag 1)"
     );
     assert!(
@@ -863,7 +863,7 @@ fn guarded_choice_arms_warn_only_after_unguarded_coverage() {
 fn pending_choice_coverage_only_tracks_unguarded_variants() {
     let pattern = DeferredArmPattern::PendingChoice(PendingChoicePattern {
         nominal_path: PathId::ROOT,
-        tag: 0,
+        tag: Some(0),
         captures: vec![],
         span: None,
     });
@@ -1020,25 +1020,24 @@ fn malformed_case_is_reported_before_the_following_arm() {
 }
 
 #[test]
-fn capture_name_mismatch_with_alias_suggests_the_authored_binding() {
+fn unknown_capture_with_alias_reports_the_selected_field() {
     let failure = parse_single_file_ast_diagnostic(
         "Response = (:Success, Err = ( message String ))\n\
          r Response = Response::Err(\"bad\")\n\
          if r {\n\
-             case Err(text as msg): io.line(msg)\n\
+             case Err |text as msg|: io.line(msg)\n\
              case Success: io.line(\"ok\")\n\
          }\n",
     );
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0049",
-        Some("invalid_match_pattern.capture_binding_name_mismatch"),
+        Some("invalid_match_pattern.unknown_selected_field"),
     );
     let message =
         crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message(&failure);
     assert!(
-        message.contains("Capture 'text' does not match payload field 'message'")
-            && message.contains("write 'message as msg'"),
+        message.contains("'text'") && !message.contains("'msg'"),
         "{message}"
     );
 }
@@ -1083,7 +1082,7 @@ fn rejects_non_exhaustive_choice_match_without_else() {
 }
 
 #[test]
-fn rejects_guarded_choice_match_without_else() {
+fn guarded_tag_alone_leaves_that_variant_uncovered() {
     let failure = parse_single_file_ast_diagnostic(
         "Status = (:Ready, Busy)\n\
          current Status = Status::Ready\n\
@@ -1095,9 +1094,9 @@ fn rejects_guarded_choice_match_without_else() {
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0050",
-        Some("non_exhaustive_match.guarded_arms_require_else"),
+        Some("non_exhaustive_match.missing_variants"),
     );
-    assert!(diagnostic.string_ids().is_empty());
+    assert_eq!(diagnostic.string_ids().len(), 1);
 }
 
 // --------------------------
@@ -1570,7 +1569,7 @@ fn capture_collisions_use_duplicate_declaration_with_the_authored_local_label() 
             1,
         ),
         (
-            "Response = (:Ready = (amount I32))\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject {\n        case Ready(amount): then amount\n    }\n}\n",
+            "Response = (:Ready = (amount I32))\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject {\n        case Ready |amount|: then amount\n    }\n}\n",
             "amount",
             1,
             2,
@@ -1624,7 +1623,7 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
             0,
         ),
         (
-            "Response = (:Ready = (io I32))\n\nholder {subject Response  -> I32:\n    return if subject {\n        case Ready(io): then io\n    }\n}\n",
+            "Response = (:Ready = (io I32))\n\nholder {subject Response  -> I32:\n    return if subject {\n        case Ready |io|: then io\n    }\n}\n",
             "io",
             1,
         ),

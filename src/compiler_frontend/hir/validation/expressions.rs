@@ -124,10 +124,6 @@ impl<'a> HirValidator<'a> {
     ) -> Result<(), InfrastructureFailure> {
         self.validate_pattern(&arm.pattern, pattern_subject_type_id, anchor)?;
 
-        if let Some(guard) = arm.guard {
-            self.validate_expression(guard, anchor)?;
-        }
-
         self.require_block_id(arm.body)?;
         self.require_same_function_cfg_owner(source_block_id, arm.body)?;
         Ok(())
@@ -804,6 +800,37 @@ impl<'a> HirValidator<'a> {
                         })?
                     }
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let choice_layout =
+                        self.module.choices.get(choice.0 as usize).ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown choice id {choice:?} in place"))
+                        })?;
+                    if current_type != choice_layout.frontend_type_id {
+                        return Err(self.error_with_hir(format!(
+                            "Payload choice {choice:?} does not match place base type {current_type:?}"
+                        )));
+                    }
+                    let variant_layout = choice_layout.variants.get(*variant).ok_or_else(|| {
+                        self.error_with_hir(format!(
+                            "Unknown variant {variant} for choice {choice:?}"
+                        ))
+                    })?;
+                    variant_layout.fields.get(*field).ok_or_else(|| {
+                        self.error_with_hir(format!(
+                            "Unknown payload field {field} for variant {variant} of choice {choice:?}"
+                        ))
+                    })?.ty
+                }
+                HirProjection::OptionInner => self
+                    .type_environment
+                    .option_inner_type(current_type)
+                    .ok_or_else(|| {
+                        self.error_with_hir("Option inner place base is not an option")
+                    })?,
                 HirProjection::Index(_) => self
                     .type_environment
                     .collection_element_type(current_type)

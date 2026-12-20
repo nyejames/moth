@@ -642,6 +642,7 @@ impl ConstantResolutionSession {
                         expression_builder,
                         const_values,
                     );
+                    fold_context.eager_ordered_types = Some(type_interner.environment());
                     let fold_result =
                         fold_prepared_template(&preparation, view, &mut fold_context)?;
                     if fold_result.refusal.is_some() {

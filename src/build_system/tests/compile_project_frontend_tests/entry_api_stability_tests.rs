@@ -773,11 +773,11 @@ fn even_an_empty_ordered_result_charges_its_published_row() {
 #[test]
 fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
     let source = format!(
-        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n",
+        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n$export\nmarker #I32 = 1\n",
         ["1"; 450].join(", "),
     );
     let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
-        ("src/@entry.moth", "@data items\n"),
+        ("src/@entry.moth", "@data marker\n"),
         ("src/data/@mod.moth", &source),
     ]));
     let provider = normal_interface_for(&compiled, "data");
@@ -790,6 +790,22 @@ fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
         panic!("expected folded collection membership");
     };
     assert_eq!(items.len(), 157_500);
+}
+
+#[test]
+fn imported_ordered_members_charge_the_consumer_attempt() {
+    let compile = |iterations, import| {
+        let source = format!(
+            "row #[I32] = [1, 2, 3, 4]\n$export\nitems #[I32] = [loop 0 to {iterations} |i|:[row]]\n$export\nmarker #I32 = 1\n"
+        );
+        compile_with_ordered_limits(
+            &[("src/@entry.moth", import), ("src/data/@mod.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 16 << 10,
+        )
+    };
+    successful_compilation_value(compile(4, "@data items\n"));
+    successful_compilation_value(compile(64, "@data marker\n"));
+    assert_ordered_const_memory_exhaustion(compile(64, "@data items\n"), "0 MiB");
 }
 
 fn compile_ordered_members_with_memory_limits(

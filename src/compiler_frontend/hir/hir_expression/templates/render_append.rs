@@ -490,8 +490,8 @@ impl<'a> HirBuilder<'a> {
                 emit_body,
                 |_| Ok(()),
             ),
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => self
-                .append_runtime_option_present_template_branch(
+            TemplateBranchSelector::Pattern { scrutinee, pattern } => self
+                .append_runtime_pattern_template_branch(
                     anchor.bind(*scrutinee)?,
                     pattern,
                     span,

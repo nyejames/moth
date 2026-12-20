@@ -18,12 +18,12 @@ make_result {n I32  -> TaskResult:
 -- Function accepting choice
 handle_result {r TaskResult  -> String:
     if r {
-        case Success(value, label):
+        case Success |value, label|:
             if value > 10 {
                 return "big"
             }
             return "small"
-        case Failure(reason, code): return "failed"
+        case Failure |reason, code|: return "failed"
         case Pending: return "waiting"
     }
 }
@@ -31,8 +31,8 @@ handle_result {r TaskResult  -> String:
 -- Helper for nested match (avoids shadowing)
 describe_task {t TaskResult  -> String:
     if t {
-        case Success(value, label): return "inner_ok"
-        case Failure(reason, code): return "inner_fail"
+        case Success |value, label|: return "inner_ok"
+        case Failure |reason, code|: return "inner_fail"
         case Pending: return "inner_pending"
     }
 }
@@ -53,7 +53,7 @@ i ~= 0
 loop i < 4 {
     current = make_result(i)
     if current {
-        case Success(value, label):
+        case Success |value, label|:
             ~summary = "ok"
             ~trace = [:[trace]success:[value]:[label];]
             if value {
@@ -61,7 +61,7 @@ loop i < 4 {
                 case 2: ~success_two_count += 1
                 else:
             }
-        case Failure(reason, code):
+        case Failure |reason, code|:
             ~summary = "fail"
             ~trace = [:[trace]failure:[reason]:[code];]
             ~failure_count += 1
@@ -77,10 +77,10 @@ loop i < 4 {
 outer = TaskResult::Success(2, "nested")
 nested_result ~= ""
 if outer {
-    case Success(value, label):
+    case Success |value, label|:
         inner = make_result(value)
         ~nested_result = describe_task(inner)
-    case Failure(reason, code):
+    case Failure |reason, code|:
         ~nested_result = "outer_fail"
     case Pending:
         ~nested_result = "outer_pending"
@@ -113,15 +113,15 @@ recovered_result = read_task(0) catch |err| {
 
 recovered_summary ~= ""
 if recovered_result {
-    case Success(value, label): ~recovered_summary = [:success:[value]:[label]]
-    case Failure(reason, code): ~recovered_summary = [:failure:[reason]:[code]]
+    case Success |value, label|: ~recovered_summary = [:success:[value]:[label]]
+    case Failure |reason, code|: ~recovered_summary = [:failure:[reason]:[code]]
     case Pending: ~recovered_summary = "pending"
 }
 -- Extract label from choice into a function to avoid borrow checker issues with captures
 extract_label {t TaskResult  -> String:
     if t {
-        case Success(value, label): return label
-        case Failure(reason, code): return "fail"
+        case Success |value, label|: return label
+        case Failure |reason, code|: return "fail"
         case Pending: return "pending"
     }
 }

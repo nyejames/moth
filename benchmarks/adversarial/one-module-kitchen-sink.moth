@@ -89,8 +89,8 @@ status_badge {status Status  -> String:
     if status {
         case Pending: return [: <span>pending</span>]
         case Running: return [: <span>running</span>]
-        case Done(label): return [: <span>[label]</span>]
-        case Failed(code): return [: <span>error [code]</span>]
+        case Done |label|: return [: <span>[label]</span>]
+        case Failed |code|: return [: <span>error [code]</span>]
     }
     return "unknown"
 }

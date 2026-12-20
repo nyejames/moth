@@ -11,7 +11,6 @@ use crate::compiler_frontend::compiler_messages::{
     CapacityResource, DiagnosticBag, HirCapacityResource,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::hir::expression_rewrite::rewrite_expression_bottom_up;
 use crate::compiler_frontend::hir::expression_store::{
     HirConstructionFailure, HirExpressionStore, HirExpressionStoreTestLimits, HirMapEntryRange,
     HirProjection, HirProjectionRange, HirStringPieceRange, HirStructFieldRange, HirValueRange,
@@ -20,8 +19,7 @@ use crate::compiler_frontend::hir::expression_store::{
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantField, ValueKind,
 };
-use crate::compiler_frontend::hir::hir_side_table::{HirLocation, HirSideTable};
-use crate::compiler_frontend::hir::ids::{FieldId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
@@ -161,14 +159,15 @@ fn typed_ranges_read_empty_and_nonempty_payloads() {
             None,
         )
         .expect("string piece range should fit");
-    let projection_range = store
-        .append_projections(
-            &[
-                HirProjection::Field(FieldId(6)),
-                HirProjection::Index(child),
-            ],
+    let prefix = store
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Field(FieldId(6)),
             None,
         )
+        .expect("field fits");
+    let projection_range = store
+        .extend_projections(prefix, HirProjection::Index(child), None)
         .expect("projection range should fit");
 
     assert_eq!(store.values(value_range), &[child]);
@@ -226,7 +225,11 @@ fn growth_preserves_row_ids_and_previous_ranges() {
         .append_string_pieces(&[ConstStringPiece::Text(StringId::from_index(1))], None)
         .expect("first string piece range should fit");
     let first_projections = store
-        .append_projections(&[HirProjection::Index(first)], None)
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Index(first),
+            None,
+        )
         .expect("first projection range should fit");
 
     for value in 2..=32 {
@@ -264,7 +267,11 @@ fn growth_preserves_row_ids_and_previous_ranges() {
             )
             .expect("growth should preserve valid string piece ranges");
         store
-            .append_projections(&[HirProjection::Index(value_id)], None)
+            .extend_projections(
+                HirProjectionRange::empty(),
+                HirProjection::Index(value_id),
+                None,
+            )
             .expect("growth should preserve valid projection ranges");
     }
 
@@ -339,7 +346,11 @@ fn test_limits_reject_each_append_without_mutating_the_store() {
         .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
         .expect("first string piece should fit below the test limit");
     store
-        .append_projections(&[HirProjection::Field(FieldId(1))], None)
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Field(FieldId(1)),
+            None,
+        )
         .expect("first projection should fit below the test limit");
     let before_rejected_appends = store.measurements();
     let span = nonempty_test_span();
@@ -389,7 +400,11 @@ fn test_limits_reject_each_append_without_mutating_the_store() {
         span,
     );
     assert_capacity_diagnostic(
-        store.append_projections(&[HirProjection::Field(FieldId(1))], Some(span)),
+        store.extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Field(FieldId(1)),
+            Some(span),
+        ),
         HirCapacityResource::PlaceProjections,
         span,
     );
@@ -461,7 +476,11 @@ fn checked_range_accessors_reject_out_of_bounds_and_overflowing_ranges() {
         .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
         .expect("string piece range should fit");
     let projections = store
-        .append_projections(&[HirProjection::Field(FieldId(1))], None)
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Field(FieldId(1)),
+            None,
+        )
         .expect("projection range should fit");
 
     assert!(store.get_values(values).is_some());
@@ -584,6 +603,18 @@ fn place_index_values_iterate_projection_order_from_either_end() {
         .expect("first index projection should fit")
         .with_field(FieldId(4), &mut store, None)
         .expect("field projection should fit")
+        .with_projection(
+            HirProjection::Payload {
+                choice: ChoiceId(1),
+                variant: 2,
+                field: 3,
+            },
+            &mut store,
+            None,
+        )
+        .expect("payload projection should fit")
+        .with_projection(HirProjection::OptionInner, &mut store, None)
+        .expect("option projection should fit")
         .with_index(second, &mut store, None)
         .expect("second index projection should fit")
         .with_index(third, &mut store, None)
@@ -766,7 +797,11 @@ fn freeze_keeps_exact_capacity_and_rejects_every_append_family() {
         .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
         .expect("string piece range should fit");
     let projection_range = store
-        .append_projections(&[HirProjection::Index(value)], None)
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Index(value),
+            None,
+        )
         .expect("projection range should fit");
 
     store.freeze();
@@ -813,9 +848,11 @@ fn freeze_keeps_exact_capacity_and_rejects_every_append_family() {
     assert!(is_infrastructure(
         store.append_string_pieces(&[ConstStringPiece::SiteRoot], None)
     ));
-    assert!(is_infrastructure(
-        store.append_projections(&[HirProjection::Field(FieldId(4))], None)
-    ));
+    assert!(is_infrastructure(store.extend_projections(
+        HirProjectionRange::empty(),
+        HirProjection::Field(FieldId(4)),
+        None
+    )));
     assert_eq!(store.measurements(), frozen);
 }
 
@@ -863,69 +900,6 @@ fn scalar_remapping_preserves_ids_and_ranges_before_and_after_freeze() {
         assert_eq!(
             store.string_pieces(piece_range),
             &[ConstStringPiece::Text(remapped_name)]
-        );
-    }
-}
-
-#[test]
-fn expression_rewrites_reuse_unchanged_rows_and_allocate_changed_parents() {
-    let mut store = HirExpressionStore::default();
-    let mut side_table = HirSideTable::default();
-    let changed_child = store
-        .append_expression(row(i32_kind(1)))
-        .expect("child row should fit");
-    let unchanged_child = store
-        .append_expression(row(i32_kind(2)))
-        .expect("unchanged child should fit");
-    let replacement = store
-        .append_expression(row(i32_kind(3)))
-        .expect("replacement row should fit");
-    let old_elements = store
-        .append_values(&[changed_child, unchanged_child], None)
-        .expect("collection children should fit");
-    let ast_span = test_span(7, 3);
-    let source_span = test_span(8, 21);
-    assert_ne!(ast_span, source_span);
-    let mut parent_row = row(HirExpressionKind::Collection(old_elements));
-    parent_row.span = Some(source_span);
-    let old_parent = store
-        .append_expression(parent_row)
-        .expect("changed parent row should fit");
-    side_table.map_value(Some(ast_span), old_parent);
-
-    let before_unchanged_rewrite = store.measurements();
-    let unchanged_parent =
-        rewrite_expression_bottom_up(&mut store, &mut side_table, old_parent, &mut |_| None)
-            .expect("unchanged rewrite should succeed");
-    assert_eq!(unchanged_parent, old_parent);
-    assert_eq!(store.measurements(), before_unchanged_rewrite);
-
-    let rewritten_parent =
-        rewrite_expression_bottom_up(&mut store, &mut side_table, old_parent, &mut |expression| {
-            matches!(&expression.kind, HirExpressionKind::FixedScalar(value) if value.as_i64() == Some(1)).then_some(replacement)
-        })
-        .expect("changed rewrite should succeed");
-    assert_ne!(old_parent, rewritten_parent);
-
-    let HirExpressionKind::Collection(elements) = &store.expression(old_parent).kind else {
-        panic!("original parent should remain unchanged");
-    };
-    assert_eq!(store.values(*elements), &[changed_child, unchanged_child]);
-    assert_eq!(store.expression(old_parent).span, Some(source_span));
-
-    let HirExpressionKind::Collection(elements) = &store.expression(rewritten_parent).kind else {
-        panic!("rewritten parent should keep its typed child range");
-    };
-    assert_eq!(store.values(*elements), &[replacement, unchanged_child]);
-    assert_eq!(store.expression(rewritten_parent).span, Some(source_span));
-
-    for value in [old_parent, rewritten_parent] {
-        assert_eq!(side_table.value_ast_span(value), Some(ast_span));
-        assert_eq!(store.expression(value).span, Some(source_span));
-        assert!(
-            side_table
-                .hir_locations_for_ast(ast_span)
-                .contains(&HirLocation::Value(value))
         );
     }
 }

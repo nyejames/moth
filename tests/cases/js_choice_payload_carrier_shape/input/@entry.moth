@@ -14,8 +14,8 @@ describe {
 :
     if response {
         case Success: return "success"
-        case Err(message): return [:err:[message]]
-        case Pending(retry_count, message): return [:pending:[retry_count]:[message]]
+        case Err |message|: return [:err:[message]]
+        case Pending |retry_count, message|: return [:pending:[retry_count]:[message]]
     }
 }
 

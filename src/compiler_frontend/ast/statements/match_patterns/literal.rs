@@ -286,7 +286,7 @@ pub(crate) fn ensure_pattern_compatible_with_subject(
         MatchPattern::OptionNone { .. }
         | MatchPattern::OptionValue { .. }
         | MatchPattern::OptionPresentCapture { .. }
-        | MatchPattern::ChoiceVariant { .. } => return Ok(()),
+        | MatchPattern::Custom { .. } => return Ok(()),
     };
     let value_type = value.type_id;
 

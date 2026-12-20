@@ -1,0 +1,39 @@
+Connection = (
+    address String, retries I32 = 0,
+    : Disconnected, Connected = (session_id I32, label String),
+)
+
+disconnect {this ~Connection:
+    ~this = Connection::Disconnected(copy this.address)
+}
+
+next_state {calls ~I32 -> Connection, Error!:
+    ~calls += 1
+    return! Error("blocked", 9)
+}
+
+attempt {this ~Connection, calls ~I32 -> Error!:
+    ~this = next_state(~calls)!
+}
+
+run { -> String:
+    link ~= Connection::Connected("home", 3, 10, "main")
+    if link is Connected |label as title, ~session_id as id, retries| {
+        if title is "main" { ~id += retries }
+    }
+    calls ~= 0
+    ~link.attempt(~calls) catch {}
+    seen I32 = if link {
+        case Connected |session_id|: then copy session_id
+        case Disconnected: then 0
+    }
+    ~link.disconnect()
+    tag String = if link {
+        case Connected: then "up"
+        case Disconnected: then "down"
+    }
+    return if link {
+        case |retries as count, address|: then [:[seen]/[calls]/[tag]/[address]/[count]]
+    }
+}
+~[:[run()]]

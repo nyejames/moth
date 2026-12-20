@@ -157,7 +157,7 @@ fn check_factored_scalar_reach(select_peer_post: bool) {
                 let sources: Vec<_> = value
                     .deps
                     .iter()
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .map(|&id| state.entry_scalar_source(id).unwrap())
                     .collect();
                 assert_eq!(sources, [source.0]);
@@ -643,7 +643,7 @@ fn sparse_matcher_reuses_one_value_choice_in_results_and_stores() {
                         id: reserved,
                         writable: true,
                     }),
-                    deps: vec![ReceiverDependency {
+                    deps: vec![ReceiverDependency::Lookup {
                         entries: SmallSet::One(reserved),
                         coverage: Coverage::Complete,
                     }],
@@ -878,7 +878,7 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
                     let port = PortId(entries.len() as u32);
                     let alternative = ValueAlt {
                         kind: ValueKind::Scalar,
-                        deps: vec![ReceiverDependency {
+                        deps: vec![ReceiverDependency::Lookup {
                             entries: SmallSet::One(receiver),
                             coverage: Coverage::Complete,
                         }],
@@ -949,7 +949,7 @@ fn independent_guard_arms_only_multiply_distinct_scalar_results() {
                         let [loan] = value.deps.as_slice() else {
                             panic!("expected the scalar's receiver");
                         };
-                        let [receiver] = loan.entries.as_slice() else {
+                        let [receiver] = loan.entries() else {
                             panic!("expected one receiver");
                         };
                         assert!(allocations[2 * slot..2 * slot + 2].contains(receiver));
@@ -1160,7 +1160,7 @@ fn check_ordered_scalar_receiver(sparse: bool) {
     ];
     let preimage = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(second),
             coverage: Coverage::Complete,
         }],
@@ -1269,7 +1269,7 @@ fn substituted_ordered_group_shares_refinement_and_snapshot_carriers() {
     ));
     let source = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(dependency),
             coverage: Coverage::Complete,
         }],
@@ -2283,7 +2283,7 @@ fn fresh_exact_cell_survives_a_partial_ordered_scalar_sibling_in_both_receivers(
         seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
         let dependent_scalar = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(dep),
                 coverage: Coverage::Complete,
             }],
@@ -2391,7 +2391,7 @@ fn certified_partial_scalar_writes_follow_fresh_predecessor_splits() {
         seed_optional_allocation(&mut before, CellId::Projected(q, tail), d);
         let dependent = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(old),
                 coverage: Coverage::Complete,
             }],
@@ -2532,7 +2532,7 @@ fn qualified_unknown_receivers_never_claim_an_exact_preimage() {
         seed_unknown_allocation(&mut before, CellId::Projected(p, tail), &[c]);
         let dependent = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(dep),
                 coverage: Coverage::Complete,
             }],
@@ -2706,7 +2706,7 @@ fn fresh_exact_cell_survives_a_certified_partial_snapshot_sibling_in_both_receiv
             seed_fresh_preimage(&mut before, fresh_address(cell), old, dep);
             let dependent_scalar = ValueAlt {
                 kind: ValueKind::Scalar,
-                deps: vec![ReceiverDependency {
+                deps: vec![ReceiverDependency::Lookup {
                     entries: SmallSet::One(dep),
                     coverage: Coverage::Complete,
                 }],

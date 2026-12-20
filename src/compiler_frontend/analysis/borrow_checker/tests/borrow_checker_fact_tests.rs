@@ -3435,9 +3435,6 @@ fn collect_terminator_values(
                 if let Some(value) = arm.pattern.value() {
                     collect_expression_values(expressions, value, out);
                 }
-                if let Some(guard) = arm.guard {
-                    collect_expression_values(expressions, guard, out);
-                }
             }
         }
         HirTerminator::Return(values) => {

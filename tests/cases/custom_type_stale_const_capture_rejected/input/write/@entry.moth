@@ -1,0 +1,11 @@
+Event = (: Open = (id I32), Closed)
+write_stale #{ -> I32:
+    event ~= Event::Open(4)
+    if event is Open |~id| {
+        ~event = Event::Closed
+        ~id = 5
+    }
+    return 0
+}
+answer #= write_stale()
+~[:[answer]]

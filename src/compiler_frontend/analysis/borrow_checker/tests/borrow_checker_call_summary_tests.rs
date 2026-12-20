@@ -89,6 +89,137 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
 };
 
+#[test]
+fn callee_selection_loans_follow_actual_storage_and_its_prefixes() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+    use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;
+
+    let source = |replacement: &str, observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, other Cell)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)), Cell(9))
+    held = forward(holder.event)
+    {replacement}
+    return held.{observed}.n
+}}
+"#
+        )
+    };
+
+    for replacement in [
+        "~holder.event = Event::Closed",
+        "~holder = Holder(Event::Closed, Cell(3))",
+    ] {
+        check_rejection(
+            &source(replacement, "saved"),
+            replacement,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+    }
+    check_source(&source("~holder.event = Event::Closed", "other"))
+        .expect("a disjoint returned field does not retain the selection");
+}
+
+#[test]
+fn callee_selection_through_projected_alias_retains_prefix_after_scope() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |snapshot: bool| {
+        let before = if snapshot {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if snapshot {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved)
+        case Closed: then Box(Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)))
+    held ~= Box(Cell(0))
+    {{
+        view = holder.event
+        ~held = forward(view)
+    }}
+    {before}
+    ~holder = Holder(Event::Closed)
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~holder = Holder(Event::Closed)",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true)).expect("a copied snapshot ends the selection's last use");
+}
+
+#[test]
+fn callee_selection_on_fresh_retained_holder_survives_return() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, payload Box)
+make {{ -> Holder:
+    holder ~= Holder(Event::Open(Cell(4)), Box(Cell(1), Cell(2)))
+    captured = if holder.event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    ~holder.payload = captured
+    return holder
+}}
+probe {{ -> I32:
+    result ~= make()
+    ~result.event = Event::Closed
+    return result.payload.{observed}.n
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source("saved"),
+        "~result.event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source("other")).expect("an independent sibling does not retain the selection");
+}
+
 fn assert_retained_call_permission(
     error: BorrowCheckError,
     source: &str,

@@ -38,19 +38,17 @@ pub(crate) fn inline_source_consts_for_const_required_if_condition(
                 paths,
             )?)
         }
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
-            TemplateBranchSelector::OptionPresentCapture {
-                scrutinee: inline_source_consts_for_const_required_expression(
-                    scrutinee,
-                    context,
-                    expressions,
-                    constants,
-                    string_table,
-                    paths,
-                )?,
-                pattern,
-            }
-        }
+        TemplateBranchSelector::Pattern { scrutinee, pattern } => TemplateBranchSelector::Pattern {
+            scrutinee: inline_source_consts_for_const_required_expression(
+                scrutinee,
+                context,
+                expressions,
+                constants,
+                string_table,
+                paths,
+            )?,
+            pattern,
+        },
     })
 }
 
@@ -142,12 +140,16 @@ pub(crate) fn loop_body_const_evaluation_bindings(
     paths
 }
 
-pub(crate) fn collect_option_capture_binding_path(
+pub(crate) fn collect_pattern_capture_binding_paths(
     pattern: &MatchPattern,
     output: &mut Vec<PathId>,
 ) {
-    if let MatchPattern::OptionPresentCapture { binding_path, .. } = pattern {
-        output.push(*binding_path);
+    match pattern {
+        MatchPattern::OptionPresentCapture { binding_path, .. } => output.push(*binding_path),
+        MatchPattern::Custom { captures, .. } => {
+            output.extend(captures.iter().map(|capture| capture.binding_path));
+        }
+        _ => {}
     }
 }
 

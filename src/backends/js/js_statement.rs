@@ -1149,13 +1149,11 @@ impl<'hir> JsEmitter<'hir> {
                 let scrutinee_temp = self.next_temp_identifier("__match");
                 self.emit_line(&format!("const {scrutinee_temp} = {scrutinee};"));
 
-                // If the last arm is an unguarded wildcard, emit it as `else` instead of
-                // `else if (true)` and skip the unreachable fallback throw.
+                // A final wildcard needs no condition or unreachable fallback throw.
                 let has_unconditional_fallback = matches!(
                     arms.last(),
                     Some(HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         ..
                     })
                 );
@@ -1181,14 +1179,21 @@ impl<'hir> JsEmitter<'hir> {
                 }
                 if has_unconditional_fallback {
                     if let Some(wildcard_arm) = arms.last() {
-                        self.emit_line("else {");
-                        self.with_indent(|emitter| {
-                            emitter.emit_line(&format!(
+                        if emit_count == 0 {
+                            self.emit_line(&format!(
                                 "{state_identifier} = {};",
                                 wildcard_arm.body.0
                             ));
-                        });
-                        self.emit_line("}");
+                        } else {
+                            self.emit_line("else {");
+                            self.with_indent(|emitter| {
+                                emitter.emit_line(&format!(
+                                    "{state_identifier} = {};",
+                                    wildcard_arm.body.0
+                                ));
+                            });
+                            self.emit_line("}");
+                        }
                     }
                 } else {
                     self.emit_line("else {");
@@ -1246,7 +1251,7 @@ impl<'hir> JsEmitter<'hir> {
         scrutinee_type: TypeId,
         arm: &HirMatchArm,
     ) -> Result<String, InfrastructureFailure> {
-        let pattern_condition = match &arm.pattern {
+        Ok(match &arm.pattern {
             HirPattern::Literal(value) => {
                 let value_type = self.hir.expressions.expression(*value).ty;
                 let literal = self.lower_expr(*value)?;
@@ -1305,13 +1310,6 @@ impl<'hir> JsEmitter<'hir> {
             HirPattern::ChoiceVariant { variant_index, .. } => {
                 format!("{scrutinee_expression}.tag === {variant_index}")
             }
-        };
-
-        if let Some(guard) = arm.guard {
-            let guard = self.lower_expr(guard)?;
-            Ok(format!("({pattern_condition}) && ({guard})"))
-        } else {
-            Ok(pattern_condition)
-        }
+        })
     }
 }

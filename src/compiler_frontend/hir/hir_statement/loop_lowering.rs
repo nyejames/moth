@@ -23,11 +23,9 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
-use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::{HirBuilder, LoopExitPolicy};
-use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocation};
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::numeric::{
     GeneratedNumericDelivery, HirNumericOp, HirNumericOperands, LoopStepFailureCause,
@@ -2496,26 +2494,8 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
-        let region = self.current_region_or_error()?;
-        let block_id = self.current_block_id_or_error()?;
-        let local_id = self.allocate_local_id();
-        // Authored loop binding uses the explicit `Declaration.binding_span`
-        // (the binding-name anchor), never an initializer span.
-        let local = HirLocal {
-            id: local_id,
-            ty,
-            mutable: false,
-            region,
-            span: binding.binding_span,
-        };
-
-        self.side_table.map_local_source(&local);
-        self.register_local_in_block(block_id, local)?;
-        self.side_table.bind_local_name(local_id, binding.id);
-        self.side_table
-            .bind_local_origin(local_id, HirLocalOriginKind::User, None, None);
-        self.side_table
-            .map_ast_to_hir(*span_ref, HirLocation::Local(local_id));
+        let local_id =
+            self.register_authored_local(binding.id, ty, false, binding.binding_span, *span_ref)?;
 
         // Authored binding materialization carries the explicit binding span.
         // Jumps and numeric step updates elsewhere stay spanless as generated

@@ -16,7 +16,7 @@ outer #{value I32  -> I32:
 -- A local match over an imported choice compares the same variant identity as the owner.
 doubled_weight #{size Size  -> I32:
     if size {
-        case Size::Large(weight): return weight * 2
+        case Size::Large |weight|: return weight * 2
         else: return 0
     }
 }

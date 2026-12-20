@@ -130,12 +130,13 @@ pub(crate) fn parse_if_suffix(
         }
 
         ParsedPredicateHeader::Pattern(predicate) => {
-            // The retained TIR selector has one option payload binding, not a general
-            // guard or tagged capture plan. Keep those pattern forms in ordinary code.
+            // Template heads accept a single predicate, not an additional guard.
             if predicate.guard.is_some()
                 || !matches!(
-                    predicate.pattern,
-                    DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture { .. })
+                    &predicate.pattern,
+                    DeferredArmPattern::Ready(
+                        MatchPattern::OptionPresentCapture { .. } | MatchPattern::Custom { .. }
+                    ) | DeferredArmPattern::PendingChoice(_)
                         | DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(
                             _
                         ))
@@ -158,15 +159,13 @@ pub(crate) fn parse_if_suffix(
             )?;
             let selector = match (predicate.scrutinee, predicate.pattern) {
                 (StatementExpression::Built(scrutinee), DeferredArmPattern::Ready(pattern)) => {
-                    TemplateBranchSelectorDraft::Concrete(
-                        TemplateBranchSelector::OptionPresentCapture {
-                            scrutinee,
-                            pattern: Box::new(pattern),
-                        },
-                    )
+                    TemplateBranchSelectorDraft::Concrete(TemplateBranchSelector::Pattern {
+                        scrutinee,
+                        pattern: Box::new(pattern),
+                    })
                 }
                 (StatementExpression::Retained(deferred), pattern) => {
-                    TemplateBranchSelectorDraft::RetainedOptionPresent {
+                    TemplateBranchSelectorDraft::RetainedPattern {
                         domain: context.numeric_domain_id(),
                         deferred: Box::new(deferred),
                         pattern: Box::new(pattern),
@@ -175,7 +174,7 @@ pub(crate) fn parse_if_suffix(
                 (StatementExpression::Built(_), _) => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
-                        "a built template option capture reached a deferred pattern shape",
+                        "a built template predicate reached a deferred pattern shape",
                     )
                     .into());
                 }

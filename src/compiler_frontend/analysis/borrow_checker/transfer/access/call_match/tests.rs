@@ -1317,7 +1317,7 @@ fn bounded_scalar_transport_uses_only_delivered_sources() {
     let sources: std::collections::BTreeSet<_> = value
         .deps
         .iter()
-        .flat_map(|dep| dep.entries.as_slice())
+        .flat_map(|dep| dep.entries())
         .map(|&id| state.entry_scalar_source(id).unwrap())
         .collect();
     assert_eq!(sources, [0, 2].into());
@@ -1470,7 +1470,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer::access) fn 
             views: Vec::new(),
             alternatives: vec![ValueAlt {
                 kind: ValueKind::Allocation(allocation),
-                deps: vec![ReceiverDependency {
+                deps: vec![ReceiverDependency::Lookup {
                     entries: SmallSet::One(dependency),
                     coverage: Coverage::Complete,
                 }],
@@ -1668,7 +1668,7 @@ fn fresh_same_site_ageing_preserves_live_prior_graph_and_preimage() {
         assert_ne!(aged, recent);
         assert_eq!(stored_objects(&first, observer, key), [aged]);
         let aged_preimage = first.value_cell(retained).to_vec();
-        assert_eq!(aged_preimage[0].deps[0].entries.as_slice(), [aged]);
+        assert_eq!(aged_preimage[0].deps[0].entries(), [aged]);
         let [(second, receipt)] = fresh_receiver_branches(&first, &entries, &lane, sparse, storage)
             .try_into()
             .unwrap_or_else(|_| panic!("one second invocation"));
@@ -1713,7 +1713,7 @@ fn fresh_stream_and_scalar_snapshot_share_a_holder_not_a_cell() {
         CapturedValue {
             alternatives: vec![ValueAlt {
                 kind: ValueKind::Scalar,
-                deps: vec![ReceiverDependency {
+                deps: vec![ReceiverDependency::Lookup {
                     entries: SmallSet::One(dependency),
                     coverage: Coverage::Complete,
                 }],

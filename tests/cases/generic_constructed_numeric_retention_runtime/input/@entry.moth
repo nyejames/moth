@@ -40,7 +40,7 @@ box_text = read_u64(box.value)
 origin = Outcome::Some(value = 4294967298)
 code_text = origin.detail.code
 outcome_text String = if origin {
-    case Some(value as payload): then read_u64(payload)
+    case Some |value as payload|: then read_u64(payload)
     case Empty: then "missing"
 }
 

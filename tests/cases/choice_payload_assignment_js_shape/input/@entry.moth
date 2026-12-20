@@ -5,6 +5,6 @@ other = e
 observed ~= ""
 if other {
     case Success: ~observed = "success"
-    case Err(message): ~observed = [:[message]]
+    case Err |message|: ~observed = [:[message]]
 }
 ~[:assigned=[observed]]

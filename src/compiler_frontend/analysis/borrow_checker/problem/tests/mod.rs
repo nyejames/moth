@@ -141,6 +141,44 @@ fn borrow_problem_field_fixture_keeps_disjoint_fields_and_base_overlap_explicit(
 }
 
 #[test]
+fn custom_projection_overlap_preserves_selected_cells() {
+    let root = BindingId::new(0);
+    let place = |id, projections| super::Place::new(PlaceId::new(id), root, projections);
+    let subject = place(0, vec![]);
+    let tag = place(5, vec![ProjectionElem::Discriminant]);
+    let common = place(1, vec![ProjectionElem::Field(0)]);
+    let payload = place(
+        2,
+        vec![ProjectionElem::Payload {
+            variant: 1,
+            field: 0,
+        }],
+    );
+    let sibling = place(
+        3,
+        vec![ProjectionElem::Payload {
+            variant: 1,
+            field: 1,
+        }],
+    );
+    let other_variant = place(
+        4,
+        vec![ProjectionElem::Payload {
+            variant: 2,
+            field: 0,
+        }],
+    );
+
+    assert_eq!(subject.overlap(&payload), PlaceOverlap::Overlap);
+    assert_eq!(subject.overlap(&tag), PlaceOverlap::Overlap);
+    assert_eq!(tag.overlap(&common), PlaceOverlap::Disjoint);
+    assert_eq!(tag.overlap(&payload), PlaceOverlap::Disjoint);
+    assert_eq!(common.overlap(&payload), PlaceOverlap::Disjoint);
+    assert_eq!(payload.overlap(&sibling), PlaceOverlap::Disjoint);
+    assert_eq!(payload.overlap(&other_variant), PlaceOverlap::Conservative);
+}
+
+#[test]
 fn borrow_problem_rejects_projected_binding_definitions() {
     let mut parts = field_accesses();
     parts.uses[0].kind = UseKind::Write;
@@ -487,6 +525,298 @@ fn borrow_problem_deterministic_debug_dump_is_stable_for_equal_problems() {
     let second = BorrowProblem::new(copy()).expect("copy fixture should validate");
 
     assert_eq!(first.debug_dump(), second.debug_dump());
+}
+
+#[test]
+fn authored_short_circuit_guard_keeps_jump_transfers_atomic() {
+    use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+    use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
+
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/custom_type_guard_access/input/@entry.moth"
+    ));
+    let (ast, mut paths, mut strings) = parse_single_file_ast(source);
+    let packages = default_external_package_registry(&mut strings);
+    let (module, types) =
+        lower_ast(ast, &mut strings, &mut paths, &packages).expect("guard fixture should lower");
+    let run = module
+        .functions
+        .iter()
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| paths.component(path))
+                .is_some_and(|name| strings.resolve(name) == "run")
+        })
+        .expect("guard fixture has run");
+    let problem = from_hir(&module, run, None, Some(&packages), Some(&types))
+        .expect("short-circuit guard must normalize");
+
+    assert!(
+        problem.control_flow().blocks.iter().any(|block| {
+            let has_selection = block.events.iter().any(|id| {
+                matches!(
+                    problem.events()[id.index()].kind,
+                    EventKind::LoanIssue { .. }
+                )
+            });
+            let has_arguments = block.events.last().is_some_and(|id| {
+                matches!(&problem.events()[id.index()].kind,
+                EventKind::Terminator { kind: TerminatorEventKind::Jump { arguments, .. } }
+                    if !arguments.is_empty())
+            });
+            has_selection && has_arguments
+        }),
+        "fixture must exercise a guarded argument-bearing continuation"
+    );
+}
+
+#[test]
+fn authored_guard_invoke_and_loop_end_each_selection_interval() {
+    use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+    use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
+
+    let source = r#"
+Event = (tries I32 : Open = (id I32), Closed)
+touch {value ~I32 -> Bool, Error!:
+    ~value += 1
+    return true
+}
+violate {event ~Event -> I32, Error!:
+    if event {
+        case Open |tries| if touch(~event.tries)!: return tries
+        case Open: return 0
+        case Closed: return 0
+    }
+    return 0
+}
+run {event ~Event -> I32, Error!:
+    loop true {
+        if event {
+            case Open |id| if touch(~event.tries)! and id > 0:
+                if id > 2 { continue }
+                return id
+            case Open: ~event = Event::Closed(0)
+            case Closed: break
+        }
+    }
+    return 0
+}
+"#;
+    let (ast, mut paths, mut strings) = parse_single_file_ast(source);
+    let packages = default_external_package_registry(&mut strings);
+    let (module, types) =
+        lower_ast(ast, &mut strings, &mut paths, &packages).expect("loop fixture should lower");
+    let run = module
+        .functions
+        .iter()
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| paths.component(path))
+                .is_some_and(|name| strings.resolve(name) == "run")
+        })
+        .expect("loop fixture has run");
+    let problem = from_hir(&module, run, None, Some(&packages), Some(&types))
+        .expect("fallible guard must normalize");
+
+    let outcome_blocks = problem
+        .control_flow()
+        .blocks
+        .iter()
+        .filter(|block| {
+            block
+                .events
+                .iter()
+                .any(|id| matches!(problem.events()[id.index()].kind, EventKind::CallEffect(_)))
+                && block.events.iter().any(|id| {
+                    matches!(
+                        problem.events()[id.index()].kind,
+                        EventKind::LoanIssue { .. }
+                    )
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcome_blocks.len(),
+        2,
+        "both Invoke outcomes need protected call effects"
+    );
+    for block in outcome_blocks {
+        let call = block
+            .events
+            .iter()
+            .position(|id| matches!(problem.events()[id.index()].kind, EventKind::CallEffect(_)))
+            .unwrap();
+        for (position, id) in block.events.iter().enumerate() {
+            if let EventKind::LoanIssue { loan } = problem.events()[id.index()].kind {
+                let row = &problem.loans()[loan.index()];
+                assert!(position < call);
+                assert_eq!(row.kills.len(), 1);
+                let kill = block
+                    .events
+                    .iter()
+                    .position(|id| problem.events()[id.index()].point == row.kills[0])
+                    .expect("kill belongs to outcome block");
+                assert!(kill > call);
+            }
+        }
+    }
+    assert!(
+        problem
+            .control_flow()
+            .edges
+            .iter()
+            .any(|edge| edge.to.raw() <= edge.from.raw()),
+        "fixture must retain a loop backedge"
+    );
+    assert!(
+        problem.loans().iter().all(|loan| loan.kills.len() == 1),
+        "every guard interval must end before another iteration"
+    );
+
+    #[cfg(feature = "boracle")]
+    {
+        use crate::compiler_frontend::analysis::borrow_checker::boracle::BoracleSolver;
+
+        let subject = problem
+            .bindings()
+            .iter()
+            .find(|binding| binding.hir_local == Some(run.params[0]))
+            .expect("subject parameter")
+            .id;
+        let replacement = problem
+            .events()
+            .iter()
+            .find(|event| {
+                if let EventKind::Access { use_id } = event.kind {
+                    let row = &problem.uses()[use_id.index()];
+                    let place = &problem.places()[row.place.index()];
+                    place.root == subject
+                        && place.projections.is_empty()
+                        && row.kind.is_write()
+                        && row.definition
+                } else {
+                    false
+                }
+            })
+            .expect("body replacement");
+        let report = BoracleSolver::solve(&problem).expect("loop should solve");
+        assert!(
+            report
+                .loans
+                .decisions()
+                .iter()
+                .any(|decision| { decision.event == replacement.id && decision.allowed }),
+            "a previous guard iteration must not protect the successful body"
+        );
+
+        let violate = module
+            .functions
+            .iter()
+            .find(|function| {
+                module
+                    .side_table
+                    .function_name_path(function.id)
+                    .and_then(|path| paths.component(path))
+                    .is_some_and(|name| strings.resolve(name) == "violate")
+            })
+            .expect("overlapping guard function");
+        let problem = from_hir(&module, violate, None, Some(&packages), Some(&types))
+            .expect("overlapping guard must normalize");
+        let report = BoracleSolver::solve(&problem).expect("overlapping guard should solve");
+        let outcomes =
+            problem
+                .control_flow()
+                .blocks
+                .iter()
+                .filter(|block| {
+                    block.events.iter().any(|id| {
+                        matches!(problem.events()[id.index()].kind, EventKind::CallEffect(_))
+                    }) && block.events.iter().any(|id| {
+                        matches!(
+                            problem.events()[id.index()].kind,
+                            EventKind::LoanIssue { .. }
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+        assert_eq!(outcomes.len(), 2);
+        for block in outcomes {
+            assert!(
+                report
+                    .loans
+                    .conflicts()
+                    .iter()
+                    .any(|conflict| { block.events.contains(&conflict.access_event) }),
+                "overlapping guard mutation must conflict on either Invoke outcome"
+            );
+        }
+    }
+}
+
+#[test]
+fn authored_body_capture_keeps_its_subject_dependency() {
+    use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+    use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
+
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/custom_type_live_capture_replacement_rejected/input/@entry.moth"
+    ));
+    let (ast, mut paths, mut strings) = parse_single_file_ast(source);
+    let packages = default_external_package_registry(&mut strings);
+    let (module, types) =
+        lower_ast(ast, &mut strings, &mut paths, &packages).expect("capture fixture should lower");
+    let start = &module.functions[module.start_function.expect("fixture entry").0 as usize];
+    let problem = from_hir(&module, start, None, Some(&packages), Some(&types))
+        .expect("capture body must normalize");
+    assert!(
+        problem
+            .bindings()
+            .iter()
+            .any(|binding| binding.pattern_capture_subject.is_some()),
+        "the body capture must retain its subject validity dependency"
+    );
+    #[cfg(feature = "boracle")]
+    {
+        let subject = problem
+            .bindings()
+            .iter()
+            .find_map(|binding| binding.pattern_capture_subject)
+            .expect("capture subject");
+        let replacement = problem
+            .events()
+            .iter()
+            .find(|event| {
+                if let EventKind::Access { use_id } = event.kind {
+                    let use_row = &problem.uses()[use_id.index()];
+                    use_row.kind == UseKind::BindingWrite(BindingDestination::Update(subject))
+                } else {
+                    false
+                }
+            })
+            .expect("subject replacement access");
+        let report =
+            crate::compiler_frontend::analysis::borrow_checker::boracle::BoracleSolver::solve(
+                &problem,
+            )
+            .expect("capture problem should solve");
+        assert!(
+            report
+                .loans
+                .conflicts()
+                .iter()
+                .any(|conflict| conflict.access_event == replacement.id),
+            "replacing the subject before a live capture's final use must conflict"
+        );
+    }
 }
 
 #[test]

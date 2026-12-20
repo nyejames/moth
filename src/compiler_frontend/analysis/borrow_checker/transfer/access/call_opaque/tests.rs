@@ -299,7 +299,7 @@ fn opaque_result_initialises_only_the_selected_sources_and_loans() {
             } else {
                 [right, left]
             };
-            let loan = ReceiverDependency {
+            let loan = ReceiverDependency::Lookup {
                 entries: SmallSet::One(expected),
                 coverage: Coverage::Complete,
             };
@@ -458,7 +458,7 @@ fn opaque_scalar_result_and_projected_store_keep_separate_sources() {
                 alternatives
                     .iter()
                     .flat_map(|row| &row.deps)
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .map(|&id| exit.entry_scalar_source(id).unwrap())
                     .collect::<std::collections::BTreeSet<_>>()
             };
@@ -572,7 +572,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
     };
     let mut replacement_capture = typed_test_allocation(replacement, Coverage::Complete);
     replacement_capture.ty = Some(TypeId(1));
-    let dep = ReceiverDependency {
+    let dep = ReceiverDependency::Lookup {
         entries: SmallSet::One(outside),
         coverage: Coverage::Complete,
     };
@@ -761,7 +761,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
         values: vec![stored(replacement)],
         alternatives: vec![ValueAlt {
             kind: ValueKind::Allocation(stored(replacement)),
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(outside),
                 coverage: Coverage::Complete,
             }],
@@ -934,7 +934,7 @@ fn writable_reach_materialises_after_prefix_and_refuses_injected_writes() {
             typed_test_allocation(routes[slot], Coverage::Complete),
         )
     });
-    let loan = |id| ReceiverDependency {
+    let loan = |id| ReceiverDependency::Lookup {
         entries: SmallSet::One(id),
         coverage: Coverage::Complete,
     };

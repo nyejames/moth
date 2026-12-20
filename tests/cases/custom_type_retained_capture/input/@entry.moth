@@ -1,0 +1,9 @@
+Holder type T = (child = (inner = (amount T)))
+show {amount U64 -> String: return cast amount}
+run { -> String:
+    holder ~= Holder(child = (inner = (amount = 4294967307)))
+    if holder.child.inner is |~amount| if amount > 0 { ~amount += 1 }
+    if (holder.child).inner is |~amount| if amount > 0 { ~amount += 1 }
+    return show(holder.child.inner.amount)
+}
+~[:[run()]]

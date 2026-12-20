@@ -2716,7 +2716,7 @@ fn classify_branch_selector(
             template_ir_store,
             state,
         ),
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => {
+        TemplateBranchSelector::Pattern { scrutinee, .. } => {
             if let Some(effect) = classify_expression(
                 state.expression_builder.view(*scrutinee)?,
                 template_ir_store,

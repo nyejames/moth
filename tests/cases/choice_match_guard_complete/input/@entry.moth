@@ -1,0 +1,9 @@
+Status = (: Ready, Busy)
+
+status Status = Status::Ready
+result String = if status {
+    case Ready if false: then "guarded"
+    case Ready: then "ready"
+    case Busy: then "busy"
+}
+~[:[result]]

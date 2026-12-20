@@ -68,8 +68,8 @@ render_metrics {metrics [Metric]  -> String:
 format_status {status Status  -> String:
     if status {
         case Ok: return "ok"
-        case Warning(code): return [: warn-[code] ]
-        case Error(code, message): return [: err-[code]-[message] ]
+        case Warning |code|: return [: warn-[code] ]
+        case Error |code, message|: return [: err-[code]-[message] ]
     }
     return "unknown"
 }

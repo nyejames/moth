@@ -41,9 +41,10 @@ use super::bindings::Binding;
 use super::control_flow::{CfgBlock, CfgEdge, ProgramPoint};
 use super::events::{
     AccessKind, AggregateField, BindingDestination, Call, CallArgument, CallEffect, CallResult,
-    Event, EventKind, EventSource, JumpArgument, TerminatorEventKind, Use, UseKind,
+    Event, EventKind, EventSource, JumpArgument, KillReason, Loan, TerminatorEventKind, Use,
+    UseKind,
 };
-use super::ids::{BindingId, BlockId, CallId, EventId, PlaceId, PointId, ValueOriginId};
+use super::ids::{BindingId, BlockId, CallId, EventId, LoanId, PlaceId, PointId, ValueOriginId};
 use super::origins::{CallResultProvenance, CallResultUnknownReason, OriginKind, ValueOrigin};
 use super::places::{Place, ProjectionElem};
 use super::{BorrowProblem, BorrowProblemParts};
@@ -125,6 +126,7 @@ struct FunctionProblemBuilder<'a> {
     calls: Vec<Call>,
     pending_calls: BTreeMap<CallOperandSiteId, PendingCall>,
     uses: Vec<Use>,
+    loans: Vec<Loan>,
     events: Vec<Event>,
     points: Vec<ProgramPoint>,
     blocks: Vec<CfgBlock>,
@@ -146,6 +148,7 @@ enum ExpressionPlan {
     CollectionCapacityErasure(HirValueId),
     VariantPayloadGet {
         source: HirValueId,
+        variant_index: usize,
         field_index: usize,
     },
     Aggregate,
@@ -251,6 +254,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             calls: Vec::new(),
             pending_calls: BTreeMap::new(),
             uses: Vec::new(),
+            loans: Vec::new(),
             events: Vec::new(),
             points: Vec::new(),
             blocks: Vec::new(),
@@ -263,6 +267,7 @@ impl<'a> FunctionProblemBuilder<'a> {
         };
         builder.assign_problem_block_ids()?;
         builder.collect_bindings()?;
+        builder.collect_capture_subjects()?;
         Ok(builder)
     }
 
@@ -287,7 +292,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             exits: problem_exits,
             places: self.places,
             origins: self.origins,
-            loans: Vec::new(),
+            loans: self.loans,
             uses: self.uses,
             calls: self.calls,
             events: self.events,
@@ -355,6 +360,28 @@ impl<'a> FunctionProblemBuilder<'a> {
         Ok(())
     }
 
+    fn collect_capture_subjects(&mut self) -> Result<(), InfrastructureFailure> {
+        for binding_index in 0..self.bindings.len() {
+            let Some(local) = self.bindings[binding_index].hir_local else {
+                continue;
+            };
+            let Some(subject) = self.module.side_table.pattern_capture_subject(local) else {
+                continue;
+            };
+            let mut place = self.local_place(subject.root, &EventSource::none())?;
+            let module = self.module;
+            for projection in module.expressions.projections(subject.projections) {
+                let projection = match self.resolve_place_projection(projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                place = self.project_place(place, projection)?;
+            }
+            self.bindings[binding_index].pattern_capture_subject = Some(place);
+        }
+        Ok(())
+    }
+
     fn build_block(&mut self, hir_block_id: HirBlockId) -> Result<(), ProblemExtractionError> {
         let block = self.hir_block(hir_block_id)?.clone();
         let problem_block_id = self.problem_block(hir_block_id)?;
@@ -367,6 +394,8 @@ impl<'a> FunctionProblemBuilder<'a> {
             self.emit_parameter_origins(&mut event_ids)?;
         }
 
+        let selection_loans =
+            self.begin_guard_selections(hir_block_id, &block_source, &mut event_ids)?;
         for statement in &block.statements {
             self.lower_statement(statement, &block, &mut event_ids)?;
         }
@@ -383,6 +412,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             },
             _ => self.terminator_source(hir_block_id),
         };
+        let mut selection_loans = selection_loans;
         let kind = self.lower_terminator_kind(
             &block.terminator,
             hir_block_id,
@@ -391,6 +421,11 @@ impl<'a> FunctionProblemBuilder<'a> {
         )?;
         if let Some((&site, _)) = self.pending_calls.first_key_value() {
             return Err(ProblemExtractionError::UnsupportedCallOperandScope { site });
+        }
+        // A jump's argument reads and destination writes are one atomic sequence. Keep
+        // its selections live through the transfer and finish them on the outgoing edge.
+        if !matches!(&block.terminator, HirTerminator::Jump { .. }) {
+            self.finish_guard_selections(selection_loans.take(), &block_source, &mut event_ids)?;
         }
         if successors.is_empty() {
             self.emit_scope_exit_events(&block, &mut event_ids, &block_source);
@@ -447,10 +482,15 @@ impl<'a> FunctionProblemBuilder<'a> {
             let from = problem_block_id;
             let original_to = self.problem_block(successor)?;
             let bindings = self.scope_exit_bindings(&block, successor)?;
-            let to = if bindings.is_empty() {
+            let to = if bindings.is_empty() && selection_loans.is_none() {
                 original_to
             } else {
-                let edge_block = self.new_edge_block(bindings, original_to, block_source)?;
+                let edge_block = self.new_edge_block(
+                    bindings,
+                    original_to,
+                    block_source,
+                    selection_loans.take(),
+                )?;
                 self.edges.push(CfgEdge::new(edge_block, original_to));
                 edge_block
             };
@@ -467,6 +507,116 @@ impl<'a> FunctionProblemBuilder<'a> {
             self.remap_terminator_targets(problem_block_id, &target_blocks)?;
         }
 
+        Ok(())
+    }
+
+    /// Each guard block has an independent validity interval, including its terminator operands.
+    fn begin_guard_selections(
+        &mut self,
+        block: HirBlockId,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<Option<(PlaceId, Vec<LoanId>)>, InfrastructureFailure> {
+        let selections: Vec<_> = self
+            .module
+            .side_table
+            .guard_selections_for_block(block)
+            .cloned()
+            .collect();
+        let mut places = Vec::new();
+        let module = self.module;
+        for selection in selections {
+            let HirExpressionKind::Load(subject) =
+                &module.expressions.expression(selection.scrutinee).kind
+            else {
+                continue;
+            };
+            if !selection.protects_tag && selection.captures.is_empty() {
+                continue;
+            }
+            let mut place = self.local_place(subject.root, source)?;
+            places.push(self.project_place(place, ProjectionElem::Selection)?);
+            for projection in module.expressions.projections(subject.projections) {
+                let projection = match self.resolve_place_projection(projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                place = self.project_place(place, projection)?;
+                places.push(self.project_place(place, ProjectionElem::Selection)?);
+            }
+            if selection.protects_tag {
+                places.push(self.project_place(place, ProjectionElem::Discriminant)?);
+            }
+            for capture in &selection.captures {
+                let projection = match self.resolve_place_projection(&capture.projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                places.push(self.project_place(place, projection)?);
+            }
+        }
+        if places.is_empty() {
+            return Ok(None);
+        }
+
+        // A separate holder observes the validity obligation, not the protected source.
+        let binding = BindingId::new(dense_u32(self.bindings.len(), "selection holder")?);
+        self.bindings
+            .push(Binding::new(binding, None, None, false, false, *source));
+        let holder = self.intern_place(binding, Vec::new())?;
+        let origin = self.new_fresh_origin();
+        self.emit_event(
+            event_ids,
+            *source,
+            EventKind::Fresh {
+                destination: BindingDestination::Define(holder),
+                origin,
+            },
+        );
+
+        let mut ids = Vec::with_capacity(places.len());
+        for place in places {
+            let id = LoanId::new(dense_u32(self.loans.len(), "selection loan")?);
+            let event = self.emit_event(event_ids, *source, EventKind::LoanIssue { loan: id });
+            self.loans.push(Loan {
+                id,
+                kind: AccessKind::Shared,
+                issued_at: self.events[event.index()].point,
+                place,
+                origins: Box::new([]),
+                holders: vec![holder].into_boxed_slice(),
+                uses: Box::new([]),
+                kills: Box::new([]),
+            });
+            ids.push(id);
+        }
+        Ok(Some((holder, ids)))
+    }
+
+    fn finish_guard_selections(
+        &mut self,
+        selections: Option<(PlaceId, Vec<LoanId>)>,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let Some((holder, loans)) = selections else {
+            return Ok(());
+        };
+        let use_id = self.next_use_id()?;
+        self.emit_access(holder, UseKind::SelectionObservation, source, event_ids)?;
+        for loan in loans {
+            self.loans[loan.index()].uses = vec![use_id].into_boxed_slice();
+            let event = self.emit_event(
+                event_ids,
+                *source,
+                EventKind::LoanKill {
+                    loan,
+                    reason: KillReason::FinalUse,
+                },
+            );
+            self.loans[loan.index()].kills =
+                vec![self.events[event.index()].point].into_boxed_slice();
+        }
         Ok(())
     }
 
@@ -760,13 +910,17 @@ impl<'a> FunctionProblemBuilder<'a> {
             }
             ExpressionPlan::VariantPayloadGet {
                 source: value,
+                variant_index,
                 field_index,
             } => {
                 let value_ref = self.lower_expression(value, source, event_ids)?;
                 self.emit_projection_write(
                     target,
                     value_ref,
-                    ProjectionElem::FixedIndex(field_index as u32),
+                    ProjectionElem::Payload {
+                        variant: variant_index as u32,
+                        field: field_index as u32,
+                    },
                     source,
                     event_ids,
                 )?;
@@ -861,10 +1015,12 @@ impl<'a> FunctionProblemBuilder<'a> {
             } => ExpressionPlan::CollectionCapacityErasure(*source),
             HirExpressionKind::VariantPayloadGet {
                 source,
+                variant_index,
                 field_index,
                 ..
             } => ExpressionPlan::VariantPayloadGet {
                 source: *source,
+                variant_index: *variant_index,
                 field_index: *field_index,
             },
             HirExpressionKind::StructConstruct { .. }
@@ -948,7 +1104,9 @@ impl<'a> FunctionProblemBuilder<'a> {
                     .copied()
             }
             HirExpressionKind::VariantConstruct {
-                carrier, fields, ..
+                carrier,
+                fields,
+                variant_index,
             } => {
                 if index >= expressions.variant_fields(*fields).len() {
                     return None;
@@ -962,7 +1120,10 @@ impl<'a> FunctionProblemBuilder<'a> {
                 Some(if let Some(field) = common.get(index) {
                     ProjectionElem::Field(field.id.0)
                 } else {
-                    ProjectionElem::FixedIndex((index - common.len()) as u32)
+                    ProjectionElem::Payload {
+                        variant: *variant_index as u32,
+                        field: (index - common.len()) as u32,
+                    }
                 })
             }
             HirExpressionKind::MapLiteral(entries) => (index
@@ -1136,14 +1297,21 @@ impl<'a> FunctionProblemBuilder<'a> {
             });
         }
         let value = match self.expression_plan(expression_id) {
-            ExpressionPlan::VariantPayloadGet { field_index, .. } => {
+            ExpressionPlan::VariantPayloadGet {
+                variant_index,
+                field_index,
+                ..
+            } => {
                 let source_ref = awaited.ok_or_else(|| {
                     internal_failure("Boracle problem extraction lost a variant payload source")
                 })?;
                 self.expression_projection(
                     expression_id,
                     source_ref,
-                    ProjectionElem::FixedIndex(field_index as u32),
+                    ProjectionElem::Payload {
+                        variant: variant_index as u32,
+                        field: field_index as u32,
+                    },
                     &source,
                     event_ids,
                 )?
@@ -1905,7 +2073,49 @@ impl<'a> FunctionProblemBuilder<'a> {
                 targets: self.sorted_problem_targets([*success, *failure].into_iter())?,
             },
             HirTerminator::Match { scrutinee, arms } => {
-                self.lower_expression(*scrutinee, source, event_ids)?;
+                let discriminant = arms.iter().any(|arm| {
+                    matches!(
+                        arm.pattern,
+                        HirPattern::ChoiceVariant { .. }
+                            | HirPattern::OptionNone
+                            | HirPattern::OptionPresent
+                            | HirPattern::OptionValue { .. }
+                            | HirPattern::OptionRelational { .. }
+                    )
+                });
+                let only_wildcards = arms
+                    .iter()
+                    .all(|arm| matches!(arm.pattern, HirPattern::Wildcard));
+                let module = self.module;
+                match &module.expressions.expression(*scrutinee).kind {
+                    HirExpressionKind::Load(place) if discriminant => {
+                        let place = self.lower_place(place, source, event_ids)?;
+                        let tag = self.project_place(place, ProjectionElem::Discriminant)?;
+                        self.emit_read(tag, source, event_ids)?;
+                        if arms.iter().any(|arm| {
+                            matches!(
+                                arm.pattern,
+                                HirPattern::OptionValue { .. }
+                                    | HirPattern::OptionRelational { .. }
+                            )
+                        }) {
+                            let payload = self.project_place(
+                                place,
+                                ProjectionElem::Payload {
+                                    variant: crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX as u32,
+                                    field: 0,
+                                },
+                            )?;
+                            self.emit_read(payload, source, event_ids)?;
+                        }
+                    }
+                    HirExpressionKind::Load(place) if only_wildcards => {
+                        self.lower_place(place, source, event_ids)?;
+                    }
+                    _ => {
+                        self.lower_expression(*scrutinee, source, event_ids)?;
+                    }
+                }
                 for arm in arms {
                     self.lower_match_arm(arm, source, event_ids)?;
                 }
@@ -1977,9 +2187,6 @@ impl<'a> FunctionProblemBuilder<'a> {
             | HirPattern::OptionPresent
             | HirPattern::Wildcard
             | HirPattern::ChoiceVariant { .. } => {}
-        }
-        if let Some(guard) = arm.guard {
-            self.lower_expression(guard, source, event_ids)?;
         }
         Ok(())
     }
@@ -2068,6 +2275,8 @@ impl<'a> FunctionProblemBuilder<'a> {
         self.current_problem_block = Some(id);
         let entry = self.new_point(id, source);
         let mut events = Vec::new();
+        // Invoke operands and effects execute in both normalized outcome blocks.
+        let selections = self.begin_guard_selections(hir_block_id, &source, &mut events)?;
         let killed_bindings = success_results
             .iter()
             .copied()
@@ -2150,6 +2359,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 }
             }
         }
+        self.finish_guard_selections(selections, &source, &mut events)?;
         if !exited_bindings.is_empty() {
             self.emit_event(
                 &mut events,
@@ -2179,40 +2389,32 @@ impl<'a> FunctionProblemBuilder<'a> {
         bindings: Box<[BindingId]>,
         target: BlockId,
         source: EventSource,
+        selections: Option<(PlaceId, Vec<LoanId>)>,
     ) -> Result<BlockId, InfrastructureFailure> {
         let id = BlockId::new(self.next_problem_block_id);
         self.next_problem_block_id =
             self.next_problem_block_id.checked_add(1).ok_or_else(|| {
                 internal_failure("normalized CFG block table is larger than u32::MAX")
             })?;
+        self.current_problem_block = Some(id);
         let entry = self.new_point(id, source);
-        let event_id = self.next_event_id()?;
-        self.events.push(Event::new(
-            event_id,
-            entry,
-            EventKind::ScopeExit { bindings },
+        let mut events = Vec::new();
+        self.finish_guard_selections(selections, &source, &mut events)?;
+        if !bindings.is_empty() {
+            self.emit_event(&mut events, source, EventKind::ScopeExit { bindings });
+        }
+        self.emit_event(
+            &mut events,
             source,
-        ));
-        let jump_point = self.new_point(id, source);
-        let jump_event_id = self.next_event_id()?;
-        self.events.push(Event::new(
-            jump_event_id,
-            jump_point,
             EventKind::Terminator {
                 kind: TerminatorEventKind::Jump {
                     target,
                     arguments: Box::new([]),
                 },
             },
-            source,
-        ));
+        );
         let exit = self.new_point(id, source);
-        self.blocks.push(CfgBlock::new(
-            id,
-            entry,
-            exit,
-            vec![event_id, jump_event_id],
-        ));
+        self.blocks.push(CfgBlock::new(id, entry, exit, events));
         Ok(id)
     }
 
@@ -2250,6 +2452,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                 for target in targets.iter_mut() {
                     remap(target);
                 }
+                // Edge blocks have fresh IDs; replacing an early target can reorder the set.
+                targets.sort_unstable();
             }
             TerminatorEventKind::Return
             | TerminatorEventKind::ReturnError
@@ -2290,6 +2494,17 @@ impl<'a> FunctionProblemBuilder<'a> {
             HirProjection::Field(field) => {
                 PlaceProjectionStep::Resolved(ProjectionElem::Field(field.0))
             }
+            HirProjection::Payload { variant, field, .. } => {
+                PlaceProjectionStep::Resolved(ProjectionElem::Payload {
+                    variant: *variant as u32,
+                    field: *field as u32,
+                })
+            }
+            HirProjection::OptionInner => PlaceProjectionStep::Resolved(ProjectionElem::Payload {
+                variant: crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX
+                    as u32,
+                field: 0,
+            }),
             HirProjection::Index(index_id) => {
                 let fixed_index = match &self.module.expressions.expression(*index_id).kind {
                     HirExpressionKind::FixedScalar(value) => value.as_i64(),

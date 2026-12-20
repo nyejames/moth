@@ -8,7 +8,7 @@ Response = (:
 r = Response::Err("bad")
 
 if r {
-    case Err(message): io.line([: [message]])
-    case Err(other): io.line([: [other]])
+    case Err |message|: io.line([: [message]])
+    case Err |other|: io.line([: [other]])
     case Success: io.line("ok")
 }

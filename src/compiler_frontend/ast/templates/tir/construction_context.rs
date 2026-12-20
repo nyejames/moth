@@ -1758,7 +1758,7 @@ impl TemplateConstructionContext {
             let mut store = self.store.borrow_mut();
             let selector_site_id = store.next_expression_site_id();
             let kind = if pattern.is_some() {
-                TemplateBranchSelectorKind::OptionPresent
+                TemplateBranchSelectorKind::Pattern
             } else {
                 TemplateBranchSelectorKind::Bool
             };

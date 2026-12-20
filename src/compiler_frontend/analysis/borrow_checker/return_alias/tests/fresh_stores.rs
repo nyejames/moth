@@ -5,7 +5,7 @@ use crate::compiler_frontend::analysis::borrow_checker::types::BorrowCheckReport
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowChecker,
     state::{
-        BorrowState, Coverage as StateCoverage, ValueKind,
+        BorrowState, Coverage as StateCoverage, ReceiverDependency, ValueKind,
         allocation_layer::identity::{AllocId, CellId, FieldKey},
         layout::OrderKey,
     },
@@ -703,12 +703,15 @@ probe {  -> I32:
                     let [dependency] = saved.deps.as_slice() else {
                         panic!("{name}: the surviving carrier keeps exactly its lookup dependency");
                     };
+                    let ReceiverDependency::Lookup { entries, coverage } = dependency else {
+                        panic!("{name}: expected a lookup dependency");
+                    };
                     assert!(
-                        matches!(dependency.entries.as_slice(), [_]),
+                        matches!(entries.as_slice(), [_]),
                         "{name}: the surviving lookup names one real receiver"
                     );
                     assert_eq!(
-                        dependency.coverage,
+                        *coverage,
                         StateCoverage::Complete,
                         "{name}: the lookup has one exact receiver"
                     );
@@ -762,7 +765,7 @@ probe {  -> I32:
                     let logical = (
                         (pair, [left_field, box_field]),
                         (pair, [left_field, saved_field]),
-                        dependency.coverage,
+                        *coverage,
                     );
                     let receipt = (carrier, logical);
                     let mut receipts = receipts.borrow_mut();

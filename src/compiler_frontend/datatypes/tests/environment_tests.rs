@@ -1251,10 +1251,66 @@ fn copy_eligibility_checks_inactive_payloads_and_nested_containers() {
         .into_boxed_slice(),
     });
     assert!(env.supports_explicit_copy(scalar));
-    assert!(!env.supports_explicit_copy(opaque));
-    assert!(!env.supports_explicit_copy(nested));
-    assert!(!env.supports_explicit_copy(callback));
-    assert!(!env.supports_explicit_copy(response));
+    for ineligible in [opaque, nested, callback, response] {
+        assert!(!env.supports_explicit_copy(ineligible));
+    }
+}
+
+#[test]
+fn copy_eligibility_checks_substituted_inactive_generic_payload() {
+    let mut env = TypeEnvironment::new();
+    let mut table = StringTable::new();
+    let mut paths = PathInternerBuilder::new();
+    let name = table.intern("T");
+    let registered = env.register_generic_parameter_list(
+        single_generic_parameter_list(name).into_iter(),
+        &Default::default(),
+    );
+    let parameter = env
+        .type_id_for_generic_parameter(registered.canonical_by_local[&TypeParameterId(0)])
+        .expect("registered parameter has a type");
+    let choice_path = test_path(&mut paths, &mut table, "Choice");
+    let payload_path = test_path(&mut paths, &mut table, "value");
+    let (nominal, _) = env.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: choice_path,
+        generic_parameters: Some(registered.list_id),
+        fields: Box::new([]),
+        variants: vec![
+            CustomVariantDefinition {
+                name: table.intern("Ready"),
+                tag: 0,
+                payload: Box::new([]),
+                span: None,
+            },
+            CustomVariantDefinition {
+                name: table.intern("Stored"),
+                tag: 1,
+                payload: vec![FieldDefinition {
+                    name: payload_path,
+                    type_id: parameter,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+    });
+    let callback = env.intern_function(FunctionTypeKey {
+        parameters: Box::new([]),
+        return_contract: CallableReturnShape::from_slots([], None).into(),
+    });
+    let symbolic = env.intern_generic_instance(nominal, Box::new([parameter]));
+    let eligible = env.intern_generic_instance(
+        nominal,
+        Box::new([builtin_type_ids::fixed_scalar(FixedScalar::I32)]),
+    );
+    let ineligible = env.intern_generic_instance(nominal, Box::new([callback]));
+
+    assert!(!env.supports_explicit_copy(symbolic));
+    assert!(env.supports_explicit_copy(eligible));
+    assert!(!env.supports_explicit_copy(ineligible));
 }
 
 #[test]

@@ -475,6 +475,63 @@ fn multi_bind_pending_mutability_and_malformed_declaration_precedence() {
 }
 
 #[test]
+fn pending_capture_multi_bind_checks_the_capture_type_against_ready_slots() {
+    let source = "Event type T = (: Open = (amount T))\n\
+        pair { -> String, I32: return \"wrong\", 2 }\n\
+        run {:\n\
+            event ~= Event::Open(1)\n\
+            if event is Open |~amount| { ~amount, other = pair() }\n\
+        }\n";
+    assert_type_mismatch_context(source, TypeMismatchContext::General);
+
+    let valid = "Event type T = (: Open = (amount T))\n\
+        pair { -> I32, I32: return 3, 2 }\n\
+        run {:\n\
+            event ~= Event::Open(1)\n\
+            if event is Open |~amount| { ~amount, other = pair() }\n\
+        }\n";
+    let (ast, paths, strings) = parse_single_file_ast(valid);
+    let body = function_body_by_name(&ast, &paths, &strings, "run");
+    let NodeKind::Match { arms, .. } = &body[1].kind else {
+        panic!("expected the event predicate");
+    };
+    let NodeKind::MultiBind { targets, .. } = &arms[0].body[0].kind else {
+        panic!("expected the retained multi-bind");
+    };
+    assert!(matches!(targets[0].kind, MultiBindTargetKind::Assignment));
+    assert_eq!(
+        targets[0].type_id,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32)
+    );
+}
+
+#[test]
+fn pending_capture_assignment_supplies_its_exact_non_numeric_receiver() {
+    let source = "Event type T = (label String : Open = (amount T))\n\
+        run { -> String:\n\
+            event ~= Event::Open(\"old\", 1)\n\
+            if event is Open |~label| { ~label = cast 42 }\n\
+            return event.label\n\
+        }\n";
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    let body = function_body_by_name(&ast, &paths, &strings, "run");
+    let NodeKind::Match { arms, .. } = &body[1].kind else {
+        panic!("expected the event predicate");
+    };
+    let NodeKind::Assignment { value, .. } = &arms[0].body[0].kind else {
+        panic!("expected the capture assignment");
+    };
+    assert_eq!(
+        ast.expressions
+            .view(*value)
+            .expect("assignment value")
+            .value_type_id()
+            .expect("single value"),
+        builtin_type_ids::STRING,
+    );
+}
+
+#[test]
 fn parses_function_parameters_and_return_types() {
     let (ast, path_fork, string_table) =
         parse_single_file_ast("add {left I32, right I32  -> I32:\n    return left + right\n}\n");
@@ -1246,23 +1303,6 @@ fn parses_mutable_receiver_methods_with_explicit_receiver_tilde() {
 }
 
 #[test]
-fn mutable_receiver_can_write_fields_but_cannot_replace_this() {
-    let source = "Point = (\n    x I32 = 0,\n)\nreset {this ~Point :\n    ~this = Point()\n}\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0040",
-        Some("invalid_this_usage.reassignment"),
-    );
-    let mut spans = ExtendedSpanBuilder::new();
-    let span = LocalSpan::exact(source.rfind("this").unwrap() as u32, 4, &mut spans).unwrap();
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, span))
-    );
-}
-
-#[test]
 fn prefixed_write_keeps_value_if_receiving_context() {
     let (ast, paths, strings) = parse_single_file_ast(
         "choose {flag Bool  -> I32:\n    value ~I32 = 0\n    ~value = if flag then 1 else 2\n    return value\n}\n",
@@ -1423,7 +1463,7 @@ fn parses_inline_choice_predicate_receiver_as_value_match() {
     assert!(
         matches!(
             value_match.arms[0].pattern,
-            MatchPattern::ChoiceVariant { tag: 0, .. }
+            MatchPattern::Custom { tag: Some(0), .. }
         ),
         "Ready should resolve as the first Status variant, not as an ordinary value name"
     );
@@ -1618,7 +1658,7 @@ fn parses_block_choice_predicate_receiver_as_value_match() {
     assert!(
         matches!(
             value_match.arms[0].pattern,
-            MatchPattern::ChoiceVariant { tag: 0, .. }
+            MatchPattern::Custom { tag: Some(0), .. }
         ),
         "Ready should resolve as the first Status variant, not as an ordinary value name"
     );
@@ -1672,7 +1712,7 @@ fn parses_inferred_multi_bind_block_choice_payload_as_value_match() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Response = (:Complete, Failed = ( message String ))\n\
      label_for {response Response  -> String, I32:\n\
-         text, code = if response is Failed(message) {\n\
+         text, code = if response is Failed |message| {\n\
              then message, 1\n\
          else:\n\
              then \"complete\", 0\n\
@@ -1702,7 +1742,7 @@ fn parses_inferred_multi_bind_block_choice_payload_as_value_match() {
     assert!(
         matches!(
             value_match.arms[0].pattern,
-            MatchPattern::ChoiceVariant { tag: 1, .. }
+            MatchPattern::Custom { tag: Some(1), .. }
         ),
         "Failed should resolve as a choice payload arm, not as an ordinary value name"
     );

@@ -109,25 +109,39 @@ pub(crate) fn reserve_ordered_members(
     destination: &mut FoldedOrderedMembers,
     additional: usize,
 ) -> Result<(), TemplateError> {
-    let values = &mut destination.values;
+    reserve_fold_capacity(
+        &mut destination.values,
+        additional,
+        destination.work.as_ref(),
+        &mut destination.charge,
+    )
+}
+
+/// The charge follows the backing allocation, not the number of active entries.
+pub(crate) fn reserve_fold_capacity<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    work: Option<&TemplateWorkBudget>,
+    held: &mut Option<ConstMemoryCharge>,
+) -> Result<(), TemplateError> {
     let required = values.len().saturating_add(additional);
     let old = values.capacity();
     if required <= old {
         return Ok(());
     }
     let capacity = required.max(old.saturating_mul(2)).max(4);
-    if let Some(work) = &destination.work {
-        let bytes = (capacity - old).saturating_mul(std::mem::size_of::<ConstValueId>());
+    if let Some(work) = work {
+        let bytes = (capacity - old).saturating_mul(std::mem::size_of::<T>());
         budget::ExecutionBudget::retain_attempt_memory(
             &work.meter,
             &work.attempt,
             bytes,
             work.span,
         )?;
-        if let Some(charge) = &mut destination.charge {
+        if let Some(charge) = held {
             charge.set_bytes(charge.bytes() + bytes);
         } else {
-            destination.charge = Some(ConstMemoryCharge::new(&work.meter, &work.attempt, bytes));
+            *held = Some(ConstMemoryCharge::new(&work.meter, &work.attempt, bytes));
         }
     }
     values.reserve_exact(capacity - values.len());

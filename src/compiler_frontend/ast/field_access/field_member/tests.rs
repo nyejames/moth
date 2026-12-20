@@ -134,6 +134,7 @@ fn receiver_authored_field_uses_foreign_effective_tir() {
         expression_builder: &mut expression_builder,
         const_values: &const_values,
         member_span: None,
+        preserve_place: false,
         stored_template_use: StoredTemplateUse::ORDINARY,
     })
     .expect("effective TIR classification should succeed")
@@ -229,6 +230,7 @@ fn folded_choice_projects_common_fields_but_not_selected_payload() {
             expression_builder: &mut expressions,
             const_values: &constants,
             member_span: None,
+            preserve_place: false,
             stored_template_use: StoredTemplateUse::ORDINARY,
         })
         .unwrap();

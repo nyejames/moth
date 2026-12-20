@@ -1,0 +1,25 @@
+Step = (index I32 : More = (count I32), Done)
+fold #{ -> I32:
+    state ~= Step::More(1, 0)
+    total ~= 0
+    loop state is More |~count| {
+        ~count += 1
+        if count is 1 { continue }
+        ~total += count
+        if count is 3 { ~state = Step::Done(4) }
+    }
+    return total
+}
+computed #= fold()
+run { -> I32:
+    state ~= Step::More(1, 0)
+    loop state is More |~count| {
+        ~count += 1
+        if count is 1 { continue }
+        ~state = Step::Done(4)
+    }
+    return if state {
+        case |index|: then index + computed
+    }
+}
+~[:[run()]]

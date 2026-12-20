@@ -57,12 +57,10 @@ impl<'a> HirBuilder<'a> {
                 arms: vec![
                     HirMatchArm {
                         pattern: HirPattern::OptionPresent,
-                        guard: None,
                         body: present_block,
                     },
                     HirMatchArm {
                         pattern: HirPattern::OptionNone,
-                        guard: None,
                         body: none_block,
                     },
                 ],

@@ -11,7 +11,7 @@ read_u64 {value U64  -> String:
 }
 read_outcome {value Outcome of U64  -> String:
     return if value {
-        case Some(value as payload): then read_u64(payload)
+        case Some |value as payload|: then read_u64(payload)
         case Empty: then "missing"
     }
 }

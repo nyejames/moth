@@ -251,6 +251,7 @@ fn validate_access_in_scope<const SCOPED: bool>(
             return false;
         }
         let holder_route = if !mutable
+            && access.usage != PlaceUse::ReadDiscriminant
             && let Some(actor) = actor
             && source.is_some_and(|source| {
                 source.route.projected
@@ -487,7 +488,8 @@ fn validate_guard_selections(
             .state
             .load_place_content(&mut resolved, view.local_mutable, false);
         let selected = footprint(&resolved, PlaceUse::ReadDiscriminant);
-        let conflicts = overlap(check.state, access, &selected) != Overlap::No
+        let conflicts = selection.protects_tag
+            && overlap(check.state, access, &selected) != Overlap::No
             || selection.captures.iter().any(|capture| {
                 let Some(root) = view.index_of(place.root) else {
                     return false;
@@ -496,10 +498,7 @@ fn validate_guard_selections(
                     .projections(place.projections)
                     .iter()
                     .map(projection_key)
-                    .chain(std::iter::once(FieldKey::Payload {
-                        variant: capture.variant_index as u32,
-                        field: capture.field_index as u32,
-                    }));
+                    .chain(std::iter::once(projection_key(&capture.projection)));
                 let mut capture_place =
                     check
                         .state

@@ -24,7 +24,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
@@ -44,18 +43,19 @@ type OptionPatternResult<T> =
 #[derive(Debug, Clone)]
 pub(crate) struct OptionCaptureBinding {
     pub(crate) name: StringId,
+    pub(crate) mutable: bool,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
 }
 
-/// Parse a pattern for an optional scrutinee.
+/// Parse absence or a present-value comparison for an optional scrutinee.
 ///
 /// `case none:` is a presence check and does not require equality support from
-/// the inner type. `|name|` matches any present value and binds the inner payload.
+/// the inner type. Present captures use the shared capture-binding parser.
 /// Literal present-value patterns compare the option payload for equality, so the
 /// inner type must support runtime equality. Relational present-value patterns are
 /// forwarded without additional validation.
-pub fn parse_option_pattern(
+pub fn parse_option_value_pattern(
     token_stream: &mut AstCursor,
     option_inner_type_id: TypeId,
     string_table: &mut StringTable,
@@ -67,10 +67,6 @@ pub fn parse_option_pattern(
         let span = Some(token_stream.current_span());
         token_stream.advance();
         return Ok(MatchPattern::OptionNone { span });
-    }
-
-    if token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
-        return parse_option_present_capture(token_stream, option_inner_type_id, string_table);
     }
 
     // Option present-value checks reuse the non-choice parser's plain
@@ -100,24 +96,6 @@ pub fn parse_option_pattern(
     }
 }
 
-/// Parse `|name|` present capture for a known optional scrutinee.
-fn parse_option_present_capture(
-    token_stream: &mut AstCursor,
-    inner_type_id: TypeId,
-    string_table: &mut StringTable,
-) -> OptionPatternResult<MatchPattern> {
-    let binding = parse_option_capture_binding(token_stream, string_table)?;
-
-    // Binding path is filled in by the caller (branching.rs) once the arm scope is known.
-    Ok(MatchPattern::OptionPresentCapture {
-        name: binding.name,
-        binding_path: PathId::ROOT,
-        inner_type_id,
-        span: binding.span,
-        binding_span: binding.binding_span,
-    })
-}
-
 /// Parse the authored `|name|` capture shared by known and retained optional subjects.
 ///
 /// Validates:
@@ -131,6 +109,11 @@ pub(crate) fn parse_option_capture_binding(
     let span = Some(token_stream.current_span());
     token_stream.advance(); // consume opening '|'
     token_stream.skip_newlines();
+
+    let mutable = token_stream.current_tag() == TokenTag::MUTABLE;
+    if mutable {
+        token_stream.advance();
+    }
 
     let name = match token_stream.current_tag() {
         TokenTag::TYPE_PARAMETER_BRACKET => {
@@ -189,6 +172,7 @@ pub(crate) fn parse_option_capture_binding(
 
     Ok(OptionCaptureBinding {
         name,
+        mutable,
         span,
         binding_span,
     })
@@ -259,9 +243,9 @@ pub(in crate::compiler_frontend::ast::statements) fn finish_pending_option_patte
 
     match pending {
         PendingOptionPattern::PresentCapture(capture) => Ok(MatchPattern::OptionPresentCapture {
-            name: capture.name,
             binding_path: capture.binding_path,
             inner_type_id,
+            mutable: capture.mutable,
             span: capture.span,
             binding_span: capture.binding_span,
         }),

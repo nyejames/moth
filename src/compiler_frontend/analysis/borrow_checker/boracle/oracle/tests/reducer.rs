@@ -424,6 +424,62 @@ fn boracle_reducer_rejects_candidate_that_changes_class() {
 }
 
 #[test]
+fn reduction_remaps_capture_subject_after_removing_an_earlier_place() {
+    let mut fixture = super::Fixture::new(2);
+    let _unused = fixture.place(0, [ProjectionElem::Field(9)]);
+    let subject = fixture.place(0, []);
+    let field = fixture.place(0, [ProjectionElem::Field(0)]);
+    let capture = fixture.place(1, []);
+    fixture.parts.bindings[1].pattern_capture_subject = Some(subject);
+    fixture.fresh(subject);
+    fixture.alias(capture, field, AccessKind::Shared);
+    fixture.access(subject, UseKind::Write, true);
+    fixture.access(capture, UseKind::Read, false);
+    let reduced = reduce_problem(fixture.finish(), OracleBounds::default())
+        .expect("capture conflict should reduce");
+    let capture = reduced
+        .problem
+        .bindings()
+        .iter()
+        .find(|binding| binding.pattern_capture_subject.is_some())
+        .expect("the preserved capture conflict needs its subject dependency");
+    let remapped = capture.pattern_capture_subject.expect("capture subject");
+    let subject_place = &reduced.problem.places()[remapped.index()];
+    assert!(
+        subject_place.projections.is_empty(),
+        "the subject must not shift onto a field"
+    );
+    assert!(
+        !reduced
+            .problem
+            .places()
+            .iter()
+            .any(|place| { place.projections.as_ref() == [ProjectionElem::Field(9)] }),
+        "the unused earlier place should be removed"
+    );
+    assert_eq!(
+        oracle_outcome_identity(&reduced.problem, reduced.bounds),
+        OracleOutcomeIdentity::RuntimeConflict
+    );
+}
+
+#[test]
+fn fixture_skeleton_retains_capture_subject() {
+    let mut parts = problem_parts(&problem_with_unused_projection());
+    let subject = parts.places.last().expect("projected subject").id;
+    parts.bindings[1].pattern_capture_subject = Some(subject);
+    let problem = BorrowProblem::new(parts).expect("capture dependency should validate");
+    let skeleton = render_fixture_skeleton(&problem, OracleBounds::default());
+    assert!(
+        skeleton.contains(&format!(
+            "binding.pattern_capture_subject = Some(PlaceId::new({}))",
+            subject.raw()
+        )),
+        "replay must retain the capture's exact subject place"
+    );
+}
+
+#[test]
 fn boracle_reduced_fixture_skeleton_preserves_shape_and_cardinality() {
     let reduced = reduce_problem(dead_exclusive_alias_problem(), OracleBounds::default())
         .expect("hand-authored problem should reduce");

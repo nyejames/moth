@@ -8,6 +8,6 @@ Response = (:
 r = Response::Err("bad")
 
 if r {
-    case Response::Err(message): io.line([: match-qualified-capture=[message]])
+    case Response::Err |message|: io.line([: match-qualified-capture=[message]])
     case Response::Success: io.line("ok")
 }

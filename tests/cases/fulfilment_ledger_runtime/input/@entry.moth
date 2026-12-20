@@ -42,7 +42,7 @@ rejected ~= 0
 loop orders |order| {
     event ~= ""
     if order {
-        case Request(amount):
+        case Request |amount|:
             delivered = fulfil_request(~stock, amount) catch |failure| {
                 ~rejected += 1
                 ~event = [:request[amount]=[failure.code]:[failure.message]]
@@ -58,7 +58,7 @@ loop orders |order| {
                 }
                 ~event = [:request[amount]=[delivered]/[status]]
             }
-        case Restock(amount):
+        case Restock |amount|:
             ~stock.available += amount
             ~stock.returned += amount
             ~event = [:return[amount]]

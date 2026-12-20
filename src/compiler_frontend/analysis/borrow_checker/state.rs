@@ -127,16 +127,44 @@ fn remap_routes(
 ) {
     for (cell, deps) in &mut *routes {
         *cell = remap_cell(*cell);
-        remap_dependencies(deps, &mut remap_alloc);
+        for dep in deps.iter_mut() {
+            match dep {
+                ReceiverDependency::Lookup { entries, .. } => entries.remap(&mut remap_alloc),
+                ReceiverDependency::Selection(cell) => *cell = remap_cell(*cell),
+                ReceiverDependency::SelectionUnknown => {}
+            }
+        }
+        deps.sort_unstable();
+        deps.dedup();
     }
     routes.sort_unstable();
     routes.dedup();
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ReceiverDependency {
-    pub entries: SmallSet<AllocId>,
-    pub coverage: Coverage,
+pub(super) enum ReceiverDependency {
+    Lookup {
+        entries: SmallSet<AllocId>,
+        coverage: Coverage,
+    },
+    Selection(CellId),
+    SelectionUnknown,
+}
+
+impl ReceiverDependency {
+    pub(super) fn entries(&self) -> &[AllocId] {
+        match self {
+            Self::Lookup { entries, .. } => entries.as_slice(),
+            Self::Selection(_) | Self::SelectionUnknown => &[],
+        }
+    }
+
+    fn allocations(&self) -> impl Iterator<Item = AllocId> + '_ {
+        self.entries().iter().copied().chain(match self {
+            Self::Selection(CellId::Projected(holder, _)) => Some(*holder),
+            _ => None,
+        })
+    }
 }
 
 pub(super) type DependencySet = Vec<ReceiverDependency>;
@@ -197,15 +225,38 @@ pub(super) fn remap_dependencies(
     mut remap: impl FnMut(AllocId) -> AllocId,
 ) {
     for dep in &mut *deps {
-        dep.entries.remap(&mut remap);
+        match dep {
+            ReceiverDependency::Lookup { entries, .. } => entries.remap(&mut remap),
+            ReceiverDependency::Selection(CellId::Projected(holder, _)) => *holder = remap(*holder),
+            ReceiverDependency::Selection(CellId::Slot(_))
+            | ReceiverDependency::SelectionUnknown => {}
+        }
+    }
+    deps.sort_unstable();
+    deps.dedup();
+}
+
+pub(super) fn remap_dependency_cells(
+    deps: &mut DependencySet,
+    mut remap: impl FnMut(CellId) -> CellId,
+) {
+    for dep in &mut *deps {
+        if let ReceiverDependency::Selection(cell) = dep {
+            *cell = remap(*cell);
+        }
     }
     deps.sort_unstable();
     deps.dedup();
 }
 
 fn dependencies_name(deps: &DependencySet, names: &impl Fn(AllocId) -> bool) -> bool {
-    deps.iter()
-        .any(|dep| dep.entries.as_slice().iter().copied().any(names))
+    deps.iter().any(|dep| match dep {
+        ReceiverDependency::Lookup { entries, .. } => entries.as_slice().iter().copied().any(names),
+        ReceiverDependency::Selection(CellId::Projected(holder, _)) => names(*holder),
+        ReceiverDependency::Selection(CellId::Slot(_)) | ReceiverDependency::SelectionUnknown => {
+            false
+        }
+    })
 }
 
 fn inherit_dependencies(mut alt: ValueAlt, deps: &[ReceiverDependency]) -> ValueAlt {
@@ -320,6 +371,15 @@ impl CapturedValue {
             retirement.remap_id(state, &mut id);
             id
         });
+        self.remap_wrappers(|slot| retirement.remap_wrapper(slot));
+    }
+
+    pub(super) fn remap_wrappers(&mut self, remap: impl Fn(WrapperId) -> WrapperId) {
+        for alt in &mut self.alternatives {
+            remap_dependency_cells(&mut alt.deps, |cell| cell.remap(&remap, |id| id));
+        }
+        self.alternatives.sort_unstable();
+        self.alternatives.dedup();
     }
 
     pub(super) fn remap_allocations(&mut self, mut remap: impl FnMut(AllocId) -> AllocId) {
@@ -584,14 +644,7 @@ impl BorrowState {
         roots
     }
 
-    /// Alias derivation ledger a value read from `source_index` carries into a new binding.
-    ///
-    /// WHAT: the source binding's transitive derivation chain, including the source itself when
-    ///       it is a pure alias.
-    /// WHY: jump arguments and call results transport the same value into a fresh slot. Keeping
-    ///      the ledger on that slot lets reads through it stay exempt from the exclusive alias
-    ///      they derive from instead of looking like foreign accesses. The ledger is a must-set,
-    ///      so a path that did not derive still loses the exemption at a join.
+    /// Must-set of alias bindings through which this source was derived.
     pub(super) fn derived_roots_from_source(&self, source_index: usize) -> RootSet {
         let source_state = &self.locals[source_index];
         let mut roots = source_state.derived_from_roots.clone();
@@ -885,6 +938,7 @@ impl HeldOperandRow {
                 .address
                 .cells()
                 .iter()
+                .chain(access.address.selection_prefix())
                 .chain(access.traversal.as_slice())
                 .copied()
                 .chain(
@@ -893,6 +947,20 @@ impl HeldOperandRow {
                         .retained_routes()
                         .iter()
                         .map(|(cell, _)| *cell),
+                )
+                .chain(
+                    access
+                        .address
+                        .retained_routes()
+                        .iter()
+                        .flat_map(|(_, deps)| deps)
+                        .chain(access.content.iter().flat_map(|content| {
+                            content.alternatives.iter().flat_map(|alt| &alt.deps)
+                        }))
+                        .filter_map(|dep| match dep {
+                            ReceiverDependency::Selection(cell) => Some(*cell),
+                            _ => None,
+                        }),
                 )
         })
     }
@@ -911,7 +979,7 @@ impl HeldOperandRow {
         if let Some(access) = &self.operand.access {
             for (_, deps) in access.address.retained_routes() {
                 for dep in deps {
-                    dep.entries.as_slice().iter().copied().for_each(&mut visit);
+                    dep.allocations().for_each(&mut visit);
                 }
             }
             if let Some(content) = &access.content {
@@ -926,7 +994,7 @@ impl HeldOperandRow {
                         visit(value.id);
                     }
                     for dep in &value.deps {
-                        dep.entries.as_slice().iter().copied().for_each(&mut visit);
+                        dep.allocations().for_each(&mut visit);
                     }
                 }
             }

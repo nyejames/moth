@@ -339,7 +339,10 @@ fn boracle_hir_projection_to_distinct_destination_preserves_stored_child_origin(
         use_row.kind == UseKind::Read
             && problem.places()[use_row.place.index()].root == source_binding
             && problem.places()[use_row.place.index()].projections.as_ref()
-                == [super::super::problem::ProjectionElem::FixedIndex(0)]
+                == [super::super::problem::ProjectionElem::Payload {
+                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                    field: 0,
+                }]
     }));
     assert!(problem.uses().iter().any(|use_row| {
         use_row.kind == UseKind::BindingWrite(projection.2) && use_row.place == projection.2.place()
@@ -409,7 +412,10 @@ fn boracle_hir_aggregate_rebinding_replaces_stale_child_origin() {
             && problem.places()[use_row.place.index()].root
                 == problem.places()[projection.1.index()].root
             && problem.places()[use_row.place.index()].projections.as_ref()
-                == [super::super::problem::ProjectionElem::FixedIndex(0)]
+                == [super::super::problem::ProjectionElem::Payload {
+                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                    field: 0,
+                }]
     }));
     assert!(problem.uses().iter().any(|use_row| {
         use_row.kind == UseKind::BindingWrite(projection.2) && use_row.place == projection.2.place()

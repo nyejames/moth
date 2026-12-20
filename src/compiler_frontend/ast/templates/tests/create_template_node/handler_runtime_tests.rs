@@ -1550,7 +1550,6 @@ fn const_required_template_option_capture_present_folds_then_branch() {
     let template = const_required_option_capture_template_with_direct_tir(
         scrutinee,
         &mut expression_builder,
-        capture_name,
         capture_path,
         string_type_id,
         &context,
@@ -1604,7 +1603,6 @@ fn const_required_template_option_capture_absent_has_structural_no_output() {
     let template = const_required_option_capture_template_with_direct_tir(
         scrutinee,
         &mut expression_builder,
-        capture_name,
         capture_path,
         string_type_id,
         &context,
@@ -1767,7 +1765,7 @@ fn const_required_template_option_capture_reports_runtime_scrutinee_diagnostic()
 
     assert_invalid_template_structure(
         &diagnostic,
-        InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+        InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
     );
 }
 

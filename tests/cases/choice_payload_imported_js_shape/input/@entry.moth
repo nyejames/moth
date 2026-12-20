@@ -4,6 +4,6 @@ e = Response::Err("bad")
 observed ~= ""
 if e {
     case Success: ~observed = "success"
-    case Err(message): ~observed = [:[message]]
+    case Err |message|: ~observed = [:[message]]
 }
 ~[:imported=[observed]]

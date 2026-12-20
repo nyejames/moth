@@ -1,7 +1,0 @@
-Status = (: Ready, Busy)
-
-status Status = Status::Ready
-if status {
-    case Ready if true: io.line("ready")
-    case Busy: io.line("busy")
-}

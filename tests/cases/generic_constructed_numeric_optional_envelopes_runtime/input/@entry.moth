@@ -33,7 +33,7 @@ read_optional_u64 {value U64?  -> String:
 }
 read_branch_u64 {branch Branch of U64  -> String:
     return if branch {
-        case Some(value as payload): then read_optional_u64(payload)
+        case Some |value as payload|: then read_optional_u64(payload)
         case Empty: then "missing"
     }
 }
@@ -57,7 +57,7 @@ read_map_u64 {values [String = U64?]  -> String:
 }
 read_choice_u64 {choice ChoiceSlots of U64  -> String:
     return if choice {
-        case Some(values as payload): then read_collection_u64(payload)
+        case Some |values as payload|: then read_collection_u64(payload)
         case Empty: then "missing"
     }
 }

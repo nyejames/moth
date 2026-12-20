@@ -3,7 +3,7 @@ outcome = @types Outcome::Err("bad")
 
 if outcome {
     case Ok: io.line("unexpected ok")
-    case Err(message as error_message): io.line([: qe-constructors choice=[error_message] ])
+    case Err |message as error_message|: io.line([: qe-constructors choice=[error_message] ])
 }
 
 ~[: qe-constructors struct=[color.label] ]

@@ -29,7 +29,6 @@
 pub(crate) mod blocks;
 pub(crate) mod constraint_facts;
 pub(crate) mod constraint_verification;
-pub(crate) mod expression_rewrite;
 pub(crate) mod expression_store;
 pub(crate) mod expressions;
 pub(crate) mod failure_facts;

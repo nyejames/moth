@@ -1870,13 +1870,7 @@ where
         HirTerminator::Match { scrutinee, arms } => {
             first_unsupported_expression_occurrence(*scrutinee, module, search).or_else(|| {
                 arms.iter().find_map(|arm| {
-                    first_unsupported_pattern_occurrence(&arm.pattern, module, search).or_else(
-                        || {
-                            arm.guard.and_then(|guard| {
-                                first_unsupported_expression_occurrence(guard, module, search)
-                            })
-                        },
-                    )
+                    first_unsupported_pattern_occurrence(&arm.pattern, module, search)
                 })
             })
         }
@@ -1899,7 +1893,7 @@ where
 /// Finds the first unsupported pattern value in a match arm.
 ///
 /// WHY: a pattern's literal, option payload or relational value is a lowered expression with its
-///      own semantic type, so it is scanned with the same predicate as an arm guard.
+///      own semantic type, so it is scanned like other expressions.
 fn first_unsupported_pattern_occurrence<IsUnsupported>(
     pattern: &HirPattern,
     module: &HirModule,

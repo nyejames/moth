@@ -156,42 +156,42 @@ check_range {value I32  -> String:
 handle_result {result Result  -> String:
     if result {
         case Ok: return "Success"
-        case Err(message): return [: Error: [message]]
+        case Err |message|: return [: Error: [message]]
     }
 }
 
 handle_optional {opt Optional  -> String:
     if opt {
         case NoneVariant: return "No value"
-        case Some(value): return [: Value: [value]]
+        case Some |value|: return [: Value: [value]]
     }
 }
 
 handle_message {msg Message  -> String:
     if msg {
-        case Text(content): return [: Text: [content]]
-        case Number(value): return [: Number: [value]]
-        case Flag(active): return [: Flag: [active]]
-        case Pair(first, second): return [: Pair: ([first], [second])]
-        case Triple(a, b, c): return [: Triple: ([a], [b], [c])]
+        case Text |content|: return [: Text: [content]]
+        case Number |value|: return [: Number: [value]]
+        case Flag |active|: return [: Flag: [active]]
+        case Pair |first, second|: return [: Pair: ([first], [second])]
+        case Triple |a, b, c|: return [: Triple: ([a], [b], [c])]
     }
 }
 
 handle_http {response HttpResponse  -> String:
     if response {
-        case Success(code, body): return [: Success [code]: [body]]
-        case Redirect(url): return [: Redirect to [url]]
-        case ClientError(code, message): return [: Client error [code]: [message]]
-        case ServerError(code, message): return [: Server error [code]: [message]]
+        case Success |code, body|: return [: Success [code]: [body]]
+        case Redirect |url|: return [: Redirect to [url]]
+        case ClientError |code, message|: return [: Client error [code]: [message]]
+        case ServerError |code, message|: return [: Server error [code]: [message]]
     }
 }
 
 handle_event {event Event  -> String:
     if event {
-        case Click(x, y): return [: Click at ([x], [y])]
-        case KeyPress(key, ctrl, shift, alt): return [: Key: [key] ctrl=[ctrl] shift=[shift] alt=[alt]]
-        case Scroll(delta): return [: Scroll: [delta]]
-        case Resize(width, height): return [: Resize: [width]x[height]]
+        case Click |x, y|: return [: Click at ([x], [y])]
+        case KeyPress |key, ctrl, shift, alt|: return [: Key: [key] ctrl=[ctrl] shift=[shift] alt=[alt]]
+        case Scroll |delta|: return [: Scroll: [delta]]
+        case Resize |width, height|: return [: Resize: [width]x[height]]
     }
 }
 
@@ -283,7 +283,7 @@ large_match {value I32  -> String:
 guarded_payload {opt Optional  -> String:
     if opt {
         case NoneVariant: return "no value"
-        case Some(value):
+        case Some |value|:
             if value {
                 case < 0: return "negative value"
                 case 0: return "zero value"
@@ -295,20 +295,20 @@ guarded_payload {opt Optional  -> String:
 
 guarded_http {response HttpResponse  -> String:
     if response {
-        case Success(code, body):
+        case Success |code, body|:
             if code {
                 case < 200: return "info"
                 case < 300: return "success"
                 else: return "success"
             }
-        case Redirect(url): return "redirect"
-        case ClientError(code, message):
+        case Redirect |url|: return "redirect"
+        case ClientError |code, message|:
             if code {
                 case 400: return "bad request"
                 case 404: return "not found"
                 else: return "client error"
             }
-        case ServerError(code, message):
+        case ServerError |code, message|:
             if code {
                 case 500: return "internal error"
                 else: return "server error"

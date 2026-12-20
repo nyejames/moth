@@ -8,5 +8,5 @@ Pair = (:
 p = Pair::Pair(1, 2)
 
 if p {
-    case Pair(left as value, right as value): io.line("ok")
+    case Pair |left as value, right as value|: io.line("ok")
 }

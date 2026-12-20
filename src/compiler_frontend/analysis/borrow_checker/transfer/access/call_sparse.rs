@@ -25,7 +25,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer:
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::AddressSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::layout::OrderKey;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, Coverage, ValueKind as PayloadKind,
+    BorrowState, Coverage, ReceiverDependency, ValueKind as PayloadKind,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -1280,10 +1280,13 @@ fn visit_sparse_product<'rows, I: MatchInput>(
                                 .is_none_or(|address| address.may_coverage() == Coverage::Complete)
                             && entry.value.alternatives.iter().all(|alt| {
                                 alt.kind.is_scalar()
-                                    && alt
-                                        .deps
-                                        .iter()
-                                        .all(|dep| dep.coverage == Coverage::Complete)
+                                    && alt.deps.iter().all(|dep| match dep {
+                                        ReceiverDependency::Lookup { coverage, .. } => {
+                                            *coverage == Coverage::Complete
+                                        }
+                                        ReceiverDependency::Selection(_)
+                                        | ReceiverDependency::SelectionUnknown => true,
+                                    })
                             })
                     }
                 })

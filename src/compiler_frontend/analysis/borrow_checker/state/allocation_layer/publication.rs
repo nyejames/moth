@@ -227,12 +227,9 @@ fn value_allocations(value: &ValueAlt) -> impl Iterator<Item = AllocId> + '_ {
         ValueKind::Allocation(stored) => Some(stored.id),
         _ => None,
     };
-    stored.into_iter().chain(
-        value
-            .deps
-            .iter()
-            .flat_map(|dep| dep.entries.as_slice().iter().copied()),
-    )
+    stored
+        .into_iter()
+        .chain(value.deps.iter().flat_map(|dep| dep.allocations()))
 }
 
 fn observation_routes(address: &AddressSet) -> BTreeSet<ObservationRoute> {
@@ -505,7 +502,7 @@ impl BorrowState {
     ) {
         let value = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(self.entry_scalar_id(source)),
                 coverage: Coverage::Complete,
             }],

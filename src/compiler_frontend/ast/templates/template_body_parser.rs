@@ -781,7 +781,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 )?;
             }
 
-            TemplateBranchSelectorDraft::RetainedOptionPresent {
+            TemplateBranchSelectorDraft::RetainedPattern {
                 domain,
                 deferred,
                 pattern,

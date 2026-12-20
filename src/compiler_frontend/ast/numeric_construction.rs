@@ -1339,7 +1339,7 @@ pub(crate) enum DeferredArmPattern {
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoicePattern {
     pub(crate) nominal_path: PathId,
-    pub(crate) tag: usize,
+    pub(crate) tag: Option<usize>,
     pub(crate) captures: Vec<PendingChoiceCapture>,
     pub(crate) span: Option<SourceSpan>,
 }
@@ -1349,7 +1349,8 @@ pub(crate) struct PendingChoicePattern {
 /// WHAT: a record field index and the arm-local binding name that receives it.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoiceCapture {
-    pub(crate) field_index: usize,
+    pub(crate) selector: crate::compiler_frontend::ast::statements::match_patterns::CaptureSelector,
+    pub(crate) mutable: bool,
     pub(crate) binding_path: PathId,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
@@ -1380,8 +1381,8 @@ pub(crate) enum PendingOptionPattern {
 ///       shape, materialised at body completion.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingOptionCapture {
-    pub(crate) name: StringId,
     pub(crate) binding_path: PathId,
+    pub(crate) mutable: bool,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
 }
@@ -1625,6 +1626,8 @@ pub(crate) struct ReturnContinuation {
 ///      source signature captured at retention.
 #[derive(Debug)]
 pub(crate) enum DeferredMultiBindValue {
+    /// A completed producer whose targets still require numeric resolution.
+    Ready(ExprId),
     /// A bare call or terminal const method chain; its signature supplies the ordered result slots.
     Call(Box<DeferredNumericExpression>),
     /// A retained catch-protected source call, rebuilt by the ordinary handler completion.

@@ -5,7 +5,7 @@ Response = (: Err = ( message Label ), Success)
 use_choice {r Response  -> String:
     if r {
         case Success: return "ok"
-        case Response::Err(message): return "err"
+        case Response::Err |message|: return "err"
     }
 }
 

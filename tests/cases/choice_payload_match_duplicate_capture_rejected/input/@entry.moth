@@ -9,6 +9,6 @@ Response = (:
 r = Response::Pending(3, "waiting")
 
 if r {
-    case Pending(retry_count, retry_count): io.line("ok")
+    case Pending |retry_count, retry_count|: io.line("ok")
     case Success: io.line("ok")
 }

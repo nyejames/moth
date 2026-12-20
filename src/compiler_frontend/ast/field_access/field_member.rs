@@ -13,7 +13,9 @@ use super::MemberStepContext;
 use super::parse_chain::{StoredTemplateUse, expression_template_escape};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOp,
@@ -63,6 +65,7 @@ struct FieldMemberResolution<'a> {
     /// result) has none, so only the type-level field facts apply and no constant projection
     /// is possible.
     receiver_value: Option<ExprId>,
+    preserve_place: bool,
     receiver_type_id: TypeId,
     field_name: StringId,
     type_environment: &'a TypeEnvironment,
@@ -104,7 +107,10 @@ fn expression_is_compile_time_constant(
 #[derive(Clone, Copy)]
 enum ProjectedField {
     Expression(ExprId),
-    Constant(ConstValueId),
+    Constant {
+        owner: ConstValueId,
+        id: ConstValueId,
+    },
 }
 
 impl ProjectedField {
@@ -123,7 +129,7 @@ impl ProjectedField {
                 input.span = span.or(input.span);
                 expression_builder.commit_replacement(input)
             }
-            Self::Constant(id) => {
+            Self::Constant { owner, id } => {
                 let metadata = const_values.metadata(id).ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -137,12 +143,21 @@ impl ProjectedField {
                     ValueMode::ImmutableOwned,
                 )?;
                 input.classification.contains_regular_division = metadata.contains_regular_division;
+                // Configuration and import provenance may be attached to the enclosing
+                // constant even when the selected leaf carries no origin of its own.
+                let root = const_values.metadata(owner).ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "constant projection outside owner",
+                    )
+                })?;
                 let provenance = const_values
                     .folded_string_provenance(id)
-                    .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance));
+                    .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance))
+                    .union(&root.synthetic_interface_provenance);
                 if !provenance.is_empty() {
                     input.occurrence = Some(crate::compiler_frontend::ast::expressions::expression_store::OccurrenceFacts {
-                        provenance: provenance.into_owned(),
+                        provenance,
                         diagnostic_spelling: None,
                     });
                 }
@@ -225,10 +240,24 @@ fn project_constant_expression_fields(
             )
         }
         ExpressionOperationView::Constant(id) => {
-            Ok(project_constant_fields(id, fields, const_values, path_fork)
-                .map(ProjectedField::Constant))
+            Ok(
+                project_constant_fields(id, fields, const_values, path_fork).map(|field| {
+                    ProjectedField::Constant {
+                        owner: id,
+                        id: field,
+                    }
+                }),
+            )
         }
         ExpressionOperationView::Reference(path) => {
+            if let Some(value) = scope_context
+                .and_then(|scope| scope.explicit_constant_value(&path, path_fork, const_values))
+            {
+                return Ok(
+                    project_constant_fields(value, fields, const_values, path_fork)
+                        .map(|id| ProjectedField::Constant { owner: value, id }),
+                );
+            }
             let Some(value) =
                 with_constant_declaration(&path, scope_context, path_fork, |declaration| {
                     if declaration.id != path
@@ -239,7 +268,7 @@ fn project_constant_expression_fields(
                     declaration
                         .value
                         .default()
-                        .map(ProjectedField::Constant)
+                        .map(|id| ProjectedField::Constant { owner: id, id })
                         .or_else(|| {
                             declaration
                                 .value
@@ -251,9 +280,15 @@ fn project_constant_expression_fields(
                 return Ok(None);
             };
             match value {
-                ProjectedField::Constant(id) => {
-                    Ok(project_constant_fields(id, fields, const_values, path_fork)
-                        .map(ProjectedField::Constant))
+                ProjectedField::Constant { id, .. } => {
+                    Ok(
+                        project_constant_fields(id, fields, const_values, path_fork).map(|field| {
+                            ProjectedField::Constant {
+                                owner: id,
+                                id: field,
+                            }
+                        }),
+                    )
                 }
                 ProjectedField::Expression(id) => project_constant_expression_fields(
                     current.bind(id)?,
@@ -268,19 +303,9 @@ fn project_constant_expression_fields(
     }
 }
 
-fn projected_field_from_receiver(
-    receiver: ExpressionView<'_>,
-    field_name: StringId,
-    scope_context: Option<&ScopeContext>,
-    path_fork: &PathInternerFork,
-    const_values: &ConstValueStore,
-) -> Result<Option<ProjectedField>, InfrastructureFailure> {
-    let (root, fields) = constant_root_and_field_path(receiver, field_name);
-    project_constant_expression_fields(root, &fields, scope_context, path_fork, const_values)
-}
-
 fn inline_projected_field(
     field: ProjectedField,
+    span: Option<SourceSpan>,
     template_ir_store: &Rc<RefCell<TemplateIrStore>>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &ConstValueStore,
@@ -294,7 +319,7 @@ fn inline_projected_field(
             const_values,
             external_package_registry,
         )?,
-        ProjectedField::Constant(id) => const_values
+        ProjectedField::Constant { id, .. } => const_values
             .metadata(id)
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
@@ -310,7 +335,7 @@ fn inline_projected_field(
     }
     Ok(Some(
         field
-            .materialise(expression_builder, const_values, None)?
+            .materialise(expression_builder, const_values, span)?
             .id(),
     ))
 }
@@ -342,7 +367,7 @@ fn projected_field_template_escape(
             const_values,
             include_record_members,
         ),
-        ProjectedField::Constant(id) => {
+        ProjectedField::Constant { id, .. } => {
             Ok(const_values.stored_template_escape(id, include_record_members))
         }
     }
@@ -360,7 +385,7 @@ fn projected_field_facts(
                 type_id: view.value_type_id()?,
             })
         }
-        ProjectedField::Constant(id) => {
+        ProjectedField::Constant { id, .. } => {
             let metadata = const_values.metadata(id).ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -410,9 +435,6 @@ pub(crate) fn project_explicit_const_record_field(
     else {
         return Ok(None);
     };
-    let Some(root_metadata) = const_values.metadata(constant) else {
-        return Ok(None);
-    };
     let Some(projected) = project_constant_fields(constant, &fields, const_values, path_fork)
     else {
         return Ok(None);
@@ -423,14 +445,12 @@ pub(crate) fn project_explicit_const_record_field(
     if view.success_types() != [metadata.type_id] {
         return Ok(None);
     }
-    let provenance = const_values
-        .folded_string_provenance(projected)
-        .unwrap_or(Cow::Borrowed(&metadata.synthetic_interface_provenance))
-        .union(&root_metadata.synthetic_interface_provenance);
-    let projected =
-        ProjectedField::Constant(projected).materialise(expression_builder, const_values, None)?;
     Ok(Some(
-        expression_builder.with_synthetic_interface_provenance(projected, provenance)?,
+        ProjectedField::Constant {
+            owner: constant,
+            id: projected,
+        }
+        .materialise(expression_builder, const_values, None)?,
     ))
 }
 
@@ -454,6 +474,7 @@ fn resolve_field_member(
 ) -> Result<Option<ResolvedFieldMember>, ExpressionParseError> {
     let FieldMemberResolution {
         receiver_value,
+        preserve_place,
         receiver_type_id,
         field_name,
         type_environment,
@@ -498,7 +519,7 @@ fn resolve_field_member(
 
     let projected_field = if let Some(receiver) = receiver_value {
         let view = expression_builder.view(receiver)?;
-        let (root, _) = constant_root_and_field_path(view, field_name);
+        let (root, fields) = constant_root_and_field_path(view, field_name);
         let safe_to_project = match root.operation() {
             ExpressionOperationView::Reference(_) | ExpressionOperationView::Constant(_) => true,
             ExpressionOperationView::Struct { .. } => {
@@ -516,18 +537,23 @@ fn resolve_field_member(
             }
             _ => false,
         };
-        if safe_to_project
-            && (template_ir_store.is_some()
-                || stored_template_use == StoredTemplateUse::TEMPLATE_HEAD)
-        {
-            projected_field_from_receiver(view, field_name, scope_context, path_fork, const_values)?
+        if safe_to_project {
+            project_constant_expression_fields(
+                root,
+                &fields,
+                scope_context,
+                path_fork,
+                const_values,
+            )?
         } else {
             None
         }
     } else {
         None
     };
-    let pending_receiver = if let (Some(receiver), Some(scope)) = (receiver_value, scope_context) {
+    let pending_receiver = if projected_field.is_some()
+        && let (Some(receiver), Some(scope)) = (receiver_value, scope_context)
+    {
         crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
             receiver,
             expression_builder,
@@ -536,8 +562,8 @@ fn resolve_field_member(
     } else {
         false
     };
-    // Composition can consume the projected contents. An ordinary runtime field read
-    // still reads the place rather than substituting the field's initialiser.
+    // Validate the selected value even at runtime, before an aggregate receiver can hide
+    // a structural template. Composition is allowed to consume that value.
     if let (Some(field), Some(scope)) = (projected_field, scope_context) {
         let classify = |include_record_members| {
             projected_field_template_escape(
@@ -567,11 +593,13 @@ fn resolve_field_member(
     let projected_facts = projected_field
         .map(|field| projected_field_facts(field, expression_builder, const_values))
         .transpose()?;
-    let const_inline_value = if !pending_receiver && let Some(template_ir_store) = template_ir_store
-    {
+    let const_inline_value = if preserve_place || pending_receiver {
+        None
+    } else if let Some(template_ir_store) = template_ir_store {
         match projected_field {
             Some(field) => inline_projected_field(
                 field,
+                member_span,
                 template_ir_store,
                 expression_builder,
                 const_values,
@@ -579,6 +607,23 @@ fn resolve_field_member(
             )?,
             None => None,
         }
+    } else if let Some(field @ ProjectedField::Constant { id, .. }) = projected_field
+        && matches!(
+            const_values.payload(id),
+            Some(
+                ConstValuePayload::Number(_)
+                    | ConstValuePayload::FixedScalar(_)
+                    | ConstValuePayload::Bool(_)
+                    | ConstValuePayload::Char(_)
+                    | ConstValuePayload::String(_)
+            )
+        )
+    {
+        Some(
+            field
+                .materialise(expression_builder, const_values, member_span)?
+                .id(),
+        )
     } else {
         None
     };
@@ -656,6 +701,7 @@ pub(super) fn resolve_field_member_for_known_receiver(
     };
     resolve_field_member(FieldMemberResolution {
         receiver_value: None,
+        preserve_place: false,
         receiver_type_id,
         field_name,
         type_environment: type_interner.environment(),
@@ -757,6 +803,7 @@ pub(super) fn parse_field_member_access_typed(
         };
         resolve_field_member(FieldMemberResolution {
             receiver_value,
+            preserve_place: context.preserve_place,
             receiver_type_id,
             field_name: member_name,
             type_environment: type_interner.environment(),
@@ -789,11 +836,7 @@ pub(super) fn parse_field_member_access_typed(
     }
 
     let result_expression = if let Some(inlined_expression) = field.const_inline_value {
-        let mut input = expression_builder
-            .view(inlined_expression)?
-            .to_completed_input(expression_builder)?;
-        input.span = member_span;
-        expression_builder.commit_replacement(input)?
+        expression_builder.own(inlined_expression)
     } else {
         let Some(base_expression) = receiver_value_expression(receiver_node) else {
             crate::compiler_bug!(

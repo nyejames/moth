@@ -42,6 +42,56 @@ fn theme_schema() -> Schema {
 fn choice_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
+    for (name, literal, variant, fields) in [
+        (
+            "contextual_unit_choice_variant",
+            "status = ::Ready",
+            "Ready",
+            vec![],
+        ),
+        (
+            "contextual_payload_choice_variant",
+            "status = ::Pair(second = 2, first = 1)",
+            "Pair",
+            vec![
+                ("first".into(), Value::I32(1)),
+                ("second".into(), Value::I32(2)),
+            ],
+        ),
+    ] {
+        let source_value = Value::Record(vec![(
+            "status".into(),
+            Value::Choice {
+                qualifier: Some("Theme".into()),
+                variant: variant.into(),
+                fields: fields.clone(),
+            },
+        )]);
+        let mon_value = Value::Record(vec![(
+            "status".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: variant.into(),
+                fields,
+            },
+        )]);
+        fixtures.push(
+            fixture(
+                name,
+                literal,
+                theme_declaration(),
+                theme_schema(),
+                SourceExpectation::AcceptObserved(source_value),
+                MonExpectation::Accept(mon_value),
+            )
+            .with_source_override(format!(
+                "{}Holder = ( status Theme )\ndata = Holder({literal})\n",
+                theme_declaration()
+            ))
+            .with_source_nominal_type("", "Holder"),
+        );
+    }
+
     fixtures.push(fixture(
         "qualified_unit_choice_variant",
         "status = Theme::Ready",

@@ -339,7 +339,6 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         ],
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
-        ..Default::default()
     };
 
     // Build the trait root.
@@ -1477,7 +1476,6 @@ fn custom_common_and_payload_defaults_are_published() {
         roots: vec![root],
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
-        ..Default::default()
     };
 
     let binding = ExportBinding::new(

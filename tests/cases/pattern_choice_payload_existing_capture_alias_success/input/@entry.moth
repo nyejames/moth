@@ -9,7 +9,7 @@ r = Result::Err("bad")
 
 if r {
     case Ok: io.line("ok")
-    case Err(message as error_message): io.line([: [error_message]])
+    case Err |message as error_message|: io.line([: [error_message]])
     else: io.line("else")
 }
 

@@ -9,6 +9,6 @@ error_message = "outer"
 response = Response::Err("bad")
 
 if response {
-    case Err(message as error_message): io.line([: [error_message]])
+    case Err |message as error_message|: io.line([: [error_message]])
     case Success: io.line("ok")
 }

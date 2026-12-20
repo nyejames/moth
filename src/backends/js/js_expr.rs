@@ -19,7 +19,7 @@ use crate::compiler_frontend::hir::expression_store::{
     HirMapEntryRange, HirProjection, HirVariantFieldRange,
 };
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirVariantCarrier};
-use crate::compiler_frontend::hir::ids::HirValueId;
+use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId};
 use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::places::HirPlace;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -226,6 +226,17 @@ impl<'hir> JsEmitter<'hir> {
                     let field = escape_js_string(self.field_name(field_id)?);
                     lowered = format!("__moth_field({lowered}, {field})");
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let field_name = self.choice_payload_field_name(choice, variant, field)?;
+                    lowered = format!("__moth_field({lowered}, {field_name})");
+                }
+                HirProjection::OptionInner => {
+                    lowered = format!("__moth_field({lowered}, \"value\")");
+                }
                 HirProjection::Index(index_id) => {
                     let index = self.lower_expr(index_id)?;
                     lowered = format!("__moth_index({lowered}, {index})");
@@ -238,6 +249,33 @@ impl<'hir> JsEmitter<'hir> {
     // ------------------------
     //  Variant construction
     // ------------------------
+
+    fn choice_payload_field_name(
+        &self,
+        choice_id: ChoiceId,
+        variant_index: usize,
+        field_index: usize,
+    ) -> Result<String, InfrastructureFailure> {
+        let field = self
+            .hir
+            .choices
+            .get(choice_id.0 as usize)
+            .and_then(|choice| choice.variants.get(variant_index))
+            .and_then(|variant| variant.fields.get(field_index))
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::BackendLowering,
+                    format!(
+                        "Invalid payload projection {choice_id:?}, {variant_index}, {field_index}"
+                    ),
+                )
+            })?;
+        let name = self.string_table.resolve(field.name);
+        Ok(escape_js_string(&build_field_symbol_raw(
+            name,
+            !self.config.pretty,
+        )))
+    }
 
     // WHAT: lowers a variant construction into a JS object literal.
     // WHY: centralises tag policy and field-key escaping in one place.
@@ -292,26 +330,7 @@ impl<'hir> JsEmitter<'hir> {
         let source_js = self.lower_expr(source)?;
         let field_name_js = match carrier {
             HirVariantCarrier::Choice { choice_id } => {
-                let choice = self.hir.choices.get(choice_id.0 as usize).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid ChoiceId {choice_id:?} in VariantPayloadGet"
-                    )
-                });
-                let variant = choice.variants.get(variant_index).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid variant index {variant_index} for choice {choice_id:?}"
-                    )
-                });
-                let field = variant.fields.get(field_index).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid field index {field_index} for variant {variant_index} of choice {choice_id:?}"
-                    )
-                });
-                let name = self.string_table.resolve(field.name);
-                escape_js_string(&build_field_symbol_raw(name, !self.config.pretty))
+                self.choice_payload_field_name(*choice_id, variant_index, field_index)?
             }
             HirVariantCarrier::Option => "\"value\"".to_owned(),
         };

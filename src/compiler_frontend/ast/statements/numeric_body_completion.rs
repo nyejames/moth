@@ -79,7 +79,8 @@ use crate::compiler_frontend::ast::statements::loop_headers::{
     range_step_literal_destination, validate_collection_step, validate_completed_collection_source,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
-    MatchPattern, ensure_pattern_compatible_with_subject, finish_pending_option_pattern,
+    MatchPattern, ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
+    finish_pending_option_pattern,
 };
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
 use crate::compiler_frontend::ast::templates::template::TemplateSegmentOrigin;
@@ -1551,6 +1552,7 @@ impl Completion<'_, '_> {
             }
         }
         let value = match deferred_value {
+            DeferredMultiBindValue::Ready(value) => self.expression_builder.own(value),
             DeferredMultiBindValue::Call(call) => self.complete_deferred_expression(*call)?,
             DeferredMultiBindValue::Catch {
                 handler,
@@ -3450,13 +3452,19 @@ fn finish_retained_selector_pattern<'env>(
         DeferredArmPattern::PendingOption(pending) => {
             finish_pending_option_pattern(pending, subject_type_id, completion)
         }
-        DeferredArmPattern::PendingChoice(_) | DeferredArmPattern::Retained(_) => {
-            Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "A retained template option selector carried a pattern only a choice or \
-                 retained arm can hold.",
+        DeferredArmPattern::PendingChoice(pending) => {
+            let services = completion.session_services();
+            finish_pending_choice_pattern(
+                pending,
+                subject_type_id,
+                services.type_interner.environment(),
             )
-            .into())
         }
+        DeferredArmPattern::Retained(_) => Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "A retained template option selector carried a pattern only a choice or \
+                 retained arm can hold.",
+        )
+        .into()),
     }
 }

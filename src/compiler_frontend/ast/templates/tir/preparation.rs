@@ -12,7 +12,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateBranchSelector, TemplateLoopHeader, collect_option_capture_binding_path,
+    TemplateBranchSelector, TemplateLoopHeader, collect_pattern_capture_binding_paths,
     loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::expression_constness::{
@@ -1224,9 +1224,24 @@ impl PreparationWalk<'_> {
                     ))
                 }
             }
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+            TemplateBranchSelector::Pattern { scrutinee, pattern } => {
                 let scrutinee_view = self.expressions.view(*scrutinee)?;
                 let is_const = match scrutinee_view.operation() {
+                    ExpressionOperationView::Constant(id)
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        matches!(self.const_values.payload(id), Some(ConstValuePayload::Record(_) | ConstValuePayload::Choice { .. }))
+                    }
+                    ExpressionOperationView::Struct { .. }
+                    | ExpressionOperationView::Choice { .. }
+                    | ExpressionOperationView::FieldAccess { .. }
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        let facts = self.walk_expression(view, *scrutinee, loop_binding_paths, role)?;
+                        let is_const = facts.const_evaluable;
+                        selector_facts.merge(facts);
+                        is_const
+                    }
                     ExpressionOperationView::Constant(id) => matches!(
                         self.const_values.payload(id),
                         Some(
@@ -1246,8 +1261,7 @@ impl PreparationWalk<'_> {
                     _ => {
                         let scrutinee_facts =
                             self.walk_expression(view, *scrutinee, loop_binding_paths, role)?;
-                        // A retained typed call supplies a concrete Option to the selected
-                        // capture. The site rewriter owns the presence test and payload.
+                        // The site rewriter evaluates a retained call before pattern selection.
                         let is_const = scrutinee_facts.const_evaluable
                             && self.has_required_call_site(view, *scrutinee, role)?;
                         selector_facts.merge(scrutinee_facts);
@@ -1255,11 +1269,11 @@ impl PreparationWalk<'_> {
                     }
                 };
                 if is_const {
-                    collect_option_capture_binding_path(pattern, &mut branch_binding_paths);
+                    collect_pattern_capture_binding_paths(pattern, &mut branch_binding_paths);
                     Ok(())
                 } else {
                     Err(templates::invalid_template_structure(
-                        InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+                        InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
                         scrutinee_view.span().or(node_span),
                     ))
                 }

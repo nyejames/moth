@@ -84,6 +84,7 @@ pub(super) fn parse_receiver_method_call_typed(
         receiver_access_mode,
         authored_marker_span,
         scope_context,
+        ..
     } = member_step_context;
 
     // 1. Visible declared source receiver method.

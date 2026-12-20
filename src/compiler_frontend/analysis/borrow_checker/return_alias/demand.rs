@@ -38,7 +38,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalReturnAlias};
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirMapOp, HirVariantCarrier, ValueKind,
+    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -625,6 +625,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .iter()
             .map(|projection| match projection {
                 HirProjection::Field(field) => self.field_ordinals[field],
+                HirProjection::Payload { variant, field, .. } => payload(*variant, *field),
+                HirProjection::OptionInner => payload(OPTION_SOME_VARIANT_INDEX, 0),
                 HirProjection::Index(_) => CallField::Elem,
             })
             .chain(tail.iter().copied())

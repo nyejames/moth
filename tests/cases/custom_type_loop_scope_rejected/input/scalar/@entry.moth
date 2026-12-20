@@ -1,0 +1,2 @@
+value I32 = 1
+loop value is |number| { break }

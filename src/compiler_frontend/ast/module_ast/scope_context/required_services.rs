@@ -215,6 +215,7 @@ impl ScopeContext {
             eager_ordered_types: None,
             template_const_loop_iteration_limit: self.shared.template_const_loop_iteration_limit,
             template_output_limits: None,
+            binding_charge: None,
             template_work: None,
             bindings: Vec::new(),
             source_scope: Some(self),

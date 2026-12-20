@@ -1,0 +1,6 @@
+value I32? = 1
+loop value is |number| {
+    io.line([:[number]])
+    break
+}
+~[:[number]]

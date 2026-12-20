@@ -10,6 +10,6 @@ Response = (:
 r = Response::Err("bad")
 
 if r {
-    case Err(message(nested)): io.line([: [nested]])
+    case Err |message(nested)|: io.line([: [nested]])
     else: io.line("other")
 }

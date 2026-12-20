@@ -59,6 +59,19 @@ fn assert_invalid_cast(source: &str, expected_reason: InvalidCastReason) {
     assert_ast_diagnostic(&failure, "MOTH-RULE-0083", Some(reason_key));
 }
 
+#[test]
+fn pending_capture_compound_operand_has_no_cast_target() {
+    assert_invalid_cast(
+        r#"Event type T = (count I32 : Open = (amount T))
+run {small I8:
+    event ~= Event::Open(0, 1)
+    if event is Open |~count| { ~count += cast small }
+}
+"#,
+        InvalidCastReason::MissingExplicitTarget,
+    );
+}
+
 fn assert_invalid_call_shape(source: &str, expected_reason_key: &'static str) {
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(&failure, "MOTH-RULE-0054", Some(expected_reason_key));

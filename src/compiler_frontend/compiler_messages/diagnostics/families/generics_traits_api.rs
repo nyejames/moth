@@ -126,7 +126,6 @@ impl InvalidGenericParameterCode {
 unit_code! {
     pub(crate) enum InvalidThisUsageCode {
         NotInReceiverMethod = 1,
-        Reassignment = 2,
         LoopBinding = 3,
         DeclarationBinding = 4,
         DuplicateThis = 5,
@@ -144,7 +143,6 @@ impl InvalidThisUsageCode {
         use InvalidThisUsageReason as Reason;
         match reason {
             Reason::NotInReceiverMethod => (Self::NotInReceiverMethod, None),
-            Reason::Reassignment => (Self::Reassignment, None),
             Reason::LoopBinding => (Self::LoopBinding, None),
             Reason::DeclarationBinding => (Self::DeclarationBinding, None),
             Reason::DuplicateThis { function_name } => (Self::DuplicateThis, Some(function_name)),
@@ -162,7 +160,6 @@ impl InvalidThisUsageCode {
         use InvalidThisUsageReason as Reason;
         Some(match self {
             Self::NotInReceiverMethod => Reason::NotInReceiverMethod,
-            Self::Reassignment => Reason::Reassignment,
             Self::LoopBinding => Reason::LoopBinding,
             Self::DeclarationBinding => Reason::DeclarationBinding,
             Self::DuplicateThis => Reason::DuplicateThis {

@@ -1347,14 +1347,14 @@ impl TemplateIrStore {
         let capture_pattern = match (role, selector_pattern) {
             (
                 RetainedNumericIntakeRole::ConditionalSelector {
-                    kind: TemplateBranchSelectorKind::OptionPresent,
+                    kind: TemplateBranchSelectorKind::Pattern,
                     ..
                 },
                 Some(pattern),
             ) => Some(Box::new(pattern)),
             (
                 RetainedNumericIntakeRole::ConditionalSelector {
-                    kind: TemplateBranchSelectorKind::OptionPresent,
+                    kind: TemplateBranchSelectorKind::Pattern,
                     ..
                 },
                 None,
@@ -1414,13 +1414,13 @@ impl TemplateIrStore {
                     (TemplateBranchSelectorKind::Bool, _) => {
                         Box::new(TemplateBranchSelector::Bool(value))
                     }
-                    (TemplateBranchSelectorKind::OptionPresent, Some(pattern)) => {
-                        Box::new(TemplateBranchSelector::OptionPresentCapture {
+                    (TemplateBranchSelectorKind::Pattern, Some(pattern)) => {
+                        Box::new(TemplateBranchSelector::Pattern {
                             scrutinee: value,
                             pattern,
                         })
                     }
-                    (TemplateBranchSelectorKind::OptionPresent, None) => {
+                    (TemplateBranchSelectorKind::Pattern, None) => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
                             format!(

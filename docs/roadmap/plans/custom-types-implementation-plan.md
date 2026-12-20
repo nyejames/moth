@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active within syntax Phase 10 | Phase 3: retained declarations and construction | None awaiting a decision | Migrate trait declarations and the common/variant shell with their callers. |
+| Active within syntax Phase 10 | Phase 5 and backend qualification | None awaiting a decision | Complete phase audits, then join MON in Task 6A. |
 
 ## Global constraints
 
@@ -30,7 +30,7 @@
 
 This plan owns unified nominal types, anonymous construction, aggregate defaults/publication, shared pattern places and repeated statement predicate semantics. One syntax coordinator owns all retained grammar and the executable corpus cutover, including Custom Type shells, callable heads, closures, controls, regions, naming, foreign annotations and highlighting. It retains all seven assigned bug closures. These are capability handoffs within one integrated change, not duplicate parser or corpus assignments.
 
-Phase 0 published the accepted design on `moth-new-syntax`. The integrated branch is now primary development. Phase 1 verified the capabilities below, and the integrated nominal definition and mixed member cache satisfy Phase 2. Whole nominal constant transport remains a Phase 4 exit.
+Phase 0 published the accepted design on `moth-new-syntax`. The integrated branch is now primary development. Phase 1 verified the capabilities below, and the integrated nominal definition and mixed member cache satisfy Phase 2. Phase 4 delivered whole nominal constant transport.
 
 ### 1.1 Capability prerequisites
 
@@ -44,7 +44,7 @@ Before source cutover, deliver and verify on the integrated tree:
 
 Verify these with supported named aggregates, collections and native result slots. Use imported and re-exported const callables returning named aggregates to check public nominal identity, consumer-local execution and sharing-aware runtime materialisation. Check owned folded-graph transport separately through supported exported collection values, preserving shared children and distinct equal allocations. Pair an overlapping borrow rejection with a valid disjoint/last-use case through calls and joins. Confirm the place vocabulary can express payload/option selection dependencies.
 
-Whole exported nominal constant values retain their existing rejection until Phase 4 delivers unified materialisation and public transport. That path and new hidden-type transport, selective mutable captures and predicate loops are outputs of this plan, not activation witnesses. A callable evaluated in the consumer does not prove donor-side folded nominal-value transport.
+Whole nominal exports, hidden-type transport, selective mutable captures and predicate loops were implementation outputs, not activation witnesses. A callable evaluated in the consumer does not prove donor-side folded nominal-value transport.
 
 Freeze tests alone do not establish public/runtime graph support. The earlier inspection found recursive public value trees and gated production provenance. Later foundation evidence belongs to its measured branch until integrated and verified here. Recheck the actual owners rather than treating a merged branch or a research checker as delivery. Foundation fixes stay with their existing owners.
 
@@ -684,34 +684,34 @@ Each task must leave its producer/consumer handoff testable. Phases 2-5 include 
 
 #### Task 5A: Resolve patterns and coverage
 
-- [ ] Replace positional/all-fields captures with named common/selected-payload lookup, access and rename descriptors. Add common-only patterns and mutable option-inner captures to the same vocabulary.
-- [ ] In `match_headers.rs` and the existing capture-scope builders, resolve each guard with readonly capture access, including retained numeric guard completion. Expose requested access only to the successful body while preserving binding identities. Do not defer this source-access check to HIR.
-- [ ] Preserve actual-type qualification, literal/relational patterns and option coverage. Remove blanket guarded-match fallback requirements, counting only unguarded coverage.
-- [ ] Keep single-predicate value completeness and ordered subjectless fallback requirements separate from exhaustive subject matches. Run CT-07/08 resolver/diagnostic controls, including selective order, shadowing and common-only coverage.
+- [x] Replace positional/all-fields captures with named common/selected-payload lookup, access and rename descriptors. Add common-only patterns and mutable option-inner captures to the same vocabulary.
+- [x] In `match_headers.rs` and the existing capture-scope builders, resolve each guard with readonly capture access, including retained numeric guard completion. Expose requested access only to the successful body while preserving binding identities. Do not defer this source-access check to HIR.
+- [x] Preserve actual-type qualification, literal/relational patterns and option coverage. Remove blanket guarded-match fallback requirements, counting only unguarded coverage.
+- [x] Keep single-predicate value completeness and ordered subjectless fallback requirements separate from exhaustive subject matches. Run CT-07/08 resolver/diagnostic controls, including selective order, shadowing and common-only coverage.
 
 #### Task 5B: Lower actual capture places and two-phase guards
 
 Declared-region delivery consumes the existing arm boundaries established here. A lexical capture or guard scope does not itself enter a declared region. With `$region` on a statement match, only the selected body enters its own declared region after pattern and guard work. Captured places retain their ownership and required backing lifetimes. Region metadata, activation and cleanup stay with the memory owner, without synthetic wrapper scopes or another pass here.
 
-- [ ] Extend Task 3B's resolved member projections and all walkers/remappers/validators/consumers for selected payload and option interiors. Use once-only `lower_expression_to_place` and normal place-valued local definitions. Delete payload/option `VariantPayloadGet` RValue capture assignments. Check authored mutable eligibility in AST before compiler temporaries exist.
-- [ ] Reuse `lower_match_statement_with_cfg_guards`/`lower_cfg_match_guard` for readonly capture views and success-edge mutable definitions. Preserve error edges and failed-lowering scope restoration. Delete `substitute_match_guard_captures`, `substitute_local_expressions` and the option-specific substitution lane when displaced.
-- [ ] Extend the integrated production projection/provenance model and enabled solver inputs. Protect subject/tag/selected projections while permitting proved disjoint common-field mutation. Preserve shared-child overlap, last-use, joins, forwarding and retained loans.
-- [ ] Extend `select_match_arm`, `pattern_matches` and `bind_capture` in const execution using narrow pre-guard selection witnesses. Validate both result edges with existing direct/structural generations, including captured values/referents. Exclude unrelated sibling contents and never refresh stale captures. Apply that selection boundary to later arms too, replacing broad `transparent_live_value` scrutinee validation where a permitted false-guard sibling write would otherwise invalidate the next match.
-- [ ] Run executable JS/production-borrow CT-08 pairs and a successful required-const folded result. Test false-guard invalidation and a permitted sibling write followed by a later successful arm in existing storage/matching tests where no equivalent const-eligible source effect exists. Add no mutable const parameters to manufacture a witness.
+- [x] Extend Task 3B's resolved member projections and all walkers/remappers/validators/consumers for selected payload and option interiors. Use once-only `lower_expression_to_place` and normal place-valued local definitions. Delete payload/option `VariantPayloadGet` RValue capture assignments. Check authored mutable eligibility in AST before compiler temporaries exist.
+- [x] Reuse `lower_match_statement_with_cfg_guards`/`lower_cfg_match_guard` for readonly capture views and success-edge mutable definitions. Preserve error edges and failed-lowering scope restoration. Delete `substitute_match_guard_captures`, `substitute_local_expressions` and the option-specific substitution lane when displaced.
+- [x] Extend the integrated production projection/provenance model and enabled solver inputs. Protect subject/tag/selected projections while permitting proved disjoint common-field mutation. Preserve shared-child overlap, last-use, joins, forwarding and retained loans.
+- [x] Extend `select_match_arm`, `pattern_matches` and `bind_capture` in const execution using narrow pre-guard selection witnesses. Validate both result edges with existing direct/structural generations, including captured values/referents. Exclude unrelated sibling contents and never refresh stale captures. Apply that selection boundary to later arms too, replacing broad `transparent_live_value` scrutinee validation where a permitted false-guard sibling write would otherwise invalidate the next match.
+- [x] Run executable JS/production-borrow CT-08 pairs and a successful required-const folded result. Test false-guard invalidation and a permitted sibling write followed by a later successful arm in existing storage/matching tests where no equivalent const-eligible source effect exists. Add no mutable const parameters to manufacture a witness.
 
 #### Task 5C: Reuse patterns in hosts and receiver replacement
 
-- [ ] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and preserve the distinction between ordered predicates and fair channel-readiness selection. Route `when` offers through the statement mode in section 3.6.
-- [ ] Consume the coordinator's retained external repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. The control's own body brace ends the header, while a closure nested inside a call keeps its own delimiters. Keep `loop { ... }` / `loop true { ... }` equivalence, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
-- [ ] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
-- [ ] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
-- [ ] Run CT-07/08/09 for exact producer counts, control edges, fresh captures, retained derived loans and successful/failed replacement. Pair legal last-use/disjoint cases with overlap rejections.
+- [x] Route statement/value predicates, full matches, ordered subjectless predicate arms and conditional template heads through shared resolution/capture lowering. Preserve each host's admission, authored evaluation order and effects. Keep TIR local and preserve the distinction between ordered predicates and fair channel-readiness selection. Route `when` offers through the statement mode in section 3.6.
+- [x] Consume the coordinator's retained external repeated-predicate header. Its depth-aware classification distinguishes `is` pattern captures from collection suffixes and retains nested expressions. The control's own body brace ends the header, while a closure nested inside a call keeps its own delimiters. Keep `loop { ... }` / `loop true { ... }` equivalence, range/collection syntax and bracket-loop restrictions with that shared grammar/control owner.
+- [x] Reuse `lower_while_with_body_emitter`, nearest-loop targets and normal return/error edges. Each success defines new bindings, not updates to prior aliases. Reuse prepared const frames for eligible const loops. Add no predicate-loop backend instruction, capture-retirement pass or separate evaluator.
+- [x] Route mutable `this` through existing assignment receiving/access validation and `HirWriteTarget::AssignPlace`. Reuse JS write-through and ordinary fallible RHS-before-write lowering, without a receiver-specific replacement/copy-back operation.
+- [x] Run CT-07/08/09 for exact producer counts, control edges, fresh captures, retained derived loans and successful/failed replacement. Pair legal last-use/disjoint cases with overlap rejections.
 
 #### Task 5D: Extend equality and copy through the unified owner
 
-- [ ] Extend `supports_runtime_equality` and existing copy eligibility over all common/variant fields. Preserve unsupported leaves, declared recursion and inactive-field eligibility.
-- [ ] Lower exact-type comparison over tag/common/active payload with once-only operands. Replace JS authored-`tag` shape probing and generic `Object.keys` equality assumptions with the resolved representation contract.
-- [ ] Retain the existing graph-copy memo while migrating metadata/key handling. Verify CT-10 with nested field-only and variant-bearing children, internal sharing and mutable-source separation. Callback-specific controls remain with closure delivery.
+- [x] Extend `supports_runtime_equality` and existing copy eligibility over all common/variant fields. Preserve unsupported leaves, declared recursion and inactive-field eligibility.
+- [x] Lower exact-type comparison over tag/common/active payload with once-only operands. Replace JS authored-`tag` shape probing and generic `Object.keys` equality assumptions with the resolved representation contract.
+- [x] Retain the existing graph-copy memo while migrating metadata/key handling. Verify CT-10 with nested field-only and variant-bearing children, internal sharing and mutable-source separation. Callback-specific controls remain with closure delivery.
 
 **Exit:** Captures access actual storage, guards and replacement preserve validity, hosts share resolution and value operations preserve nominal identity.
 
@@ -731,9 +731,9 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 
 #### Task 6B: Qualify backend semantics and capability checks
 
-- [ ] Verify one JS encoding across construction, ordinary/payload projections, tag tests, alias writes, replacement, equality and clone. Remove any displaced mapping/shape-probing fallback. Preserve builtin Error, option and ABI result carriers.
-- [ ] Exercise nested field-only/tagged children and authored `tag`/permitted special keys through equality/copy, alongside mutation and constant materialisation. Preserve the existing graph-copy memo and supplied memory/provenance handoff.
-- [ ] Run CT-11 and affected executable cases on `html`. Reuse inputs with exact `html_wasm` outcomes for supported features or reachable capability diagnostics. Keep dead unsupported code from poisoning supported entries.
+- [x] Verify one JS encoding across construction, ordinary/payload projections, tag tests, alias writes, replacement, equality and clone. Remove any displaced mapping/shape-probing fallback. Preserve builtin Error, option and ABI result carriers.
+- [x] Exercise nested field-only/tagged children and authored `tag`/permitted special keys through equality/copy, alongside mutation and constant materialisation. Preserve the existing graph-copy memo and supplied memory/provenance handoff.
+- [x] Run CT-11 and affected executable cases on `html`. Reuse inputs with exact `html_wasm` outcomes for supported features or reachable capability diagnostics. Keep dead unsupported code from poisoning supported entries.
 
 #### Task 6C: Qualify Custom Type fixtures in the shared cutover
 

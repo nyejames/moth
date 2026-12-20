@@ -13,8 +13,8 @@ Renderable = (:
 
 render {item Renderable  -> String:
     if item {
-        case LabelItem(value as label): return label.text
-        case ButtonItem(value as button): return button.text
+        case LabelItem |value as label|: return label.text
+        case ButtonItem |value as button|: return button.text
     }
 }
 

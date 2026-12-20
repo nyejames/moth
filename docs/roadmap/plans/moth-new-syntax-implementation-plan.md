@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `moth-new-syntax` | Phase 10 | None awaiting a decision. | Verify the Custom Types prerequisites and map the existing declaration and field owners before activation. |
+| Active on `moth-new-syntax` | Phase 10 | None awaiting a decision. | Audit the integrated Custom Types work, then apply the schema handoff in Phase 11. |
 
 ## Resume here
 
@@ -173,9 +173,11 @@ Use S4-5 and the [declaration](../../docs/custom-types/custom-type-declarations.
 - [x] **10.1 Join the retained shell.** Verify bounded graph publication, production access and typed construction on this tree. Consolidate `declaration_syntax/{record_body,struct,choice}.rs` and header dispatch around common fields, the variant colon, selected payloads, inline children, callbacks and default ranges. Use `=` for traits including empty markers. Retain `must` for conformance and incompatibility. Classify before casing.
 - [x] **10.2 Unify identity and construction.** Complete one nominal definition and substituted member view. Route common before payload fields while evaluating supplied arguments in authored order. Test empty named and inline types, total-field parentheses, omission versus `none`, required optional fields and invalid unused defaults. Require a receiver at every runtime anonymous node, even for foldable children, `()` and value branches. Const literal sites own stable identities. Reject shape conversion.
 - [x] **10.3 Complete materialisation.** Remove the separate const-record model as its consumers migrate. Test hidden child types, map defaults, whole nominal imports, re-exports, generic instances and methods. Preserve const graph sharing, runtime access and independent default applications. Compare supported JS results and reachable Wasm refusals.
-- [ ] **10.4 Complete patterns and operations.** Use named selective common/payload and option places. Readonly guards precede successful mutable activation. Preserve failed-guard effects, sibling writes, invalidations and unguarded coverage. Check duplicate, unknown, shadowed and overlapping captures. Reuse resolution in matches, predicates, repeated loops and template controls. Check fresh bindings per iteration, receiver replacement, nominal equality and graph copy.
+- [x] **10.4 Complete patterns and operations.** Use named selective common/payload and option places. Readonly guards precede successful mutable activation. Preserve failed-guard effects, sibling writes, invalidations and unguarded coverage. Check duplicate, unknown, shadowed and overlapping captures. Reuse resolution in matches, predicates, repeated loops and template controls. Check fresh bindings per iteration, receiver replacement, nominal equality and graph copy.
 
 **Exit.** One type and field model serves local, imported, generic, const and runtime consumers. Supply the common/variant schema cases to Phase 11. Keep the coordinated corpus and retirement checks open through Phases 13-14.
+
+**Schema handoff.** `custom_type_payload_field_defaults` exercises a shared serial and nested detail alongside defaulted variant fields and a bare tag. `custom_type_nested_defaults` compares omission with explicitly supplied nested records. `runtime_named_constructor_operand_order` distinguishes declaration order from authored evaluation order. Reuse these receiving shapes in MON, not the source expression evaluator. Unrestricted generic parameters do not promise `copy`: the retained-link control copies a concrete collection and passes it through a generic link. `generic_function_body_copy_rejected` checks the unused body independently.
 
 ## Phase 11. Migrate MON and prove source parity
 

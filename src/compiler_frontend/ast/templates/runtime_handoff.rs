@@ -303,7 +303,7 @@ fn visit_node_expression_ids_mut(
         | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => match selector.as_mut() {
             TemplateBranchSelector::Bool(expression) => visitor(expression),
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => visitor(scrutinee),
+            TemplateBranchSelector::Pattern { scrutinee, .. } => visitor(scrutinee),
         },
         OwnedRuntimeTemplateNode::Loop { header, .. } => match header {
             TemplateLoopHeader::Conditional { condition } => visitor(condition),

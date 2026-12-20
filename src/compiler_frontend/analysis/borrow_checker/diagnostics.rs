@@ -51,7 +51,7 @@ impl<'a> BorrowDiagnostics<'a> {
     pub(super) fn local_place(&self, local_id: LocalId) -> DiagnosticPlace {
         self.module
             .side_table
-            .local_display_path(local_id)
+            .local_authored_display_path(local_id)
             .and_then(|path| self.path_fork.component(path))
             .map(DiagnosticPlace::Local)
             .unwrap_or(DiagnosticPlace::Unknown)

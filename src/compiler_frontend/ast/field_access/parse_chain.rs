@@ -683,6 +683,7 @@ fn parse_postfix_chain_typed(
             member_span,
             receiver_access_mode,
             authored_marker_span,
+            preserve_place: chain_access.preserve_place,
             scope_context: context,
         };
 

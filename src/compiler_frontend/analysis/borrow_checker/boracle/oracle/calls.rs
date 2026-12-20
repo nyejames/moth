@@ -154,7 +154,7 @@ pub(super) fn execute_call_effect<'a>(
     if activates {
         context
             .trace
-            .activate_call_reservations(trace_index, &context.state.capabilities);
+            .activate_call_reservations(trace_index, context.state);
     }
     if (call.opaque_stores || activates)
         && let Ok(Some(witness)) = conflicts::find_interval_conflict(

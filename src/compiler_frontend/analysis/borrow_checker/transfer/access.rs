@@ -45,6 +45,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, HirLocalOriginKind};
@@ -239,16 +240,6 @@ fn record_shared_reads_in_pattern(
         )?;
     }
 
-    if let Some(guard) = &arm.guard {
-        let location = env.location;
-        record_shared_reads_in_expression(
-            env,
-            *guard,
-            location,
-            &mut RootSet::empty(env.layout.local_count()),
-        )?;
-    }
-
     Ok(())
 }
 
@@ -356,6 +347,35 @@ fn plan_assignment(
             statement::AssignmentRoute::for_source(place) == statement::AssignmentRoute::Pin;
         let mut resolved = resolve_place(view, state, transfer.expressions, &place)
             .expect("assignment source's root is in the layout");
+        // Keep this obligation on the selected address, not on the entire binding.
+        // Aliases and published fields then inherit it through the normal storage graph.
+        if projected
+            && is_definition
+            && transfer
+                .guard_selections
+                .pattern_capture_subject(view.local_ids[local])
+                .is_some()
+        {
+            use super::super::state::ReceiverDependency;
+            // The final projection names the capture itself. Its prefixes are the subject
+            // and its holders, which remain stable even when the source alias goes away.
+            let prefixes = resolved.address.selection_prefix().to_vec();
+            for cell in prefixes
+                .into_iter()
+                .chain(resolved.traversal.as_slice().iter().copied())
+            {
+                resolved
+                    .address
+                    .add_retained_dependencies(&[ReceiverDependency::Selection(cell)]);
+            }
+            if resolved.traversal_coverage == Coverage::Partial
+                || resolved.address.selection_prefix_coverage() == Coverage::Partial
+            {
+                resolved
+                    .address
+                    .add_retained_dependencies(&[ReceiverDependency::SelectionUnknown]);
+            }
+        }
         if qualified_pin && projected {
             call_capture::preserve_qualified_projection(&mut resolved, || true);
         }
@@ -595,8 +615,14 @@ fn publish_assignment(
             isolated_projection,
             exclusive,
             capture_payload,
-            resolved,
+            mut resolved,
         } = acquisition;
+        if projected {
+            resolved.address.retain_selection_prefix(
+                resolved.traversal.as_slice(),
+                resolved.traversal_coverage,
+            );
+        }
         // A shared aggregate pin masks its own wrapper permission, not the source route's.
         let forward_permission = exclusive
             || values
@@ -894,13 +920,7 @@ fn require_place_index(
     })
 }
 
-/// Alias bindings a value expression was provably created through.
-///
-/// WHAT: the source binding's transitive derivation chain, including the source itself when it is
-///       a pure alias.
-/// WHY: a read through a binding derived from a mutably active alias is not a foreign access to
-///      that alias. Recording the full chain as a must fact lets joins drop paths that did not
-///      derive.
+/// Must-set of aliases through which a read was derived, for access exemptions.
 fn alias_derivation_roots_from_expression(
     view: OperationView<'_>,
     state: &BorrowState,
@@ -1571,15 +1591,30 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
         let location = self.location;
         let mut env = self.shared_read_env(location);
         let mut roots = RootSet::empty(env.layout.local_count());
-        // `OptionPresent` also lowers a payload capture, even if its arm never uses it.
-        let tag_only = arms
-            .iter()
-            .all(|arm| matches!(arm.pattern, HirPattern::OptionNone | HirPattern::Wildcard))
-            && env
-                .context
-                .type_environment
-                .is_option(env.context.expressions.expression(scrutinee).ty);
-        if tag_only {
+        let expression = env.context.expressions.expression(scrutinee);
+        let custom_selection = matches!(
+            env.context.type_environment.get(expression.ty),
+            Some(TypeDefinition::Custom(_))
+        ) && arms.iter().all(|arm| {
+            matches!(
+                arm.pattern,
+                HirPattern::ChoiceVariant { .. } | HirPattern::Wildcard
+            )
+        });
+        let option_tag_only = arms.iter().all(|arm| {
+            matches!(
+                arm.pattern,
+                HirPattern::OptionNone | HirPattern::OptionPresent | HirPattern::Wildcard
+            )
+        }) && env.context.type_environment.is_option(expression.ty);
+        if custom_selection
+            && arms
+                .iter()
+                .all(|arm| matches!(arm.pattern, HirPattern::Wildcard))
+            && matches!(expression.kind, HirExpressionKind::Load(_))
+        {
+            // An irrefutable common-field pattern has no selection to read.
+        } else if custom_selection || option_tag_only {
             record_discriminant_read(&mut env, scrutinee, location, &mut roots)?;
         } else {
             record_shared_reads_in_expression(&mut env, scrutinee, location, &mut roots)?;

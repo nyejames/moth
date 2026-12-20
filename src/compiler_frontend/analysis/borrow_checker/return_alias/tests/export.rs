@@ -1609,6 +1609,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
             entry_allocations: &entry_allocations,
             entry_views: &views,
             retained: Default::default(),
+            retained_cells: Default::default(),
             loans: Vec::new(),
             post: Post::default(),
         };

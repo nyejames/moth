@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::numeric_construction::DeferredArmPattern;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, MatchSubject, PatternValue, PatternValueKind, RelationalPatternOp,
     literal::{parse_literal_pattern, parse_non_choice_pattern},
-    option::parse_option_pattern,
+    option::parse_option_value_pattern,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     InvalidNumberLiteralView, NumberLiteralCode,
@@ -737,7 +737,7 @@ fn parse_optional_numeric_pattern(
 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
-    let pattern = parse_option_pattern(
+    let pattern = parse_option_value_pattern(
         &mut token_stream,
         inner_type_id,
         &mut string_table,

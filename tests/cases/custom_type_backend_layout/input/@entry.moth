@@ -1,0 +1,17 @@
+State = (tag String, constructor String : Ready = (value String), Waiting)
+initial #= State::Ready("named", "before", "pending")
+run { -> String:
+    item ~= initial
+    if item is Ready |~value, ~constructor as count| {
+        ~count = "ready"
+        ~value = count
+    }
+    after = item is State::Ready("named", "ready", "ready")
+    detached ~= copy item
+    ~item = State::Waiting("new", "reset")
+    return if detached {
+        case Ready |value, tag, constructor|: then [:[after]/[tag]/[constructor]/[value]/[item.tag]]
+        case Waiting: then "wrong"
+    }
+}
+~[:[run()]]

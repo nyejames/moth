@@ -327,7 +327,7 @@ holder_value = take_holder(holder)
 choice_value Amount = Amount::Present(0.1 + 0.2)
 choice_text ~= ""
 if choice_value {
-    case Present(value): ~choice_text = render_dec_text(value)
+    case Present |value|: ~choice_text = render_dec_text(value)
     case Empty: ~choice_text = "empty"
 }
 struct_default StructDefault = StructDefault()

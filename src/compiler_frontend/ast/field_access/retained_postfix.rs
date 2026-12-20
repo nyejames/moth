@@ -209,17 +209,37 @@ struct RetainedChainRoot {
 }
 
 /// Classify one retained chain's root receiver item.
-fn retained_chain_root(item: &ExpressionRpnItem) -> RetainedReceiverAccess {
-    match item {
-        ExpressionRpnItem::PendingNumericBinding {
-            value_mode,
-            is_copy: false,
-            ..
-        } => RetainedReceiverAccess {
-            is_place: true,
-            is_mutable: value_mode.is_mutable(),
-        },
-        _ => RetainedReceiverAccess::temporary(),
+fn retained_chain_root(mut item: &ExpressionRpnItem) -> RetainedReceiverAccess {
+    loop {
+        match item {
+            ExpressionRpnItem::PendingNumericBinding {
+                value_mode,
+                is_copy: false,
+                ..
+            } => {
+                return RetainedReceiverAccess {
+                    is_place: true,
+                    is_mutable: value_mode.is_mutable(),
+                };
+            }
+            ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
+                let DeferredExpression::OperandContinuation(payload) = expression.as_ref() else {
+                    return RetainedReceiverAccess::temporary();
+                };
+                if !matches!(payload.suffix, DeferredExpressionSuffix::None)
+                    || payload.invalid_member.is_some()
+                    || payload.steps.is_empty()
+                    || !payload.steps.iter().all(step_keeps_root_place)
+                {
+                    return RetainedReceiverAccess::temporary();
+                }
+                let Some(operand) = single_operand(&payload.operand) else {
+                    return RetainedReceiverAccess::temporary();
+                };
+                item = operand;
+            }
+            _ => return RetainedReceiverAccess::temporary(),
+        }
     }
 }
 
@@ -338,12 +358,25 @@ pub(crate) struct RetainedMemberTarget {
     pub(crate) concrete_type: Option<TypeId>,
 }
 
-/// Classify one retained operand as an assignable member place of a pending numeric root.
-///
-/// WHAT: accepts an operand whose root is a non-copy pending binding, whose steps are all field
-///       projections that keep the root place, and which carries no authored handling suffix.
-/// WHY: the authored `root.field...` chain completes as an ordinary field place, which an
-///      assignment can write; a method, builtin, inlined constant or computed receiver has no place.
+/// Classify a retained field chain using the same place boundaries as assignment targets.
+pub(crate) fn retained_member_is_mutable_place(item: &ExpressionRpnItem) -> bool {
+    let Some(target) = retained_member_target(item) else {
+        return false;
+    };
+    if target.field_name.is_none() {
+        return false;
+    }
+    let ExpressionRpnItem::PendingNumericExpression { expression, .. } = item else {
+        return false;
+    };
+    let DeferredExpression::OperandContinuation(payload) = expression.as_ref() else {
+        return false;
+    };
+    single_operand(&payload.operand).is_some_and(|operand| retained_chain_root(operand).is_mutable)
+}
+
+/// Classify a pending binding's field chain as an assignable member place.
+/// Calls, inlined constants and computed receivers cannot preserve the root place.
 pub(crate) fn retained_member_target(item: &ExpressionRpnItem) -> Option<RetainedMemberTarget> {
     let ExpressionRpnItem::PendingNumericExpression { expression, .. } = item else {
         return None;

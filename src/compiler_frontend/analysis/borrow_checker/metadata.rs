@@ -1727,9 +1727,6 @@ pub(super) fn for_each_terminator_read(
                 if let Some(value) = arm.pattern.value() {
                     reads(value);
                 }
-                if let Some(guard) = arm.guard {
-                    reads(guard);
-                }
             }
         }
         HirTerminator::Return(values) => {

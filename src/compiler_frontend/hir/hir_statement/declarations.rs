@@ -722,6 +722,21 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
+        let local_id = self.register_authored_local(name, ty, mutable, span, span)?;
+        self.locals_by_name.insert(name, local_id);
+        Ok(local_id)
+    }
+
+    /// Record source identity independently of visibility. Loop and pattern bindings
+    /// enter scope only on the edges where their values have been defined.
+    pub(super) fn register_authored_local(
+        &mut self,
+        name: PathId,
+        ty: TypeId,
+        mutable: bool,
+        span: Option<SourceSpan>,
+        ast_span: Option<SourceSpan>,
+    ) -> Result<LocalId, HirConstructionFailure> {
         let region = self.current_region_or_error()?;
         let block_id = self.current_block_id_or_error()?;
         let local_id = self.allocate_local_id();
@@ -737,12 +752,11 @@ impl<'a> HirBuilder<'a> {
         self.side_table.map_local_source(&local);
         self.register_local_in_block(block_id, local)?;
 
-        self.locals_by_name.insert(name, local_id);
         self.side_table.bind_local_name(local_id, name);
         self.side_table
             .bind_local_origin(local_id, HirLocalOriginKind::User, None, None);
         self.side_table
-            .map_ast_to_hir(span, HirLocation::Local(local_id));
+            .map_ast_to_hir(ast_span, HirLocation::Local(local_id));
 
         Ok(local_id)
     }

@@ -727,17 +727,10 @@ contract = "language.choices.match_capture_wrong_name_rejected"
 role = "primary"
 
 [[case]]
-id = "choice_payload_match_too_few_captures_rejected"
-path = "choice_payload_match_too_few_captures_rejected"
+id = "choice_payload_match_unknown_after_valid_rejected"
+path = "choice_payload_match_unknown_after_valid_rejected"
 tags = ["integration","diagnostics","choices","pattern-matching"]
-contract = "language.choices.match_capture_too_few_rejected"
-role = "primary"
-
-[[case]]
-id = "choice_payload_match_too_many_captures_rejected"
-path = "choice_payload_match_too_many_captures_rejected"
-tags = ["integration","diagnostics","choices","pattern-matching"]
-contract = "language.choices.match_capture_too_many_rejected"
+contract = "language.choices.payload_match_unknown_after_valid_rejected"
 role = "primary"
 
 [[case]]
@@ -867,13 +860,6 @@ contract = "language.choices.match_named_assignment_rejected"
 role = "primary"
 
 [[case]]
-id = "choice_payload_match_missing_payload_rejected"
-path = "choice_payload_match_missing_payload_rejected"
-tags = ["integration","diagnostics","choices","pattern-matching"]
-contract = "language.choices.match_missing_payload_rejected"
-role = "primary"
-
-[[case]]
 id = "choice_payload_match_unit_parens_rejected"
 path = "choice_payload_match_unit_parens_rejected"
 tags = ["integration","diagnostics","choices","pattern-matching"]
@@ -888,10 +874,10 @@ contract = "language.choices.match_duplicate_variant_rejected"
 role = "primary"
 
 [[case]]
-id = "choice_payload_match_guard_requires_else"
-path = "choice_payload_match_guard_requires_else"
+id = "choice_payload_match_incomplete_guard_rejected"
+path = "choice_payload_match_incomplete_guard_rejected"
 tags = ["integration","diagnostics","choices","pattern-matching"]
-contract = "language.choices.match_guard_requires_else"
+contract = "language.choices.payload_match_incomplete_guard_rejected"
 role = "primary"
 
 [[case]]
@@ -1040,6 +1026,139 @@ path = "choice_diagnostic_choice_vs_non_choice_rejected"
 tags = ["integration","diagnostics","choices","equality"]
 contract = "language.choices.equality_incompatible_operand_types_rejected"
 role = "boundary"
+
+[[case]]
+id = "custom_type_state_machine"
+path = "custom_type_state_machine"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.state_machine"
+role = "primary"
+
+[[case]]
+id = "custom_type_guard_access"
+path = "custom_type_guard_access"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.guard_access"
+role = "primary"
+
+[[case]]
+id = "custom_type_pattern_hosts"
+path = "custom_type_pattern_hosts"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.pattern_hosts"
+role = "primary"
+
+[[case]]
+id = "custom_type_capture_access_rejected"
+path = "custom_type_capture_access_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.capture_access_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_guard_readonly_rejected"
+path = "custom_type_guard_readonly_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.guard_readonly_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_guard_overlap_rejected"
+path = "custom_type_guard_overlap_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.guard_overlap_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_live_capture_replacement_rejected"
+path = "custom_type_live_capture_replacement_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.live_capture_replacement_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_loop_edges"
+path = "custom_type_loop_edges"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.loop_edges"
+role = "primary"
+
+[[case]]
+id = "custom_type_retained_capture"
+path = "custom_type_retained_capture"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.retained_capture"
+role = "primary"
+
+[[case]]
+id = "custom_type_value_operations"
+path = "custom_type_value_operations"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.value_operations"
+role = "primary"
+
+[[case]]
+id = "custom_type_stale_const_capture_rejected"
+path = "custom_type_stale_const_capture_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.stale_const_capture_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_repeated_capture"
+path = "custom_type_repeated_capture"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.repeated_capture"
+role = "primary"
+
+[[case]]
+id = "custom_type_forwarded_capture_rejected"
+path = "custom_type_forwarded_capture_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.forwarded_capture_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_guard_disjoint_alias"
+path = "custom_type_guard_disjoint_alias"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.guard_disjoint_alias"
+role = "primary"
+
+[[case]]
+id = "custom_type_backend_layout"
+path = "custom_type_backend_layout"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.backend_layout"
+role = "primary"
+
+[[case]]
+id = "custom_type_receiver_updates"
+path = "custom_type_receiver_updates"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.receiver_updates"
+role = "primary"
+
+[[case]]
+id = "custom_type_receiver_updates_rejected"
+path = "custom_type_receiver_updates_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.receiver_updates_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_const_template_selection"
+path = "custom_type_const_template_selection"
+tags = ["integration", "choices", "pattern-matching"]
+contract = "language.custom_types.const_template_selection"
+role = "primary"
+
+[[case]]
+id = "custom_type_loop_scope_rejected"
+path = "custom_type_loop_scope_rejected"
+tags = ["integration", "choices", "pattern-matching", "diagnostics"]
+contract = "language.custom_types.loop_scope_rejected"
+role = "primary"
 
 [[case]]
 id = "custom_type_nested_field_equality"
@@ -1439,6 +1558,13 @@ path = "generic_function_forward_conflict_rejected"
 tags = ["integration","generics","functions","diagnostics"]
 contract = "language.generics.conflicting_inference_rejected"
 role = "boundary"
+
+[[case]]
+id = "generic_function_body_copy_rejected"
+path = "generic_function_body_copy_rejected"
+tags = ["integration", "generics", "functions", "diagnostics"]
+contract = "language.generics.body_copy_on_parameter_rejected"
+role = "primary"
 
 [[case]]
 id = "generic_function_body_arithmetic_rejected"
@@ -2547,11 +2673,11 @@ contract = "language.choices.match_exhaustive_tag_level"
 role = "boundary"
 
 [[case]]
-id = "choice_match_guard_without_else_failure"
-path = "choice_match_guard_without_else_failure"
-tags = ["integration","control-flow","diagnostics","choices","pattern-matching"]
-contract = "language.choices.match_guard_requires_else"
-role = "boundary"
+id = "choice_match_guard_complete"
+path = "choice_match_guard_complete"
+tags = ["integration","control-flow","choices","pattern-matching"]
+contract = "language.choices.match_guard_complete"
+role = "primary"
 
 [[case]]
 id = "choice_match_non_exhaustive_failure"
@@ -3884,10 +4010,10 @@ contract = "language.patterns.match_arm_body_required"
 role = "primary"
 
 [[case]]
-id = "diagnostic_match_deferred_capture_pattern"
-path = "diagnostic_match_deferred_capture_pattern"
+id = "pattern_unit_unknown_capture_rejected"
+path = "pattern_unit_unknown_capture_rejected"
 tags = ["integration", "diagnostics"]
-contract = "language.patterns.deferred_capture_pattern"
+contract = "language.patterns.unit_unknown_capture"
 role = "primary"
 
 [[case]]

@@ -106,6 +106,7 @@ fn fold_context<'a>(
         const_values,
         template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         source_scope: None,
         external_package_registry: None,
@@ -273,6 +274,7 @@ fn fold_view_is_deterministic_with_and_without_active_bindings() {
         const_values: &mut const_values,
         template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         source_scope: None,
         external_package_registry: None,
@@ -451,6 +453,607 @@ fn fold_view_slot_overlay_resolves_filled_and_missing_to_empty() {
 }
 
 #[test]
+fn projected_custom_loop_subject_selects_matching_payload_once_per_item() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValueField;
+    use crate::compiler_frontend::ast::statements::match_patterns::{
+        CaptureSelector, CustomCapture,
+    };
+    use crate::compiler_frontend::datatypes::definitions::{
+        CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
+    };
+    use crate::compiler_frontend::datatypes::ids::NominalTypeId;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let owner = paths
+        .try_intern_portable_path("Event", &mut strings)
+        .expect("event type");
+    let envelope = paths
+        .try_intern_portable_path("Envelope", &mut strings)
+        .expect("envelope type");
+    let event_field = paths
+        .try_intern_portable_path("Envelope/event", &mut strings)
+        .expect("event field");
+    let payload_field = paths
+        .try_intern_portable_path("Event/Message/text", &mut strings)
+        .expect("payload field");
+    let name_field = paths
+        .try_intern_portable_path("Envelope/name", &mut strings)
+        .expect("name field");
+    let label = paths
+        .try_intern_portable_path("Label", &mut strings)
+        .expect("label");
+    let label_field = paths
+        .try_intern_portable_path("Label/text", &mut strings)
+        .expect("label field");
+    let item_path = paths
+        .try_intern_portable_path("item", &mut strings)
+        .expect("item");
+    let capture_path = paths
+        .try_intern_portable_path("text", &mut strings)
+        .expect("capture");
+    let event_name = strings.intern("event");
+    let name = strings.intern("name");
+    let message_name = strings.intern("Message");
+    let ignored_name = strings.intern("Ignored");
+    let mut types = TypeEnvironment::new();
+    let (_, event_type) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: owner,
+        fields: Box::new([]),
+        generic_parameters: None,
+        variants: vec![
+            CustomVariantDefinition {
+                name: message_name,
+                tag: 0,
+                payload: vec![FieldDefinition {
+                    name: payload_field,
+                    type_id: builtin_type_ids::STRING,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            },
+            CustomVariantDefinition {
+                name: ignored_name,
+                tag: 1,
+                payload: Box::new([]),
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+    });
+    let (_, envelope_type) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: envelope,
+        generic_parameters: None,
+        variants: Box::new([]),
+        fields: vec![
+            FieldDefinition {
+                name: event_field,
+                type_id: event_type,
+                span: None,
+            },
+            FieldDefinition {
+                name: name_field,
+                type_id: builtin_type_ids::STRING,
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+    });
+    let (_, label_type) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: label,
+        generic_parameters: None,
+        variants: Box::new([]),
+        fields: vec![FieldDefinition {
+            name: label_field,
+            type_id: builtin_type_ids::STRING,
+            span: None,
+        }]
+        .into_boxed_slice(),
+    });
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let selected_text = strings.intern("selected");
+    let payload = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Text(selected_text)),
+            None,
+        )
+        .expect("payload");
+    let selected = constants
+        .insert_resolved(
+            event_type,
+            ConstValuePayload::Choice {
+                nominal_path: owner,
+                tag: 0,
+                fields: vec![ConstValueField {
+                    name: payload_field,
+                    value: payload,
+                }],
+            },
+            None,
+        )
+        .expect("selected event");
+    let skipped = constants
+        .insert_resolved(
+            event_type,
+            ConstValuePayload::Choice {
+                nominal_path: owner,
+                tag: 1,
+                fields: vec![],
+            },
+            None,
+        )
+        .expect("skipped event");
+    let skipped_text = strings.intern("skip");
+    let skipped_name = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Text(skipped_text)),
+            None,
+        )
+        .expect("skipped name");
+    let mut items = Vec::new();
+    for (event, name_value) in [(skipped, skipped_name), (selected, payload)] {
+        let record = constants
+            .insert_resolved(
+                envelope_type,
+                ConstValuePayload::Record(vec![
+                    ConstValueField {
+                        name: event_field,
+                        value: event,
+                    },
+                    ConstValueField {
+                        name: name_field,
+                        value: name_value,
+                    },
+                ]),
+                None,
+            )
+            .expect("envelope");
+        items.push(
+            expressions
+                .constant(record, envelope_type, None, ValueMode::ImmutableOwned)
+                .expect("item"),
+        );
+    }
+    let binding = make_test_variable(item_path, items[0].id(), &expressions);
+    let iterable = expressions
+        .collection_with_type_id(
+            items,
+            CollectionExpressionType {
+                element_type_id: envelope_type,
+                fixed_capacity: None,
+                collection_type_id: None,
+            },
+            &mut types,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("collection")
+        .id();
+    let item = expressions
+        .reference_with_type_id(item_path, envelope_type, None, ValueMode::ImmutableOwned)
+        .expect("reference");
+    let subject = expressions
+        .field_access(
+            item,
+            event_name,
+            0,
+            event_type,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("projection")
+        .id();
+    let capture = expressions
+        .reference_with_type_id(
+            capture_path,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("capture")
+        .id();
+    use crate::compiler_frontend::ast::expressions::expression_store::ConstructorField;
+    let item_for_name = expressions
+        .reference_with_type_id(item_path, envelope_type, None, ValueMode::ImmutableOwned)
+        .expect("name source");
+    let projected_name = expressions
+        .field_access(
+            item_for_name,
+            name,
+            1,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("name projection");
+    let label_subject = expressions
+        .struct_instance(
+            vec![ConstructorField {
+                name: label_field,
+                slot: 0,
+                authored_ordinal: std::num::NonZeroU32::new(1),
+                value: projected_name,
+            }],
+            label_type,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("label constructor")
+        .id();
+    let mut store = TemplateIrStore::new();
+    let mut builder = TemplateIrBuilder::new(&mut store);
+    let body = builder.push_dynamic_expression_node(capture, TemplateSegmentOrigin::Body, None);
+    let label_conditional = builder.push_conditional_node(
+        TemplateBranchSelector::Pattern {
+            scrutinee: label_subject,
+            pattern: Box::new(MatchPattern::Custom {
+                nominal_path: label,
+                tag: None,
+                captures: vec![CustomCapture {
+                    selector: CaptureSelector::Common(0),
+                    mutable: false,
+                    type_id: builtin_type_ids::STRING,
+                    binding_path: capture_path,
+                    span: None,
+                    binding_span: None,
+                }],
+                span: None,
+            }),
+        },
+        body,
+        None,
+    );
+    let conditional = builder.push_conditional_node(
+        TemplateBranchSelector::Pattern {
+            scrutinee: subject,
+            pattern: Box::new(MatchPattern::Custom {
+                nominal_path: owner,
+                tag: Some(0),
+                captures: vec![CustomCapture {
+                    selector: CaptureSelector::Payload(0),
+                    mutable: false,
+                    type_id: builtin_type_ids::STRING,
+                    binding_path: capture_path,
+                    span: None,
+                    binding_span: None,
+                }],
+                span: None,
+            }),
+        },
+        body,
+        None,
+    );
+    let loop_body = builder.push_sequence_node(vec![label_conditional, conditional], None);
+    let root = builder.push_loop_node(
+        TemplateLoopHeader::Collection {
+            bindings: Box::new(LoopBindings {
+                item: Some(binding),
+                index: None,
+            }),
+            iterable,
+            step: None,
+        },
+        loop_body,
+        None,
+        None,
+    );
+    let template = builder.finish_template(
+        root,
+        Style::default(),
+        TemplateType::String,
+        TemplateIrSummary::default(),
+        None,
+    );
+    let view = TirView::new(
+        &store,
+        template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )
+    .expect("view");
+    let prepared = prepare_tir_view(
+        &view,
+        &expressions,
+        &constants,
+        TemplatePreparationMode::Value,
+        None,
+    )
+    .expect("preparation");
+    assert!(matches!(
+        prepared.outcome,
+        TemplatePreparationOutcome::Foldable
+    ));
+    let mut context = fold_context(&mut strings, &mut expressions, &mut constants);
+    context.eager_ordered_types = Some(&types);
+    let result = fold_prepared_template(&prepared, view, &mut context).expect("fold");
+    let expected = context.string_table.intern("skipselectedselected");
+    assert_eq!(
+        result.emission,
+        TemplateEmission::Output(ConstStringValue::Text(expected))
+    );
+    assert!(result.refusal.is_none());
+}
+
+#[test]
+fn custom_selector_preserves_refusal_from_unchanged_constructor_operand() {
+    use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+    use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
+    use crate::compiler_frontend::ast::expressions::expression_rpn::{
+        ResolvedOperation, ResolvedOperationKind,
+    };
+    use crate::compiler_frontend::ast::expressions::expression_store::ConstructorField;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let field = paths
+        .try_intern_portable_path("field", &mut strings)
+        .expect("field");
+    let owner = paths
+        .try_intern_portable_path("Record", &mut strings)
+        .expect("owner");
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let value = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            None,
+        )
+        .expect("structural string");
+    let left = expressions
+        .constant(
+            value,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("left");
+    let plain = strings.intern("plain");
+    let right = expressions
+        .string_slice(&mut constants, plain, None, ValueMode::ImmutableOwned)
+        .expect("right");
+    let comparison = expressions
+        .resolved_operation(
+            left,
+            Some(right),
+            ResolvedOperation {
+                operator: Operator::Equality,
+                span: None,
+                result_type: builtin_type_ids::BOOL,
+                left_type: builtin_type_ids::STRING,
+                right_type: Some(builtin_type_ids::STRING),
+                kind: ResolvedOperationKind::NonNumeric,
+                failure: None,
+            },
+            ValueMode::ImmutableOwned,
+        )
+        .expect("comparison");
+    let subject = expressions
+        .struct_instance(
+            vec![ConstructorField {
+                name: field,
+                slot: 0,
+                authored_ordinal: std::num::NonZeroU32::new(1),
+                value: comparison,
+            }],
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("subject")
+        .id();
+    let mut store = TemplateIrStore::new();
+    let (template, _, _) = build_conditional_template(
+        &mut store,
+        &mut strings,
+        TemplateBranchSelector::Pattern {
+            scrutinee: subject,
+            pattern: Box::new(MatchPattern::Custom {
+                nominal_path: owner,
+                tag: None,
+                captures: vec![],
+                span: None,
+            }),
+        },
+        "selected",
+    );
+    let view = TirView::new(
+        &store,
+        template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )
+    .expect("view");
+    let prepared = prepare_tir_view(
+        &view,
+        &expressions,
+        &constants,
+        TemplatePreparationMode::Value,
+        None,
+    )
+    .expect("preparation");
+    assert!(matches!(
+        prepared.outcome,
+        TemplatePreparationOutcome::Foldable
+    ));
+    let mut context = fold_context(&mut strings, &mut expressions, &mut constants);
+    let result = fold_prepared_template(&prepared, view, &mut context)
+        .expect("typed refusal, not infrastructure failure");
+    assert!(
+        result.refusal.is_some(),
+        "unchanged structural-text comparison must retain its refusal"
+    );
+}
+
+#[test]
+fn custom_selector_preserves_refusal_from_loop_binding_substitution() {
+    use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+    use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
+    use crate::compiler_frontend::ast::expressions::expression_rpn::{
+        ResolvedOperation, ResolvedOperationKind,
+    };
+    use crate::compiler_frontend::ast::expressions::expression_store::ConstructorField;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let item_path = paths
+        .try_intern_portable_path("item", &mut strings)
+        .expect("item path");
+    let field = paths
+        .try_intern_portable_path("field", &mut strings)
+        .expect("field path");
+    let owner = paths
+        .try_intern_portable_path("Record", &mut strings)
+        .expect("owner path");
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let structural = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            None,
+        )
+        .expect("structural string");
+    let item = expressions
+        .constant(
+            structural,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("item")
+        .id();
+    let binding = make_test_variable(item_path, item, &expressions);
+    let mut types = TypeEnvironment::new();
+    let iterable = expressions
+        .collection_with_type_id(
+            vec![expressions.own(item)],
+            CollectionExpressionType {
+                element_type_id: builtin_type_ids::STRING,
+                fixed_capacity: None,
+                collection_type_id: None,
+            },
+            &mut types,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("iterable")
+        .id();
+    let left = expressions
+        .reference_with_type_id(
+            item_path,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("reference");
+    let plain = strings.intern("plain");
+    let right = expressions
+        .string_slice(&mut constants, plain, None, ValueMode::ImmutableOwned)
+        .expect("text");
+    let comparison = expressions
+        .resolved_operation(
+            left,
+            Some(right),
+            ResolvedOperation {
+                operator: Operator::Equality,
+                span: None,
+                result_type: builtin_type_ids::BOOL,
+                left_type: builtin_type_ids::STRING,
+                right_type: Some(builtin_type_ids::STRING),
+                kind: ResolvedOperationKind::NonNumeric,
+                failure: None,
+            },
+            ValueMode::ImmutableOwned,
+        )
+        .expect("comparison");
+    let subject = expressions
+        .struct_instance(
+            vec![ConstructorField {
+                name: field,
+                slot: 0,
+                authored_ordinal: std::num::NonZeroU32::new(1),
+                value: comparison,
+            }],
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("subject")
+        .id();
+    let mut store = TemplateIrStore::new();
+    let mut builder = TemplateIrBuilder::new(&mut store);
+    let text = strings.intern("selected");
+    let body = builder.push_text_node(text, 8, TemplateSegmentOrigin::Body, None);
+    let conditional = builder.push_conditional_node(
+        TemplateBranchSelector::Pattern {
+            scrutinee: subject,
+            pattern: Box::new(MatchPattern::Custom {
+                nominal_path: owner,
+                tag: None,
+                captures: vec![],
+                span: None,
+            }),
+        },
+        body,
+        None,
+    );
+    let root = builder.push_loop_node(
+        TemplateLoopHeader::Collection {
+            bindings: Box::new(LoopBindings {
+                item: Some(binding),
+                index: None,
+            }),
+            iterable,
+            step: None,
+        },
+        conditional,
+        None,
+        None,
+    );
+    let template = builder.finish_template(
+        root,
+        Style::default(),
+        TemplateType::String,
+        TemplateIrSummary::default(),
+        None,
+    );
+    let view = TirView::new(
+        &store,
+        template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )
+    .expect("view");
+    let prepared = prepare_tir_view(
+        &view,
+        &expressions,
+        &constants,
+        TemplatePreparationMode::Value,
+        None,
+    )
+    .expect("preparation");
+    assert!(matches!(
+        prepared.outcome,
+        TemplatePreparationOutcome::Foldable
+    ));
+    let mut context = fold_context(&mut strings, &mut expressions, &mut constants);
+    let result = fold_prepared_template(&prepared, view, &mut context)
+        .expect("typed refusal is not an infrastructure error");
+    assert!(
+        result.refusal.is_some(),
+        "structural text comparison must retain its refusal"
+    );
+}
+
+#[test]
 fn fold_view_conditional_selectors_use_overlay_or_structural_expression() {
     let mut string_table = StringTable::new();
     let mut store = TemplateIrStore::new();
@@ -478,15 +1081,14 @@ fn fold_view_conditional_selectors_use_overlay_or_structural_expression() {
         )
         .expect("option none should construct")
         .id();
-    let capture_name = string_table.intern("capture");
     let mut path_fork = PathInternerFork::empty();
     let capture_path = path_fork
         .try_intern_portable_path("main.moth/#capture", &mut string_table)
         .expect("test capture path fits");
     let option_pattern = MatchPattern::OptionPresentCapture {
-        name: capture_name,
         binding_path: capture_path,
         inner_type_id: builtin_type_ids::STRING,
+        mutable: false,
         span: None,
         binding_span: None,
     };
@@ -503,7 +1105,7 @@ fn fold_view_conditional_selectors_use_overlay_or_structural_expression() {
     let (option_template, option_site, option_body_text) = build_conditional_template(
         &mut store,
         &mut string_table,
-        TemplateBranchSelector::OptionPresentCapture {
+        TemplateBranchSelector::Pattern {
             scrutinee: option_none,
             pattern: Box::new(option_pattern),
         },
@@ -591,7 +1193,6 @@ fn fold_view_restores_option_and_loop_bindings_after_const_loop_limit_error() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
 
-    let option_capture_name = string_table.intern("option_value");
     let option_capture_path = path_fork
         .try_intern_portable_path("main.moth/#option_value", &mut string_table)
         .expect("option capture path fits");
@@ -624,9 +1225,9 @@ fn fold_view_restores_option_and_loop_bindings_after_const_loop_limit_error() {
         .id();
 
     let option_pattern = MatchPattern::OptionPresentCapture {
-        name: option_capture_name,
         binding_path: option_capture_path,
         inner_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        mutable: false,
         span: None,
         binding_span: None,
     };
@@ -659,7 +1260,7 @@ fn fold_view_restores_option_and_loop_bindings_after_const_loop_limit_error() {
         builder.push_loop_node(range_header(Some(outer_item), 1), outer_body, None, None);
     let conditional_body = builder.push_sequence_node(vec![outer_loop], None);
     let conditional = builder.push_conditional_node(
-        TemplateBranchSelector::OptionPresentCapture {
+        TemplateBranchSelector::Pattern {
             scrutinee: option_scrutinee,
             pattern: Box::new(option_pattern),
         },
@@ -1687,6 +2288,130 @@ fn prepared_fold_increments_phase1_attribution_counters() {
         2,
         "every fold attributes its overlay shape"
     );
+}
+
+#[test]
+fn projected_guard_retains_custom_selector_provenance_on_both_tag_edges() {
+    use crate::compiler_frontend::ast::expressions::expression::ChoiceConstructInput;
+    use crate::compiler_frontend::ast::expressions::expression_store::ConstructorField;
+    use crate::compiler_frontend::ast::templates::tir::fold::{
+        FoldedConstTemplatePiece, fold_prepared_const_template_pattern,
+    };
+    use crate::compiler_frontend::datatypes::definitions::{
+        CustomTypeDefinition, CustomVariantDefinition,
+    };
+    use crate::compiler_frontend::datatypes::ids::NominalTypeId;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let owner = paths
+        .try_intern_portable_path("Status", &mut strings)
+        .expect("owner");
+    let first = strings.intern("First");
+    let second = strings.intern("Second");
+    let mut types = TypeEnvironment::new();
+    let (_, type_id) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: owner,
+        fields: Box::new([]),
+        variants: vec![
+            CustomVariantDefinition {
+                name: first,
+                tag: 0,
+                payload: Box::new([]),
+                span: None,
+            },
+            CustomVariantDefinition {
+                name: second,
+                tag: 1,
+                payload: Box::new([]),
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+        generic_parameters: None,
+    });
+    let member = SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "selector",
+    );
+    let provenance = SyntheticInterfaceProvenance::single(member.clone());
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let subject = expressions
+        .choice_construct(ChoiceConstructInput {
+            tag: 0,
+            fields: Vec::<ConstructorField<_>>::new(),
+            type_id,
+            span: None,
+            value_mode: ValueMode::ImmutableOwned,
+        })
+        .expect("choice");
+    let subject = expressions
+        .with_synthetic_interface_provenance(subject, provenance)
+        .expect("provenance")
+        .id();
+    let mut constants = ConstValueStore::default();
+    for tag in [0, 1] {
+        let mut store = TemplateIrStore::new();
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let text = strings.intern("selected");
+        let body = builder.push_text_node(text, 8, TemplateSegmentOrigin::Body, None);
+        let conditional = builder.push_conditional_node(
+            TemplateBranchSelector::Pattern {
+                scrutinee: subject,
+                pattern: Box::new(MatchPattern::Custom {
+                    nominal_path: owner,
+                    tag: Some(tag),
+                    captures: vec![],
+                    span: None,
+                }),
+            },
+            body,
+            None,
+        );
+        let guard = builder.push_supplied_guard_node(SlotKey::Default, conditional, None);
+        let template = builder.finish_template(
+            guard,
+            Style::default(),
+            TemplateType::String,
+            TemplateIrSummary::default(),
+            None,
+        );
+        let view = TirView::new(
+            &store,
+            template,
+            TemplateTirPhase::Composed,
+            TemplateViewContext::default(),
+        )
+        .expect("view");
+        let prepared = prepare_tir_view(
+            &view,
+            &expressions,
+            &constants,
+            TemplatePreparationMode::ConstRequired,
+            None,
+        )
+        .expect("preparation");
+        let mut context = fold_context(&mut strings, &mut expressions, &mut constants);
+        context.eager_ordered_types = Some(&types);
+        let projected =
+            fold_prepared_const_template_pattern(prepared, view, &mut context).expect("projection");
+        let guarded = projected
+            .pieces
+            .iter()
+            .find_map(|piece| match piece {
+                FoldedConstTemplatePiece::SuppliedGuard { body, .. } => Some(body),
+                _ => None,
+            })
+            .expect("unresolved guard remains");
+        assert!(
+            guarded.iter().any(|piece| matches!(piece,
+                FoldedConstTemplatePiece::Provenance(value) if value.members().contains(&member)
+            )),
+            "tag {tag} must retain selection provenance inside the guard"
+        );
+    }
 }
 
 #[test]

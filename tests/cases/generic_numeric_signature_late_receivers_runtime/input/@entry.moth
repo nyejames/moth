@@ -113,7 +113,7 @@ read_packet_collection_u64 {value Packet of [U64]  -> String, Error!:
 
 read_outcome_u64 {value Outcome of U64  -> String:
     return if value {
-        case Some(value as payload): then read_u64(payload)
+        case Some |value as payload|: then read_u64(payload)
         case Empty: then "missing"
     }
 }

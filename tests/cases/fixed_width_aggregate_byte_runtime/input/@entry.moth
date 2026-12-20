@@ -13,7 +13,7 @@ Box type T = (
 
 read_amount {item Reading  -> I16:
     if item {
-        case Sample(value): return value
+        case Sample |value|: return value
         case Empty: return 0
     }
 }

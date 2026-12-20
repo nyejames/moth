@@ -203,19 +203,18 @@ fn expression_type_validation_walks_all_success_slots_and_the_error_channel() {
 fn owned_runtime_conditional_selector_type_ids_are_validated_before_inactive_elision() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
-    let mut strings = StringTable::new();
     let _path_fork = PathInternerFork::empty();
     let selectors = vec![
         TemplateBranchSelector::Bool(orphan_bool_expression(&mut expressions)),
-        TemplateBranchSelector::OptionPresentCapture {
+        TemplateBranchSelector::Pattern {
             scrutinee: expressions
                 .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
                 .expect("fixture literal")
                 .id(),
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: strings.intern("value"),
                 binding_path: PathId::ROOT,
                 inner_type_id: TypeId(9999),
+                mutable: false,
                 span: None,
                 binding_span: None,
             }),

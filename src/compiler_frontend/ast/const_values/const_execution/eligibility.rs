@@ -128,7 +128,7 @@ fn collect_local_binding_roots(instructions: &[ConstInstruction], roots: &mut Fx
             ConstInstructionKind::Match { arms, default, .. } => {
                 for arm in arms.iter() {
                     match &arm.pattern {
-                        MatchPattern::ChoiceVariant { captures, .. } => {
+                        MatchPattern::Custom { captures, .. } => {
                             roots.extend(captures.iter().map(|capture| capture.binding_path));
                         }
                         MatchPattern::OptionPresentCapture { binding_path, .. } => {

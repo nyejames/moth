@@ -1,7 +1,7 @@
 //! Checked value observations and mutation checkpoints.
 //!
 //! Forward transfer records reads, publication changes and possible writes. Backward
-//! demand then checks whether a write overlaps a retained key that a later operation
+//! demand then checks whether a write overlaps a retained key or selected subject a later operation
 //! may observe. The demand carries the authored read site through branch and publication
 //! boundaries. Replacing an entry is not a write through the key it retains.
 
@@ -9,11 +9,11 @@ use super::super::state::allocation_layer::identity::{AllocId, CellId, FieldKey,
 use super::super::state::allocation_layer::publication::{StoreReceipt, retained_map_key};
 use super::super::state::allocation_layer::retirement::AllocationRetirement;
 use super::super::state::layout::OrderKey;
-use super::super::state::{BorrowState, Coverage, DependencySet, ValueAlt};
+use super::super::state::{BorrowState, Coverage, DependencySet, ReceiverDependency, ValueAlt};
 use super::access::operand_index::StatementAccessTracker;
 use super::access::overlap::{
     AccessFootprint, GraphFootprint, Overlap, PlaceUse, graph_overlap, projected_edit_overlaps,
-    touches_entries, writable,
+    writable,
 };
 use super::facts::{Carrier, CarrierValue, Demand, matching_carriers, visit_observed_carriers};
 use crate::compiler_frontend::source::SourceSpan;
@@ -112,16 +112,9 @@ pub(super) fn mutation_checkpoint(
     pending: Option<(&StatementAccessTracker, bool)>,
     writes_map_key_values: bool,
 ) -> Option<ObservationCheckpoint> {
-    if !state.has_dependency_carriers()
-        || !matches!(
-            access.usage,
-            PlaceUse::WriteEntries | PlaceUse::Mutate { deep: true }
-        ) && !(matches!(access.usage, PlaceUse::Replace | PlaceUse::Mutate { .. })
-            && (access.address.may_coverage() == Coverage::Partial
-                || access.address.cells().iter().any(
-                    |cell| matches!(*cell, CellId::Projected(_, key) if touches_entries(key)),
-                )))
-    {
+    // Acquiring an exclusive alias reserves access but does not change the selected
+    // cell or its entries. The eventual write has its own checkpoint.
+    if !state.has_dependency_carriers() || !writable(access) || access.usage == PlaceUse::Acquire {
         return None;
     }
     let graph = GraphFootprint::of(access);
@@ -129,10 +122,24 @@ pub(super) fn mutation_checkpoint(
     if state.has_lookup_dependency_carriers() {
         candidates.extend(matching_carriers(state, |_, deps| {
             deps.iter().any(|dependency| {
+                let (entries, coverage) = match dependency {
+                    ReceiverDependency::Selection(cell) => {
+                        return access.usage.touches_cell()
+                            && super::access::overlap::cell_relation(
+                                state,
+                                access.address.cells(),
+                                access.address.may_coverage(),
+                                std::slice::from_ref(cell),
+                                Coverage::Complete,
+                            ) != Overlap::No;
+                    }
+                    ReceiverDependency::SelectionUnknown => return access.usage.touches_cell(),
+                    ReceiverDependency::Lookup { entries, coverage } => (entries, coverage),
+                };
                 let receiver = GraphFootprint {
-                    ids: dependency.entries.as_slice(),
+                    ids: entries.as_slice(),
                     views: &[],
-                    coverage: dependency.coverage,
+                    coverage: *coverage,
                     usage: PlaceUse::ReadEntries,
                 };
                 projected_edit_overlaps(state, access, receiver) != Overlap::No

@@ -1,0 +1,2 @@
+value I32? = none
+loop value is || { break }

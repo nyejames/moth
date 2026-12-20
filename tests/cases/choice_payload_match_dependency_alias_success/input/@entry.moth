@@ -2,7 +2,7 @@
 
 use_choice {r Reply  -> String:
     if r {
-        case Reply::Err(message) if message is "bad": return "err"
+        case Reply::Err |message| if message is "bad": return "err"
         case Success: return "ok"
         else: return "else"
     }

@@ -12,11 +12,13 @@
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, HirValueId, LocalId, StructId,
 };
+use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{CallOperandKey, CallOperandSiteId, HirStatement};
 use crate::compiler_frontend::source::SourceSpan;
 #[cfg(any(test, feature = "show_hir"))]
@@ -607,8 +609,7 @@ fn retain_exit_sites(
 /// A capture's source projection remains protected even when its HIR value is a scalar.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GuardCapture {
-    pub(crate) variant_index: usize,
-    pub(crate) field_index: usize,
+    pub(crate) projection: HirProjection,
 }
 
 /// A pattern hit protects the selection only while its guard runs. The arm body,
@@ -616,6 +617,7 @@ pub(crate) struct GuardCapture {
 #[derive(Debug, Clone)]
 pub(crate) struct GuardSelection {
     pub(crate) scrutinee: HirValueId,
+    pub(crate) protects_tag: bool,
     pub(crate) captures: Box<[GuardCapture]>,
 }
 
@@ -646,6 +648,8 @@ pub(crate) struct HirSideTable {
     // -------------------------------------------------------------------------
     local_names: FxHashMap<LocalId, PathId>,
     local_origins: FxHashMap<LocalId, HirLocalOrigin>,
+    /// Subjects whose selection remains relevant to each projected capture alias.
+    pattern_capture_subjects: FxHashMap<LocalId, HirPlace>,
     guarded_text_iterations: FxHashSet<LocalId>,
     /// Authored place text for call-operand captures, such as `holder.items`. Kept apart from
     /// `local_names`, which also feeds backend identifiers.
@@ -661,6 +665,14 @@ pub(crate) struct HirSideTable {
 }
 
 impl HirSideTable {
+    pub(crate) fn pattern_capture_subject(&self, local: LocalId) -> Option<HirPlace> {
+        self.pattern_capture_subjects.get(&local).copied()
+    }
+
+    pub(super) fn record_pattern_capture_subject(&mut self, local: LocalId, subject: HirPlace) {
+        self.pattern_capture_subjects.insert(local, subject);
+    }
+
     pub(crate) fn guard_selections_for_block(
         &self,
         block: BlockId,
@@ -684,12 +696,14 @@ impl HirSideTable {
         &mut self,
         entry: BlockId,
         scrutinee: HirValueId,
+        protects_tag: bool,
         captures: Vec<GuardCapture>,
         continuations: &[HirBlock],
     ) {
         let index = self.guard_selections.len();
         self.guard_selections.push(GuardSelection {
             scrutinee,
+            protects_tag,
             captures: captures.into(),
         });
         for id in std::iter::once(entry).chain(continuations.iter().map(|block| block.id)) {
@@ -717,6 +731,7 @@ impl HirSideTable {
         self.local_names.clear();
         self.terminator_spans.clear();
         self.local_origins.clear();
+        self.pattern_capture_subjects.clear();
         self.guarded_text_iterations.clear();
         self.generated_collection_calls.clear();
         self.operand_capture_displays.clear();
@@ -788,6 +803,8 @@ impl HirSideTable {
         };
         self.local_names.retain(|id, _| live_locals.contains(id));
         self.local_origins.retain(|id, _| live_locals.contains(id));
+        self.pattern_capture_subjects
+            .retain(|id, _| live_locals.contains(id));
         self.guarded_text_iterations
             .retain(|id| live_locals.contains(id));
         self.generated_collection_calls
@@ -1063,6 +1080,17 @@ impl HirSideTable {
             .get(&local_id)
             .or_else(|| self.local_names.get(&local_id))
             .copied()
+    }
+
+    /// Borrow diagnostics may name an authored operand, but not its synthetic storage.
+    pub(crate) fn local_authored_display_path(&self, local_id: LocalId) -> Option<PathId> {
+        self.operand_capture_displays
+            .get(&local_id)
+            .copied()
+            .or_else(|| match self.local_origin_kind(local_id) {
+                Some(HirLocalOriginKind::User) | None => self.local_name_path(local_id),
+                Some(_) => None,
+            })
     }
 
     /// Returns origin metadata for a local variable.

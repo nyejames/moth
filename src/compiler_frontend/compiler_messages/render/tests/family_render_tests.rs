@@ -1643,7 +1643,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
         ),
         templates::invalid_template_structure(
-            InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+            InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
             None,
         ),
         templates::invalid_template_structure(
@@ -1696,7 +1696,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "`value String? = none`",
         "Callback slots are not supported yet",
         "This template must be fully evaluated at compile time",
-        "optional value's presence cannot be determined at compile time",
+        "the pattern subject cannot be evaluated at compile time",
     ] {
         assert!(
             rendered.contains(expected),

@@ -1,5 +1,6 @@
-show = true
-
-~[if show is:
-    unreachable
-]
+Event = (: Message = (text String), Stop)
+event = Event::Message("ok")
+~[if event {
+    case Message |text|: then text
+    case Stop: then "stopped"
+}:unreachable]

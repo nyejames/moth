@@ -1168,7 +1168,7 @@ pub enum InvalidTemplateStructureReason {
     TemplateMatchStyleControlFlowUnsupported,
     TemplateIfConditionNotConst,
     TemplateIfBranchNotConst,
-    TemplateOptionCaptureConstDeferred,
+    TemplatePatternSubjectNotConst,
     TemplateLoopRangeBoundsNotConst,
     TemplateLoopSourceNotConst,
     TemplateLoopStepNotConst,
@@ -1358,7 +1358,6 @@ pub enum ReservedNameOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidThisUsageReason {
     NotInReceiverMethod,
-    Reassignment,
     LoopBinding,
     DeclarationBinding,
     DuplicateThis { function_name: StringId },
@@ -1660,15 +1659,14 @@ pub enum InvalidMatchPatternReason {
     NegativeLiteralNotNumeric,
     LiteralTypeUnsupported,
     ScrutineeTypeUnsupportedForRelational,
-    UnitVariantHasPayload,
-    PayloadVariantNeedsBindings,
     CaptureBindingMustBeFieldName,
     ExpectedLocalBindingAfterAs,
     AliasMustBeLocalBinding,
     DuplicateCaptureBinding,
-    TooManyCaptureBindings,
-    CaptureBindingNameMismatch,
-    TooFewCaptureBindings,
+    DuplicateSelectedField,
+    UnknownSelectedField,
+    MutableCaptureRequiresPlace,
+    ParenthesisedCapture,
     QualifierDoesNotMatchScrutinee,
     ExpectedVariantNameAfterQualifier,
     MustUseVariantNamesNotLiterals,
@@ -1685,10 +1683,9 @@ pub enum InvalidMatchPatternReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NonExhaustiveMatchReason {
-    MissingElseArm,
-    MissingVariants,
-    GuardedArmsRequireElse,
-    MissingOptionalPatterns,
+    ElseArm,
+    Variants,
+    OptionalPatterns,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

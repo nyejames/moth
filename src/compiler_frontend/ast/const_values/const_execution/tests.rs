@@ -42,7 +42,8 @@ use crate::compiler_frontend::source::{FrozenIdentityHandle, LocalSpan, SourceId
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_first_error_rendered_message, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::cell::RefCell;
@@ -113,6 +114,44 @@ invalid #{input [I32]  -> I32:\n\
 result #I32 = invalid([1])\n",
         "@entry.moth/invalid/items",
     );
+}
+
+#[test]
+fn const_match_false_guard_folds_the_later_capture() {
+    let source = "\
+Event = (: Open = (id I32), Closed)
+evaluate #{-> I32:
+    event = Event::Open(3)
+    if event {
+        case Open |id| if false: return id + 1
+        case Open |id|: return id
+        case Closed: return 0
+    }
+}
+answer #I32 = evaluate()
+result = answer
+";
+    let (ast, _, _) = parse_single_file_ast(source);
+    let body = crate::compiler_frontend::tests::ast_fixture_support::start_function_body(&ast);
+    let NodeKind::VariableDeclaration(declaration) = &body[0].kind else {
+        panic!("expected result binding");
+    };
+    let initializer = ast
+        .expressions
+        .view(declaration.value.initializer().expect("initializer"))
+        .expect("expression");
+    let value = match initializer.operation() {
+        ExpressionOperationView::Reference(path) => {
+            ast.const_values.value_for_path(&path).expect("constant")
+        }
+        ExpressionOperationView::Constant(value) => value,
+        _ => panic!("expected folded result"),
+    };
+    assert!(matches!(
+        ast.const_values.payload(value),
+        Some(ConstValuePayload::FixedScalar(value))
+            if *value == FixedScalarValue::signed(FixedScalar::I32, 3).expect("I32")
+    ));
 }
 
 fn assert_const_retained_reference_error(source: &str, binding: &str) {

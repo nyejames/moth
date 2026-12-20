@@ -1188,7 +1188,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 stored
                     .iter()
                     .flat_map(|value| &value.deps)
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .any(|&id| state.entry_scalar_source(id) == Some(source))
             );
             let HirTerminator::Return(values) = return_block.terminator else {
@@ -1210,7 +1210,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     .alternatives
                     .iter()
                     .flat_map(|value| &value.deps)
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .any(|&id| state.entry_scalar_source(id) == Some(source)),
                 "the downstream result must read the store: {output:?}"
             );
@@ -1379,7 +1379,7 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
                 .alternatives
                 .iter()
                 .flat_map(|v| &v.deps)
-                .flat_map(|dep| dep.entries.as_slice())
+                .flat_map(|dep| dep.entries())
                 .any(|&id| state.entry_scalar_source(id) == Some(37))
         );
     }
@@ -1896,14 +1896,14 @@ fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
 
     for (pack, build_left, build_right, read_first, read_second) in [
         (
-            "|item String|",
+            "(item String)",
             "Pack(left)",
             "Pack(right)",
             "first.item",
             "second.item",
         ),
         (
-            "|items [String]|",
+            "(items [String])",
             "Pack([left])",
             "Pack([right])",
             "first.items.get(0) catch then \"fallback\"",

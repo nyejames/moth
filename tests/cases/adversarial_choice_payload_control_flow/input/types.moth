@@ -12,8 +12,8 @@ TaskResult = (:
 
 format_task {t TaskResult  -> String:
     if t {
-        case Success(value, label): return "ok"
-        case Failure(reason, code): return "err"
+        case Success |value, label|: return "ok"
+        case Failure |reason, code|: return "err"
         case Pending: return "pending"
     }
 }

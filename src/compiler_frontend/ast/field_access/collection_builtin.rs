@@ -219,6 +219,7 @@ pub(super) fn parse_collection_builtin_member_typed(
         receiver_access_mode,
         authored_marker_span,
         scope_context,
+        ..
     } = context;
 
     let Some(member) = resolve_collection_builtin_member(

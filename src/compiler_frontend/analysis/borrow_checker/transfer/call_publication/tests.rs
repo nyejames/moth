@@ -43,7 +43,7 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
     let address = |cell| AddressSet::from_cells([cell], Coverage::Complete).with_singleton_proof();
     let old = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(scalar),
             coverage: Coverage::Complete,
         }],
@@ -121,6 +121,49 @@ fn weakened_family_coverage_reaches_other_supports_before_publication() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn alias_acquisition_preserves_selection_and_lookup_until_a_write() {
+    use super::super::observations::mutation_checkpoint;
+
+    let (mut state, [holder, _]) = parameter_allocations::<2>();
+    let selected = CellId::Projected(holder, FieldKey::Field(0));
+    let saved = CellId::Slot(WrapperId::current(1));
+    state.publish_store(
+        &TypedStore::replace_cells(
+            AddressSet::from_cells([saved], Coverage::Complete).with_singleton_proof(),
+            CapturedValue {
+                alternatives: vec![ValueAlt {
+                    kind: ValueKind::Scalar,
+                    deps: vec![
+                        ReceiverDependency::Lookup {
+                            entries: SmallSet::One(holder),
+                            coverage: Coverage::Complete,
+                        },
+                        ReceiverDependency::Selection(selected),
+                    ],
+                }],
+                ..Default::default()
+            },
+        )
+        .with_explicit_slot_payload(),
+    );
+
+    let place = state.resolve_place_path(0, &[true; 2], [FieldKey::Field(0)]);
+    for (acquisition, mutation) in [
+        (
+            footprint(&place, PlaceUse::Acquire),
+            footprint(&place, PlaceUse::Replace),
+        ),
+        (
+            graph_access(holder, Vec::new(), PlaceUse::Acquire),
+            graph_access(holder, Vec::new(), PlaceUse::WriteEntries),
+        ),
+    ] {
+        assert!(mutation_checkpoint(&state, &acquisition, Some(0), None, 0, None, true).is_none());
+        assert!(mutation_checkpoint(&state, &mutation, Some(0), None, 1, None, true).is_some());
     }
 }
 
@@ -307,7 +350,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
             let scores = state.local_alloc_ids(0).0[0];
             let fresh =
                 state.call_site_id(5, false, 0, false, BlockId(0), operations.block_successors);
-            let dependency = ReceiverDependency {
+            let dependency = ReceiverDependency::Lookup {
                 entries: SmallSet::One(scores),
                 coverage: Coverage::Complete,
             };
@@ -478,7 +521,7 @@ fn typed_lane_matches_inlined_transfer_on_both_outcomes() {
     let (mut predecessor, [holder, receiver, other, _]) = parameter_allocations::<4>();
     let old = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(receiver),
             coverage: Coverage::Complete,
         }],
@@ -737,7 +780,7 @@ fn publication_distinguishes_identical_old_and_new_carriers() {
     let detached = CellId::Projected(copy_holder, FieldKey::Elem);
     let value = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: [receiver].into_iter().collect(),
             coverage: Coverage::Complete,
         }],
@@ -997,7 +1040,7 @@ fn ordered_scalar_receiver_uses_rekeyed_predecessor_not_reused_outcome_slot() {
     let address = AddressSet::from_cells([old_cell], Coverage::Complete).with_singleton_proof();
     let dependent = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(dependency),
             coverage: Coverage::Complete,
         }],

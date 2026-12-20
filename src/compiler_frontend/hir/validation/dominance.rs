@@ -308,9 +308,6 @@ impl HirValidator<'_> {
                         | HirPattern::Wildcard
                         | HirPattern::ChoiceVariant { .. } => {}
                     }
-                    if let Some(guard) = arm.guard {
-                        expression(guard)?;
-                    }
                 }
             }
             HirTerminator::Return(values) => {

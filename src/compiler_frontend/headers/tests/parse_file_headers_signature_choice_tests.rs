@@ -402,18 +402,16 @@ fn multiline_choice_closer_after_code_preserves_following_header() {
 
 #[test]
 fn choice_closer_trailing_code_reports_the_first_trailing_token() {
-    for (source, trailing) in [("Status = (: Ready) io.line(\"x\")\n", "io")] {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let source = "Status = (: Ready) io.line(\"x\")\n";
+    let outcome = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
 
-        assert_scope_layout_diagnostic(
-            outcome,
-            "choice closer trailing code",
-            "invalid_scope_layout.content_after_closer",
-            source_span_for(source, trailing, 0),
-            source_span_for(source, ")", 0),
-        );
-    }
+    assert_scope_layout_diagnostic(
+        outcome,
+        "choice closer trailing code",
+        "invalid_scope_layout.content_after_closer",
+        source_span_for(source, "io", 0),
+        source_span_for(source, ")", 0),
+    );
 }
 
 #[test]

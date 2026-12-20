@@ -450,6 +450,20 @@ fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
         success: guarded(false, vec![other.clone()]).union(&guarded(true, yes)),
         ..Default::default()
     };
+    let mut selected = first.clone();
+    value.dependencies = vec![ReceiverDependency::Selection(PortId(2))];
+    selected.cells[1].1 = CellPost::Replace(vec![Some(value.clone())]);
+    facts(vec![selected.clone()])
+        .validate_layout(&shape, &SplitLayout)
+        .expect("a selection may name a validated entry value path");
+    value.dependencies = vec![ReceiverDependency::Selection(PortId(0))];
+    selected.cells[1].1 = CellPost::Replace(vec![Some(value.clone())]);
+    assert!(
+        facts(vec![selected])
+            .validate_layout(&shape, &SplitLayout)
+            .is_err(),
+        "a terminal port is not an entry value path"
+    );
     let old = facts(vec![first.clone()]);
     let dropped_store = facts(vec![binary_effect(0)]);
     let mut changed_route = first.clone();

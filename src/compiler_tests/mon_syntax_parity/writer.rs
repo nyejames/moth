@@ -207,7 +207,7 @@ fn qualified_writer_input_is_checked_before_qualifier_omission() {
         expected_contextual_choice
     );
 
-    // gaps.rs mirrors the MON-only choice and control-text fragments as source-gap cases.
+    // Choice parity covers contextual construction; the control-text escape remains a source gap.
 
     let string_schema = Schema::record(vec![Field::required("text", SchemaType::String)]);
     let prepared_string_schema = string_schema

@@ -7,4 +7,9 @@ unused_generic_runtime {  -> String:
     return box.value
 }
 
+Event type T = (tag String : Ready = (value T), Waiting)
+unused_selection {event ~Event of String:
+    if event is Ready |~value| { ~value = "changed" }
+}
+
 ~[: html wasm skips unreachable generic runtime value]

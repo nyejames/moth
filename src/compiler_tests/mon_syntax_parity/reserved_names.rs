@@ -88,7 +88,10 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
                 },
             )]),
             match name {
-                "true" | "false" => source_unexpected_token(in_literal(&literal, "::", 1)),
+                "true" | "false" => source_invalid_expression(
+                    InvalidExpressionReason::ExpectedOperatorBeforeExpression,
+                    in_literal(&literal, "::", 1),
+                ),
                 "none" => source_none_literal_context(in_literal(&literal, name, 1)),
                 _ => source_unknown_name(in_literal(&literal, name, 1)),
             },

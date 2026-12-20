@@ -31,16 +31,16 @@ assert(split.common is "common")
 assert(split.detail.label is "detail")
 assert(numeric.detail.label is "number")
 if split {
-    case Present(payload): assert(payload)
+    case Present |payload|: assert(payload)
 }
 if numeric {
-    case Present(payload): assert(payload is "payload")
+    case Present |payload|: assert(payload is "payload")
 }
 if child_split {
-    case Present(detail): assert(detail.value)
+    case Present |detail|: assert(detail.value)
 }
 if child_numeric {
-    case Present(detail):
+    case Present |detail|:
         child_wide U64 = detail.value
         assert(child_wide is 4294967298)
 }
@@ -61,14 +61,14 @@ else:
 }
 if named {
     case Empty: assert(true)
-    case Some(value): assert(value is "unused")
+    case Some |value|: assert(value is "unused")
 }
 if contextual {
     case Empty: assert(true)
-    case Some(value): assert(value is "unused")
+    case Some |value|: assert(value is "unused")
 }
 assert(mixed.label is "default")
 if view {
-    case Shown(item, info): assert(item.payload.value is "variant")
+    case Shown |item, info|: assert(item.payload.value is "variant")
 }
 ~[:[inferred.payload.value] [outer.item.payload.value] [result] [first.payload.value] [first.settings.limit] [second.payload.value] [second.settings.limit]]

@@ -61,7 +61,7 @@ box_label = describe_box(holder.box, holder.amount)
 compact_label = describe_box(compact.box, compact.amount)
 int_pair_label = describe_int_pair(int_pair, "number")
 choice_label = if choice {
-    case Present(box, amount): then [: [box.value]:[amount]]
+    case Present |box, amount|: then [: [box.value]:[amount]]
     case Missing: then "missing"
 }
 

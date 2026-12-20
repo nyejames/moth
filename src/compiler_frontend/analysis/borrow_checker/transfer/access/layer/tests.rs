@@ -14,6 +14,18 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
 
 #[test]
 fn projected_capture_keeps_its_cell_and_reads_updated_conservative_payloads() {
+    for field in [
+        FieldKey::Field(0),
+        FieldKey::Payload {
+            variant: 1,
+            field: 0,
+        },
+    ] {
+        assert_projected_capture_retains_cell(field);
+    }
+}
+
+fn assert_projected_capture_retains_cell(field: FieldKey) {
     const HOLDER: usize = 0;
     const REPLACEMENT: usize = 1;
     const OLD: usize = 2;
@@ -28,7 +40,6 @@ fn projected_capture_keeps_its_cell_and_reads_updated_conservative_payloads() {
     let replacement = state.local_alloc_ids(REPLACEMENT).0[0];
     let old = state.local_alloc_ids(OLD).0[0];
     let new = state.local_alloc_ids(NEW).0[0];
-    let field = FieldKey::Field(0);
     state.record_constructed_value(
         holder,
         field,

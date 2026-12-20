@@ -92,6 +92,223 @@ fn immutable_scalar_keeps_its_external_projection_witness() {
 }
 
 #[test]
+fn selection_witness_allows_siblings_but_rejects_replaced_subject_and_capture() {
+    let mut budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
+    let mut storage = LiveStorage::default();
+    let site = AccessSite::default();
+    let scalar = element();
+    let subject = storage
+        .allocate(scalar.shape, [scalar, scalar].into_iter(), &mut budget)
+        .expect("subject allocation");
+    let binding = storage
+        .bind_slot(subject, Permission::Writable, site, &mut budget)
+        .expect("subject binding");
+    let subject = storage
+        .read(binding.place(), site, &mut budget)
+        .ok()
+        .expect("subject");
+    let (subject, selection) = storage
+        .select(subject, Some(binding.place()), site, &mut budget)
+        .ok()
+        .expect("selection");
+    let capture = storage
+        .project(subject, 0)
+        .expect("projection")
+        .expect("capture");
+    let capture = storage
+        .read(capture, site, &mut budget)
+        .ok()
+        .expect("capture value");
+    let capture = storage
+        .share(capture, site, &mut budget)
+        .expect("capture view");
+    let sibling = storage
+        .project(subject, 1)
+        .expect("projection")
+        .expect("sibling");
+    assert!(matches!(
+        storage.replace(sibling, scalar, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(storage.validate_selection(selection, &mut budget).is_ok());
+    assert!(storage.validate_value(capture, &mut budget).is_ok());
+    // A later arm can acquire its own capture without revalidating the whole subject.
+    let later = storage
+        .project(subject, 0)
+        .expect("projection")
+        .expect("later capture");
+    assert!(storage.read(later, site, &mut budget).is_ok());
+    assert!(matches!(
+        storage.replace(later, scalar, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(matches!(
+        storage.validate_value(capture, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+    assert!(storage.validate_selection(selection, &mut budget).is_ok());
+    assert!(matches!(
+        storage.replace(binding.place(), subject, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(matches!(
+        storage.validate_selection(selection, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+}
+
+#[test]
+fn selected_captures_and_derived_aliases_expire_on_subject_replacement() {
+    let mut budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
+    let mut storage = LiveStorage::default();
+    let site = AccessSite::default();
+    let scalar = element();
+    let child = storage
+        .allocate(scalar.shape, [scalar].into_iter(), &mut budget)
+        .expect("child");
+    let subject = storage
+        .allocate(scalar.shape, [child, scalar].into_iter(), &mut budget)
+        .expect("subject");
+    let envelope = storage
+        .allocate(scalar.shape, [subject].into_iter(), &mut budget)
+        .expect("envelope");
+    let root = storage
+        .bind_slot(envelope, Permission::Writable, site, &mut budget)
+        .expect("root");
+    let value = storage
+        .read(root.place(), site, &mut budget)
+        .ok()
+        .expect("root value");
+    let subject_place = storage
+        .project(value, 0)
+        .expect("projection")
+        .expect("subject place");
+    let subject_place = storage
+        .anchor_selected_place(subject_place, root.place(), &mut budget)
+        .expect("selected subject origin");
+    let value = storage
+        .read(subject_place, site, &mut budget)
+        .ok()
+        .expect("subject value");
+    let (selected, _) = storage
+        .select(value, Some(subject_place), site, &mut budget)
+        .ok()
+        .expect("selection");
+    let capture = storage
+        .project(selected, 0)
+        .expect("projection")
+        .expect("capture");
+    let alias = storage
+        .acquire_alias(capture, site, &mut budget)
+        .expect("alias");
+    let child = storage
+        .read(alias.place(), site, &mut budget)
+        .ok()
+        .expect("captured child");
+    let derived = storage
+        .project(child, 0)
+        .expect("projection")
+        .expect("derived place");
+    let derived_alias = storage
+        .acquire_alias(derived, site, &mut budget)
+        .expect("derived alias");
+    let shared = storage
+        .read(derived, site, &mut budget)
+        .ok()
+        .expect("derived value");
+    let shared = storage
+        .share(shared, site, &mut budget)
+        .expect("shared capture");
+    let sibling = storage
+        .project(selected, 1)
+        .expect("projection")
+        .expect("sibling");
+    assert!(matches!(
+        storage.replace(sibling, scalar, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(
+        storage
+            .read(derived_alias.place(), site, &mut budget)
+            .is_ok()
+    );
+    assert!(storage.validate_value(shared, &mut budget).is_ok());
+    assert!(matches!(
+        storage.replace(root.place(), envelope, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(matches!(
+        storage.read(alias.place(), site, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+    assert!(matches!(
+        storage.replace(derived_alias.place(), scalar, site, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+    assert!(matches!(
+        storage.validate_value(shared, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+}
+
+#[test]
+fn selection_capture_checks_shared_child_and_never_refreshes_stale_inputs() {
+    let mut budget = ExecutionBudget::new(ConstValueStore::default().execution_meter());
+    let mut storage = LiveStorage::default();
+    let site = AccessSite::default();
+    let scalar = element();
+    let child = storage
+        .allocate(scalar.shape, [scalar].into_iter(), &mut budget)
+        .expect("child");
+    let subject = storage
+        .allocate(scalar.shape, [child, child].into_iter(), &mut budget)
+        .expect("subject with shared child");
+    let shared = storage
+        .share(subject, site, &mut budget)
+        .expect("subject view");
+    let (selected, witness) = storage
+        .select(shared, None, site, &mut budget)
+        .ok()
+        .expect("selection");
+    let first = storage
+        .project(selected, 0)
+        .expect("projection")
+        .expect("first");
+    let capture = storage
+        .read(first, site, &mut budget)
+        .ok()
+        .expect("capture");
+    let capture = storage
+        .share(capture, site, &mut budget)
+        .expect("capture view");
+    let second = storage
+        .project(subject, 1)
+        .expect("projection")
+        .expect("second");
+    let shared_child = storage
+        .read(second, site, &mut budget)
+        .ok()
+        .expect("shared child");
+    let member = storage
+        .project(shared_child, 0)
+        .expect("projection")
+        .expect("member");
+    assert!(matches!(
+        storage.replace(member, scalar, site, &mut budget),
+        Ok(true)
+    ));
+    assert!(storage.validate_selection(witness, &mut budget).is_ok());
+    assert!(matches!(
+        storage.validate_value(capture, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+    assert!(matches!(
+        storage.select(shared, None, site, &mut budget),
+        Err(StorageError::InvalidAccess(_))
+    ));
+}
+
+#[test]
 fn refused_graph_mutation_preserves_contents_and_access() {
     let constants = ConstValueStore::default();
     let meter = constants.execution_meter();

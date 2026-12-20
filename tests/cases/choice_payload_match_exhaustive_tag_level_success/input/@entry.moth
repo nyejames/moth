@@ -13,6 +13,6 @@ r = Response::Err("bad")
 
 if r {
     case Success: io.line("ok")
-    case Err(message): io.line([: match-exhaustive-tag-level=[message]])
-    case Pending(retry_count, message): io.line([: [message]])
+    case Err |message|: io.line([: match-exhaustive-tag-level=[message]])
+    case Pending |retry_count, message|: io.line([: [message]])
 }

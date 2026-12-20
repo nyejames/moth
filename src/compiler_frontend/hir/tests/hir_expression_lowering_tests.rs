@@ -220,7 +220,6 @@ fn runtime_template_option_capture_expression(
     builder: &mut AstExpressionBuilder,
     constants: &ConstValueStore,
     scrutinee: ExprId,
-    capture_name: crate::compiler_frontend::symbols::string_interning::StringId,
     capture_path: PathId,
     inner_type_id: TypeId,
     then_content: Vec<ExprId>,
@@ -228,10 +227,10 @@ fn runtime_template_option_capture_expression(
     string_table: &StringTable,
 ) -> ExprId {
     let body = OwnedRuntimeTemplateNode::Conditional {
-        selector: Box::new(TemplateBranchSelector::OptionPresentCapture {
+        selector: Box::new(TemplateBranchSelector::Pattern {
             scrutinee,
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: capture_name,
+                mutable: false,
                 binding_path: capture_path,
                 inner_type_id,
                 span,
@@ -2886,7 +2885,6 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let maybe_name = super::symbol("maybe_name", &mut path_fork, &mut string_table);
-    let capture_name = string_table.intern("name");
     let capture_path = super::symbol("name", &mut path_fork, &mut string_table);
     let span = None;
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
@@ -2915,7 +2913,6 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
         &mut expressions,
         &constants,
         scrutinee,
-        capture_name,
         capture_path,
         builtin_type_ids::STRING,
         then_content,
@@ -2939,34 +2936,17 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
         1,
         "option template should initialize exactly one runtime accumulator"
     );
-    assert_eq!(
-        entry_block
-            .statements
-            .iter()
-            .filter(|statement| {
-                matches!(
-                    &statement.kind,
-                    HirStatementKind::Write {
-                        target: HirWriteTarget::DefineLocal(_),
-                        value,
-                    }
-                        if matches!(
-                            &builder.module.expressions.expression(*value).kind,
-                            HirExpressionKind::Load(place) | HirExpressionKind::Copy(place)
-                                if super::is_local_place(place)
-                        )
-                )
-            })
-            .count(),
-        1,
-        "option template should materialize the scrutinee exactly once before matching"
-    );
-
     let (present_block_id, absent_block_id) = match &entry_block.terminator {
-        HirTerminator::Match { arms, .. } => {
+        HirTerminator::Match { scrutinee, arms } => {
+            assert!(
+                matches!(&builder.module.expressions.expression(*scrutinee).kind,
+                    HirExpressionKind::Load(place) if place.root == LocalId(12) && super::is_local_place(place)
+                ),
+                "the predicate must test the authored option place"
+            );
             assert_eq!(arms.len(), 2);
             assert!(matches!(arms[0].pattern, HirPattern::OptionPresent));
-            assert!(matches!(arms[1].pattern, HirPattern::OptionNone));
+            assert!(matches!(arms[1].pattern, HirPattern::Wildcard));
             (arms[0].body, arms[1].body)
         }
         other => panic!("expected option-present template if match terminator, got {other:?}"),
@@ -3002,16 +2982,14 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
                 }
                 if matches!(
                         &builder.module.expressions.expression(*value).kind,
-                        HirExpressionKind::VariantPayloadGet {
-                            carrier: HirVariantCarrier::Option,
-                            variant_index: OPTION_SOME_VARIANT_INDEX,
-                            field_index: 0,
-                            ..
-                        }
+                        HirExpressionKind::Load(place) if place.root == LocalId(12) && matches!(
+                            builder.module.expressions.projections(place.projections),
+                            [HirProjection::OptionInner]
+                        )
                     )
             )
         }),
-        "present branch should define the option some payload in the capture local"
+        "present branch must alias the option interior rather than extract a value"
     );
     assert!(
         absent_block.locals.is_empty(),
@@ -4775,7 +4753,11 @@ fn lowers_choice_variant_expression_to_hir_variant_construct() {
             fields,
         } => {
             assert!(
-                fields.len() == 0,
+                builder
+                    .module
+                    .expressions
+                    .variant_fields(*fields)
+                    .is_empty(),
                 "unit variant should have no payload fields"
             );
             (*choice_id, *variant_index)
@@ -4900,7 +4882,14 @@ fn lowers_option_none_to_hir_variant_construct() {
             variant_index: 0,
             fields,
         } => {
-            assert!(fields.len() == 0, "Option none should have no fields");
+            assert!(
+                builder
+                    .module
+                    .expressions
+                    .variant_fields(*fields)
+                    .is_empty(),
+                "Option none should have no fields"
+            );
         }
         other => panic!("expected VariantConstruct(Option, 0, []), got {other:?}"),
     }

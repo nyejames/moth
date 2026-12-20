@@ -2120,6 +2120,12 @@ pub(crate) fn constant_fold_with_dec_power_exponent_depth(
     Ok(outcome)
 }
 
+#[derive(Clone, Copy)]
+enum BindingFoldCoverage {
+    Changed,
+    All,
+}
+
 /// Scope, registry and failure policy for one loop-binding substitution.
 #[derive(Clone, Copy)]
 pub(crate) struct BindingFold<'a> {
@@ -2127,6 +2133,7 @@ pub(crate) struct BindingFold<'a> {
     registry: Option<&'a ExternalPackageRegistry>,
     requirement: FoldRequirement,
     speculative: bool,
+    coverage: BindingFoldCoverage,
 }
 
 impl<'a> BindingFold<'a> {
@@ -2141,6 +2148,22 @@ impl<'a> BindingFold<'a> {
             registry,
             requirement: FoldRequirement::Opportunistic,
             speculative: true,
+            coverage: BindingFoldCoverage::Changed,
+        }
+    }
+
+    /// A selected aggregate subject must settle every operand, even when binding
+    /// substitution left that operand unchanged.
+    pub(crate) fn selected_subject(
+        scope: Option<&'a ScopeContext>,
+        registry: Option<&'a ExternalPackageRegistry>,
+    ) -> Self {
+        Self {
+            scope,
+            registry,
+            requirement: FoldRequirement::Opportunistic,
+            speculative: true,
+            coverage: BindingFoldCoverage::All,
         }
     }
 
@@ -2154,6 +2177,7 @@ impl<'a> BindingFold<'a> {
             registry,
             requirement: FoldRequirement::Required,
             speculative: false,
+            coverage: BindingFoldCoverage::Changed,
         }
     }
 }
@@ -2187,7 +2211,8 @@ enum SubstituteStep {
 /// Work stack and results for one substitution walk. A settled expression pushes one
 /// `(original, replacement)` pair, so a parent's pairs are the slice from its `base`.
 #[derive(Default)]
-struct SubstituteWalk {
+pub(crate) struct SubstituteWalk {
+    rewritten: rustc_hash::FxHashMap<ExprId, ExprId>,
     steps: Vec<SubstituteStep>,
     results: Vec<(ExprId, ExprId)>,
     children: Vec<ExprId>,
@@ -2208,104 +2233,150 @@ pub(crate) fn fold_expression_with_bindings(
     folding: BindingFold<'_>,
     mut lookup: impl FnMut(PathId) -> Option<ExprId>,
 ) -> Result<BindingFoldResult, ConstantFoldError> {
-    let mut rewritten = rustc_hash::FxHashMap::default();
-    let mut walk = SubstituteWalk::default();
-    walk.steps.push(SubstituteStep::Enter(root));
-    while let Some(step) = walk.steps.pop() {
-        match step {
-            SubstituteStep::Enter(expression) => {
-                if let Some(&result) = rewritten.get(&expression) {
-                    walk.results.push((expression, result));
-                    continue;
-                }
-                let view = builder.view(expression)?;
-                if let ExpressionOperationView::Reference(path) = view.operation() {
-                    let result = lookup(path).unwrap_or(expression);
-                    builder.view(result)?;
-                    rewritten.insert(expression, result);
-                    walk.results.push((expression, result));
-                    continue;
-                }
-                let can_fold = match view.operation() {
-                    ExpressionOperationView::Call(_) => {
-                        registered_external_const_eval_op(view, folding.registry).is_some()
+    let mut walk = SubstituteWalk::new(root);
+    while let Some((original, replacement)) =
+        walk.next(builder, constants, strings, folding, &mut lookup)?
+    {
+        walk.settle(original, replacement);
+    }
+    walk.finish()
+}
+
+impl SubstituteWalk {
+    pub(crate) fn new(root: ExprId) -> Self {
+        Self {
+            steps: vec![SubstituteStep::Enter(root)],
+            ..Self::default()
+        }
+    }
+
+    /// Yield a rewritten parent before memoising it. The template reducer can now
+    /// materialise a projection with its own work meter and nested template context.
+    pub(crate) fn next(
+        &mut self,
+        builder: &mut AstExpressionBuilder,
+        constants: &mut ConstValueStore,
+        strings: &mut StringTable,
+        folding: BindingFold<'_>,
+        mut lookup: impl FnMut(PathId) -> Option<ExprId>,
+    ) -> Result<Option<(ExprId, ExprId)>, ConstantFoldError> {
+        while let Some(step) = self.steps.pop() {
+            match step {
+                SubstituteStep::Enter(expression) => {
+                    if let Some(&result) = self.rewritten.get(&expression) {
+                        self.results.push((expression, result));
+                        continue;
                     }
-                    ExpressionOperationView::NumericUnary { .. }
-                    | ExpressionOperationView::NumericBinary { .. }
-                    | ExpressionOperationView::LogicalNot { .. }
-                    | ExpressionOperationView::LogicalBinary { .. }
-                    | ExpressionOperationView::Compare { .. }
-                    | ExpressionOperationView::Range { .. } => true,
-                    _ => false,
-                };
-                let base = walk.results.len();
-                view.visit_children(|child| walk.children.push(child.id()));
-                walk.steps.push(SubstituteStep::Complete {
+                    let view = builder.view(expression)?;
+                    if let ExpressionOperationView::Reference(path) = view.operation() {
+                        let result = lookup(path).unwrap_or(expression);
+                        builder.view(result)?;
+                        self.rewritten.insert(expression, result);
+                        self.results.push((expression, result));
+                        continue;
+                    }
+                    let can_fold = match view.operation() {
+                        ExpressionOperationView::Call(_) => {
+                            registered_external_const_eval_op(view, folding.registry).is_some()
+                        }
+                        ExpressionOperationView::NumericUnary { .. }
+                        | ExpressionOperationView::NumericBinary { .. }
+                        | ExpressionOperationView::LogicalNot { .. }
+                        | ExpressionOperationView::LogicalBinary { .. }
+                        | ExpressionOperationView::Compare { .. }
+                        | ExpressionOperationView::Range { .. } => true,
+                        _ => false,
+                    };
+                    let base = self.results.len();
+                    view.visit_children(|child| self.children.push(child.id()));
+                    self.steps.push(SubstituteStep::Complete {
+                        expression,
+                        base,
+                        can_fold,
+                    });
+                    self.steps
+                        .extend(self.children.drain(..).rev().map(SubstituteStep::Enter));
+                }
+                SubstituteStep::Complete {
                     expression,
                     base,
                     can_fold,
-                });
-                walk.steps
-                    .extend(walk.children.drain(..).rev().map(SubstituteStep::Enter));
-            }
-            SubstituteStep::Complete {
-                expression,
-                base,
-                can_fold,
-            } => {
-                let root = builder.own(expression);
-                let replacements = builder.own_slice(&walk.results[base..]);
-                let result = rewrite_expression_children(builder, root, replacements)?.id();
-                let result = if result != expression && can_fold {
-                    // A refused speculative fold leaves the operator for runtime lowering, and the
-                    // walk keeps the reason so its caller never folds the same row twice.
-                    match constant_fold(
-                        result,
-                        builder,
-                        constants,
-                        FoldServices::new(&mut *strings, folding.scope, folding.registry),
-                        folding.requirement,
-                    ) {
-                        Ok(ConstantFoldOutcome::Refused { reason, .. }) if !folding.speculative => {
-                            return Err(reason.into_draft().into());
+                } => {
+                    let root = builder.own(expression);
+                    let replacements = builder.own_slice(&self.results[base..]);
+                    let result = rewrite_expression_children(builder, root, replacements)?.id();
+                    let result = if can_fold
+                        && (result != expression
+                            || matches!(folding.coverage, BindingFoldCoverage::All))
+                    {
+                        // A refused speculative fold leaves the operator for runtime lowering, and the
+                        // walk keeps the reason so its caller never folds the same row twice.
+                        match constant_fold(
+                            result,
+                            builder,
+                            constants,
+                            FoldServices::new(&mut *strings, folding.scope, folding.registry),
+                            folding.requirement,
+                        ) {
+                            Ok(ConstantFoldOutcome::Refused { reason, .. })
+                                if !folding.speculative =>
+                            {
+                                return Err(reason.into_draft().into());
+                            }
+                            Ok(ConstantFoldOutcome::Refused { reason, root }) => {
+                                self.refusal.get_or_insert(reason);
+                                if matches!(folding.coverage, BindingFoldCoverage::All) {
+                                    // A required selector cannot publish a parent after a refused child.
+                                    self.results.clear();
+                                    self.results.push((expression, root));
+                                    return Ok(None);
+                                }
+                                root
+                            }
+                            Ok(outcome) => outcome_root(outcome),
+                            // Capacity exhaustion is never a speculative refusal: it must reach the module build.
+                            Err(ConstantFoldError::Diagnostic(diagnostic))
+                                if folding.speculative
+                                    && diagnostic.code() != "MOTH-SYNTAX-0037" =>
+                            {
+                                result
+                            }
+                            Err(ConstantFoldError::NumericFailure(diagnostic))
+                                if folding.speculative
+                                    && diagnostic.code() != "MOTH-SYNTAX-0037" =>
+                            {
+                                result
+                            }
+                            Err(error) => return Err(error),
                         }
-                        Ok(ConstantFoldOutcome::Refused { reason, root }) => {
-                            walk.refusal.get_or_insert(reason);
-                            root
-                        }
-                        Ok(outcome) => outcome_root(outcome),
-                        // Capacity exhaustion is never a speculative refusal: it must reach the module build.
-                        Err(ConstantFoldError::Diagnostic(diagnostic))
-                            if folding.speculative && diagnostic.code() != "MOTH-SYNTAX-0037" =>
-                        {
-                            result
-                        }
-                        Err(ConstantFoldError::NumericFailure(diagnostic))
-                            if folding.speculative && diagnostic.code() != "MOTH-SYNTAX-0037" =>
-                        {
-                            result
-                        }
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    result
-                };
-                rewritten.insert(expression, result);
-                walk.results.truncate(base);
-                walk.results.push((expression, result));
+                    } else {
+                        result
+                    };
+                    self.results.truncate(base);
+                    return Ok(Some((expression, result)));
+                }
             }
         }
+        Ok(None)
     }
-    match walk.results.pop() {
-        Some((_, expression)) => Ok(BindingFoldResult {
-            expression,
-            refusal: walk.refusal,
-        }),
-        None => Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "Binding substitution finished without a root result.",
-        )
-        .into()),
+
+    pub(crate) fn settle(&mut self, original: ExprId, result: ExprId) {
+        self.rewritten.insert(original, result);
+        self.results.push((original, result));
+    }
+
+    pub(crate) fn finish(mut self) -> Result<BindingFoldResult, ConstantFoldError> {
+        match self.results.pop() {
+            Some((_, expression)) => Ok(BindingFoldResult {
+                expression,
+                refusal: self.refusal,
+            }),
+            None => Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Binding substitution finished without a root result.",
+            )
+            .into()),
+        }
     }
 }
 

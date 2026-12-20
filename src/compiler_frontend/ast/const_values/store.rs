@@ -2950,12 +2950,11 @@ impl ConstValueStore {
     }
 
     /// Descend into each marked allocation once; ordinary row identity is not allocation identity.
-    /// A guard probe stops at the first repeat; materialisation validates the complete scan.
-    fn scan_allocations<const STOP_AT_REPEAT: bool>(
+    fn scan_allocations(
         &self,
         roots: &[ConstValueId],
         allocations: &mut FxHashMap<ConstValueId, AllocationFoldState>,
-    ) -> Result<bool, InfrastructureFailure> {
+    ) -> Result<(), InfrastructureFailure> {
         use std::collections::hash_map::Entry;
 
         let mut pending = Vec::new();
@@ -2986,9 +2985,6 @@ impl ConstValueStore {
                             entry.insert(AllocationFoldState::Once);
                         }
                         Entry::Occupied(mut entry) => {
-                            if STOP_AT_REPEAT {
-                                return Ok(true);
-                            }
                             *entry.get_mut() = AllocationFoldState::Repeated;
                             continue;
                         }
@@ -3006,15 +3002,7 @@ impl ConstValueStore {
                 })?;
             }
         }
-        Ok(false)
-    }
-
-    /// Does runtime materialisation of this root need any shared allocation definitions?
-    pub(crate) fn value_graph_needs_definitions(
-        &self,
-        root: ConstValueId,
-    ) -> Result<bool, InfrastructureFailure> {
-        self.scan_allocations::<true>(std::slice::from_ref(&root), &mut FxHashMap::default())
+        Ok(())
     }
 
     /// Map one value graph through the common postorder visitor.
@@ -3192,7 +3180,7 @@ impl ConstValueStore {
                     {
                         if graph.allocations.is_none() {
                             let mut allocations = FxHashMap::default();
-                            self.scan_allocations::<false>(graph.roots, &mut allocations)?;
+                            self.scan_allocations(graph.roots, &mut allocations)?;
                             allocations
                                 .retain(|_, state| matches!(state, AllocationFoldState::Repeated));
                             graph.allocations = Some(allocations);

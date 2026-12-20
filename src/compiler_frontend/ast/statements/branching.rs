@@ -870,6 +870,7 @@ pub(crate) fn parse_match_block(
                 let arm_span = begin_case(token_stream, else_block.is_some())?;
                 parse_match_arm(
                     &subject,
+                    &scrutinee,
                     token_stream,
                     &match_context,
                     opening,
@@ -1339,6 +1340,7 @@ fn parse_scoped_body(
 )]
 fn parse_match_arm(
     subject: &MatchSubject,
+    subject_expression: &StatementExpression,
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
     opening: ScopeOpening,
@@ -1375,6 +1377,7 @@ fn parse_match_arm(
             match_context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
         let header = parse_match_arm_header(
             subject,
+            subject_expression,
             token_stream,
             &arm_context,
             type_interner,

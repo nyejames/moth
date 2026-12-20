@@ -35,7 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -983,7 +983,7 @@ fn envelope_shape(
 ///      origin settles.
 /// MUST NOT: report visibility or member errors. A missing field or non-Custom Type owner
 ///      returns `None` so the ordinary field finisher still owns those diagnostics.
-/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_choice_payload_shape`.
+/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_capture_shape`.
 pub(crate) fn declared_field_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
@@ -1052,27 +1052,23 @@ pub(crate) fn declared_field_shape(
     .map(Some)
 }
 
-/// A declared generic choice behind one retained subject shape, with the bindings that map its
+/// A declared generic Custom Type behind one retained subject shape, with the bindings that map its
 /// parameters.
 ///
 /// WHY: a pending `match` must learn variant identity at parse time, before the subject's concrete
 ///      instance is selected, so the declared owner and its binding range travel together.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DeclaredChoiceSubject {
+pub(crate) struct DeclaredCustomSubject {
     pub(crate) declared_type_id: TypeId,
     pub(crate) bindings: KnownShapeBindingRange,
 }
 
-/// Select the declared generic choice a retained subject shape names, when it names one.
-///
-/// WHAT: a declared-substitution shape whose owner has choice variants answers its owner and
-///       binding range. Every other shape, including a struct owner, answers `None`.
-/// WHY: only a choice owner changes the pattern path; structs keep the ordinary non-choice path.
-pub(crate) fn declared_choice_subject(
+/// Retain the declaring owner for both field-only and variant-bearing generic patterns.
+pub(crate) fn declared_custom_subject(
     state: &NumericConstructionState,
     environment: &TypeEnvironment,
     shape: KnownShapeId,
-) -> Option<DeclaredChoiceSubject> {
+) -> Option<DeclaredCustomSubject> {
     let KnownShape::DeclaredSubstitution {
         declared_type_id,
         bindings,
@@ -1082,8 +1078,8 @@ pub(crate) fn declared_choice_subject(
     };
     environment
         .custom_type_for(declared_type_id)
-        .is_some_and(CustomTypeDefinition::has_variants)
-        .then_some(DeclaredChoiceSubject {
+        .is_some()
+        .then_some(DeclaredCustomSubject {
             declared_type_id,
             bindings,
         })
@@ -1108,43 +1104,15 @@ pub(crate) fn optional_subject_inner(
     }
 }
 
-/// Project one declared choice payload field through a declared-substitution subject's bindings.
-///
-/// WHAT: finds the variant with `variant_tag` on the declared choice, reads record field
-///       `field_index`, and envelopes its declared type through the subject's bindings.
-/// WHY: a `Some(value as payload)` capture of a retained generic subject reads the same parameter
-///      class as the origin's constructor argument, so a later read can witness that class.
-/// MUST NOT: accept a unit variant or a missing field; the pattern parser has already checked both.
-pub(crate) fn declared_choice_payload_shape(
+/// The pattern parser selected this field on the declared owner. Reuse its exact type
+/// so a later use of the capture can constrain the original constructor arguments.
+pub(crate) fn declared_capture_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
-    subject: DeclaredChoiceSubject,
-    variant_tag: usize,
-    field_index: usize,
-    span: Option<SourceSpan>,
+    subject: DeclaredCustomSubject,
+    field_type: TypeId,
+    field_span: Option<SourceSpan>,
 ) -> Result<KnownShapeId, ExpressionParseError> {
-    // The variant read ends before envelope interning takes `&mut` access to the environment.
-    let (field_type, field_span) = {
-        let variant = environment
-            .variants_for(subject.declared_type_id)
-            .into_iter()
-            .flatten()
-            .find(|variant| variant.tag == variant_tag)
-            .ok_or_else(|| {
-                infrastructure(
-                    "retained choice payload names a variant tag the declared choice lacks",
-                )
-            })?;
-        if variant.payload.is_empty() {
-            return Err(infrastructure(
-                "retained choice payload capture targets a unit variant",
-            ));
-        }
-        let field = variant.payload.get(field_index).ok_or_else(|| {
-            infrastructure("retained choice payload capture names a missing field")
-        })?;
-        (field.type_id, field.span.or(span))
-    };
     envelope_shape(
         state,
         environment,

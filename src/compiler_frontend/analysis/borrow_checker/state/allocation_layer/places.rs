@@ -66,6 +66,9 @@ pub(in super::super::super) struct AddressSet {
     all_candidates_known: bool,
     pub(super) routes: CapturedRoutes,
     pub(super) holder_views: HolderViews,
+    /// Original projected-alias route, used only when a later pattern selects it.
+    pub(super) selection_prefix: SmallSet<CellId>,
+    pub(super) selection_prefix_coverage: Coverage,
 }
 
 impl AddressSet {
@@ -89,11 +92,34 @@ impl AddressSet {
             all_candidates_known: coverage == Coverage::Complete,
             routes: Vec::new(),
             holder_views,
+            selection_prefix: SmallSet::Empty,
+            selection_prefix_coverage: Coverage::Complete,
         }
     }
 
     pub(in super::super::super) fn cells(&self) -> &[CellId] {
         self.cells.as_slice()
+    }
+
+    pub(in super::super::super) fn selection_prefix(&self) -> &[CellId] {
+        self.selection_prefix.as_slice()
+    }
+
+    pub(in super::super::super) fn selection_prefix_coverage(&self) -> Coverage {
+        self.selection_prefix_coverage
+    }
+
+    pub(in super::super::super) fn retain_selection_prefix(
+        &mut self,
+        traversal: &[CellId],
+        coverage: Coverage,
+    ) {
+        for &cell in traversal {
+            self.selection_prefix.insert(cell);
+        }
+        if coverage == Coverage::Partial {
+            self.selection_prefix_coverage = Coverage::Partial;
+        }
     }
 
     /// The projected cell's route remains available after loading its payload or pinning it.
@@ -182,9 +208,18 @@ impl AddressSet {
         };
         self.cells().iter().copied().any(&names_cell)
             || self
-                .routes
+                .selection_prefix
+                .as_slice()
                 .iter()
-                .any(|(cell, deps)| names_cell(*cell) || dependencies_name(deps, &names))
+                .copied()
+                .any(&names_cell)
+            || self.routes.iter().any(|(cell, deps)| {
+                names_cell(*cell)
+                        || dependencies_name(deps, &names)
+                        || deps.iter().any(|dep| {
+                            matches!(dep, ReceiverDependency::Selection(cell) if names_cell(*cell))
+                        })
+            })
     }
 
     /// A missing binding alternative need not hide a possible storage location.
@@ -229,6 +264,10 @@ impl AddressSet {
             self.cells.insert(cell);
         }
         self.holder_views.merge(&incoming.holder_views);
+        self.retain_selection_prefix(
+            incoming.selection_prefix(),
+            incoming.selection_prefix_coverage,
+        );
         self.routes.extend_from_slice(&incoming.routes);
         self.routes.sort_unstable();
         self.routes.dedup();
@@ -255,6 +294,7 @@ impl AddressSet {
     ) {
         let remap_cell = |cell: CellId| cell.remap(&wrapper, &allocation);
         self.cells.remap(remap_cell);
+        self.selection_prefix.remap(remap_cell);
         remap_routes(&mut self.routes, remap_cell, &allocation);
         if self.definite.is_some() {
             self.definite = match self.cells() {
@@ -296,6 +336,10 @@ impl ResolvedCells {
             self.addresses.coverage = Coverage::Partial;
         }
         self.addresses.all_candidates_known &= suffix.addresses.all_candidates_known;
+        self.addresses.retain_selection_prefix(
+            suffix.addresses.selection_prefix(),
+            suffix.addresses.selection_prefix_coverage(),
+        );
         self.addresses
             .holder_views
             .merge(&suffix.addresses.holder_views);
@@ -710,6 +754,8 @@ impl BorrowState {
                     addresses.all_candidates_known = row.coverage == Coverage::Complete;
                     addresses.routes.clone_from(&row.routes);
                     addresses.holder_views.clone_from(&row.holder_views);
+                    addresses.selection_prefix.clone_from(&row.selection_prefix);
+                    addresses.selection_prefix_coverage = row.selection_prefix_coverage;
                     addresses
                 },
                 projected_origins: SmallSet::Empty,
@@ -1078,6 +1124,8 @@ impl BorrowState {
             transparent_root,
         );
         let mut address = binding.addresses;
+        let selection_prefix = address.selection_prefix.clone();
+        let selection_prefix_coverage = address.selection_prefix_coverage;
         let base_owner = match address.definite() {
             Some(CellId::Slot(slot)) => Some(slot),
             _ => None,
@@ -1098,6 +1146,7 @@ impl BorrowState {
             address = self.project_addresses(&holders, key);
             terminal_projection = Some((holders, key));
         }
+        address.retain_selection_prefix(selection_prefix.as_slice(), selection_prefix_coverage);
         let holder_restriction = terminal_projection.as_ref().and_then(|(holders, _)| {
             let source = holders.readonly_source.unwrap_or(local);
             holders.readonly.then_some(if holders.readonly_retained {
@@ -1140,7 +1189,11 @@ impl BorrowState {
         }
     }
 
-    fn project_addresses(&self, holders: &ResolvedPlace, key: FieldKey) -> AddressSet {
+    pub(in super::super::super) fn project_addresses(
+        &self,
+        holders: &ResolvedPlace,
+        key: FieldKey,
+    ) -> AddressSet {
         let mut address = AddressSet::from_cells(
             holders
                 .ids

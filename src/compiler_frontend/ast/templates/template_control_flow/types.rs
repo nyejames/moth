@@ -20,7 +20,7 @@ use crate::compiler_frontend::source::SourceSpan;
 #[derive(Clone, Debug)]
 pub(crate) enum TemplateBranchSelector {
     Bool(ExprId),
-    OptionPresentCapture {
+    Pattern {
         scrutinee: ExprId,
         pattern: Box<MatchPattern>,
     },
@@ -31,7 +31,7 @@ impl TemplateBranchSelector {
     pub(crate) fn condition_expression(&self) -> ExprId {
         match self {
             Self::Bool(expression) => *expression,
-            Self::OptionPresentCapture { scrutinee, .. } => *scrutinee,
+            Self::Pattern { scrutinee, .. } => *scrutinee,
         }
     }
 }
@@ -159,7 +159,7 @@ pub(crate) enum TemplateBranchSelectorDraft {
 
     /// Option-present subject retained until body-root numeric completion; the deferred capture
     /// pattern travels with the position and finishes against the completed subject there.
-    RetainedOptionPresent {
+    RetainedPattern {
         /// Numeric body domain the fragment was raised in; its body root owns completion.
         domain: NumericConstructionDomainId,
         /// Retained fragment and its receiving metadata.

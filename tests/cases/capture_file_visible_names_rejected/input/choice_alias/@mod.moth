@@ -4,7 +4,7 @@ Response = (:
 
 capture_binding {subject Response  -> I32:
     return if subject {
-        case Ready(amount as AccountId): then AccountId
+        case Ready |amount as AccountId|: then AccountId
     }
 }
 

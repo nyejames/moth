@@ -5,7 +5,15 @@ use super::ids::{BindingId, PlaceId};
 /// A source-semantic projection step in a normalized place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum ProjectionElem {
+    /// The selection tag is distinct from every common field and payload.
+    Discriminant,
+    /// Identity of a traversed slot, distinct from its child projections.
+    Selection,
     Field(u32),
+    Payload {
+        variant: u32,
+        field: u32,
+    },
     FixedIndex(u32),
     DynamicIndex,
     // Normalized aggregate inputs may carry this child projection; HIR extraction emits no CollectionElement projection.
@@ -46,7 +54,35 @@ impl Place {
             }
 
             return match (left, right) {
+                (
+                    ProjectionElem::Discriminant | ProjectionElem::Selection,
+                    ProjectionElem::Field(_) | ProjectionElem::Payload { .. },
+                )
+                | (
+                    ProjectionElem::Field(_) | ProjectionElem::Payload { .. },
+                    ProjectionElem::Discriminant | ProjectionElem::Selection,
+                )
+                | (ProjectionElem::Discriminant, ProjectionElem::Selection)
+                | (ProjectionElem::Selection, ProjectionElem::Discriminant) => {
+                    PlaceOverlap::Disjoint
+                }
                 (ProjectionElem::Field(left), ProjectionElem::Field(right)) if left != right => {
+                    PlaceOverlap::Disjoint
+                }
+                (ProjectionElem::Field(_), ProjectionElem::Payload { .. })
+                | (ProjectionElem::Payload { .. }, ProjectionElem::Field(_)) => {
+                    PlaceOverlap::Disjoint
+                }
+                (
+                    ProjectionElem::Payload {
+                        variant: left_variant,
+                        field: left_field,
+                    },
+                    ProjectionElem::Payload {
+                        variant: right_variant,
+                        field: right_field,
+                    },
+                ) if left_variant == right_variant && left_field != right_field => {
                     PlaceOverlap::Disjoint
                 }
                 _ => PlaceOverlap::Conservative,

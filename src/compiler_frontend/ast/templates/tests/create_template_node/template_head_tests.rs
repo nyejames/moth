@@ -187,9 +187,11 @@ fn template_head_expression_preserves_infrastructure_failure() {
         &expression_builder,
     );
     let style_directives = frontend_test_style_directives();
+    // Const head intake resolves the initializer, exercising stale TIR classification
+    // rather than accepting an unrelated runtime reference.
     let context = with_test_path_context(
         ScopeContext::new_for_tests(
-            ContextKind::Template,
+            ContextKind::ConstTemplate,
             scope,
             Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
             Arc::new(ExternalPackageRegistry::default()),

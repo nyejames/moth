@@ -1,0 +1,18 @@
+Cell = (n I32)
+Event = (tries I32 : Open = (saved Cell), Closed)
+mark {value ~I32 -> Bool: ~value += 1
+    return true }
+forward {value Cell -> Cell: return value}
+run { -> I32:
+    event ~= Event::Open(0, Cell(4))
+    count ~= event.tries
+    held = if event {
+        case Open |saved| if mark(~count): then forward(saved)
+        case Open: then Cell(2)
+        case Closed: then Cell(1)
+    }
+    seen = held.n + count
+    ~event = Event::Closed(9)
+    return seen + event.tries
+}
+~[:[run()]]

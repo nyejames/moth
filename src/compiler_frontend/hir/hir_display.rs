@@ -817,6 +817,14 @@ impl<'a> HirDisplayContext<'a> {
                 HirProjection::Field(field) => {
                     let _ = write!(out, ".{}", self.field_label(*field));
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let _ = write!(out, ".payload({choice:?}, {variant}, {field})");
+                }
+                HirProjection::OptionInner => out.push_str(".some"),
                 HirProjection::Index(index) => {
                     let _ = write!(out, "[{}]", self.render_expression(expressions, *index));
                 }
@@ -881,10 +889,6 @@ impl<'a> HirDisplayContext<'a> {
     ) -> String {
         let mut out = String::new();
         out.push_str(&self.render_pattern(&arm.pattern, expressions));
-
-        if let Some(guard) = arm.guard {
-            let _ = write!(out, " if {}", self.render_expression(expressions, guard));
-        }
 
         let _ = write!(out, " => {}", self.block_label(arm.body));
         out

@@ -889,9 +889,6 @@ pub(crate) fn invalid_this_usage_message(
         InvalidThisUsageReason::NotInReceiverMethod => {
             "'this' can only be used inside the body of a receiver method.".to_string()
         }
-        InvalidThisUsageReason::Reassignment => {
-            "'this' is a reserved receiver parameter and cannot be reassigned.".to_string()
-        }
         InvalidThisUsageReason::LoopBinding => {
             "'this' cannot be used as a loop variable name.".to_string()
         }

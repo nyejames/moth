@@ -9,8 +9,9 @@
 //! Branch/loop semantics and aggregate wrapper insertion live in sibling modules.
 
 use crate::compiler_frontend::ast::const_eval::{
-    ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
-    ConstantFoldOutcome, ConstantFoldRefusalReason, FoldRequirement, FoldServices, constant_fold,
+    BindingFold, ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
+    ConstantFoldOutcome, ConstantFoldRefusalReason, FoldRequirement, FoldServices, SubstituteWalk,
+    constant_fold,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
     EagerOrderedPublication, TirOrderedValue, publish_eager_ordered, publish_eager_ordered_string,
@@ -2308,6 +2309,169 @@ fn non_foldable_ordered_operand(span: Option<SourceSpan>) -> TemplateError {
         span,
     )
     .into()
+}
+
+/// Materialise the entire selected subject before projecting captures. Reuse ordered
+/// aggregate ingestion so nested template leaves and the work budget have one owner.
+pub(super) fn materialize_pattern_subject(
+    root: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<Option<ExprId>> {
+    if !matches!(
+        context.expression_builder.view(root)?.operation(),
+        ExpressionOperationView::Struct { .. }
+            | ExpressionOperationView::Choice { .. }
+            | ExpressionOperationView::FieldAccess { .. }
+    ) {
+        return Ok(Some(root));
+    }
+    let mut walk = SubstituteWalk::new(root);
+    while let Some((original, rewritten)) = walk.next(
+        context.expression_builder,
+        context.const_values,
+        context.string_table,
+        BindingFold::selected_subject(context.source_scope, context.external_package_registry),
+        |_| None,
+    )? {
+        let view = context.expression_builder.view(rewritten)?;
+        let result = if let ExpressionOperationView::FieldAccess {
+            base, common_index, ..
+        } = view.operation()
+        {
+            // Publish the entire base, including siblings, before selecting a field.
+            // The same rule applies inside a constructor operand and at the root.
+            let Some(base) = materialize_selected_aggregate(base.id(), output, context, input)?
+            else {
+                return Ok(None);
+            };
+            project_selected_field(rewritten, base, common_index as usize, output, context)?
+        } else {
+            rewritten
+        };
+        walk.settle(original, result);
+    }
+    let folded = walk.finish()?;
+    if let Some(refusal) = folded.refusal {
+        output.refusal = Some(refusal);
+        return Ok(None);
+    }
+    materialize_selected_aggregate(folded.expression, output, context, input)
+}
+
+fn project_selected_field(
+    authored: ExprId,
+    base: ExprId,
+    index: usize,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+) -> FoldStep<ExprId> {
+    let base = context.expression_builder.view(base)?;
+    let mut value = match base.operation() {
+        ExpressionOperationView::Constant(value) => value,
+        ExpressionOperationView::Reference(path) => {
+            let Some(value) = context.const_values.value_for_path(&path) else {
+                return Ok(authored);
+            };
+            value
+        }
+        _ => return Ok(authored),
+    };
+    let mut provenance = expression_provenance(base).clone();
+    let field = loop {
+        let metadata = context
+            .const_values
+            .metadata(value)
+            .ok_or_else(ordered_lane_mismatch)?;
+        provenance = provenance.union(&metadata.synthetic_interface_provenance);
+        match context.const_values.payload(value) {
+            Some(ConstValuePayload::Coerced(inner)) => value = *inner,
+            Some(ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. }) => {
+                break fields.get(index).ok_or_else(ordered_lane_mismatch)?.value;
+            }
+            _ => return Ok(authored),
+        }
+    };
+    let metadata = context
+        .const_values
+        .metadata(field)
+        .ok_or_else(ordered_lane_mismatch)?;
+    provenance = provenance.union(&metadata.synthetic_interface_provenance);
+    output.record_selected_provenance(&provenance)?;
+    let view = context.expression_builder.view(authored)?;
+    let selected = context.expression_builder.constant(
+        field,
+        metadata.type_id,
+        view.span(),
+        view.value_mode(),
+    )?;
+    let selected = context
+        .expression_builder
+        .with_synthetic_interface_provenance(selected, provenance)?;
+    Ok(context
+        .expression_builder
+        .preserve_authored_metadata(selected, context.expression_builder.own(authored))?
+        .id())
+}
+
+fn materialize_selected_aggregate(
+    root: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<Option<ExprId>> {
+    let view = context.expression_builder.view(root)?;
+    if !matches!(
+        view.operation(),
+        ExpressionOperationView::Struct { .. } | ExpressionOperationView::Choice { .. }
+    ) {
+        return Ok(Some(root));
+    }
+    let type_id = view.value_type_id()?;
+    let span = view.span();
+    let mode = view.value_mode();
+    let previous_limits = context.template_output_limits.clone();
+    let previous_work = context.template_work.clone();
+    if context.template_work.is_none() {
+        let (limits, work) = standalone_template_budget(context.const_values, span);
+        context.template_output_limits = Some(limits);
+        context.template_work = Some(work);
+    }
+    let result = (|| {
+        let mut scratch = FoldOutputState::bounded(0, context, input);
+        scratch.projection_pieces = None;
+        scratch.enable_ordered_lane(type_id, type_id, false);
+        ingest_ordered_aggregate(
+            root,
+            OrderedContributionRole::StoreOne,
+            &mut scratch,
+            context,
+            span,
+            input,
+        )?;
+        output.record_selected_provenance(&scratch.provenance)?;
+        if let Some(refusal) = scratch.refusal.take() {
+            output.refusal = Some(refusal);
+            return Ok(None);
+        }
+        let value = scratch
+            .folded_ordered_members()?
+            .values
+            .first()
+            .copied()
+            .ok_or_else(ordered_lane_mismatch)?;
+        let expression = context
+            .expression_builder
+            .constant(value, type_id, span, mode)?;
+        let expression = context
+            .expression_builder
+            .preserve_authored_metadata(expression, context.expression_builder.own(root))?;
+        Ok(Some(expression.id()))
+    })();
+    context.template_output_limits = previous_limits;
+    context.template_work = previous_work;
+    result
 }
 
 /// Resolve selected template leaves outside the store transaction so they can

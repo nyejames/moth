@@ -42,15 +42,15 @@ runtime_scalar_pattern {letter Char?  -> I32:
 
 area #{shape Shape  -> I32:
     if shape {
-        case Circle(radius): return radius * radius * 3
-        case Rect(width, height as tall): return width * tall
+        case Circle |radius|: return radius * radius * 3
+        case Rect |width, height as tall|: return width * tall
         case Empty: return 0
     }
 }
 
 square_side #{shape Shape  -> I32:
     if shape {
-        case Rect(width, height) if width is height: return width
+        case Rect |width, height| if width is height: return width
         else: return -1
     }
 }

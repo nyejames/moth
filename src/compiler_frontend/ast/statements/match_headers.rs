@@ -21,24 +21,22 @@ use crate::compiler_frontend::ast::field_access::{
     RetainedOperandResult, concrete_shape_type, retained_operand_result,
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
-    DeclaredChoiceSubject, declared_choice_payload_shape, declared_choice_subject,
-    optional_subject_inner,
+    DeclaredCustomSubject, declared_capture_shape, declared_custom_subject, optional_subject_inner,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::statements::condition_validation::ensure_match_guard_condition;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
-use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredArmPattern, PendingChoiceCapture, PendingChoicePattern, PendingOptionCapture,
-    PendingOptionPattern, StatementExpression, deferred_numeric_expression,
+    DeferredArmPattern, NumericRecipe, PendingChoiceCapture, PendingChoicePattern,
+    PendingOptionCapture, PendingOptionPattern, StatementExpression, deferred_numeric_expression,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::statements::match_patterns::{
-    ChoicePayloadCapture, MatchPattern, MatchSubject, OptionCaptureBinding, ParsedChoicePattern,
-    parse_choice_variant_pattern, parse_non_choice_pattern, parse_option_capture_binding,
-    parse_option_pattern,
+    CustomCapture, MatchPattern, MatchSubject, OptionCaptureBinding, ParsedCustomPattern,
+    parse_custom_pattern, parse_non_choice_pattern, parse_option_capture_binding,
+    parse_option_value_pattern,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
@@ -49,11 +47,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, InvalidMatchPatternReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::CastTargetContext;
@@ -157,15 +154,19 @@ pub(crate) fn parse_scrutinee_until_is(
 /// binding so the matched branch can reference the unwrapped value.
 /// WHY: statement `if`, template `if`, full matches and value single predicates
 /// share one capture-scope construction rule.
-pub(crate) fn build_option_present_capture_scope_and_pattern(
+fn build_option_present_capture_scope_and_pattern(
     match_context: &ScopeContext,
-    capture_name: StringId,
-    binding_span: Option<SourceSpan>,
+    binding: OptionCaptureBinding,
     inner_type_id: TypeId,
-    pattern_span: Option<SourceSpan>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> MatchHeaderResult<(ScopeContext, MatchPattern)> {
+    let OptionCaptureBinding {
+        name: capture_name,
+        mutable,
+        span: pattern_span,
+        binding_span,
+    } = binding;
     let mut arm_scope = match_context.clone();
 
     if let Some(existing) = arm_scope.get_reference(&capture_name) {
@@ -188,7 +189,11 @@ pub(crate) fn build_option_present_capture_scope_and_pattern(
         id: binding_path,
         type_id: inner_type_id,
         type_syntax: None,
-        value_mode: ValueMode::ImmutableOwned,
+        value_mode: if mutable {
+            ValueMode::MutableReference
+        } else {
+            ValueMode::ImmutableReference
+        },
         value: DeclarationValue::Absent,
         binding_span,
         config_contract: None,
@@ -198,9 +203,9 @@ pub(crate) fn build_option_present_capture_scope_and_pattern(
     arm_scope.add_var(declaration, declaration_span, path_fork);
 
     let pattern = MatchPattern::OptionPresentCapture {
-        name: capture_name,
         binding_path,
         inner_type_id,
+        mutable,
         span: pattern_span,
         binding_span,
     };
@@ -219,6 +224,7 @@ pub(crate) fn build_option_present_capture_scope_and_pattern(
 )]
 pub(crate) fn parse_match_arm_header(
     subject: &MatchSubject,
+    subject_expression: &StatementExpression,
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -253,6 +259,36 @@ pub(crate) fn parse_match_arm_header(
             path_fork,
         )?;
         reject_invalid_pattern_suffix(token_stream)?;
+        if let Some(span) = mutable_capture_span(&header.pattern) {
+            let mutable_place = match subject_expression {
+                StatementExpression::Built(id) => matches!(
+                    crate::compiler_frontend::ast::place_access::classify_expression_source_state(
+                        expression_builder.view(*id)?, path_fork,
+                    ),
+                    crate::compiler_frontend::ast::place_access::ReceiverSourceState::MutablePlace { .. }
+                ),
+                StatementExpression::Retained(expression) => match single_operand(&expression.items) {
+                    Some(ExpressionRpnItem::PendingNumericBinding { value_mode, is_copy, .. }) => value_mode.is_mutable() && !is_copy,
+                    Some(ExpressionRpnItem::Operand(id)) => matches!(
+                        crate::compiler_frontend::ast::place_access::classify_expression_source_state(
+                            expression_builder.view(*id)?, path_fork,
+                        ),
+                        crate::compiler_frontend::ast::place_access::ReceiverSourceState::MutablePlace { .. }
+                    ),
+                    Some(item) => crate::compiler_frontend::ast::field_access::retained_member_is_mutable_place(item),
+                    None => false,
+                },
+            };
+            if !mutable_place {
+                return Err(choices_control_flow::invalid_match_pattern(
+                    InvalidMatchPatternReason::MutableCaptureRequiresPlace,
+                    None,
+                    None,
+                    span,
+                )
+                .into());
+            }
+        }
         (header, None)
     };
     let ParsedMatchPatternHeader {
@@ -268,7 +304,9 @@ pub(crate) fn parse_match_arm_header(
         let guard_scope = match guard_scope {
             Some(scope) => scope,
             None => {
-                arm_scope.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?
+                let readonly =
+                    read_only_guard_scope(match_context, &arm_scope, &pattern, path_fork)?;
+                readonly.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?
             }
         };
         match parse_match_guard(
@@ -306,6 +344,129 @@ pub(crate) fn parse_match_arm_header(
         matched_choice_variant,
         pattern_span,
     })
+}
+
+/// The guard has the same capture identities but never receives mutable authority.
+fn read_only_guard_scope(
+    parent: &ScopeContext,
+    arm: &ScopeContext,
+    pattern: &DeferredArmPattern,
+    path_fork: &PathInternerFork,
+) -> MatchHeaderResult<ScopeContext> {
+    let mut scope = parent.clone();
+    let mut add = |path: PathId,
+                   type_id: Option<TypeId>,
+                   span: Option<SourceSpan>|
+     -> MatchHeaderResult<()> {
+        let name = path_fork.component(path).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "capture binding path lacks a name",
+            )
+        })?;
+        if let Some(type_id) = type_id {
+            scope.add_var(
+                Declaration {
+                    id: path,
+                    type_id,
+                    type_syntax: None,
+                    value_mode: ValueMode::ImmutableReference,
+                    value: DeclarationValue::Absent,
+                    binding_span: span,
+                    config_contract: None,
+                },
+                span,
+                path_fork,
+            );
+        } else {
+            let binding = arm
+                .get_reference(&name)
+                .and_then(|reference| reference.pending_binding())
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "pending guard capture has no numeric binding",
+                    )
+                })?;
+            let shape = {
+                let state = arm.numeric_state();
+                match state.binding(binding).recipe.as_ref() {
+                    Some(NumericRecipe::PatternPayload { shape }) => *shape,
+                    _ => {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "pending guard capture has no pattern shape",
+                        )
+                        .into());
+                    }
+                }
+            };
+            scope.declare_pending_pattern_capture(
+                AuthoredBindingFacts {
+                    name,
+                    path,
+                    span,
+                    binding_span: span,
+                    value_mode: ValueMode::ImmutableReference,
+                    mutable: false,
+                },
+                shape,
+            )?;
+        }
+        Ok(())
+    };
+    match pattern {
+        DeferredArmPattern::Ready(MatchPattern::Custom { captures, .. }) => {
+            for capture in captures {
+                add(
+                    capture.binding_path,
+                    Some(capture.type_id),
+                    capture.binding_span,
+                )?;
+            }
+        }
+        DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture {
+            binding_path,
+            inner_type_id,
+            binding_span,
+            ..
+        }) => add(*binding_path, Some(*inner_type_id), *binding_span)?,
+        DeferredArmPattern::PendingChoice(pattern) => {
+            for capture in &pattern.captures {
+                add(capture.binding_path, None, capture.binding_span)?;
+            }
+        }
+        DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(capture)) => {
+            add(capture.binding_path, None, capture.binding_span)?
+        }
+        _ => {}
+    }
+    Ok(scope)
+}
+
+fn mutable_capture_span(pattern: &DeferredArmPattern) -> Option<Option<SourceSpan>> {
+    match pattern {
+        DeferredArmPattern::Ready(MatchPattern::Custom { captures, .. }) => captures
+            .iter()
+            .find(|capture| capture.mutable)
+            .map(|capture| capture.span),
+        DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture {
+            mutable: true,
+            span,
+            ..
+        }) => Some(*span),
+        DeferredArmPattern::PendingChoice(pattern) => pattern
+            .captures
+            .iter()
+            .find(|capture| capture.mutable)
+            .map(|capture| capture.span),
+        DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(capture))
+            if capture.mutable =>
+        {
+            Some(capture.span)
+        }
+        _ => None,
+    }
 }
 
 /// Parse a guard in read-only capture scope. Retain its complete Bool expression for body-root
@@ -422,33 +583,30 @@ fn parse_match_pattern_header(
         }
     };
 
-    // Variant-bearing scrutinees resolve symbols to variants. All other scrutinees stay
-    // literal-only. A generic instance follows its base, so the closed variant set decides.
+    // Both field-only and tagged subjects use their completed, substituted members.
     let type_environment = type_interner.environment();
-    let is_choice = type_environment
-        .custom_type_for(subject_type_id)
-        .is_some_and(CustomTypeDefinition::has_variants);
-
-    let (pattern, matched_choice_variant, pattern_span, arm_scope) = if is_choice {
-        let type_environment = type_interner.environment();
-        let variants = choice_variants_for_type(subject_type_id, type_environment);
-        let nominal_path = type_environment
-            .nominal_path(subject_type_id)
-            .cloned()
-            .unwrap_or(match_context.scope);
+    let (pattern, matched_choice_variant, pattern_span, arm_scope) = if let Some(definition) =
+        type_environment.custom_type_for(subject_type_id)
+    {
+        let nominal_path = definition.path;
 
         // Every bare symbol is resolved as a declared choice variant. Unknown
         // names receive the direct UnknownVariant diagnostic; no whole-value
         // capture syntax exists in full matches.
-        let parsed = parse_choice_variant_pattern(
+        let parsed = parse_custom_pattern(
             token_stream,
             match_context,
             &nominal_path,
-            &variants,
+            type_environment
+                .variants_for(subject_type_id)
+                .unwrap_or_default(),
+            type_environment
+                .fields_for(subject_type_id)
+                .unwrap_or_default(),
             string_table,
             path_fork,
         )?;
-        let matched_choice_variant = Some(parsed.variant);
+        let matched_choice_variant = parsed.variant;
         let pattern_span = parsed.span;
         let (arm_scope, pattern) =
             build_arm_scope_with_choice_captures(match_context, parsed, string_table, path_fork)?;
@@ -476,36 +634,28 @@ fn parse_match_pattern_header(
                 .into());
             }
 
-            let pattern = parse_option_pattern(
-                token_stream,
-                inner_type_id,
-                string_table,
-                type_environment,
-                expression_builder,
-                const_values,
-            )?;
+            let (arm_scope, pattern) =
+                if token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
+                    let binding = parse_option_capture_binding(token_stream, string_table)?;
+                    build_option_present_capture_scope_and_pattern(
+                        match_context,
+                        binding,
+                        inner_type_id,
+                        string_table,
+                        path_fork,
+                    )?
+                } else {
+                    let pattern = parse_option_value_pattern(
+                        token_stream,
+                        inner_type_id,
+                        string_table,
+                        type_environment,
+                        expression_builder,
+                        const_values,
+                    )?;
+                    (match_context.clone(), pattern)
+                };
             let pattern_span = pattern.span();
-
-            let (arm_scope, pattern) = if let MatchPattern::OptionPresentCapture {
-                name,
-                binding_span,
-                inner_type_id: capture_inner_type_id,
-                span: parsed_pattern_span,
-                ..
-            } = &pattern
-            {
-                build_option_present_capture_scope_and_pattern(
-                    match_context,
-                    *name,
-                    *binding_span,
-                    *capture_inner_type_id,
-                    *parsed_pattern_span,
-                    string_table,
-                    path_fork,
-                )?
-            } else {
-                (match_context.clone(), pattern)
-            };
 
             (
                 DeferredArmPattern::Ready(pattern),
@@ -590,7 +740,7 @@ fn option_pattern_constructor_like(token_stream: &AstCursor) -> bool {
 /// - No capture name reuses a visible value name or visible declaration (Moth no-shadowing rule).
 fn build_arm_scope_with_choice_captures(
     match_context: &ScopeContext,
-    parsed_pattern: ParsedChoicePattern,
+    parsed_pattern: ParsedCustomPattern,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> MatchHeaderResult<(ScopeContext, MatchPattern)> {
@@ -623,7 +773,11 @@ fn build_arm_scope_with_choice_captures(
             id: binding_path,
             type_id: capture.type_id,
             type_syntax: None,
-            value_mode: ValueMode::ImmutableOwned,
+            value_mode: if capture.mutable {
+                ValueMode::MutableReference
+            } else {
+                ValueMode::ImmutableReference
+            },
             value: DeclarationValue::Absent,
             binding_span: capture.binding_span,
             config_contract: None,
@@ -631,8 +785,9 @@ fn build_arm_scope_with_choice_captures(
 
         let declaration_span = declaration.binding_span;
         arm_scope.add_var(declaration, declaration_span, path_fork);
-        captures.push(ChoicePayloadCapture {
-            field_index: capture.field_index,
+        captures.push(CustomCapture {
+            selector: capture.selector,
+            mutable: capture.mutable,
             type_id: capture.type_id,
             binding_path,
             span: capture.span,
@@ -642,7 +797,7 @@ fn build_arm_scope_with_choice_captures(
 
     Ok((
         arm_scope,
-        MatchPattern::ChoiceVariant {
+        MatchPattern::Custom {
             nominal_path: parsed_pattern.nominal_path,
             tag: parsed_pattern.tag,
             captures,
@@ -676,7 +831,7 @@ pub(crate) fn retained_match_subject(
                 Some(type_id) => MatchSubject::Known(type_id),
                 None => {
                     let state = scope_context.numeric_state();
-                    declared_choice_subject(&state, environment, shape)
+                    declared_custom_subject(&state, environment, shape)
                         .map(MatchSubject::PendingChoice)
                         .or_else(|| {
                             optional_subject_inner(&state, shape)
@@ -697,7 +852,7 @@ pub(crate) fn retained_match_subject(
 /// WHY: the instance's type arguments are selected at body completion, but the variant set and
 ///      the authored capture names are already fixed by the declared owner.
 fn parse_pending_choice_pattern_header(
-    declared: DeclaredChoiceSubject,
+    declared: DeclaredCustomSubject,
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -705,7 +860,6 @@ fn parse_pending_choice_pattern_header(
     path_fork: &mut PathInternerFork,
 ) -> MatchHeaderResult<ParsedMatchPatternHeader> {
     let type_environment = type_interner.environment();
-    let variants = choice_variants_for_type(declared.declared_type_id, type_environment);
     let nominal_path = type_environment
         .nominal_path(declared.declared_type_id)
         .cloned()
@@ -716,15 +870,20 @@ fn parse_pending_choice_pattern_header(
             )
         })?;
 
-    let parsed = parse_choice_variant_pattern(
+    let parsed = parse_custom_pattern(
         token_stream,
         match_context,
         &nominal_path,
-        &variants,
+        type_environment
+            .variants_for(declared.declared_type_id)
+            .unwrap_or_default(),
+        type_environment
+            .fields_for(declared.declared_type_id)
+            .unwrap_or_default(),
         string_table,
         path_fork,
     )?;
-    let matched_choice_variant = Some(parsed.variant);
+    let matched_choice_variant = parsed.variant;
     let pattern_span = parsed.span;
     let (arm_scope, pending) = build_pending_choice_arm_scope(
         match_context,
@@ -754,8 +913,8 @@ fn parse_pending_choice_pattern_header(
 /// - No capture name reuses a visible value name or visible declaration (Moth no-shadowing rule).
 fn build_pending_choice_arm_scope(
     match_context: &ScopeContext,
-    subject: DeclaredChoiceSubject,
-    parsed_pattern: ParsedChoicePattern,
+    subject: DeclaredCustomSubject,
+    parsed_pattern: ParsedCustomPattern,
     type_interner: &mut AstTypeInterner<'_>,
     string_table: &StringTable,
     path_fork: &mut PathInternerFork,
@@ -786,12 +945,11 @@ fn build_pending_choice_arm_scope(
 
         let shape = {
             let mut numeric_state = match_context.numeric_state_mut();
-            declared_choice_payload_shape(
+            declared_capture_shape(
                 &mut numeric_state,
                 type_interner.environment_mut_for_derived_types(),
                 subject,
-                parsed_pattern.tag,
-                capture.field_index,
+                capture.type_id,
                 capture.span,
             )?
         };
@@ -801,13 +959,18 @@ fn build_pending_choice_arm_scope(
                 path: binding_path,
                 span: capture.binding_span,
                 binding_span: capture.binding_span,
-                value_mode: ValueMode::ImmutableOwned,
-                mutable: false,
+                value_mode: if capture.mutable {
+                    ValueMode::MutableReference
+                } else {
+                    ValueMode::ImmutableReference
+                },
+                mutable: capture.mutable,
             },
             shape,
         )?;
         captures.push(PendingChoiceCapture {
-            field_index: capture.field_index,
+            selector: capture.selector,
+            mutable: capture.mutable,
             binding_path,
             span: capture.span,
             binding_span: capture.binding_span,
@@ -954,8 +1117,12 @@ fn build_pending_option_capture_scope(
             path: binding_path,
             span: binding.binding_span,
             binding_span: binding.binding_span,
-            value_mode: ValueMode::ImmutableOwned,
-            mutable: false,
+            value_mode: if binding.mutable {
+                ValueMode::MutableReference
+            } else {
+                ValueMode::ImmutableReference
+            },
+            mutable: binding.mutable,
         },
         inner,
     )?;
@@ -963,54 +1130,10 @@ fn build_pending_option_capture_scope(
     Ok((
         arm_scope,
         PendingOptionCapture {
-            name: binding.name,
             binding_path,
+            mutable: binding.mutable,
             span: binding.span,
             binding_span: binding.binding_span,
         },
     ))
-}
-
-/// Fetch choice variants for a type, converting environment definitions into
-/// AST-facing `ChoiceVariant` shapes.
-///
-/// WHAT: queries `TypeEnvironment` for variant metadata and maps payload
-/// definitions into the local `ChoiceVariant` / `ChoiceVariantPayload` types.
-/// WHY: match parsing needs AST-level variant info (names, field types, locations)
-/// to validate choice arms, but it must not depend on the internal `TypeEnvironment`
-/// representation beyond this boundary.
-fn choice_variants_for_type(type_id: TypeId, env: &TypeEnvironment) -> Vec<ChoiceVariant> {
-    env.variants_for(type_id)
-        .map(|variants| {
-            variants
-                .iter()
-                .map(|variant| ChoiceVariant {
-                    id: variant.name,
-                    payload: convert_choice_payload(&variant.payload),
-                    span: variant.span,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn convert_choice_payload(payload: &[FieldDefinition]) -> ChoiceVariantPayload {
-    if payload.is_empty() {
-        ChoiceVariantPayload::Unit
-    } else {
-        ChoiceVariantPayload::Record {
-            fields: payload
-                .iter()
-                .map(|field| Declaration {
-                    id: field.name,
-                    type_id: field.type_id,
-                    type_syntax: None,
-                    value_mode: ValueMode::ImmutableOwned,
-                    value: DeclarationValue::Absent,
-                    binding_span: field.span,
-                    config_contract: None,
-                })
-                .collect(),
-        }
-    }
 }

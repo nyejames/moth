@@ -1,0 +1,3 @@
+Event = (: Open = (id I32))
+value = Event::Open(2)
+if value is Open |~id| { ~id = 3 }

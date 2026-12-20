@@ -4,7 +4,7 @@ Wire = ( label String )
 
 render_route {route Route  -> String:
     if route {
-        case Route::Open(line): return line.label
+        case Route::Open |line|: return line.label
         case Closed: return "closed"
     }
 }

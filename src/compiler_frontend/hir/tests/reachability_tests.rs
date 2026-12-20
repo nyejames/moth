@@ -1343,7 +1343,6 @@ fn block(id: BlockId, statements: Vec<HirStatement>, terminator: HirTerminator) 
 fn match_arm(body: BlockId) -> HirMatchArm {
     HirMatchArm {
         pattern: HirPattern::Wildcard,
-        guard: None,
         body,
     }
 }
@@ -1592,7 +1591,7 @@ fn reachability_collects_runtime_casts_in_assignment_place_indexes() {
 }
 
 #[test]
-fn reachability_collects_runtime_casts_in_match_guards() {
+fn reachability_collects_runtime_casts_in_cfg_guards() {
     let module = hir_module(
         FunctionId(0),
         vec![function(FunctionId(0), BlockId(0))],
@@ -1600,13 +1599,10 @@ fn reachability_collects_runtime_casts_in_match_guards() {
             block(
                 BlockId(0),
                 vec![],
-                HirTerminator::Match {
-                    scrutinee: bool_expression(10),
-                    arms: vec![HirMatchArm {
-                        pattern: HirPattern::Wildcard,
-                        guard: Some(cast_expression(10)),
-                        body: BlockId(1),
-                    }],
+                HirTerminator::If {
+                    condition: cast_expression(10),
+                    then_block: BlockId(1),
+                    else_block: BlockId(1),
                 },
             ),
             block(
@@ -1641,7 +1637,6 @@ fn reachability_collects_runtime_casts_in_match_pattern_values() {
                     arms: vec![
                         HirMatchArm {
                             pattern: HirPattern::Literal(cast_expression(10)),
-                            guard: None,
                             body: BlockId(1),
                         },
                         HirMatchArm {
@@ -1649,7 +1644,6 @@ fn reachability_collects_runtime_casts_in_match_pattern_values() {
                                 op: HirRelationalPatternOp::GreaterThan,
                                 value: cast_expression(10),
                             },
-                            guard: None,
                             body: BlockId(1),
                         },
                     ],

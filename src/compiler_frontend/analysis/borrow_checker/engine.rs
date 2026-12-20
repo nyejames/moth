@@ -1817,6 +1817,7 @@ impl<'a> BorrowChecker<'a> {
             }
             if let Some(mut value) = payload {
                 value.remap_allocations(remap);
+                value.remap_wrappers(|slot| slot.retired(retires));
                 let readonly = value.readonly();
                 let explicit_allocation = value.alternatives.is_empty() || !value.values.is_empty();
                 let store = TypedStore::receive_result(

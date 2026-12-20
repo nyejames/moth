@@ -6,16 +6,17 @@
 
 use super::OracleLimitReason;
 use super::state::{
-    CapabilityEndReason, CapabilitySource, OracleState, RuntimeAccessTarget, RuntimeCapability,
-    RuntimeCapabilityId,
+    CapabilityEndReason, CapabilitySource, OracleState, PlaceIndex, RuntimeAccessTarget,
+    RuntimeCapability, RuntimeCapabilityId,
 };
 use super::traces::{RuntimeConflictWitness, TraceEntry};
 use crate::compiler_frontend::analysis::borrow_checker::problem::{
-    AccessKind, BorrowProblem, EventKind, Place, PlaceId, ProjectionElem,
+    AccessKind, BorrowProblem, CallResultProvenance, Event, EventKind, OriginKind, Place, PlaceId,
+    ProjectionElem, RebindValue, TerminatorEventKind, UseKind,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
 // The independent static-origin and shared structural overlap lanes stay distinct at boracle/relations.rs:237 and problem/places.rs:64.
@@ -82,6 +83,9 @@ pub(crate) fn exercise_capabilities(
                             event_index, capability_id
                         ),
                     ));
+                }
+                Some(CapabilityEndReason::LoanKill) if !covered_through_surviving_holder => {
+                    continue;
                 }
                 Some(CapabilityEndReason::LoanKill)
                     if has_later_covering_capability(
@@ -226,7 +230,33 @@ pub(crate) fn dynamic_targets_overlap(
             continue;
         }
         return match (left_element, right_element) {
+            (
+                ProjectionElem::Discriminant | ProjectionElem::Selection,
+                ProjectionElem::Field(_) | ProjectionElem::Payload { .. },
+            )
+            | (
+                ProjectionElem::Field(_) | ProjectionElem::Payload { .. },
+                ProjectionElem::Discriminant | ProjectionElem::Selection,
+            )
+            | (ProjectionElem::Discriminant, ProjectionElem::Selection)
+            | (ProjectionElem::Selection, ProjectionElem::Discriminant) => DynamicOverlap::Disjoint,
             (ProjectionElem::Field(left), ProjectionElem::Field(right)) if left != right => {
+                DynamicOverlap::Disjoint
+            }
+            (ProjectionElem::Field(_), ProjectionElem::Payload { .. })
+            | (ProjectionElem::Payload { .. }, ProjectionElem::Field(_)) => {
+                DynamicOverlap::Disjoint
+            }
+            (
+                ProjectionElem::Payload {
+                    variant: left_variant,
+                    field: left_field,
+                },
+                ProjectionElem::Payload {
+                    variant: right_variant,
+                    field: right_field,
+                },
+            ) if left_variant == right_variant && left_field != right_field => {
                 DynamicOverlap::Disjoint
             }
             (ProjectionElem::FixedIndex(left), ProjectionElem::FixedIndex(right))
@@ -263,6 +293,7 @@ pub(crate) fn find_interval_conflict(
                 {
                     continue;
                 }
+                let selection = selection_place(problem, capability);
                 if let Some(witness) = check_overlap(
                     entry,
                     access.kind,
@@ -270,11 +301,23 @@ pub(crate) fn find_interval_conflict(
                     id,
                     capability,
                     &mut undecidable,
-                    (reservation || access.reservation)
+                    ((reservation || access.reservation)
                         && capability
                             .holders
                             .iter()
-                            .any(|&holder| whole_prefix(problem, access.place, holder)),
+                            .any(|&holder| whole_prefix(problem, access.place, holder)))
+                        || selection
+                            .is_some_and(|place| selection_prefix(problem, access.place, place))
+                        || selection.is_some()
+                            && access.target.path.is_empty()
+                            && capability.path.is_empty()
+                            && access.ancestor_nodes.contains(&capability.target)
+                        || capture_subject_replaced(
+                            problem,
+                            capability,
+                            access.place,
+                            &access.target,
+                        ),
                 ) {
                     return Ok(Some(witness));
                 }
@@ -342,8 +385,8 @@ pub(crate) fn find_interval_conflict(
                 }
             }
         }
-        for &id in &entry.activations {
-            let activated = &capabilities[&id];
+        for &activated_id in &entry.activations {
+            let activated = &capabilities[&activated_id];
             let target = activated.target();
             for (&id, capability) in capabilities {
                 if capability.kind != AccessKind::Shared
@@ -359,12 +402,20 @@ pub(crate) fn find_interval_conflict(
                     id,
                     capability,
                     &mut undecidable,
-                    activated.holders.iter().any(|&whole| {
-                        capability
-                            .holders
-                            .iter()
-                            .any(|&holder| whole_prefix(problem, whole, holder))
-                    }),
+                    (selection_place(problem, capability).is_some()
+                        && target.path.is_empty()
+                        && capability.path.is_empty()
+                        && entry
+                            .activation_ancestors
+                            .get(&activated_id)
+                            .is_some_and(|ancestors| ancestors.contains(&capability.target)))
+                        || activated.holders.iter().any(|&whole| {
+                            capture_subject_replaced(problem, capability, whole, &target)
+                                || capability
+                                    .holders
+                                    .iter()
+                                    .any(|&holder| whole_prefix(problem, whole, holder))
+                        }),
                 ) {
                     return Ok(Some(witness));
                 }
@@ -375,6 +426,174 @@ pub(crate) fn find_interval_conflict(
         Some(reason) => Err(reason),
         None => Ok(None),
     }
+}
+
+/// Carry capture validity with each concrete capability, not with a static local name.
+/// The completed trace can then retain it after an ancestor holder has left scope.
+pub(super) fn propagate_capture_subjects(
+    problem: &BorrowProblem,
+    place_index: &PlaceIndex,
+    state: &mut OracleState,
+    event: &Event,
+    event_index: usize,
+    max_dynamic_generations: usize,
+) -> Result<Result<(), OracleLimitReason>, InfrastructureFailure> {
+    let mut updates = Vec::new();
+    for (&id, capability) in &state.capabilities {
+        if capability.issue_index != event_index {
+            continue;
+        }
+        let mut subjects = BTreeSet::new();
+        for holder in &capability.holders {
+            let binding = problem.places()[holder.index()].root;
+            subjects.extend(problem.bindings()[binding.index()].pattern_capture_subject);
+        }
+        let direct_subjects = subjects.clone();
+        let mut targets = Vec::new();
+        let sources: Vec<PlaceId> = match &event.kind {
+            EventKind::Alias { source, .. }
+            | EventKind::AliasFromPlace { source, .. }
+            | EventKind::ExclusiveAlias { source, .. }
+            | EventKind::ExclusiveAliasFromPlace { source, .. }
+            | EventKind::Projection { source, .. }
+            | EventKind::Rebind {
+                value: RebindValue::AliasFromPlace(source),
+                ..
+            } => vec![*source],
+            EventKind::Aggregate {
+                destination,
+                fields,
+                ..
+            } => fields
+                .iter()
+                .filter(|field| {
+                    let holder = place_index
+                        .projected_place(problem, destination.place(), field.projection)
+                        .unwrap_or(destination.place());
+                    capability.holders.contains(&holder)
+                })
+                .map(|field| field.source)
+                .collect(),
+            EventKind::Terminator {
+                kind: TerminatorEventKind::Jump { arguments, .. },
+            } => arguments
+                .iter()
+                .filter(|argument| capability.holders.contains(&argument.destination.place()))
+                .map(|argument| argument.source)
+                .collect(),
+            EventKind::CallEffect(effect) => effect
+                .results
+                .iter()
+                .filter(|result| capability.holders.contains(&result.destination.place()))
+                .flat_map(
+                    |result| match &problem.origins()[result.origin.index()].kind {
+                        OriginKind::CallResult {
+                            provenance: CallResultProvenance::AliasParams(indices),
+                            ..
+                        } => indices
+                            .iter()
+                            .filter_map(|index| effect.arguments.get(*index))
+                            .map(|argument| argument.place)
+                            .collect::<Vec<_>>(),
+                        _ => Vec::new(),
+                    },
+                )
+                .collect(),
+            EventKind::CallArgument { argument, .. } => vec![argument.place],
+            _ => Vec::new(),
+        };
+        for parent in state.capabilities.values() {
+            if parent.issue_index >= event_index
+                || parent.explicit_end.is_some_and(|end| end < event_index)
+            {
+                continue;
+            }
+            if parent.holders.iter().any(|holder| {
+                if parent.retired_holders.contains(holder)
+                    && parent.explicit_end != Some(event_index)
+                {
+                    return false;
+                }
+                sources.iter().any(|source| {
+                    let holder = &problem.places()[holder.index()];
+                    let source = &problem.places()[source.index()];
+                    holder.root == source.root
+                        && source.projections.starts_with(&holder.projections)
+                })
+            }) {
+                subjects.extend(parent.capture_subjects.iter().copied());
+                for target in &parent.capture_targets {
+                    if !targets.contains(target) {
+                        targets.push(target.clone());
+                    }
+                }
+            }
+        }
+        updates.push((id, subjects, direct_subjects, targets));
+    }
+    for (id, subjects, direct_subjects, mut targets) in updates {
+        for subject in direct_subjects {
+            let resolved = match state.resolve_place(
+                problem,
+                place_index,
+                subject,
+                max_dynamic_generations,
+            )? {
+                Ok(Some(resolved)) => resolved,
+                Ok(None) => {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::BorrowChecking,
+                        "capture subject is unavailable when its capability is issued",
+                    ));
+                }
+                Err(reason) => return Ok(Err(reason)),
+            };
+            if !targets.contains(&resolved.target) {
+                targets.push(resolved.target);
+            }
+        }
+        if let Some(capability) = state.capabilities.get_mut(&id) {
+            capability.capture_subjects = subjects;
+            capability.capture_targets = targets;
+        }
+    }
+    Ok(Ok(()))
+}
+
+pub(super) fn capture_subject_replaced(
+    problem: &BorrowProblem,
+    capability: &RuntimeCapability,
+    access: PlaceId,
+    target: &RuntimeAccessTarget,
+) -> bool {
+    let access = &problem.places()[access.index()];
+    capability.capture_targets.contains(target)
+        || capability.capture_subjects.iter().any(|subject| {
+            let subject = &problem.places()[subject.index()];
+            access.root == subject.root && subject.projections.starts_with(&access.projections)
+        })
+}
+
+pub(super) fn selection_place(
+    problem: &BorrowProblem,
+    capability: &RuntimeCapability,
+) -> Option<PlaceId> {
+    let CapabilitySource::Loan(id) = capability.source else {
+        return None;
+    };
+    let loan = &problem.loans()[id.index()];
+    loan.uses
+        .iter()
+        .any(|use_id| problem.uses()[use_id.index()].kind == UseKind::SelectionObservation)
+        .then_some(loan.place)
+}
+
+fn selection_prefix(problem: &BorrowProblem, access: PlaceId, selection: PlaceId) -> bool {
+    let access = &problem.places()[access.index()];
+    let selection = &problem.places()[selection.index()];
+    access.root == selection.root
+        && access.projections.len() < selection.projections.len()
+        && selection.projections.starts_with(&access.projections)
 }
 
 fn whole_prefix(problem: &BorrowProblem, left: PlaceId, right: PlaceId) -> bool {

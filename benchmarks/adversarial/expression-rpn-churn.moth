@@ -44,7 +44,7 @@ eval_tokens {tokens [Token]  -> F64:
     stack ~[F64] = []
     loop tokens |token| {
         if token.kind {
-            case Push(value):
+            case Push |value|:
                 ~stack.push(value)
             case Add:
                 apply_binary(~stack, "add")

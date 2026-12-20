@@ -2,9 +2,13 @@
 
 use super::support::*;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
-use crate::compiler_frontend::datatypes::definitions::CustomVariantDefinition;
+use crate::compiler_frontend::datatypes::definitions::{
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::hir::blocks::HirBlock;
+use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{
     HirExpressionKind, HirVariantCarrier, HirVariantField, ValueKind,
 };
@@ -13,7 +17,7 @@ use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, LocalId, RegionId,
 };
 use crate::compiler_frontend::hir::module::{
-    HirChoiceCommonField, HirChoiceField, HirChoiceVariant, HirModule,
+    HirChoice, HirChoiceCommonField, HirChoiceField, HirChoiceVariant,
 };
 use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern, HirRelationalPatternOp};
@@ -24,35 +28,50 @@ use crate::compiler_frontend::hir::terminators::HirTerminator;
 // Choice lowering contract tests [choice]
 // ---------------------------------------------------------------------------
 
-fn configure_choice_layout(
-    module: &mut HirModule,
-    string_table: &mut StringTable,
-    type_environment: &mut TypeEnvironment,
-    choice_type: crate::compiler_frontend::datatypes::ids::TypeId,
-) {
-    module.choices[0].frontend_type_id = choice_type;
-    module.choices[0].variants = ["zero", "one", "two"]
+fn choice_layout(
+    paths: &mut PathInternerFork,
+    strings: &mut StringTable,
+    env: &mut TypeEnvironment,
+    common_fields: Vec<HirChoiceCommonField>,
+    payload: Vec<HirChoiceField>,
+) -> HirChoice {
+    let path = paths
+        .try_intern_portable_path("Status", strings)
+        .expect("choice path");
+    let mut variants: Vec<_> = ["zero", "one", "two"]
         .into_iter()
         .map(|name| HirChoiceVariant {
-            name: string_table.intern(name),
+            name: strings.intern(name),
             fields: vec![],
         })
         .collect();
-    type_environment.update_nominal_members(
-        choice_type,
-        Box::new([]),
-        module.choices[0]
-            .variants
+    variants[0].fields = payload;
+    let mut field = |name, type_id| FieldDefinition {
+        name: paths.try_intern_child(path, name).expect("field path"),
+        type_id,
+        span: None,
+    };
+    let (_, frontend_type_id) = env.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path,
+        generic_parameters: None,
+        fields: common_fields.iter().map(|f| field(f.name, f.ty)).collect(),
+        variants: variants
             .iter()
             .enumerate()
             .map(|(tag, variant)| CustomVariantDefinition {
                 name: variant.name,
                 tag,
-                payload: Box::new([]),
+                payload: variant.fields.iter().map(|f| field(f.name, f.ty)).collect(),
                 span: None,
             })
             .collect(),
-    );
+    });
+    HirChoice {
+        frontend_type_id,
+        common_fields,
+        variants,
+    }
 }
 
 fn choice_construct(
@@ -84,16 +103,31 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
     let (mut types_env, types) = build_type_environment();
     let region = RegionId(0);
     let names = ["tag", "value", "__proto__"].map(|name| strings.intern(name));
-    let values =
-        [10, 20, 30].map(|value| i32_expression(value, types.i32, region, &mut expressions));
-    // HIR retains authored order even when a payload argument precedes common arguments.
-    let fields = [2, 0, 1]
-        .into_iter()
-        .map(|index| HirVariantField {
-            name: Some(names[index]),
-            value: values[index],
-        })
-        .collect::<Vec<_>>();
+    let layout = choice_layout(
+        &mut paths,
+        &mut strings,
+        &mut types_env,
+        vec![
+            HirChoiceCommonField {
+                id: FieldId(0),
+                name: names[0],
+                ty: types.i32,
+            },
+            HirChoiceCommonField {
+                id: FieldId(1),
+                name: names[1],
+                ty: types.i32,
+            },
+        ],
+        vec![HirChoiceField {
+            name: names[2],
+            ty: types.i32,
+        }],
+    );
+    let fields = [0, 1, 2].map(|index| HirVariantField {
+        name: Some(names[index]),
+        value: i32_expression([10, 20, 30][index], types.i32, region, &mut expressions),
+    });
     let construct = expression(
         HirExpressionKind::VariantConstruct {
             carrier: HirVariantCarrier::Choice {
@@ -102,7 +136,7 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
             variant_index: 0,
             fields: append_variant_fields(&fields, &mut expressions),
         },
-        types.choice_unit,
+        layout.frontend_type_id,
         region,
         ValueKind::RValue,
         &mut expressions,
@@ -119,12 +153,44 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
     );
     let choice_read = expression(
         HirExpressionKind::Load(HirPlace::local(LocalId(0))),
-        types.choice_unit,
+        layout.frontend_type_id,
         region,
         ValueKind::RValue,
         &mut expressions,
     );
+    let payload_place = HirPlace::local(LocalId(0))
+        .with_projection(
+            HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 0,
+                field: 0,
+            },
+            &mut expressions,
+            None,
+        )
+        .expect("payload projection fits");
     let payload = expression(
+        HirExpressionKind::Load(payload_place),
+        types.i32,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let initial_payload = expression(
+        HirExpressionKind::Load(HirPlace::local(LocalId(2))),
+        types.i32,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let payload_alias = expression(
+        HirExpressionKind::Load(payload_place),
+        types.i32,
+        region,
+        ValueKind::Place,
+        &mut expressions,
+    );
+    let payload_get = expression(
         HirExpressionKind::VariantPayloadGet {
             carrier: HirVariantCarrier::Choice {
                 choice_id: ChoiceId(0),
@@ -150,14 +216,26 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         &mut expressions,
     );
     let updated = i32_expression(42, types.i32, region, &mut expressions);
+    let payload_updated = i32_expression(43, types.i32, region, &mut expressions);
     let returns = append_values(
-        &[common_read, payload, equal, choice_read],
+        &[
+            common_read,
+            payload,
+            equal,
+            choice_read,
+            payload_get,
+            initial_payload,
+        ],
         &mut expressions,
     );
     let block = HirBlock {
         id: BlockId(0),
         region,
-        locals: vec![local(0, types.choice_unit, region)],
+        locals: vec![
+            local(0, layout.frontend_type_id, region),
+            local(1, types.i32, region),
+            local(2, types.i32, region),
+        ],
         statements: vec![
             statement(
                 1,
@@ -173,6 +251,27 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
                     value: updated,
                 },
             ),
+            statement(
+                3,
+                HirStatementKind::Write {
+                    target: HirWriteTarget::DefineLocal(LocalId(2)),
+                    value: payload,
+                },
+            ),
+            statement(
+                4,
+                HirStatementKind::Write {
+                    target: HirWriteTarget::DefineLocal(LocalId(1)),
+                    value: payload_alias,
+                },
+            ),
+            statement(
+                5,
+                HirStatementKind::Write {
+                    target: HirWriteTarget::AssignPlace(HirPlace::local(LocalId(1))),
+                    value: payload_updated,
+                },
+            ),
         ],
         terminator: HirTerminator::Return(returns),
     };
@@ -181,7 +280,14 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         entry: BlockId(0),
         params: vec![],
         return_contract: HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
-            vec![types.i32, types.i32, types.boolean, types.choice_unit],
+            vec![
+                types.i32,
+                types.i32,
+                types.boolean,
+                layout.frontend_type_id,
+                types.i32,
+                types.i32,
+            ],
             None,
         )),
     };
@@ -192,33 +298,26 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         "main",
         vec![block],
         function,
-        &[(LocalId(0), "choice")],
+        &[
+            (LocalId(0), "choice"),
+            (LocalId(1), "payload_alias"),
+            (LocalId(2), "initial_payload"),
+        ],
     );
-    configure_choice_layout(&mut module, &mut strings, &mut types_env, types.choice_unit);
-    module.choices[0].common_fields = vec![
-        HirChoiceCommonField {
-            id: FieldId(0),
-            name: names[0],
-            ty: types.i32,
-        },
-        HirChoiceCommonField {
-            id: FieldId(1),
-            name: names[1],
-            ty: types.i32,
-        },
-    ];
-    module.choices[0].variants[0].fields = vec![HirChoiceField {
-        name: names[2],
-        ty: types.i32,
-    }];
-    for (index, name) in ["tag", "value"].into_iter().enumerate() {
-        let path = paths
-            .try_intern_portable_path(name, &mut strings)
-            .expect("path fits");
-        module
-            .side_table
-            .bind_field_name(FieldId(index as u32), path);
+    for (field, canonical) in layout
+        .common_fields
+        .iter()
+        .zip(types_env.fields_for(layout.frontend_type_id).unwrap())
+    {
+        module.side_table.bind_field_name(field.id, canonical.name);
     }
+    module.choices.push(layout);
+    crate::compiler_frontend::hir::validate_hir_module(
+        &module,
+        &types_env,
+        &crate::compiler_frontend::external_packages::ExternalPackageRegistry::new(),
+    )
+    .expect("mixed choice must match its canonical layout");
     for pretty in [true, false] {
         let mut config = default_config();
         config.pretty = pretty;
@@ -236,11 +335,11 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         let key = crate::backends::js::js_expr::escape_js_string(&key);
         let script = format!(
             r#"{}
-const [common, payload, equal, original] = {}();
+const [common, payload, equal, original, payloadGet, initial] = {}();
 const copy = __moth_clone_value(original);
 const initiallyEqual = __moth_choice_eq(original, copy);
 copy[{}] = 99;
-console.log(common, payload, equal, initiallyEqual, __moth_choice_eq(original, copy), original[{}], copy[{}]);
+console.log(initial, common, payload, equal, initiallyEqual, __moth_choice_eq(original, copy), original[{}], copy[{}], payloadGet);
 const nested = {{ child: {{ inner: {{ tag: "some", value: {{ count: 4 }} }} }} }};
 const same = __moth_clone_value(nested);
 const nestedEqual = __moth_choice_eq(nested, same);
@@ -255,7 +354,7 @@ console.log(Object.hasOwn(specialCopy, "__proto__"), special["__proto__"].value,
         );
         assert_eq!(
             run_javascript(&script).trim(),
-            "42 30 true true false 30 99\ntrue false 4\ntrue 7 8"
+            "30 42 43 true true false 43 99 43\ntrue false 4\ntrue 7 8"
         );
     }
 }
@@ -344,17 +443,24 @@ fn choice_variant_construction_emits_tagged_carrier() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (mut type_environment, types) = build_type_environment();
+    let (mut type_environment, _) = build_type_environment();
+    let layout = choice_layout(
+        &mut path_fork,
+        &mut string_table,
+        &mut type_environment,
+        vec![],
+        vec![],
+    );
 
     let block = HirBlock {
         id: BlockId(0),
         region: RegionId(0),
-        locals: vec![local(0, types.choice_unit, RegionId(0))],
+        locals: vec![local(0, layout.frontend_type_id, RegionId(0))],
         statements: vec![statement(
             1,
             HirStatementKind::Write {
                 target: HirWriteTarget::DefineLocal(LocalId(0)),
-                value: choice_construct(2, types.choice_unit, RegionId(0), &mut expressions),
+                value: choice_construct(2, layout.frontend_type_id, RegionId(0), &mut expressions),
             },
         )],
         terminator: HirTerminator::Return(HirValueRange::empty()),
@@ -379,12 +485,7 @@ fn choice_variant_construction_emits_tagged_carrier() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(
-        &mut module,
-        &mut string_table,
-        &mut type_environment,
-        types.choice_unit,
-    );
+    module.choices.push(layout);
 
     let output = lower_hir_to_js(
         &module,
@@ -410,24 +511,36 @@ fn choice_match_lowers_to_structured_if_with_choice_tags() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (mut type_environment, types) = build_type_environment();
+    let (mut type_environment, _) = build_type_environment();
+    let layout = choice_layout(
+        &mut path_fork,
+        &mut string_table,
+        &mut type_environment,
+        vec![],
+        vec![],
+    );
 
     let blocks = vec![
         HirBlock {
             id: BlockId(0),
             region: RegionId(0),
-            locals: vec![local(0, types.choice_unit, RegionId(0))],
+            locals: vec![local(0, layout.frontend_type_id, RegionId(0))],
             statements: vec![statement(
                 1,
                 HirStatementKind::Write {
                     target: HirWriteTarget::DefineLocal(LocalId(0)),
-                    value: choice_construct(0, types.choice_unit, RegionId(0), &mut expressions),
+                    value: choice_construct(
+                        0,
+                        layout.frontend_type_id,
+                        RegionId(0),
+                        &mut expressions,
+                    ),
                 },
             )],
             terminator: HirTerminator::Match {
                 scrutinee: expression(
                     HirExpressionKind::Load(HirPlace::local(LocalId(0))),
-                    types.choice_unit,
+                    layout.frontend_type_id,
                     RegionId(0),
                     ValueKind::RValue,
                     &mut expressions,
@@ -435,17 +548,14 @@ fn choice_match_lowers_to_structured_if_with_choice_tags() {
                 arms: vec![
                     HirMatchArm {
                         pattern: choice_pattern(0),
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
                         pattern: choice_pattern(1),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
                         pattern: choice_pattern(2),
-                        guard: None,
                         body: BlockId(3),
                     },
                 ],
@@ -509,12 +619,7 @@ fn choice_match_lowers_to_structured_if_with_choice_tags() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(
-        &mut module,
-        &mut string_table,
-        &mut type_environment,
-        types.choice_unit,
-    );
+    module.choices.push(layout);
 
     let output = lower_hir_to_js(
         &module,
@@ -548,24 +653,36 @@ fn choice_match_with_wildcard_arm_emits_true_condition() {
     let mut expressions = HirExpressionStore::default();
     let mut path_fork = PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let (mut type_environment, types) = build_type_environment();
+    let (mut type_environment, _) = build_type_environment();
+    let layout = choice_layout(
+        &mut path_fork,
+        &mut string_table,
+        &mut type_environment,
+        vec![],
+        vec![],
+    );
 
     let blocks = vec![
         HirBlock {
             id: BlockId(0),
             region: RegionId(0),
-            locals: vec![local(0, types.choice_unit, RegionId(0))],
+            locals: vec![local(0, layout.frontend_type_id, RegionId(0))],
             statements: vec![statement(
                 1,
                 HirStatementKind::Write {
                     target: HirWriteTarget::DefineLocal(LocalId(0)),
-                    value: choice_construct(1, types.choice_unit, RegionId(0), &mut expressions),
+                    value: choice_construct(
+                        1,
+                        layout.frontend_type_id,
+                        RegionId(0),
+                        &mut expressions,
+                    ),
                 },
             )],
             terminator: HirTerminator::Match {
                 scrutinee: expression(
                     HirExpressionKind::Load(HirPlace::local(LocalId(0))),
-                    types.choice_unit,
+                    layout.frontend_type_id,
                     RegionId(0),
                     ValueKind::RValue,
                     &mut expressions,
@@ -573,12 +690,10 @@ fn choice_match_with_wildcard_arm_emits_true_condition() {
                 arms: vec![
                     HirMatchArm {
                         pattern: choice_pattern(0),
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(2),
                     },
                 ],
@@ -632,12 +747,7 @@ fn choice_match_with_wildcard_arm_emits_true_condition() {
         function,
         &[(LocalId(0), "status")],
     );
-    configure_choice_layout(
-        &mut module,
-        &mut string_table,
-        &mut type_environment,
-        types.choice_unit,
-    );
+    module.choices.push(layout);
 
     let output = lower_hir_to_js(
         &module,
@@ -697,7 +807,6 @@ fn relational_match_patterns_emit_correct_js_operators() {
                             op: HirRelationalPatternOp::LessThan,
                             value: i32_expression(10, types.i32, RegionId(0), &mut expressions),
                         },
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
@@ -705,7 +814,6 @@ fn relational_match_patterns_emit_correct_js_operators() {
                             op: HirRelationalPatternOp::LessThanOrEqual,
                             value: i32_expression(20, types.i32, RegionId(0), &mut expressions),
                         },
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
@@ -713,7 +821,6 @@ fn relational_match_patterns_emit_correct_js_operators() {
                             op: HirRelationalPatternOp::GreaterThan,
                             value: i32_expression(30, types.i32, RegionId(0), &mut expressions),
                         },
-                        guard: None,
                         body: BlockId(3),
                     },
                     HirMatchArm {
@@ -721,7 +828,6 @@ fn relational_match_patterns_emit_correct_js_operators() {
                             op: HirRelationalPatternOp::GreaterThanOrEqual,
                             value: i32_expression(40, types.i32, RegionId(0), &mut expressions),
                         },
-                        guard: None,
                         body: BlockId(4),
                     },
                 ],
