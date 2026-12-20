@@ -16,8 +16,9 @@ use super::support::{
 fn single_box_schema(number_type: SchemaType) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", number_type)],
         },
     )])
@@ -404,8 +405,9 @@ fn uint_width_identity_fixture() -> ParityFixture {
         "UintPair = ( narrow U32, wide U64 )\n",
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "UintPair".into(),
+            SchemaType::Custom {
+                name: Some("UintPair".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required("narrow", SchemaType::U32),
                     Field::required("wide", SchemaType::U64),
@@ -438,8 +440,9 @@ fn fixed_width_identity_fixture() -> ParityFixture {
         "FixedSet = ( signed I32, wide U64, octet Byte )\n",
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "FixedSet".into(),
+            SchemaType::Custom {
+                name: Some("FixedSet".into()),
+                variants: Vec::new(),
                 fields,
             },
         )]),
@@ -466,8 +469,9 @@ fn signed_width_identity_fixture() -> ParityFixture {
         "IntPair = ( first I32, second I64 )\n",
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "IntPair".into(),
+            SchemaType::Custom {
+                name: Some("IntPair".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required("first", SchemaType::I32),
                     Field::required("second", SchemaType::I64),

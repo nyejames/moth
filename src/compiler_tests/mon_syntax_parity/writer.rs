@@ -115,8 +115,9 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
 fn qualified_writer_input_is_checked_before_qualifier_omission() {
     let _guard = lock_counter_test();
 
-    let point_type = SchemaType::Struct {
-        name: "Point".into(),
+    let point_type = SchemaType::Custom {
+        name: Some("Point".into()),
+        variants: Vec::new(),
         fields: vec![Field::required("x", SchemaType::I32)],
     };
     let point_schema = Schema::record(vec![Field::required("point", point_type)]);
@@ -170,8 +171,9 @@ fn qualified_writer_input_is_checked_before_qualifier_omission() {
         MonExpectation::Accept(decoded_point),
     ));
 
-    let choice_type = SchemaType::Choice {
-        name: "Theme".into(),
+    let choice_type = SchemaType::Custom {
+        name: Some("Theme".into()),
+        fields: Vec::new(),
         variants: vec![Variant::unit("Ready")],
     };
     let choice_schema = Schema::record(vec![Field::required("state", choice_type.clone())]);

@@ -18,8 +18,9 @@ use super::support::{
 fn box_schema(number_type: SchemaType) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", number_type)],
         },
     )])

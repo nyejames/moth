@@ -99,8 +99,9 @@ fn exact_int64_float32_and_dec2_source_values() {
         Schema::record(vec![
             Field::required(
                 "item",
-                SchemaType::Struct {
-                    name: "Holder".into(),
+                SchemaType::Custom {
+                    name: Some("Holder".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("price", SchemaType::Decimal { scale: 2 })],
                 },
             ),

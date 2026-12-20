@@ -27,8 +27,9 @@ fn box_declaration() -> &'static str {
 fn box_schema() -> Schema {
     Schema::record(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: box_fields(),
         },
     )])
@@ -163,12 +164,14 @@ fn nominal_fixtures() -> Vec<ParityFixture> {
             concat!("Child = ( code I32 )\n", "Parent = ( child Child )\n",),
             Schema::record(vec![Field::required(
                 "parent",
-                SchemaType::Struct {
-                    name: "Parent".into(),
+                SchemaType::Custom {
+                    name: Some("Parent".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required(
                         "child",
-                        SchemaType::Struct {
-                            name: "Child".into(),
+                        SchemaType::Custom {
+                            name: Some("Child".into()),
+                            variants: Vec::new(),
                             fields: vec![Field::required("code", SchemaType::I32)],
                         },
                     )],

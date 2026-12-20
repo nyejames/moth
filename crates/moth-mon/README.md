@@ -12,6 +12,10 @@ Programmatic values and defaults must match their schema variants without implic
 
 The codec depends only on `moth-lexical` within the workspace. Use `moth_mon` for independent Rust applications. Compiler clients may use the deliberate `moth::mon` convenience re-export with the same API and Rust types. Shared name rules reject reserved labels, qualifiers and schema names, including leading-underscore and ASCII-case variants.
 
+Use `SchemaType::Custom` for a named or anonymous receiver. With no variants it accepts record data. Otherwise select a variant, supplying common fields first and then that variant's fields. For example, `event = ::Resized(800)` can supply a required width and inherit a height of 720. Use `name: None` for receivers that allow only contextual constructors. Defaults apply on omission, never over an explicit `none`.
+
+This is a breaking change. Migrate brace-form sequences and maps to brackets once, preserving quoted text. Write `[]` for an empty sequence, `[=]` for an empty map and `""` for empty text. A document can carry an application-defined `format_version` field; the codec neither guesses a version nor accepts both grammars.
+
 The crate-level Rust documentation contains the complete, executable schema and round-trip example. Run it with `cargo test -p moth-mon --doc`.
 
 A text schema uses `SchemaType::String` and `Value::String`. A schema for a

@@ -32,8 +32,9 @@ fn theme_declaration() -> &'static str {
 fn theme_schema() -> Schema {
     Schema::record(vec![Field::required(
         "status",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: theme_variants(),
         },
     )])
@@ -261,6 +262,145 @@ fn choice_fixtures() -> Vec<ParityFixture> {
         .with_source_override(typed_source),
     );
 
+    let event_declarations = concat!(
+        "Event = (serial I32 = 7, detail = (height I32 = 720), ",
+        ": Changed = (width I32 = 1280, note String? = \"guest\"), Ready)\n",
+        "Holder = (event Event)\n",
+    );
+    let event_schema = || {
+        Schema::record(vec![Field::required(
+            "event",
+            SchemaType::Custom {
+                name: Some("Event".into()),
+                fields: vec![
+                    Field::with_default("serial", SchemaType::I32, Value::I32(7)),
+                    Field::with_default(
+                        "detail",
+                        SchemaType::Custom {
+                            name: None,
+                            fields: vec![Field::with_default(
+                                "height",
+                                SchemaType::I32,
+                                Value::I32(720),
+                            )],
+                            variants: Vec::new(),
+                        },
+                        Value::Record(vec![("height".into(), Value::I32(720))]),
+                    ),
+                ],
+                variants: vec![
+                    Variant::payload(
+                        "Changed",
+                        vec![
+                            Field::with_default("width", SchemaType::I32, Value::I32(1280)),
+                            Field::with_default(
+                                "note",
+                                SchemaType::Optional(Box::new(SchemaType::String)),
+                                Value::String("guest".into()),
+                            ),
+                        ],
+                    ),
+                    Variant::unit("Ready"),
+                ],
+            },
+        )])
+    };
+    for (name, literal, variant, fields) in [
+        (
+            "common_and_payload_defaults_with_explicit_none",
+            "event = Event::Changed(9, width = 4, note = none)",
+            "Changed",
+            vec![
+                ("serial".into(), Value::I32(9)),
+                (
+                    "detail".into(),
+                    Value::Record(vec![("height".into(), Value::I32(720))]),
+                ),
+                ("width".into(), Value::I32(4)),
+                ("note".into(), Value::None),
+            ],
+        ),
+        (
+            "omitted_common_and_payload_defaults",
+            "event = Event::Changed()",
+            "Changed",
+            vec![
+                ("serial".into(), Value::I32(7)),
+                (
+                    "detail".into(),
+                    Value::Record(vec![("height".into(), Value::I32(720))]),
+                ),
+                ("width".into(), Value::I32(1280)),
+                ("note".into(), Value::String("guest".into())),
+            ],
+        ),
+        (
+            "bare_variant_with_defaulted_common_fields",
+            "event = Event::Ready()",
+            "Ready",
+            vec![
+                ("serial".into(), Value::I32(7)),
+                (
+                    "detail".into(),
+                    Value::Record(vec![("height".into(), Value::I32(720))]),
+                ),
+            ],
+        ),
+    ] {
+        let mut case = fixture(
+            name,
+            literal,
+            event_declarations,
+            event_schema(),
+            SourceExpectation::Accept,
+            MonExpectation::Accept(Value::Record(vec![(
+                "event".into(),
+                Value::Choice {
+                    qualifier: Some("Event".into()),
+                    variant: variant.into(),
+                    fields,
+                },
+            )])),
+        )
+        .with_source_override(format!("{event_declarations}data = Holder({literal})\n"))
+        .with_source_nominal_type("", "Holder");
+        if variant == "Changed" {
+            case = case.with_source_optional("event.note");
+        }
+        fixtures.push(case);
+    }
+
+    let anonymous = "Holder = (status = (: Ready, Pair = (first I32, second I32)))\n";
+    let literal = "status = ::Pair(1, 2)";
+    fixtures.push(
+        fixture(
+            "anonymous_contextual_payload",
+            literal,
+            anonymous,
+            Schema::record(vec![Field::required(
+                "status",
+                SchemaType::Custom {
+                    name: None,
+                    fields: Vec::new(),
+                    variants: theme_variants(),
+                },
+            )]),
+            SourceExpectation::Accept,
+            MonExpectation::Accept(Value::Record(vec![(
+                "status".into(),
+                Value::Choice {
+                    qualifier: None,
+                    variant: "Pair".into(),
+                    fields: vec![
+                        ("first".into(), Value::I32(1)),
+                        ("second".into(), Value::I32(2)),
+                    ],
+                },
+            )])),
+        )
+        .with_source_override(format!("{anonymous}data = Holder({literal})\n"))
+        .with_source_nominal_type("", "Holder"),
+    );
     fixtures
 }
 

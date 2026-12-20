@@ -394,85 +394,85 @@ fn map_key_families_preserve_order_and_reject_duplicates_and_mismatches() {
         (
             SchemaType::String,
             [Value::String("b".into()), Value::String("a".into())],
-            r#"{"b" = 20, "a" = 10}"#,
-            r#"{"b" = 20, "\u{62}" = 10}"#,
+            r#"["b" = 20, "a" = 10]"#,
+            r#"["b" = 20, "\u{62}" = 10]"#,
             "b",
         ),
         (
             SchemaType::Bool,
             [Value::Bool(true), Value::Bool(false)],
-            "{true = 20, false = 10}",
-            "{true = 20, true = 10}",
+            "[true = 20, false = 10]",
+            "[true = 20, true = 10]",
             "true",
         ),
         (
             SchemaType::Char,
             [Value::Char('b'), Value::Char('a')],
-            "{'b' = 20, 'a' = 10}",
-            r#"{'b' = 20, '\u{62}' = 10}"#,
+            "['b' = 20, 'a' = 10]",
+            r#"['b' = 20, '\u{62}' = 10]"#,
             "b",
         ),
         (
             SchemaType::I8,
             [Value::I8(2), Value::I8(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::I16,
             [Value::I16(2), Value::I16(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::I32,
             [Value::I32(2), Value::I32(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::I64,
             [Value::I64(i64::MAX), Value::I64(i64::MIN)],
-            "{9223372036854775807 = 20, -9223372036854775808 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[9223372036854775807 = 20, -9223372036854775808 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::U8,
             [Value::U8(2), Value::U8(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::U16,
             [Value::U16(2), Value::U16(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::U32,
             [Value::U32(2), Value::U32(1)],
-            "{2 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[2 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::U64,
             [Value::U64(u64::MAX), Value::U64(1)],
-            "{18446744073709551615 = 20, 1 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[18446744073709551615 = 20, 1 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
         (
             SchemaType::Byte,
             [Value::Byte(255), Value::Byte(0)],
-            "{255 = 20, 0 = 10}",
-            "{10 = 20, 1_0 = 10}",
+            "[255 = 20, 0 = 10]",
+            "[10 = 20, 1_0 = 10]",
             "10",
         ),
     ];
@@ -595,7 +595,7 @@ fn map_key_families_preserve_order_and_reject_duplicates_and_mismatches() {
     .prepare()
     .unwrap();
     assert_eq!(
-        decode_document("values = {256 = 1}", &byte_schema)
+        decode_document("values = [256 = 1]", &byte_schema)
             .unwrap_err()
             .code,
         MonErrorCode::NumericRange,
@@ -898,7 +898,7 @@ fn explicit_width_numerics_preserve_budgets_and_categories() {
     .prepare()
     .expect("key budget schema prepares");
     assert_eq!(
-        decode_document("v = {18446744073709551615 = 1}", &key_limited)
+        decode_document("v = [18446744073709551615 = 1]", &key_limited)
             .expect_err("fixed-key scratch hits the decoded budget")
             .code,
         MonErrorCode::DecodedBudget,
@@ -1273,7 +1273,7 @@ fn uint_defaults_optionals_nesting_and_map_keys_round_trip_through_public_paths(
     // The U32 schema rejects the `u64::MAX` map key, so this decode fails before the U64 schema
     // below. The `2147483648` default fits U32, so preparation already accepted it.
     let standard_error = decode_document(
-        "maybe = none, pair = (inner = 0), counts = {18446744073709551615 = 1, 0 = 2}, batch = {3}",
+        "maybe = none, pair = (inner = 0), counts = [18446744073709551615 = 1, 0 = 2], batch = [3]",
         &schema,
     )
     .expect_err("U64-scale keys reject under the U32 schema");
@@ -1305,7 +1305,7 @@ fn uint_defaults_optionals_nesting_and_map_keys_round_trip_through_public_paths(
     .prepare()
     .expect("the U64 default/optional/nested/map schema prepares");
     let decoded = decode_document(
-        "maybe = none, pair = (inner = 0), counts = {18446744073709551615 = 1, 0 = 2}, batch = {3}",
+        "maybe = none, pair = (inner = 0), counts = [18446744073709551615 = 1, 0 = 2], batch = [3]",
         &wide,
     )
     .expect("U64-scale document decodes");
@@ -1315,7 +1315,7 @@ fn uint_defaults_optionals_nesting_and_map_keys_round_trip_through_public_paths(
     // The same prepared schema decodes again unchanged.
     assert_eq!(
         decode_document(
-            "total = 1, maybe = 2, pair = (inner = 3), counts = {=}, batch = {}",
+            "total = 1, maybe = 2, pair = (inner = 3), counts = [=], batch = []",
             &wide
         ),
         Ok(Value::Record(vec![
@@ -1332,7 +1332,7 @@ fn uint_defaults_optionals_nesting_and_map_keys_round_trip_through_public_paths(
     // An omitted field completes from its prepared U64 default.
     assert_eq!(
         decode_document(
-            "maybe = 2, pair = (inner = 3), counts = {=}, batch = {}",
+            "maybe = 2, pair = (inner = 3), counts = [=], batch = []",
             &wide
         ),
         Ok(Value::Record(vec![
@@ -1349,7 +1349,7 @@ fn uint_defaults_optionals_nesting_and_map_keys_round_trip_through_public_paths(
 
     // Duplicate U64 keys report the decoded key path.
     let duplicate = decode_document(
-        "maybe = none, pair = (inner = 0), counts = {7 = 1, 0_7 = 2}, batch = {3}",
+        "maybe = none, pair = (inner = 0), counts = [7 = 1, 0_7 = 2], batch = [3]",
         &wide,
     )
     .expect_err("decoded-equivalent U64 keys are duplicates");
@@ -1459,7 +1459,7 @@ fn uint_rejects_source_arithmetic_and_keeps_bounded_failures_through_public_path
     })
     .prepare()
     .expect("tight U32 schema prepares");
-    let input = "values = {1, 2, 3, 4, 5, 6, 7, 8}";
+    let input = "values = [1, 2, 3, 4, 5, 6, 7, 8]";
     let budget_error = decode_document(input, &tight).expect_err("node budget binds reuse");
     assert_eq!(budget_error.code, MonErrorCode::NodeBudget);
     assert_eq!(

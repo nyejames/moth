@@ -16,8 +16,9 @@ use super::support::{
 fn box_schema(number_type: SchemaType) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", number_type)],
         },
     )])
@@ -274,8 +275,9 @@ fn exact_float_identity_fixtures() -> Vec<ParityFixture> {
 
     let pair_schema = Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "FloatPair".into(),
+        SchemaType::Custom {
+            name: Some("FloatPair".into()),
+            variants: Vec::new(),
             fields: vec![
                 Field::required("unconstrained", SchemaType::F64),
                 Field::required("fixed", SchemaType::F32),

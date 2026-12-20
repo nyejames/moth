@@ -57,8 +57,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             "Box = ( inner I32 )\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Struct {
-                    name: "Box".into(),
+                SchemaType::Custom {
+                    name: Some("Box".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -82,8 +83,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             "Theme = (: Ready)\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("Ready")],
                 },
             )]),
@@ -107,8 +109,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             "Theme = (: Ready)\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("Ready")],
                 },
             )]),
@@ -134,8 +137,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         "Box = ( inner I32 )\n",
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "Box".into(),
+            SchemaType::Custom {
+                name: Some("Box".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("inner", SchemaType::I32)],
             },
         )]),
@@ -167,8 +171,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             declarations,
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Struct {
-                    name: name.into(),
+                SchemaType::Custom {
+                    name: Some(name.into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -196,8 +201,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             declarations,
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit(name)],
                 },
             )]),
@@ -220,8 +226,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         payload_declarations,
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "Box".into(),
+            SchemaType::Custom {
+                name: Some("Box".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("__LoOp", SchemaType::I32)],
             },
         )]),
@@ -264,8 +271,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             "WordRoles = (\n    truth Bool,\n    falsehood Bool,\n    absent I32?,\n)\n",
             Schema::record(vec![Field::required(
                 "words",
-                SchemaType::Struct {
-                    name: "WordRoles".into(),
+                SchemaType::Custom {
+                    name: Some("WordRoles".into()),
+                    variants: Vec::new(),
                     fields: word_fields,
                 },
             )]),
@@ -298,7 +306,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ])),
     ));
 
-    let map_value = r#"{"if" = 1, "true" = 2}"#;
+    let map_value = r#"["if" = 1, "true" = 2]"#;
     let map_literal = format!("map = {map_value}");
     let map_expected = Value::Record(vec![(
         "map".into(),

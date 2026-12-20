@@ -76,8 +76,8 @@ fn exact_numbers_unicode_signed_zero_and_empty_containers_round_trip() {
     assert!(encoded.contains("\\r"));
     assert!(encoded.contains("\\t"));
     assert!(encoded.contains("\\u{1}"));
-    assert!(encoded.contains("items = {}"));
-    assert!(encoded.contains("map = {=}"));
+    assert!(encoded.contains("items = []"));
+    assert!(encoded.contains("map = [=]"));
     let decoded = decode_document(&encoded, &schema).expect("encoded document decodes");
     assert_eq!(decoded, value);
     let Value::Record(decoded_fields) = &decoded else {
@@ -108,8 +108,9 @@ fn choices_maps_and_pretty_output_have_same_semantics() {
     let schema = schema(vec![
         Field::required(
             "theme",
-            SchemaType::Choice {
-                name: "Theme".into(),
+            SchemaType::Custom {
+                name: Some("Theme".into()),
+                fields: vec![],
                 variants: vec![
                     Variant::unit("Light"),
                     Variant::payload("Custom", vec![Field::required("name", SchemaType::String)]),
@@ -164,6 +165,159 @@ fn choices_maps_and_pretty_output_have_same_semantics() {
 }
 
 #[test]
+fn custom_fields_and_payloads_encode_in_shared_declaration_order() {
+    let custom = SchemaType::Custom {
+        name: Some("Event".into()),
+        fields: vec![
+            Field::required("serial", SchemaType::I32),
+            Field::with_default("height", SchemaType::I32, Value::I32(720)),
+        ],
+        variants: vec![
+            Variant::unit("Ready"),
+            Variant::payload(
+                "Resized",
+                vec![Field::with_default(
+                    "width",
+                    SchemaType::I32,
+                    Value::I32(1280),
+                )],
+            ),
+        ],
+    };
+    let nested = Schema::value(custom.clone()).prepare().unwrap();
+    let value = Value::Choice {
+        qualifier: Some("Event".into()),
+        variant: "Resized".into(),
+        fields: vec![("serial".into(), Value::I32(7))],
+    };
+    let fragment = encode_value(&value, &nested).unwrap();
+    assert_eq!(
+        fragment,
+        "::Resized(serial = 7, height = 720, width = 1280)"
+    );
+
+    let document_schema = schema(vec![Field::required("event", custom)]);
+    let document = Value::Record(vec![("event".into(), value)]);
+    let compact = encode_document(&document, &document_schema).unwrap();
+    let pretty =
+        encode_document_with_options(&document, &document_schema, WriteOptions::PRETTY).unwrap();
+    assert_eq!(compact, format!("(event = {fragment})"));
+    let decoded = decode_document(&compact, &document_schema).unwrap();
+    assert_eq!(
+        decoded,
+        Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "Resized".into(),
+                fields: vec![
+                    ("serial".into(), Value::I32(7)),
+                    ("height".into(), Value::I32(720)),
+                    ("width".into(), Value::I32(1280)),
+                ],
+            },
+        )])
+    );
+    assert_eq!(decoded, decode_document(&pretty, &document_schema).unwrap());
+
+    let ready = Value::Choice {
+        qualifier: None,
+        variant: "Ready".into(),
+        fields: vec![("serial".into(), Value::I32(1))],
+    };
+    assert_eq!(
+        encode_value(&ready, &nested).unwrap(),
+        "::Ready(serial = 1, height = 720)"
+    );
+    assert_eq!(
+        encode_document(&ready, &nested).unwrap_err().code,
+        MonErrorCode::RootNotRecord
+    );
+}
+
+#[test]
+fn unnamed_and_field_only_custom_types_encode_at_both_entry_points() {
+    let record = SchemaType::Custom {
+        name: None,
+        fields: vec![Field::with_default(
+            "height",
+            SchemaType::I32,
+            Value::I32(720),
+        )],
+        variants: vec![],
+    };
+    let root = Schema::value(record).prepare().unwrap();
+    let value = Value::Record(vec![]);
+    assert_eq!(encode_document(&value, &root).unwrap(), "(height = 720)");
+    assert_eq!(encode_value(&value, &root).unwrap(), "(height = 720)");
+    assert_eq!(
+        decode_document("(height = 720)", &root).unwrap(),
+        Value::Record(vec![("height".into(), Value::I32(720))])
+    );
+
+    let anonymous = Schema::value(SchemaType::Custom {
+        name: None,
+        fields: vec![],
+        variants: vec![Variant::unit("Ready")],
+    })
+    .prepare()
+    .unwrap();
+    let mut ready = Value::Choice {
+        qualifier: None,
+        variant: "Ready".into(),
+        fields: vec![],
+    };
+    assert_eq!(encode_value(&ready, &anonymous).unwrap(), "::Ready");
+    if let Value::Choice { qualifier, .. } = &mut ready {
+        *qualifier = Some("Event".into());
+    }
+    assert_eq!(
+        encode_value(&ready, &anonymous).unwrap_err().code,
+        MonErrorCode::QualifierMismatch
+    );
+}
+
+#[test]
+fn custom_constructor_output_budget_counts_common_and_payload_fields() {
+    let custom = SchemaType::Custom {
+        name: Some("Event".into()),
+        fields: vec![Field::required("serial", SchemaType::I32)],
+        variants: vec![Variant::payload(
+            "Changed",
+            vec![Field::required("width", SchemaType::I32)],
+        )],
+    };
+    let value = Value::Choice {
+        qualifier: None,
+        variant: "Changed".into(),
+        fields: vec![
+            ("serial".into(), Value::I32(1)),
+            ("width".into(), Value::I32(2)),
+        ],
+    };
+    let expected = "::Changed(serial = 1, width = 2)";
+    let bounded = |max_output_bytes| {
+        Schema::value(custom.clone())
+            .with_limits(Limits {
+                max_output_bytes,
+                ..Limits::default()
+            })
+            .prepare()
+            .unwrap()
+    };
+    assert_eq!(
+        encode_value(&value, &bounded(expected.len())).unwrap(),
+        expected
+    );
+    assert_eq!(
+        encode_value(&value, &bounded(expected.len() - 1))
+            .unwrap_err()
+            .code,
+        MonErrorCode::OutputBudget
+    );
+}
+
+#[test]
 fn writer_rejects_bad_values_and_output_budget_without_partial_result() {
     let schema = schema(vec![Field::required("value", SchemaType::I32)]);
     let wrong = encode_document(
@@ -201,12 +355,13 @@ fn writer_rejects_bad_values_and_output_budget_without_partial_result() {
 
 #[test]
 fn nested_fragments_compose_into_a_complete_document() {
-    let nested = Schema::value(SchemaType::Struct {
-        name: "Window".into(),
+    let nested = Schema::value(SchemaType::Custom {
+        name: Some("Window".into()),
         fields: vec![
             Field::required("width", SchemaType::I32),
             Field::with_default("height", SchemaType::I32, Value::I32(720)),
         ],
+        variants: vec![],
     })
     .prepare()
     .expect("nested schema prepares");
@@ -219,12 +374,13 @@ fn nested_fragments_compose_into_a_complete_document() {
 
     let root = schema(vec![Field::required(
         "window",
-        SchemaType::Struct {
-            name: "Window".into(),
+        SchemaType::Custom {
+            name: Some("Window".into()),
             fields: vec![
                 Field::required("width", SchemaType::I32),
                 Field::required("height", SchemaType::I32),
             ],
+            variants: vec![],
         },
     )]);
     let document = format!("window = {fragment}");
@@ -245,8 +401,9 @@ fn nested_fragments_compose_into_a_complete_document() {
 fn writer_rejects_qualifier_numeric_float_depth_and_node_errors() {
     let choice_schema = schema(vec![Field::required(
         "theme",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: vec![],
             variants: vec![
                 Variant::unit("Light"),
                 Variant::payload("Custom", vec![Field::required("name", SchemaType::String)]),
@@ -405,9 +562,9 @@ fn finite_float_boundaries_materialise_and_round_trip() {
 
     // Decoder materialisation from literal source text, without the writer.
     let materialised = decode_document(
-        "values = {1.7976931348623157e+308, -1.7976931348623157e+308, \
+        "values = [1.7976931348623157e+308, -1.7976931348623157e+308, \
              2.2250738585072014e-308, -2.2250738585072014e-308, \
-             5e-324, -5e-324, -0.0, 0}",
+             5e-324, -5e-324, -0.0, 0]",
         &schema,
     )
     .expect("float boundary literals decode");
@@ -652,8 +809,9 @@ fn encoding_rejects_reserved_names_in_programmatic_values() {
         ]
     );
 
-    let choice_schema = Schema::value(SchemaType::Choice {
-        name: "Theme".into(),
+    let choice_schema = Schema::value(SchemaType::Custom {
+        name: Some("Theme".into()),
+        fields: vec![],
         variants: vec![
             Variant::unit("Ready"),
             Variant::payload("Payload", vec![Field::required("value", SchemaType::I32)]),

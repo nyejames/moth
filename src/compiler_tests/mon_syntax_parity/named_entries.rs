@@ -84,8 +84,9 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
             "Box = ( inner I32 )\n",
             Schema::record(vec![Field::required(
                 "box",
-                SchemaType::Struct {
-                    name: "Box".into(),
+                SchemaType::Custom {
+                    name: Some("Box".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -124,8 +125,9 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
         "inner #= 1\nBox = ( inner I32 )\n",
         Schema::record(vec![Field::required(
             "box",
-            SchemaType::Struct {
-                name: "Box".into(),
+            SchemaType::Custom {
+                name: Some("Box".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("inner", SchemaType::I32)],
             },
         )]),
@@ -253,8 +255,9 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
                 "Box = ( inner I32 )\n",
                 Schema::record(vec![Field::required(
                     "box",
-                    SchemaType::Struct {
-                        name: "Box".into(),
+                    SchemaType::Custom {
+                        name: Some("Box".into()),
+                        variants: Vec::new(),
                         fields: vec![Field::required("inner", SchemaType::I32)],
                     },
                 )]),
@@ -274,8 +277,9 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
             "Theme = (:\n    Ready,\n    Pair = ( first I32, second I32 ),\n)\n",
             Schema::record(vec![Field::required(
                 "status",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![
                         Variant::unit("Ready"),
                         Variant::payload(

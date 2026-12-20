@@ -80,8 +80,9 @@ fn bounded_syntax_perturbations_keep_typed_parity() {
 
     let point_schema = Schema::record(vec![Field::required(
         "point",
-        SchemaType::Struct {
-            name: "Point".into(),
+        SchemaType::Custom {
+            name: Some("Point".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("x", SchemaType::I32)],
         },
     )]);
@@ -108,8 +109,9 @@ fn bounded_syntax_perturbations_keep_typed_parity() {
     let choice_declarations = "Theme = (:\n    Ready,\n    Selected = ( value I32 ),\n)\n";
     let choice_schema = Schema::record(vec![Field::required(
         "selection",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: vec![
                 Variant::unit("Ready"),
                 Variant::payload("Selected", vec![Field::required("value", SchemaType::I32)]),
@@ -349,8 +351,9 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
             value: "4",
             schema: Schema::record(vec![Field::required(
                 "box",
-                SchemaType::Struct {
-                    name: "Box".into(),
+                SchemaType::Custom {
+                    name: Some("Box".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -369,8 +372,9 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
             value: "5",
             schema: Schema::record(vec![Field::required(
                 "state",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::payload(
                         "Pair",
                         vec![Field::required("inner", SchemaType::I32)],
@@ -507,7 +511,7 @@ fn map_spacing_fixture(
     spelling: EqualsSpelling,
 ) -> super::support::ParityFixture {
     let entry = format!("{}{}{}", case.key, spelling.separator, case.value);
-    let map_literal = format!("{{{}{entry}}}", case.prefix);
+    let map_literal = format!("[{}{entry}]", case.prefix);
     let literal = format!("items = {map_literal}");
     let source = format!(
         "MapHolder = ( items [String = I32] )\n\
@@ -654,8 +658,9 @@ fn nominal_field_before_equals(trivia: TriviaClass) -> super::support::ParityFix
     let literal = format!("box = Box(inner{} = 1)", trivia.text);
     let schema = Schema::record(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("inner", SchemaType::I32)],
         },
     )]);
@@ -688,8 +693,9 @@ fn choice_field_before_equals(trivia: TriviaClass) -> super::support::ParityFixt
     let literal = format!("state = Theme::Pair(inner{} = 1)", trivia.text);
     let schema = Schema::record(vec![Field::required(
         "state",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: vec![
                 Variant::unit("Ready"),
                 Variant::payload("Pair", vec![Field::required("inner", SchemaType::I32)]),
@@ -825,8 +831,9 @@ fn nominal_head_gap(trivia: TriviaClass) -> super::support::ParityFixture {
     let literal = format!("box = Box{}(inner = 1)", trivia.text);
     let schema = Schema::record(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("inner", SchemaType::I32)],
         },
     )]);
@@ -866,8 +873,9 @@ fn choice_head_gap(trivia: TriviaClass) -> super::support::ParityFixture {
     let literal = format!("status = Theme::Pair{}(inner = 1)", trivia.text);
     let schema = Schema::record(vec![Field::required(
         "status",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: vec![
                 Variant::unit("Ready"),
                 Variant::payload("Pair", vec![Field::required("inner", SchemaType::I32)]),
@@ -1002,8 +1010,9 @@ fn nested_width_fixture(
         format!("WidthPacket = ( int_value {int_type}, float_value {float_type} )\n"),
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "WidthPacket".into(),
+            SchemaType::Custom {
+                name: Some("WidthPacket".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required("int_value", int_schema),
                     Field::required("float_value", float_schema),
@@ -1043,27 +1052,31 @@ fn nested_fixed_numeric_fixture() -> super::support::ParityFixture {
         ),
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "FixedPacket".into(),
+            SchemaType::Custom {
+                name: Some("FixedPacket".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required(
                         "signed_minimum",
-                        SchemaType::Struct {
-                            name: "I64Box".into(),
+                        SchemaType::Custom {
+                            name: Some("I64Box".into()),
+                            variants: Vec::new(),
                             fields: vec![Field::required("number", SchemaType::I64)],
                         },
                     ),
                     Field::required(
                         "unsigned_maximum",
-                        SchemaType::Struct {
-                            name: "U64Box".into(),
+                        SchemaType::Custom {
+                            name: Some("U64Box".into()),
+                            variants: Vec::new(),
                             fields: vec![Field::required("number", SchemaType::U64)],
                         },
                     ),
                     Field::required(
                         "fixed",
-                        SchemaType::Struct {
-                            name: "FloatBox".into(),
+                        SchemaType::Custom {
+                            name: Some("FloatBox".into()),
+                            variants: Vec::new(),
                             fields: vec![
                                 Field::required("half", SchemaType::F16),
                                 Field::required("single", SchemaType::F32),
@@ -1073,8 +1086,9 @@ fn nested_fixed_numeric_fixture() -> super::support::ParityFixture {
                     ),
                     Field::required(
                         "price",
-                        SchemaType::Struct {
-                            name: "PriceBox".into(),
+                        SchemaType::Custom {
+                            name: Some("PriceBox".into()),
+                            variants: Vec::new(),
                             fields: vec![Field::required(
                                 "number",
                                 SchemaType::Decimal { scale: 2 },
@@ -1139,8 +1153,9 @@ fn nested_narrow_integer_rejection() -> super::support::ParityFixture {
             SchemaType::Record {
                 fields: vec![Field::required(
                     "small",
-                    SchemaType::Struct {
-                        name: "I8Box".into(),
+                    SchemaType::Custom {
+                        name: Some("I8Box".into()),
+                        variants: Vec::new(),
                         fields: vec![Field::required("number", SchemaType::I8)],
                     },
                 )],

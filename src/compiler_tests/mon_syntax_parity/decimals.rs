@@ -16,8 +16,9 @@ use super::support::{
 fn decimal_schema(scale: u16) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", SchemaType::Decimal { scale })],
         },
     )])

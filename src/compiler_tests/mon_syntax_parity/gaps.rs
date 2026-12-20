@@ -135,8 +135,9 @@ fn gap_cases() -> Vec<GapCase> {
         "Point = ( x I32 )\n",
         Schema::record(vec![Field::required(
             "point",
-            SchemaType::Struct {
-                name: "Point".into(),
+            SchemaType::Custom {
+                name: Some("Point".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("x", SchemaType::I32)],
             },
         )]),

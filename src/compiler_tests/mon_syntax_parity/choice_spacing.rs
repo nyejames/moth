@@ -19,8 +19,9 @@ use super::support::{
 fn theme_schema() -> Schema {
     Schema::record(vec![Field::required(
         "status",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: vec![Variant::unit("Ready")],
         },
     )])

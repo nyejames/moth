@@ -32,8 +32,9 @@ fn settings_fields() -> Vec<Field> {
 }
 
 fn inner_schema() -> SchemaType {
-    SchemaType::Struct {
-        name: "Inner".into(),
+    SchemaType::Custom {
+        name: Some("Inner".into()),
+        variants: Vec::new(),
         fields: vec![
             Field::with_default("count", SchemaType::I32, Value::I32(1)),
             Field::with_default(
@@ -45,8 +46,9 @@ fn inner_schema() -> SchemaType {
     }
 }
 fn outer_schema() -> SchemaType {
-    SchemaType::Struct {
-        name: "Outer".into(),
+    SchemaType::Custom {
+        name: Some("Outer".into()),
+        variants: Vec::new(),
         fields: vec![
             Field::with_default("name", SchemaType::String, Value::String("guest".into())),
             Field::with_default(
@@ -79,8 +81,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
         settings_declarations,
         Schema::record(vec![Field::required(
             "settings",
-            SchemaType::Struct {
-                name: "Settings".into(),
+            SchemaType::Custom {
+                name: Some("Settings".into()),
+                variants: Vec::new(),
                 fields: settings_fields(),
             },
         )]),
@@ -111,8 +114,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
         required_declarations,
         Schema::record(vec![Field::required(
             "required",
-            SchemaType::Struct {
-                name: "Required".into(),
+            SchemaType::Custom {
+                name: Some("Required".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required(
                     "nickname",
                     SchemaType::Optional(Box::new(SchemaType::String)),
@@ -179,8 +183,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
     let member_schema = || {
         Schema::record(vec![Field::required(
             "member",
-            SchemaType::Struct {
-                name: "Member".into(),
+            SchemaType::Custom {
+                name: Some("Member".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required(
                         "nickname",
@@ -231,8 +236,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
     let optional_default_schema = || {
         Schema::record(vec![Field::required(
             "member",
-            SchemaType::Struct {
-                name: "Member".into(),
+            SchemaType::Custom {
+                name: Some("Member".into()),
+                variants: Vec::new(),
                 fields: vec![Field::with_default(
                     "nickname",
                     SchemaType::Optional(Box::new(SchemaType::String)),
