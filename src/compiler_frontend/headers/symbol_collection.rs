@@ -327,7 +327,7 @@ fn register_header_symbol(
             );
         }
 
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             // Entry assembly owns this synthetic callable. Stage 3 retains its declaration
             // separately, so it must not enter source binding or name-collision inventories.
         }

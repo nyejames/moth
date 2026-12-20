@@ -1492,8 +1492,18 @@ fn todo_attaches_to_a_return_statement_without_runtime_work() {
 
 #[test]
 fn todo_before_a_top_level_runtime_fragment_is_accepted() {
-    let (ast, _path_fork, _string_table) =
-        parse_single_file_ast("$todo [: Runtime review.]\n$runtime\n[: [1]]\n");
+    let (ast, _path_fork, _string_table) = parse_single_file_ast(
+        "Record = (value I32)\n\
+         $todo Record(3).note()\n$runtime\n[:[1]]\n\
+         [:fixed]\n\
+         $runtime $todo Record(4).note()\n[:[2]]\n\
+         note #{this Record -> String: return \"checked\"}\n",
+    );
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        2,
+        "each retained operand folds exactly once"
+    );
     assert!(
         ast.doc_fragments.is_empty(),
         "`$todo` never becomes documentation metadata"
@@ -1813,6 +1823,25 @@ fn source_directives_attach_to_statements_inside_match_and_ordered_arms() {
             statement_boundary_at(&ast, &source, "return value + 1"),
             &[SourceDirectiveKind::SafeMath],
         );
+    }
+}
+
+#[test]
+fn prepared_directives_require_a_statement_before_folding() {
+    for (directive, name) in [("$fast_math", "$fast_math"), ("$todo missing()", "$todo")] {
+        let source = format!("{directive}\ncatch {{ then 1 }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.dangling_modifier"),
+        );
+        let range = ast_error_primary_span(diagnostic)
+            .unwrap()
+            .local()
+            .inline_range()
+            .unwrap();
+        assert_eq!(&source[range.start() as usize..range.end() as usize], name);
     }
 }
 

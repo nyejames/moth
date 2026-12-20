@@ -780,7 +780,7 @@ fn start_function_header(headers: &BoundModuleHeaders) -> &Header {
     headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .find(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .expect("expected start function header")
 }
 
@@ -873,7 +873,7 @@ fn start_function_dependencies_stay_empty_even_with_imported_runtime_template_to
     let start_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .find(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .expect("expected start function header");
 
     assert!(
@@ -1155,19 +1155,14 @@ pub(crate) fn parse_multi_file_headers(
     .expect("headers should parse")
 }
 
-/// Parse multiple files and return the full result together with collected warnings and the
-/// string table so tests can inspect both success and failure paths.
+/// Parse multiple files and retain their string table for success and failure assertions.
 fn parse_multi_file_headers_with_result(
     sources: &[(String, String)],
     entry_path: &str,
-) -> (
-    Result<BoundModuleHeaders, DiagnosticBag>,
-    CompactDiagnosticBagForTest,
-    StringTable,
-) {
-    let (result, warnings, string_table, _path_fork) =
+) -> (Result<BoundModuleHeaders, DiagnosticBag>, StringTable) {
+    let (result, string_table, _path_fork) =
         parse_multi_file_headers_with_path(sources, entry_path);
-    (result, warnings, string_table)
+    (result, string_table)
 }
 
 fn parse_multi_file_headers_with_path(
@@ -1175,7 +1170,6 @@ fn parse_multi_file_headers_with_path(
     entry_path: &str,
 ) -> (
     Result<BoundModuleHeaders, DiagnosticBag>,
-    CompactDiagnosticBagForTest,
     StringTable,
     PathInternerFork,
 ) {
@@ -1193,7 +1187,6 @@ fn parse_multi_file_headers_with_path(
 
     let mut prepared_outputs = Vec::new();
     let mut span_builders = Vec::with_capacity(sources.len());
-    let mut warnings = DiagnosticBag::new();
     let mut diagnostic_bag = DiagnosticBag::new();
     let mut const_template_offset = 0usize;
     let mut runtime_fragment_offset = 0usize;
@@ -1224,18 +1217,15 @@ fn parse_multi_file_headers_with_path(
             &mut span_builder,
             &mut path_fork,
         ) {
-            Ok(mut output) => {
+            Ok(output) => {
                 const_template_offset += output.const_template_count;
                 runtime_fragment_offset += output.runtime_fragment_count;
-                warnings.append(std::mem::take(&mut output.warnings));
                 prepared_outputs.push(output);
             }
             Err(FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                warnings: file_warnings,
                 diagnostic,
                 ..
             })) => {
-                warnings.append(file_warnings);
                 diagnostic_bag.push(diagnostic);
             }
             Err(FileFrontendPrepareFailure::Infrastructure(error)) => {
@@ -1246,12 +1236,7 @@ fn parse_multi_file_headers_with_path(
     }
 
     if diagnostic_bag.has_errors() {
-        return (
-            Err(diagnostic_bag),
-            compact_bag_for_test(warnings, None),
-            string_table,
-            path_fork,
-        );
+        return (Err(diagnostic_bag), string_table, path_fork);
     }
 
     let result = prepare_and_bind_headers_result(
@@ -1264,12 +1249,7 @@ fn parse_multi_file_headers_with_path(
         &mut path_fork,
     );
 
-    (
-        result,
-        compact_bag_for_test(warnings, None),
-        string_table,
-        path_fork,
-    )
+    (result, string_table, path_fork)
 }
 
 fn empty_void_function_def(name: &str) -> ExternalFunctionDef {

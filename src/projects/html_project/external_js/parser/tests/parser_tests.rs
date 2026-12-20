@@ -135,6 +135,42 @@ fn assert_no_diagnostics(
     );
 }
 
+#[test]
+fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
+    for (name, reserved) in [("into", true), ("_INTO", true), ("BadName", false)] {
+        let source = format!(
+            "/** @moth.sig identity {{ {name} I32 -> I32}} */\nexport function hostIdentity(value) {{ return value; }}"
+        );
+        let parsed = parse(&source);
+        let expected = if reserved {
+            JsDiagnosticKind::ReservedMothName {
+                name: name.to_owned(),
+            }
+        } else {
+            JsDiagnosticKind::InvalidMothName {
+                name: name.to_owned(),
+                expected: crate::compiler_frontend::compiler_messages::NamingConvention::LowercaseWithUnderscores,
+            }
+        };
+        assert_diagnostic_kinds(&parsed, &[expected]);
+        let start = source.find(name).expect("parameter appears in annotation");
+        assert_eq!(
+            parsed.diagnostics[0].span,
+            JsSourceSpan::range(start, start + name.len())
+        );
+    }
+
+    let source = "/** @moth.sig identity {valid_name I32, 名称 I32 -> I32} */\n\
+                  export function hostIdentity(first, second) { return first; }";
+    let parsed = parse(source);
+    assert_no_diagnostics(&parsed);
+    assert_eq!(parsed.free_functions[0].js_name, "hostIdentity");
+    assert_eq!(
+        parsed.free_functions[0].signature.parameters[1].name,
+        "名称"
+    );
+}
+
 // ------------------------
 #[test]
 fn annotation_value_names_use_moth_policy_and_exact_name_spans() {

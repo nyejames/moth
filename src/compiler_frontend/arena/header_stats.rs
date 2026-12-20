@@ -105,7 +105,7 @@ impl HeaderStats {
                 self.const_templates += 1;
             }
 
-            HeaderKind::StartFunction => {
+            HeaderKind::StartFunction { .. } => {
                 self.start_functions += 1;
             }
 

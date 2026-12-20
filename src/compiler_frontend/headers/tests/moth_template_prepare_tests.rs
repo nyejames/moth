@@ -1583,16 +1583,11 @@ fn unescaped_outer_close_diagnostic_flows_through_pipeline_preparation() {
     else {
         panic!("unescaped implicit Moth template close should fail during preparation");
     };
-    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-        warnings,
-        diagnostic,
-        ..
-    }) = error
+    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError { diagnostic, .. }) = error
     else {
         panic!("unescaped template close must be a source diagnostic");
     };
 
-    assert!(warnings.as_slice().is_empty());
     let diagnostic_bag = diagnostic_view_for_test(diagnostic);
     let diagnostic = diagnostic_bag
         .first()

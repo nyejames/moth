@@ -639,7 +639,6 @@ mod tests {
             string_base_len: 0,
             path_fork: PathInternerFork::empty(),
             source_byte_len: 0,
-            warnings: Vec::new(),
         }
     }
 }

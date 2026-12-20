@@ -21,7 +21,7 @@ fn unmarked_authored_declarations_in_module_root_remain_private() {
     let non_start_headers: Vec<_> = headers
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .collect();
 
     assert!(

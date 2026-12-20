@@ -203,7 +203,7 @@ pub(super) fn create_header(
         .into());
     };
     // Conservative local declaration-ordering hints; binding and Stage 3 resolve them.
-    let mut kind: HeaderKind = HeaderKind::StartFunction;
+    let mut kind: HeaderKind = HeaderKind::StartFunction { runs: Vec::new() };
     let mut capacity_references: Vec<InitializerReference> = Vec::new();
     let mut local_ordering_hints: HashSet<LocalDeclarationOrderingHint> = HashSet::new();
     let generic_parameters = parse_optional_generic_parameters(cursor, file_id, context)?;

@@ -30,6 +30,7 @@ pub enum AnnotationKind<'a> {
     Sig {
         moth_name: String,
         signature_text: &'a str,
+        signature_start: usize,
     },
     /// `@moth.const moth_name U32`
     Const {
@@ -204,6 +205,8 @@ impl<'a> CommentScanner<'a> {
                         kind: AnnotationKind::Sig {
                             moth_name: moth_name.to_string(),
                             signature_text,
+                            signature_start: directive_span.byte_start + line.len()
+                                - signature_text.len(),
                         },
                         block_span,
                         directive_span,

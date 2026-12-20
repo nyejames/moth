@@ -3,11 +3,13 @@
 //! Keeps the retained region refusal distinct from ordinary names and plain scopes.
 
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
+use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 
 fn assert_declared_region_is_deferred(source: &str) {
@@ -77,7 +79,7 @@ fn unsuitable_targets_are_rejected_before_region_capability() {
         "case 1: return",
         "when << reader: return",
         "Shape = (value I32,)",
-        "TRAIT trait {}",
+        "DISPLAY = {}",
         "[:page]",
     ] {
         let source = format!("run_test {{:\n$region scratch\n{target}\n}}\n");
@@ -100,10 +102,21 @@ fn unsuitable_targets_are_rejected_before_region_capability() {
 
 #[test]
 fn region_labels_cannot_be_used_as_exit_destinations_or_anonymous_placements() {
-    for statement in ["break scratch", "continue scratch", "into _"] {
+    for statement in ["break scratch", "continue scratch"] {
         let failure = parse_single_file_ast_diagnostic(&format!("loop {{\n{statement}\n}}\n"));
         assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     }
+
+    let source = "loop { value String into _ = \"text\" }\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    let start = source.find("into").expect("placement keyword") as u32;
+    let mut spans = ExtendedSpanBuilder::new();
+    let expected = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(start, 4, &mut spans).expect("placement span fits"),
+    );
+    assert_eq!(ast_error_primary_span(diagnostic), Some(expected));
 }
 
 #[test]

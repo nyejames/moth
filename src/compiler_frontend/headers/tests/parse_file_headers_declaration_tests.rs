@@ -611,7 +611,7 @@ fn start_function_local_references_do_not_create_module_dependencies() {
     let start_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .find(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .expect("expected start function header");
 
     assert!(
@@ -635,7 +635,10 @@ fn loop_binding_symbols_remain_in_start_function_body() {
         1,
         "loop-only top-level files should emit only the entry header"
     );
-    assert!(matches!(headers.headers[0].kind, HeaderKind::StartFunction));
+    assert!(matches!(
+        headers.headers[0].kind,
+        HeaderKind::StartFunction { .. }
+    ));
 
     let start_header = start_function_header(&headers);
     let start_symbols = symbol_tokens_in_header_body(&headers, start_header, &string_table);
@@ -671,7 +674,10 @@ fn top_level_expression_symbols_stay_in_implicit_start_body() {
         1,
         "dependency clauses and top-level expressions should still collapse into one start header here"
     );
-    assert!(matches!(headers.headers[0].kind, HeaderKind::StartFunction));
+    assert!(matches!(
+        headers.headers[0].kind,
+        HeaderKind::StartFunction { .. }
+    ));
 
     let start_header = start_function_header(&headers);
     let start_symbols = symbol_tokens_in_header_body(&headers, start_header, &string_table);
@@ -1085,7 +1091,7 @@ fn import_is_an_ordinary_identifier() {
         headers
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::StartFunction)),
+            .any(|header| matches!(header.kind, HeaderKind::StartFunction { .. })),
         "import remains an ordinary runtime binding name"
     );
 }

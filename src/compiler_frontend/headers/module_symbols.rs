@@ -498,7 +498,7 @@ fn ordered_semantic_declaration_kind(
         HeaderKind::Trait { .. } => Some(OrderedSemanticDeclarationKind::Trait),
         HeaderKind::Function { .. } => Some(OrderedSemanticDeclarationKind::Function),
         HeaderKind::ConstTemplate { .. }
-        | HeaderKind::StartFunction
+        | HeaderKind::StartFunction { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => None,
     }
@@ -529,7 +529,7 @@ fn declaration_from_header(header: &Header) -> Option<Declaration> {
             binding_span: header.name_span,
             config_contract: None,
         }),
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             // The implicit entry is a typed AST node and a HIR-owned function, never a source
             // declaration. It owns no declaration path, symbol registration or binding surface.
             None

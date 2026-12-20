@@ -8,8 +8,8 @@
 use crate::compiler_frontend::arena::{HeaderStats, TokenStats};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::{DependencyClauseKind, DiagnosticBag};
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract;
@@ -34,7 +34,8 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
-    PublicExportRouteOperand, SourceDirectiveAnnotation, StyleDirectiveRegistry,
+    PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
+    StyleDirectiveRegistry,
 };
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
@@ -302,7 +303,9 @@ pub enum HeaderKind {
     /// non-trivial top-level executable code are rejected as a rule error; an API-only or reached
     /// foreign root discards its root body before this output is assembled.
     /// Start functions are build-system-only; they are not dependency-bindable or callable from modules.
-    StartFunction,
+    StartFunction {
+        runs: Vec<PreparedEntryRun>,
+    },
 
     /// Trait declaration: `TRAIT = { requirements }`
     ///
@@ -355,7 +358,7 @@ impl HeaderKind {
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction
+            | Self::StartFunction { .. }
             | Self::TraitConformance { .. }
             | Self::TraitIncompatibility { .. } => {}
         }
@@ -382,7 +385,7 @@ impl HeaderKind {
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction
+            | Self::StartFunction { .. }
             | Self::TraitConformance { .. }
             | Self::TraitIncompatibility { .. } => {}
         }
@@ -821,7 +824,7 @@ impl HeaderKind {
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::Trait { .. } => true,
             HeaderKind::Constant { declaration } => declaration.config_contract.is_none(),
-            HeaderKind::StartFunction
+            HeaderKind::StartFunction { .. }
             | HeaderKind::ConstTemplate { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => false,
@@ -869,7 +872,13 @@ impl HeaderKind {
                 }
             }
 
-            HeaderKind::StartFunction => {}
+            HeaderKind::StartFunction { runs } => {
+                for run in runs {
+                    for annotation in &mut run.annotations {
+                        annotation.remap_string_ids(remap);
+                    }
+                }
+            }
 
             HeaderKind::Trait { declaration } => {
                 declaration.remap_string_ids(remap);
@@ -894,7 +903,7 @@ impl HeaderKind {
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }
@@ -918,7 +927,7 @@ impl HeaderKind {
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => Ok(()),
         }
@@ -975,7 +984,14 @@ impl HeaderKind {
                 }
             }
 
-            HeaderKind::StartFunction => {}
+            HeaderKind::StartFunction { runs } => {
+                for run in runs {
+                    run.range = run.range.rebind_source(file_id);
+                    for annotation in &mut run.annotations {
+                        annotation.rebind_source_identity(file_id);
+                    }
+                }
+            }
 
             HeaderKind::Trait { declaration } => {
                 rebind_trait_declaration_source_identity(
@@ -1230,10 +1246,7 @@ impl Header {
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         self.kind.remap_string_ids(remap);
         for annotation in &mut self.source_directives {
-            annotation.name_id = remap.get(annotation.name_id);
-            if let crate::compiler_frontend::style_directives::SourceDirectiveOperand::RegionLabel { name, .. } = &mut annotation.operand {
-                *name = remap.get(*name);
-            }
+            annotation.remap_string_ids(remap);
         }
         if let Some(payload) = &mut self.synthetic_content_payload {
             payload.remap_string_ids(remap);
@@ -1318,8 +1331,7 @@ impl Header {
             self.name_span = Some(SourceSpan::new(file_id, name_span.local()));
         }
         for annotation in &mut self.source_directives {
-            annotation.span = SourceSpan::new(file_id, annotation.span.local());
-            annotation.operand.rebind_source_identity(file_id);
+            annotation.rebind_source_identity(file_id);
         }
         self.export_mode.rebind_source_identity(file_id);
         self.declaration_path = rebind_required_path(
@@ -1790,11 +1802,6 @@ pub struct FileFrontendPrepareOutput {
     /// reports one of these names as a non-constant reference instead of an unknown name, and
     /// labels its declaration through the retained span.
     pub start_body_binding_spans: FxHashMap<StringId, SourceSpan>,
-    /// Warnings emitted while parsing this file.
-    ///
-    /// WHY: per-file preparation must be self-contained; warnings are merged into the caller's
-    /// warning vector in deterministic file iteration order before module-wide aggregation.
-    pub warnings: DiagnosticBag,
 }
 
 /// Lifecycle owner for one prepared source file's path syntax.
@@ -1864,26 +1871,24 @@ pub(crate) struct SourcePreparationDelta {
     pub(crate) result: Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure>,
 }
 
-/// A diagnosed file preparation result and warnings emitted before rejection.
+/// A diagnosed file preparation result.
 ///
 /// Its source's live span builder belongs to the enclosing preparation owner.
 #[derive(Debug)]
 pub struct FileFrontendPrepareError {
-    pub warnings: DiagnosticBag,
     pub diagnostic: DiagnosticDraft,
 }
 impl FileFrontendPrepareError {
     /// Remap every complete-path identity owned by this failed per-file output.
     ///
-    /// Failed preparation keeps the same local path domain as successful output: warnings and the
-    /// primary diagnostic may carry token, dependency, or place paths. The path fork must therefore
+    /// Failed preparation keeps the same local path domain as successful output: the primary
+    /// diagnostic may carry token, dependency, or place paths. The path fork must therefore
     /// be merged after strings and before the failure leaves the module-local preparation boundary.
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         if remap.is_identity() {
             return;
         }
 
-        self.warnings.remap_path_ids(remap);
         self.diagnostic.remap_path_ids(remap);
     }
 }
@@ -1904,17 +1909,11 @@ pub enum FileFrontendPrepareFailure {
 impl FileFrontendPrepareFailure {
     /// Convert one header-parser failure into the per-file preparation lane.
     ///
-    /// WHAT: attaches the warnings already accumulated for this file to a header-stage source
-    ///       diagnostic and leaves infrastructure failures unchanged.
-    /// WHY: header parsing and Moth template preparation end at the same boundary and must not
-    ///      repeat the two-lane conversion.
-    pub(crate) fn from_header_parse(failure: HeaderParseFailure, warnings: DiagnosticBag) -> Self {
+    /// Header parsing and Moth template preparation share the same two failure lanes.
+    pub(crate) fn from_header_parse(failure: HeaderParseFailure) -> Self {
         match failure {
             HeaderParseFailure::Diagnostic(diagnostic) => {
-                Self::Diagnosed(FileFrontendPrepareError {
-                    warnings,
-                    diagnostic,
-                })
+                Self::Diagnosed(FileFrontendPrepareError { diagnostic })
             }
             HeaderParseFailure::Infrastructure(error) => Self::Infrastructure(error),
         }
@@ -1922,22 +1921,19 @@ impl FileFrontendPrepareFailure {
 
     pub(crate) fn from_tokenization(failure: TokenizeFailure) -> Self {
         match failure {
-            TokenizeFailure::Diagnosed(diagnostic) => Self::Diagnosed(FileFrontendPrepareError {
-                warnings: DiagnosticBag::new(),
-                diagnostic,
-            }),
+            TokenizeFailure::Diagnosed(diagnostic) => {
+                Self::Diagnosed(FileFrontendPrepareError { diagnostic })
+            }
             TokenizeFailure::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
 }
 
-/// Header-parser local error lane before file-level warnings are attached.
+/// Header-parser local error lane.
 ///
 /// WHAT: allows item parsers to return source diagnostics or compiler-state failures without
 ///       prematurely converting either one into the other.
-/// WHY: the file parser is the only owner that can attach accumulated warnings to a diagnosed
-///      source failure. It must forward malformed retained state unchanged to the frontend
-///      boundary.
+/// WHY: malformed retained state must reach the frontend boundary unchanged.
 #[derive(Debug)]
 pub(crate) enum HeaderParseFailure {
     Diagnostic(DiagnosticDraft),
@@ -1995,7 +1991,6 @@ impl FileFrontendPrepareOutput {
             const_template_count: 0,
             runtime_fragment_count: 0,
             start_body_binding_spans: Default::default(),
-            warnings: DiagnosticBag::new(),
         }
     }
 }
@@ -2003,7 +1998,7 @@ impl FileFrontendPrepareOutput {
 impl FileFrontendPrepareOutput {
     /// Remap every interned string owned by this per-file output into the merged global string table.
     ///
-    /// WHAT: remaps dependency target extensions, headers, const fragments, and warnings.
+    /// WHAT: remaps dependency target extensions, headers and const fragments.
     /// WHY: per-file frontend preparation uses local string tables; merging them into the module
     ///      table requires shifting every `StringId` in retained syntax. Complete-path
     ///      identities (`source_file`, dependency paths, token file identities, path rows)
@@ -2059,8 +2054,6 @@ impl FileFrontendPrepareOutput {
             }
             self.start_body_binding_spans = remapped_names;
         }
-
-        self.warnings.remap_string_ids(remap);
 
         Ok(())
     }
@@ -2193,11 +2186,7 @@ impl FileFrontendPrepareOutput {
                 path_fork,
             )?;
         }
-        for warning in self.warnings.iter_mut() {
-            warning.rebind_source_ids(&mut |_| Ok(final_file_id))?;
-        }
-        // Runtime-root binding spans were authored in this file, so their source identity
-        // follows the prepared file through the same rebinding boundary as warnings.
+        // Runtime-root binding spans were authored in this file and follow its source identity.
         for span in self.start_body_binding_spans.values_mut() {
             if span.source() == provisional_file_id {
                 *span = SourceSpan::new(final_file_id, span.local());
@@ -2663,7 +2652,28 @@ fn validate_header_kind(
                 validate_source_span(reference.span, file_id, "const-template control reference")?;
             }
         }
-        HeaderKind::StartFunction => {}
+        HeaderKind::StartFunction { runs } => {
+            for run in runs {
+                validate_source_range(
+                    Some(run.range),
+                    source_tokens,
+                    file_id,
+                    "entry directive run",
+                )?;
+                for annotation in &run.annotations {
+                    validate_source_span(Some(annotation.span), file_id, "entry directive")?;
+                    validate_source_range(
+                        annotation.operand.expression_range(),
+                        source_tokens,
+                        file_id,
+                        "entry directive operand",
+                    )?;
+                    if let SourceDirectiveOperand::RegionLabel { span, .. } = annotation.operand {
+                        validate_source_span(Some(span), file_id, "entry region label")?;
+                    }
+                }
+            }
+        }
         HeaderKind::Trait { declaration } => {
             // Trait name/reference fields currently retain source-local spans without an owning
             // SourceId. Their nested signatures carry the source-qualified spans that can be
@@ -2940,19 +2950,14 @@ impl FileFrontendPrepareError {
     /// Remap every interned string owned by this failed per-file output into the merged global
     /// string table.
     ///
-    /// WHAT: remaps warnings and the primary diagnostic.
-    /// WHY: per-file frontend preparation uses local string tables. Even failed files may have
-    ///      emitted warnings before the error, and those strings must resolve through the global
-    ///      table. The source identity and span-builder ownership are source-local and do not
-    ///      participate in string-ID remapping.
+    /// Per-file frontend preparation uses local string tables. The diagnostic's strings must
+    /// resolve through the global table; source identity and span ownership remain source-local.
     // Called when merging per-file frontend outputs into the module-wide compilation.
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         // Keep failed-file diagnostics on the same identity fast path as successful outputs.
         if remap.is_identity() {
             return;
         }
-
-        self.warnings.remap_string_ids(remap);
 
         self.diagnostic.remap_string_ids(remap);
     }

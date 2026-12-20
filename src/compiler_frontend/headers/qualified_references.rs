@@ -578,7 +578,7 @@ pub(crate) fn push_const_required_expression_ranges(
             }
         }
         HeaderKind::Custom { .. }
-        | HeaderKind::StartFunction
+        | HeaderKind::StartFunction { .. }
         | HeaderKind::TypeAlias { .. }
         | HeaderKind::Trait { .. }
         | HeaderKind::TraitConformance { .. }

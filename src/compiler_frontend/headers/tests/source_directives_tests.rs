@@ -17,7 +17,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::style_directives::SourceDirectiveKind;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_rendered_message,
+    parse_single_file_ast_diagnostic,
 };
 
 fn assert_directive_reason<'a>(
@@ -1606,6 +1607,64 @@ fn routed_export_keeps_placement_rejections() {
 enum InvalidDependencyCode {
     InvalidExportTarget,
     MissingSelectionAfterComma,
+}
+
+#[test]
+fn region_rejects_declaration_headers() {
+    for declaration in ["run {:}", "Shape = (value I32)", "DISPLAY = {}"] {
+        let source = format!("$region scratch\n{declaration}\n");
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),
+            "a region cannot attach to a declaration header",
+        );
+        let diagnostic =
+            assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(&source, "$region", 0)),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn runtime_and_region_placement_guidance_identifies_their_targets() {
+    for (name, operand, target, guidance) in [
+        ("runtime", "", "[:body]", "direct unnamed entry fragment"),
+        (
+            "region",
+            " scratch",
+            "{ value = 1 }",
+            "standalone runtime scope, loop or statement `if`",
+        ),
+    ] {
+        let directive = format!("${name}");
+        for (source, reason) in [
+            (format!("value = [${name}: body]\n"), "wrong_context"),
+            (
+                format!("${name}{operand}\n\n{target}\n"),
+                "dangling_modifier",
+            ),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0021",
+                Some(&format!("invalid_template_directive.{reason}")),
+            );
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(source_span_for(&source, &directive, 0)),
+                "{source}"
+            );
+            let message = ast_first_error_rendered_message(&failure);
+            assert!(message.contains(guidance), "{source}: {message}");
+            assert!(
+                message.contains("no intervening blank line"),
+                "{source}: {message}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -68,10 +68,6 @@ inferred #= 1\n"
         &mut spans,
     )
     .expect("parsed type headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "warning-free preparation must not add diagnostic span rows"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,
@@ -313,10 +309,6 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\
         &mut spans,
     )
     .expect("generic headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "valid generic names should not add warning spans"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,

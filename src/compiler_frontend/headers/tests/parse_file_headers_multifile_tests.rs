@@ -58,10 +58,8 @@ fn multi_file_parsing_aggregates_naming_errors_from_all_files() {
         ),
     ];
 
-    let (result, warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
-    assert!(warnings.is_empty());
     let errors = compact_bag_for_test(result.err().expect("both files must fail"), None);
     assert_eq!(errors.len(), 2);
     assert!(errors.views().all(|error| {
@@ -82,15 +80,13 @@ fn multi_file_parsing_stops_at_the_first_naming_error_in_a_file() {
         ),
     ];
 
-    let (result, warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
     assert!(
         result.is_err(),
         "expected header parsing to fail due to duplicate declaration"
     );
 
-    assert!(warnings.is_empty());
     let errors = compact_bag_for_test(result.err().expect("invalid name"), None);
     assert!(errors.views().any(|error| {
         diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&error)
@@ -110,7 +106,7 @@ fn per_file_fork_merge_produces_correct_headers_for_multiple_files() {
         ),
     ];
 
-    let (result, warnings, string_table, path_fork) =
+    let (result, string_table, path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
 
     let headers = result.expect("headers should parse");
@@ -136,7 +132,6 @@ fn per_file_fork_merge_produces_correct_headers_for_multiple_files() {
     assert!(constant_names.contains(&"src/@entry.moth/bar_a".to_owned()));
     assert!(constant_names.contains(&"src/helper.moth/foo_b".to_owned()));
     assert!(constant_names.contains(&"src/helper.moth/bar_b".to_owned()));
-    assert!(warnings.is_empty());
 }
 
 #[test]
@@ -155,15 +150,12 @@ fn per_file_fork_merge_remaps_non_identity_strings_across_multiple_files() {
         ),
     ];
 
-    let (result, warnings, string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
     assert!(
         result.is_err(),
         "expected header parsing to fail due to deferred header features"
     );
-
-    assert!(warnings.is_empty());
 
     let errors = result.err().expect("expected errors");
     let errors = compact_bag_for_test(errors, None);
@@ -532,7 +524,7 @@ fn api_only_support_root_exports_declarations_without_synthesizing_start() {
         output
             .headers
             .iter()
-            .all(|header| !matches!(header.kind, HeaderKind::StartFunction)),
+            .all(|header| !matches!(header.kind, HeaderKind::StartFunction { .. })),
         "API-only roots must not synthesize start"
     );
     assert_eq!(output.runtime_fragment_count, 0);

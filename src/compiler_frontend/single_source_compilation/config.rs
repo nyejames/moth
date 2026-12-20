@@ -730,12 +730,8 @@ fn prepare_config_file(
     ) {
         Ok(output) => output,
         Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
-            let FileFrontendPrepareError {
-                warnings,
-                diagnostic,
-                ..
-            } = error;
-            let mut diagnostics = warnings;
+            let FileFrontendPrepareError { diagnostic } = error;
+            let mut diagnostics = DiagnosticBag::new();
             if is_duplicate_declaration_diagnostic(&diagnostic) {
                 diagnostics.push(config_duplicate_diagnostic(diagnostic.primary_span()));
             } else {
@@ -833,7 +829,7 @@ fn validate_authored_config_surface(
             HeaderKind::TraitIncompatibility { .. } => {
                 Some(InvalidConfigReason::TraitIncompatibilityUnsupported)
             }
-            HeaderKind::Constant { .. } | HeaderKind::StartFunction => None,
+            HeaderKind::Constant { .. } | HeaderKind::StartFunction { .. } => None,
             HeaderKind::Custom { .. } | HeaderKind::TypeAlias { .. } => {
                 Some(InvalidConfigReason::NamedTypeUnsupported)
             }

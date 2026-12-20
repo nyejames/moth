@@ -198,7 +198,7 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
     let long_name = "é".repeat(700);
     let path_text = format!("@vendor/\"{long_name}.js\"");
     let source = format!(
-        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n"
+        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n$todo \"note\" $runtime\n[:[3]]\n[:static]\n$region scratch\n{{ local = 1 }}\n"
     );
     let canonical = PathBuf::from("dependency-spans.moth");
     let mut strings = StringTable::new();
@@ -209,7 +209,10 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
         .get_by_canonical_path(&canonical)
         .expect("registered source")
         .id;
-    let options = HeaderParseOptions::default();
+    let options = HeaderParseOptions {
+        selected_file: Some((source_id, FileRole::ActiveEntryRoot)),
+        ..Default::default()
+    };
     let directives = StyleDirectiveRegistry::built_ins();
     let scope = path_fork
         .try_intern_filesystem_path(&canonical, &mut strings)
@@ -314,6 +317,37 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
         let range = span.byte_range(&database);
         &source[range.start() as usize..range.end() as usize]
     };
+    let runs = prepared
+        .headers
+        .iter()
+        .find_map(|header| match &header.kind {
+            HeaderKind::StartFunction { runs } => Some(runs),
+            _ => None,
+        })
+        .expect("selected entry retains its statement annotations");
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|run| run.range.source() == final_id));
+    assert_eq!(
+        runs[0].annotations[0]
+            .operand
+            .expression_range()
+            .unwrap()
+            .source(),
+        final_id
+    );
+    assert_eq!(merged.resolve(runs[0].annotations[1].name_id), "runtime");
+    let region = &runs[1].annotations[0];
+    assert_eq!(merged.resolve(region.name_id), "region");
+    let crate::compiler_frontend::style_directives::SourceDirectiveOperand::RegionLabel {
+        name,
+        span,
+    } = region.operand
+    else {
+        panic!("the label must not become an expression")
+    };
+    assert_eq!(span.source(), final_id);
+    assert_eq!(resolve(span), "scratch");
+    assert_eq!(merged.resolve(name), "scratch");
     let rebound_dependency_span = prepared.file_dependency_clauses[0].dependency.span;
     assert_eq!(rebound_dependency_span.source(), final_id);
     assert_eq!(resolve(rebound_dependency_span), path_text);

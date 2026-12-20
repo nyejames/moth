@@ -342,7 +342,7 @@ pub(crate) fn build_resolved_public_type_roots(
             // `build_resolved_public_trait_roots` in the dedicated trait-roots owner.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }
@@ -453,7 +453,7 @@ pub(crate) fn build_resolved_public_type_roots(
             // Trait declarations, non-declaration headers and trait relations are not type roots.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }

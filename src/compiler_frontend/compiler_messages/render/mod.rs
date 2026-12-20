@@ -599,6 +599,12 @@ pub(crate) fn invalid_template_directive_message(
             "`in` requires a slot name.\n                 Use `[in title: ...]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::WrongContext => match name {
+            "runtime" => {
+                "`$runtime` is a source directive, not a template-head directive. Place it before one direct unnamed entry fragment on a later line, with no intervening blank line.".to_owned()
+            }
+            "region" => {
+                "`$region name` is a source directive, not a template-head directive. Place it before an eligible standalone runtime scope, loop or statement `if` on a later line, with no intervening blank line.".to_owned()
+            }
             "config" => {
                 "`$config` is a source modifier and cannot appear in a template head.".to_owned()
             }
@@ -630,6 +636,8 @@ pub(crate) fn invalid_template_directive_message(
             )
         }
         InvalidTemplateDirectiveReason::DanglingModifier => match name {
+            "runtime" => "`$runtime` must precede one direct unnamed entry fragment on a later line, with no intervening blank line. Add that fragment or remove the directive.".to_owned(),
+            "region" => "`$region name` must precede an eligible standalone runtime scope, loop or statement `if` on a later line, with no intervening blank line. Add that construct or remove the directive.".to_owned(),
             "export" => "`$export` must immediately precede an eligible public declaration or direct-selection dependency clause.\n                 Add an eligible item on the following line, or remove the directive.".to_owned(),
             "config" => "`$config` must immediately precede an explicitly typed top-level compile-time `#` binding.\n                 Add that binding on the following line, or remove the directive.".to_owned(),
             "doc" => "`$doc` must immediately precede an eligible declaration.\n                 Add the declaration on the following line, or remove the directive.".to_owned(),

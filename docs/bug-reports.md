@@ -6,11 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### JS annotation parameters bypass reserved-name and category checks
-
-- Found: Phase 12 Correctness review at `16b23cbd97`. `/** @moth.sig identity {into I32 -> I32} */ export function hostIdentity(value) { return value; }` admits a reserved Moth parameter; `BadName` bypasses snake_case too. `signature_parser.rs` accepts identifier text and registration later discards it. The JavaScript parameter remains independent.
-- Check Moth parameter names at their exact annotation spans, preserving receiver refusal. Cover `into`, `_INTO`, `BadName`, valid snake_case and uncased names through the parser and provider.
-
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.

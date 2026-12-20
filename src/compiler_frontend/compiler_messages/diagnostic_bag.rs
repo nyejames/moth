@@ -12,7 +12,7 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::path_interner::{PathIdRemap, PathTable};
-use crate::compiler_frontend::symbols::string_interning::{StringIdRemap, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -96,12 +96,6 @@ impl DiagnosticBag {
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         for diagnostic in &mut self.diagnostics {
             diagnostic.remap_path_ids(remap);
-        }
-    }
-
-    pub(crate) fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        for diagnostic in &mut self.diagnostics {
-            diagnostic.remap_string_ids(remap);
         }
     }
 

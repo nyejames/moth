@@ -40,7 +40,7 @@ use crate::compiler_frontend::style_directives::{
     StatementRole, StatementSourceAttachment, StyleDirectiveKind, StyleDirectiveSpec,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenRange, TokenRef, TokenTag,
 };
@@ -174,6 +174,28 @@ pub(crate) struct SourceDirectiveAnnotation {
     pub(crate) name_id: StringId,
     pub(crate) span: SourceSpan,
     pub(crate) operand: SourceDirectiveOperand,
+}
+
+/// A source-ordered entry attachment. The range ends just before the target,
+/// so a segmented entry cursor can skip the syntax without recapturing operands.
+#[derive(Clone, Debug)]
+pub struct PreparedEntryRun {
+    pub(crate) range: TokenRange,
+    pub(crate) annotations: Vec<SourceDirectiveAnnotation>,
+}
+
+impl SourceDirectiveAnnotation {
+    pub(crate) fn remap_string_ids(&mut self, remap: &StringIdRemap) {
+        self.name_id = remap.get(self.name_id);
+        if let SourceDirectiveOperand::RegionLabel { name, .. } = &mut self.operand {
+            *name = remap.get(*name);
+        }
+    }
+
+    pub(crate) fn rebind_source_identity(&mut self, file_id: SourceId) {
+        self.span = SourceSpan::new(file_id, self.span.local());
+        self.operand.rebind_source_identity(file_id);
+    }
 }
 
 /// Projects one directive attachment list onto the lexical constraint set it declares.
@@ -657,15 +679,13 @@ fn is_region_statement_target(cursor: &AstCursor<'_>) -> Result<bool, Expression
 ///
 /// WHAT: consumes every directive in the run, requires the target construct to start on a later
 ///       line, validates `$doc`'s declaration target, folds `$doc`/`$todo` operands and returns
-///       the lexical constraint set the run attaches to the next statement.
-/// WHY: statement attachment must not rescan past directives per name or cross a scope close. The
-///       caller re-enters ordinary statement dispatch at the returned target position and applies
-///       the returned set to exactly that statement's subtree.
+///       statement role and lexical constraints. Entry runs already carry captured operands.
+/// WHY: attachment leaves the cursor on the target. The caller consumes runtime output
+///      immediately and re-enters ordinary dispatch for other executable statements.
 pub(crate) fn parse_statement_source_directive_run(
     cursor: &mut AstCursor<'_>,
     context: &mut ScopeContext,
     resources: SourceOperandFoldResources<'_, '_>,
-    target_is_scope_boundary: impl Fn(&AstCursor<'_>) -> bool,
 ) -> Result<StatementSourceAttachment, ExpressionParseError> {
     let SourceOperandFoldResources {
         type_interner,
@@ -686,14 +706,38 @@ pub(crate) fn parse_statement_source_directive_run(
         cursor.set_position(saved.target_position)?;
         *saved
     } else {
-        let annotations =
-            capture_statement_source_directives(cursor, context, &source, string_table)?;
-        if target_is_scope_boundary(cursor)
-            && !annotations
-                .iter()
-                .any(|annotation| annotation.kind == SourceDirectiveKind::Region)
+        let (annotations, saw_line_break) = match cursor.take_entry_annotations()? {
+            // Preparation already required a following-line target.
+            Some(annotations) => (annotations, true),
+            None => capture_statement_source_directives(cursor, context, &source, string_table)?,
+        };
+        if matches!(
+            cursor.current_tag(),
+            TokenTag::EOF
+                | TokenTag::END
+                | TokenTag::ELSE
+                | TokenTag::CLOSE_CURLY
+                | TokenTag::CLOSE_PARENTHESIS
+                | TokenTag::TEMPLATE_CLOSE
+        ) || (matches!(
+            cursor.current_tag(),
+            TokenTag::CATCH | TokenTag::CASE | TokenTag::WHEN
+        ) && !annotations
+            .iter()
+            .any(|annotation| annotation.kind == SourceDirectiveKind::Region))
         {
             return Err(dangling_statement_directive(&annotations));
+        }
+        if !saw_line_break {
+            let annotation = annotations
+                .first()
+                .expect("a parsed source-directive run is never empty");
+            return Err(templates::invalid_template_directive(
+                Some(annotation.name_id),
+                InvalidTemplateDirectiveReason::WrongTarget,
+                Some(annotation.span),
+            )
+            .into());
         }
         let declaration_target =
             statement_declaration_target(cursor, context, string_table, path_fork)?;
@@ -855,7 +899,7 @@ fn capture_statement_source_directives(
     context: &ScopeContext,
     source: &SourceTokens,
     string_table: &mut StringTable,
-) -> Result<Vec<SourceDirectiveAnnotation>, ExpressionParseError> {
+) -> Result<(Vec<SourceDirectiveAnnotation>, bool), ExpressionParseError> {
     let mut annotations: Vec<SourceDirectiveAnnotation> = Vec::new();
 
     loop {
@@ -986,36 +1030,8 @@ fn capture_statement_source_directives(
             }
             continue;
         }
-        if matches!(
-            cursor.current_tag(),
-            TokenTag::EOF
-                | TokenTag::END
-                | TokenTag::ELSE
-                | TokenTag::CLOSE_CURLY
-                | TokenTag::CLOSE_PARENTHESIS
-                | TokenTag::TEMPLATE_CLOSE
-        ) || (cursor.current_tag() == TokenTag::CATCH
-            && !annotations
-                .iter()
-                .any(|annotation| annotation.kind == SourceDirectiveKind::Region))
-        {
-            return Err(dangling_statement_directive(&annotations));
-        }
-        if !saw_line_break {
-            let annotation = annotations
-                .first()
-                .expect("a parsed source-directive run is never empty");
-            return Err(templates::invalid_template_directive(
-                Some(annotation.name_id),
-                InvalidTemplateDirectiveReason::WrongTarget,
-                Some(annotation.span),
-            )
-            .into());
-        }
-        break;
+        return Ok((annotations, saw_line_break));
     }
-
-    Ok(annotations)
 }
 
 fn missing_source_directive_separator(name_id: StringId, span: SourceSpan) -> ExpressionParseError {

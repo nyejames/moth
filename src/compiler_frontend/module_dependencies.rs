@@ -519,7 +519,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
     let top_level_headers: Vec<Header> = headers
         .into_iter()
         .filter_map(|h| {
-            if matches!(h.kind, HeaderKind::StartFunction) {
+            if matches!(h.kind, HeaderKind::StartFunction { .. }) {
                 start_headers.push(h);
                 None
             } else {

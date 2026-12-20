@@ -540,8 +540,8 @@ fn parse_body_draft(
     let mut directive_just_attached = pending_statement_constraints.is_some();
     while token_stream.position() < token_stream.length() {
         *statement_position = token_stream.position();
-        // The iteration right after attachment parses the annotated statement itself; the
-        // following iteration is the first one allowed to close the attachment.
+        // Ordinary statements start on the iteration after attachment. A resumed
+        // statement likewise keeps its enclosing constraints until it finishes.
         if directive_just_attached {
             directive_just_attached = false;
         } else if let Some(pending) = pending_statement_constraints.take() {
@@ -567,12 +567,6 @@ fn parse_body_draft(
                     string_table,
                     path_fork,
                 },
-                |cursor| {
-                    matches!(
-                        cursor.current_tag(),
-                        TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE
-                    )
-                },
             )?;
             if let StatementRole::Region { span, .. } = attachment.role {
                 return Err(names_declarations::deferred_feature_reason(
@@ -590,6 +584,8 @@ fn parse_body_draft(
                     start_span: attachment.target_span,
                     directive_spans: attachment.directive_spans,
                 });
+                // Runtime fragments finish in this iteration, so the next one must
+                // restore the enclosing constraints before parsing a sibling.
                 directive_just_attached = attachment.role != StatementRole::RuntimeFragment;
             }
             if attachment.role != StatementRole::RuntimeFragment {

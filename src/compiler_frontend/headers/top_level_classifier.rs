@@ -13,7 +13,7 @@ pub(super) enum HeaderFileItem {
     Symbol(StringId),
     BuiltinTypeConformanceTarget(&'static str),
     Dependency,
-    /// A bare direct entry fragment. AST checks its bracket syntax and text contract.
+    /// A direct entry bracket. Its attached run selects runtime output or const metadata.
     DirectBracketFragment,
     ReservedTraitSyntax,
     /// A registered `$name` directive token at a top-level statement boundary.

@@ -7,6 +7,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
     ExternalJsBindingShape, InvalidExternalModuleView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+use crate::compiler_frontend::compiler_messages::render::terminal;
 use crate::compiler_frontend::external_packages::ExternalNumericContract;
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -1760,12 +1761,12 @@ fn html_js_provider_direct_alias_for_function_and_opaque_type_resolves() {
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        "@drawing.js Widget as Canvas, draw as render\nvalue = render()\n",
+        "@drawing.js Widget as Canvas, draw as render\nvalue = render(1, 2)\n",
     )
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw {-> I32}\n */\nexport function drawShape() { return 1; }\n",
+        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw {valid_name I32, 名称 I32 -> I32}\n */\nexport function drawShape(firstValue, secondValue) { return firstValue; }\n",
     )
     .expect("should write js");
 
@@ -1872,6 +1873,24 @@ fn html_js_provider_rejects_invalid_authored_names_before_import_binding() {
             "U32 */\nexport const HOST_NAME = 4;",
             "MOTH-RULE-0039",
         ),
+        (
+            "param",
+            "BadName",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0021",
+        ),
+        (
+            "param",
+            "into",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0039",
+        ),
+        (
+            "param",
+            "_INTO",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0039",
+        ),
     ] {
         for namespace in [false, true] {
             let temp = tempfile::tempdir().expect("should create temp dir");
@@ -1889,10 +1908,19 @@ fn html_js_provider_rejects_invalid_authored_names_before_import_binding() {
                 } else {
                     "renamed"
                 };
-                format!("@drawing.js {name} as {alias}\n")
+                let selected = if directive == "param" {
+                    "identity"
+                } else {
+                    name
+                };
+                format!("@drawing.js {selected} as {alias}\n")
             };
-            fs::write(dir.join("@entry.moth"), import).expect("should write page");
-            let source = format!("/** @moth.{directive} {name} {declaration}");
+            fs::write(dir.join("@entry.moth"), &import).expect("should write page");
+            let source = if directive == "param" {
+                format!("/** @moth.sig identity {{{name} {declaration}")
+            } else {
+                format!("/** @moth.{directive} {name} {declaration}")
+            };
             fs::write(dir.join("drawing.js"), &source).expect("should write js");
 
             let mut config = Config::new(dir.to_path_buf());
@@ -1923,6 +1951,25 @@ fn html_js_provider_rejects_invalid_authored_names_before_import_binding() {
             assert_eq!(
                 primary.end.column,
                 start + u32::try_from(name.len()).expect("name fits")
+            );
+            let labels = view.durable_labels().collect::<Vec<_>>();
+            assert_eq!(labels.len(), 1);
+            assert!(matches!(
+                labels[0].message,
+                DurableLabelMessage::ExternalImportSite
+            ));
+            let import_site = context
+                .site_position(labels[0].site)
+                .expect("the import has an exact source position");
+            assert!(import_site.path.ends_with("@entry.moth"));
+            assert_eq!(import_site.start.line, 0);
+            assert_eq!(import_site.start.column, 0);
+            assert_eq!(import_site.end.line, 0);
+            assert_eq!(import_site.end.column, "@drawing.js".len() as u32);
+            let rendered = terminal::format_label_messages_view(view, context);
+            assert!(
+                rendered.iter().any(|line| line.contains("imported here")),
+                "{rendered:?}"
             );
         }
     }

@@ -281,7 +281,7 @@ fn runtime_start_body_content_value_records_no_content_hint() {
     let (output, _, _span_builder, _path_fork) = prepare_source("io.line([: [@docs/intro.mtf]])\n");
 
     let start_header = header_of_kind(&output.headers, "start", |kind| {
-        matches!(kind, HeaderKind::StartFunction)
+        matches!(kind, HeaderKind::StartFunction { .. })
     });
 
     // The entry body must genuinely contain a classified content occurrence, so the no-hint

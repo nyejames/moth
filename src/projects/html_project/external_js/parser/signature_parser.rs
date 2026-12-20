@@ -8,11 +8,16 @@ use super::parsed_js_module::{
     JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan, ParsedParameter, ParsedReturnClause,
     ParsedReturnType, ParsedSignature,
 };
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, naming_violation,
+};
+use moth_lexical::identifier::is_reserved_user_name;
 
 /// Raw head text and the directive byte used for signature diagnostics.
 pub struct SignatureParseInput<'a> {
     pub text: &'a str,
     pub base_byte: usize,
+    pub signature_start: usize,
 }
 
 /// Result of parsing one signature head.
@@ -32,6 +37,7 @@ struct SignatureScanner<'a> {
     text: &'a str,
     pos: usize,
     base_byte: usize,
+    signature_start: usize,
     diagnostics: Vec<JsParserDiagnostic>,
 }
 
@@ -41,6 +47,7 @@ impl<'a> SignatureScanner<'a> {
             text: input.text,
             pos: 0,
             base_byte: input.base_byte,
+            signature_start: input.signature_start,
             diagnostics: Vec::new(),
         }
     }
@@ -186,6 +193,7 @@ impl<'a> SignatureScanner<'a> {
             return None;
         }
 
+        let name_start = self.pos;
         let Some(name) = self.parse_identifier() else {
             self.emit_diagnostic(
                 "Expected a parameter name in the signature head.",
@@ -206,6 +214,28 @@ impl<'a> SignatureScanner<'a> {
         }
 
         let is_receiver = name == "this";
+        if !is_receiver {
+            let kind = if is_reserved_user_name(name) {
+                Some(JsDiagnosticKind::ReservedMothName {
+                    name: name.to_owned(),
+                })
+            } else {
+                naming_violation(name, IdentifierNamingKind::ValueLike).map(|expected| {
+                    JsDiagnosticKind::InvalidMothName {
+                        name: name.to_owned(),
+                        expected,
+                    }
+                })
+            };
+            if let Some(kind) = kind {
+                let start = self.signature_start + name_start;
+                self.diagnostics.push(JsParserDiagnostic {
+                    message: String::new(),
+                    span: JsSourceSpan::range(start, start + name.len()),
+                    kind,
+                });
+            }
+        }
         self.skip_whitespace();
 
         // The `~T` marker preserves the mutable/exclusive ABI contract for both

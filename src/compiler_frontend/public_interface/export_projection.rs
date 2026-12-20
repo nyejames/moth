@@ -1108,7 +1108,7 @@ fn reexport_declaration_origin(
             defining_name.to_owned(),
         ))),
         // Non-declaration headers are not valid re-export targets.
-        HeaderKind::StartFunction
+        HeaderKind::StartFunction { .. }
         | HeaderKind::ConstTemplate { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => Err(InfrastructureFailure::internal(
@@ -1172,7 +1172,7 @@ fn free_export_declaration_origin(
             module_origin.clone(),
             defining_name.to_owned(),
         ))),
-        HeaderKind::StartFunction
+        HeaderKind::StartFunction { .. }
         | HeaderKind::ConstTemplate { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => None,

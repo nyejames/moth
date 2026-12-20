@@ -428,7 +428,7 @@ fn excludes_imported_root_private_and_non_declaration_headers() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -877,7 +877,7 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },

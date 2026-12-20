@@ -631,7 +631,7 @@ fn compile_single_file_frontend_with_target(
             path_fork,
             source_byte_count,
         );
-        let (mut prepared, preparation_warnings) = prepare_result?;
+        let mut prepared = prepare_result?;
         attach_single_file_resolved_references(
             &mut prepared,
             source_files,
@@ -722,7 +722,6 @@ fn compile_single_file_frontend_with_target(
             let boracle_result = compile_module_for_boracle(
                 &compile_context,
                 prepared.semantic,
-                preparation_warnings,
                 generated_store.known_generated(),
                 #[cfg(feature = "timers")]
                 timing_module_context,
@@ -746,7 +745,6 @@ fn compile_single_file_frontend_with_target(
             string_table_base_len: base_len,
             path_base_len,
             prepared,
-            preparation_warnings,
             #[cfg(feature = "timers")]
             timing_module_key,
         };

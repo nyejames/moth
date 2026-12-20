@@ -40,7 +40,7 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         0,
         "API-only roots must not produce an entry header"
@@ -136,7 +136,7 @@ fn reached_root_keeps_export_surface_without_start() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         0,
         "a reached facade must not produce an entry header"
@@ -233,7 +233,7 @@ fn entry_root_synthesizes_start_without_export_surface() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "an entry root owns exactly one start function"
@@ -241,7 +241,7 @@ fn entry_root_synthesizes_start_without_export_surface() {
     assert_eq!(headers.entry_runtime_fragment_count, 1);
     assert!(
         headers.headers.iter().all(|header| {
-            !matches!(header.kind, HeaderKind::StartFunction)
+            !matches!(header.kind, HeaderKind::StartFunction { .. })
                 || header.export_mode == HeaderExportMode::Private
         }),
         "the synthesized start is never a public surface declaration"
@@ -263,7 +263,7 @@ fn empty_entry_root_keeps_one_start_and_no_fragments() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "an empty entry root still owns exactly one start function"
@@ -287,7 +287,7 @@ fn metadata_only_entry_root_keeps_start_and_const_fragment() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "a metadata-only entry root still owns exactly one start function"
@@ -331,8 +331,7 @@ fn entry_root_rejects_export_directive() {
 fn expect_single_root_local_diagnostic(
     sources: &[(String, String)],
 ) -> CompactDiagnosticBagForTest {
-    let (result, _warnings, _string_table) =
-        parse_multi_file_headers_with_result(sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(sources, "src/@entry.moth");
     let bag = match result {
         Ok(_) => panic!("a cross-file root-local read must be rejected"),
         Err(bag) => bag,
@@ -411,7 +410,7 @@ fn an_inferred_branch_local_is_not_a_facade_dependency() {
         facade.clone(),
         (source.to_owned(), "src/@entry.moth".to_owned()),
     ];
-    let (headers, _, strings) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (headers, strings) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
     let headers = headers
         .unwrap_or_else(|_| panic!("the branch name belongs to the initializer, not the facade"));
     assert_eq!(declared_header_names(&headers, &strings), ["out", "theme"]);
@@ -581,7 +580,7 @@ fn one_helper_declaration_binds_from_all_three_root_roles() {
         ),
     ];
 
-    let (result, _warnings, mut string_table, mut path_fork) =
+    let (result, mut string_table, mut path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
     let headers = result.expect("ordinary helper declarations stay bindable from every root role");
     let helper_name = string_table.intern("helper");
@@ -611,7 +610,7 @@ fn same_spelled_root_local_declarations_in_two_roots_stay_independent() {
         ),
     ];
 
-    let (result, _warnings, string_table, path_fork) =
+    let (result, string_table, path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
     let headers = result.expect("disjoint root-local scopes accept equal spellings");
 

@@ -96,7 +96,7 @@ fn reached_file_role_for_source(
 /// WHY: fused frontend preparation owns local-table creation and merging in the pipeline layer,
 /// while the header stage owns only header parsing against whichever table the caller provides.
 ///
-/// The caller lends the source's original live span builder so per-file diagnostics and warnings
+/// The caller lends the source's original live span builder so per-file diagnostics
 /// can retain their exact primary and related byte ranges before the result crosses a preparation boundary.
 #[allow(
     clippy::too_many_arguments,
@@ -203,7 +203,7 @@ pub fn parse_file_headers_with_table(
     capture_preparation_spans(file_output, file_id)
 }
 
-/// Attach exact primary and related spans to warnings and diagnostics emitted for one source file.
+/// Validate exact primary and related spans of a diagnosed source file.
 ///
 /// WHAT: encodes the already-produced byte bounds at the header entry boundary, where the
 ///       caller still owns the source's original span builder.
@@ -215,17 +215,8 @@ fn capture_preparation_spans(
     file_id: SourceId,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
     match &mut file_output {
-        Ok(output) => {
-            for warning in output.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
-        }
+        Ok(_) => {}
         Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
-            for warning in error.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
             validate_preparation_draft_spans(&error.diagnostic, file_id)
                 .map_err(FileFrontendPrepareFailure::Infrastructure)?;
         }

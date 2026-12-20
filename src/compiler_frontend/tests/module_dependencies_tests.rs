@@ -381,7 +381,7 @@ fn const_declaration_dependencies_order_by_the_declaration_graph() {
         let order = sorted
             .headers
             .iter()
-            .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
             .map(|header| header_name(header, &string_table, &path_fork))
             .collect::<Vec<_>>();
         let position = |name: &str| {
@@ -437,20 +437,20 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
     let non_start_order = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect::<Vec<_>>();
 
     assert_eq!(non_start_order, vec!["thing", "middle", "top"]);
     assert!(matches!(
         sorted.headers.last().map(|header| &header.kind),
-        Some(HeaderKind::StartFunction)
+        Some(HeaderKind::StartFunction { .. })
     ));
 
     let start_order = sorted
         .headers
         .iter()
-        .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| {
             let mut scratch = Vec::new();
             path_fork.render_portable(header.declaration_path, &string_table, &mut scratch)
@@ -563,7 +563,7 @@ fn constant_initializer_creates_dependency_sort_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -595,7 +595,7 @@ fn same_file_backward_constant_reference_is_accepted() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -641,7 +641,7 @@ fn function_body_references_do_not_influence_header_provided_sort_order() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -678,7 +678,7 @@ fn function_error_return_dependency_orders_error_type_before_function() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -715,7 +715,7 @@ fn capacity_reference_in_collection_type_orders_constant_before_user() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -847,7 +847,7 @@ fn capacity_reference_in_function_signature_creates_dependency_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -879,7 +879,7 @@ fn capacity_reference_in_type_alias_creates_dependency_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -924,7 +924,7 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -1058,7 +1058,7 @@ fn qualified_alias_target_orders_provider_declaration_before_alias() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1096,7 +1096,7 @@ fn qualified_type_hint_ignores_colliding_structural_provider_path() {
         .headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|(index, header)| (header_name(header, &string_table, &path_fork), index))
         .collect::<Vec<_>>();
     let position = |name: &str| {
@@ -1136,7 +1136,7 @@ fn qualified_alias_in_struct_field_orders_provider_declaration_before_struct() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1170,7 +1170,7 @@ fn qualified_alias_transitively_waits_for_fixed_capacity_constant() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1208,7 +1208,7 @@ fn qualified_aliases_with_duplicate_terminal_names_keep_distinct_edges() {
         .headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|(index, header)| (header_name(header, &string_table, &path_fork), index))
         .collect();
     let holder_position = positions
@@ -1285,7 +1285,7 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1452,7 +1452,7 @@ fn source_package_public_export_dependency_edges_do_not_require_concrete_header_
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1519,7 +1519,7 @@ fn external_package_dependency_type_hint_does_not_survive_binding_as_graph_parti
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 

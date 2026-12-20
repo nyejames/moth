@@ -241,7 +241,6 @@ fn source_identity_facts(
             // the typed source-capacity diagnostic lane instead of the infrastructure lane.
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,
@@ -278,7 +277,6 @@ fn source_identity_facts_for_id(
         .map_err(|error| match error {
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,
@@ -327,7 +325,6 @@ fn source_identity_facts_for_owner(
         .map_err(|error| match error {
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,

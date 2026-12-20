@@ -7,7 +7,6 @@
 //! or textually wrapped source.
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::headers::ordering_hints::collect_content_source_ordering_hints;
 use crate::compiler_frontend::headers::qualified_references::{
     HeaderExpressionRange, collect_export_operand_paths, collect_qualified_references,
@@ -100,9 +99,7 @@ pub(crate) fn prepare_moth_template_file(
             string_table,
             path_fork,
         )
-        .map_err(|failure| {
-            FileFrontendPrepareFailure::from_header_parse(failure, DiagnosticBag::new())
-        })?;
+        .map_err(FileFrontendPrepareFailure::from_header_parse)?;
         let mut consumed_path_syntax_ids = export_operand_paths;
         consumed_path_syntax_ids.extend(
             occurrences
@@ -149,7 +146,6 @@ pub(crate) fn prepare_moth_template_file(
         const_template_count: 0,
         runtime_fragment_count: 0,
         start_body_binding_spans: rustc_hash::FxHashMap::default(),
-        warnings: DiagnosticBag::new(),
     })
 }
 

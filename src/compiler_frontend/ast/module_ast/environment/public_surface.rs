@@ -158,7 +158,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     HeaderKind::Trait { .. } => {}
 
                     HeaderKind::ConstTemplate { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::TraitConformance { .. }
                     | HeaderKind::TraitIncompatibility { .. } => {}
                 }
