@@ -45,7 +45,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, HirLocalOriginKind};
@@ -1592,15 +1591,17 @@ impl<'a, 'module, 'state, 'tracker, 'stats, 'facts>
         let mut env = self.shared_read_env(location);
         let mut roots = RootSet::empty(env.layout.local_count());
         let expression = env.context.expressions.expression(scrutinee);
-        let custom_selection = matches!(
-            env.context.type_environment.get(expression.ty),
-            Some(TypeDefinition::Custom(_))
-        ) && arms.iter().all(|arm| {
-            matches!(
-                arm.pattern,
-                HirPattern::ChoiceVariant { .. } | HirPattern::Wildcard
-            )
-        });
+        let custom_selection = env
+            .context
+            .type_environment
+            .custom_type_for(expression.ty)
+            .is_some()
+            && arms.iter().all(|arm| {
+                matches!(
+                    arm.pattern,
+                    HirPattern::ChoiceVariant { .. } | HirPattern::Wildcard
+                )
+            });
         let option_tag_only = arms.iter().all(|arm| {
             matches!(
                 arm.pattern,
