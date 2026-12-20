@@ -1321,7 +1321,13 @@ fn custom_type_common_and_payload_defaults_round_trip_through_public_api() {
                 SchemaType::I32,
                 Value::I32(1),
             )],
-            variants: vec![Variant::unit("ready")],
+            variants: vec![
+                Variant::unit("ready"),
+                Variant::payload(
+                    "changed",
+                    vec![Field::with_default("count", SchemaType::I32, Value::I32(3))],
+                ),
+            ],
         },
     )])
     .with_limits(Limits {
@@ -1341,6 +1347,36 @@ fn custom_type_common_and_payload_defaults_round_trip_through_public_api() {
         ]
     );
     assert_eq!(error.span, Some(moth_mon::Span { start: 8, end: 17 }));
+    for (variant, omitted, mut fields) in [
+        ("ready", "serial", vec![]),
+        ("changed", "count", vec![("serial".into(), Value::I32(1))]),
+    ] {
+        let document = |fields| {
+            Value::Record(vec![(
+                "event".into(),
+                Value::Choice {
+                    qualifier: None,
+                    variant: variant.into(),
+                    fields,
+                },
+            )])
+        };
+        let error = encode_document(&document(fields.clone()), &tight_schema).unwrap_err();
+        assert_eq!(error.code, MonErrorCode::DefaultBudget);
+        assert_eq!(
+            error.path,
+            [
+                PathSegment::Field("event".into()),
+                PathSegment::Variant(variant.into()),
+                PathSegment::Field(omitted.into())
+            ]
+        );
+        assert_eq!(error.span, None);
+        fields.push((omitted.into(), Value::I32(2)));
+        let explicit = document(fields);
+        let text = encode_document(&explicit, &tight_schema).unwrap();
+        assert_eq!(decode_document(&text, &tight_schema).unwrap(), explicit);
+    }
     decode_document("event = ::ready(serial = 2)", &tight_schema)
         .expect("an explicitly supplied common field needs no default budget");
     assert!(decode_document("event = ::ready", &schema).is_err());
@@ -1365,6 +1401,105 @@ fn custom_type_common_and_payload_defaults_round_trip_through_public_api() {
         MonErrorCode::UnknownArgument,
     );
     assert!(decode_document("::ready()", &schema).is_err());
+}
+
+#[test]
+fn variant_name_fits_once_across_omitted_common_and_payload_fields() {
+    let name = "V".repeat(256);
+    let schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::with_default("id", SchemaType::I32, Value::I32(7))],
+            variants: vec![Variant::payload(
+                &name,
+                vec![Field::with_default(
+                    "ok",
+                    SchemaType::Bool,
+                    Value::Bool(true),
+                )],
+            )],
+        },
+    )])
+    .with_limits(Limits {
+        // The parser and the completed value each own the name, not each default.
+        max_decoded_bytes: 600,
+        ..Limits::default()
+    })
+    .prepare()
+    .unwrap();
+    let data = decode_document(&format!("event = ::{name}()"), &schema).unwrap();
+    assert_eq!(
+        data,
+        Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: name,
+                fields: vec![
+                    ("id".into(), Value::I32(7)),
+                    ("ok".into(), Value::Bool(true))
+                ],
+            }
+        )])
+    );
+}
+
+#[test]
+fn supplied_output_label_budget_failure_stays_on_the_parent() {
+    let schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::required("enabled", SchemaType::Bool)],
+            variants: vec![Variant::unit("Ready")],
+        },
+    )])
+    .with_limits(Limits {
+        max_decoded_bytes: 32,
+        ..Limits::default()
+    })
+    .prepare()
+    .unwrap();
+    let error = decode_document("event = ::Ready(true)", &schema).unwrap_err();
+    assert_eq!(error.code, MonErrorCode::DecodedBudget);
+    assert_eq!(error.path, [PathSegment::Field("event".into())]);
+    assert_eq!(error.span, Some(moth_mon::Span { start: 8, end: 21 }));
+}
+
+#[test]
+fn required_parent_does_not_inherit_child_defaults() {
+    let schema = Schema::record(vec![Field::required(
+        "layout",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::with_default(
+                "height",
+                SchemaType::I32,
+                Value::I32(720),
+            )],
+            variants: vec![],
+        },
+    )])
+    .prepare()
+    .unwrap();
+    for error in [
+        decode_document("()", &schema).unwrap_err(),
+        encode_document(&Value::Record(vec![]), &schema).unwrap_err(),
+    ] {
+        assert_eq!(error.code, MonErrorCode::MissingField);
+        assert_eq!(error.path, [PathSegment::Field("layout".into())]);
+    }
+    let value = decode_document("layout = ()", &schema).unwrap();
+    assert_eq!(
+        value,
+        Value::Record(vec![(
+            "layout".into(),
+            Value::Record(vec![("height".into(), Value::I32(720))])
+        )])
+    );
+    let encoded = encode_document(&value, &schema).unwrap();
+    assert_eq!(decode_document(&encoded, &schema).unwrap(), value);
 }
 
 #[test]
@@ -1446,6 +1581,18 @@ fn quoted_text_and_standalone_character_sequences_remain_distinct() {
     assert!(decode_document("text = ['é'], chars = ['é']", &schema).is_err());
     assert!(decode_document("text = \"é\", chars = \"é\"", &schema).is_err());
     assert!(decode_document("text = [], chars = []", &schema).is_err());
+    for chars in [vec![], vec![Value::Char('é')]] {
+        let error = Schema::record(vec![Field::with_default(
+            "text",
+            SchemaType::String,
+            Value::Collection(chars),
+        )])
+        .prepare()
+        .unwrap_err();
+        assert_eq!(error.code, MonErrorCode::InvalidDefault);
+        assert_eq!(error.path, [PathSegment::Field("text".into())]);
+        assert_eq!(error.span, None);
+    }
 }
 
 #[path = "public_api/numeric.rs"]

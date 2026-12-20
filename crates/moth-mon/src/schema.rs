@@ -127,6 +127,7 @@ impl PreparedType {
 #[derive(Clone, Copy)]
 pub(super) struct FieldView<'a> {
     common: &'a PreparedFields,
+    // Some(empty) still selects variant argument diagnostics for common fields.
     payload: Option<&'a PreparedFields>,
 }
 
@@ -860,7 +861,14 @@ fn complete_value(
                         context,
                         MonErrorCode::QualifierMismatch,
                         path,
-                        format!("qualifier '{qualifier}' does not match the receiving Custom Type"),
+                        match name {
+                            Some(expected) => {
+                                format!("qualifier '{qualifier}' must be '{expected}'")
+                            }
+                            None => format!(
+                                "anonymous Custom Type requires a contextual variant without qualifier '{qualifier}'"
+                            ),
+                        },
                     ));
                 }
             }

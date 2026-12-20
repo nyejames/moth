@@ -1043,6 +1043,22 @@ fn custom_variants_complete_common_and_active_payload_fields() {
         )]))
     );
     assert_eq!(
+        decode_document("event = ::Data(4, false, [8])", &custom),
+        Ok(Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "Data".into(),
+                fields: vec![
+                    ("id".into(), Value::I32(4)),
+                    ("enabled".into(), Value::Bool(false)),
+                    ("items".into(), Value::Collection(vec![Value::I32(8)])),
+                    ("count".into(), Value::I32(7)),
+                ],
+            }
+        )]))
+    );
+    assert_eq!(
         decode_document("event = ::Ready(4)", &custom),
         Ok(Value::Record(vec![(
             "event".into(),
@@ -1057,6 +1073,10 @@ fn custom_variants_complete_common_and_active_payload_fields() {
         )]))
     );
     for (source, code) in [
+        (
+            "event = ::Data(4, false, [8], items = [])",
+            MonErrorCode::DuplicateArgument,
+        ),
         ("event = Other::Ready(4)", MonErrorCode::QualifierMismatch),
         ("event = ::Ready", MonErrorCode::Arity),
         (
@@ -1069,7 +1089,10 @@ fn custom_variants_complete_common_and_active_payload_fields() {
     ] {
         let error = decode_document(source, &custom).expect_err("invalid constructor");
         assert_eq!(error.code, code, "{source}");
-        if source == "event = ::Data(4)" {
+        if matches!(
+            source,
+            "event = ::Data(4)" | "event = ::Data(4, false, [8], items = [])"
+        ) {
             assert_eq!(
                 error.path,
                 vec![

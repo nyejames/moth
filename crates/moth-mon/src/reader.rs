@@ -1580,6 +1580,7 @@ fn complete_fields(
         Constructor::Variant { variant, .. } => Some(variant),
     };
     let mut supplied: Vec<Option<Value>> = (0..fields.len()).map(|_| None).collect();
+    let parent_depth = path.len();
     let mut positional_index = 0usize;
     let mut named_started = false;
     for argument in args {
@@ -1620,10 +1621,7 @@ fn complete_fields(
                 }
                 path.push(PathSegment::Field(fields[index].name.clone()));
                 let converted = validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
-                path.pop();
-                if variant.is_some() {
-                    path.pop();
-                }
+                path.truncate(parent_depth);
                 supplied[index] = Some(converted);
                 positional_index += 1;
             }
@@ -1693,78 +1691,64 @@ fn complete_fields(
                 }
                 path.push(PathSegment::Field(name.to_owned()));
                 let converted = validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
-                path.pop();
-                if variant.is_some() {
-                    path.pop();
-                }
+                path.truncate(parent_depth);
                 supplied[index] = Some(converted);
             }
         }
     }
 
-    let owned_header = match &constructor {
-        Constructor::Variant { qualifier, variant } => Some(owned_choice_header(
-            qualifier.as_ref(),
-            variant,
-            budget,
-            path,
-        )?),
+    // Lend the result's variant name to the diagnostic path while completing defaults.
+    let qualifier = match &constructor {
+        Constructor::Variant { qualifier, variant } => {
+            let (qualifier, name) = owned_choice_header(qualifier.as_ref(), variant, budget, path)?;
+            path.push(PathSegment::Variant(name));
+            qualifier
+        }
         Constructor::Record { .. } => None,
     };
     let mut output = Vec::new();
-    for (index, field) in fields.iter().enumerate() {
-        let value = if let Some(value) = supplied[index].take() {
-            value
-        } else if let Some(default) = &field.default {
-            if let Some(variant) = variant {
-                charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                path.push(PathSegment::Variant(variant.name.to_owned()));
-            }
-            charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-            path.push(PathSegment::Field(field.name.clone()));
-            charge_default(budget, Some(span), path)?;
-            let value = clone_default(default, budget, path, depth + 1, Some(span))?;
-            path.pop();
-            if variant.is_some() {
-                path.pop();
-            }
-            value
-        } else {
-            if let Some(variant) = variant {
-                charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-            }
-            charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-            let mut field_path = path.to_owned();
-            if let Some(variant) = variant {
-                field_path.push(PathSegment::Variant(variant.name.to_owned()));
-            }
-            field_path.push(PathSegment::Field(field.name.clone()));
-            return Err(MonError::new(
-                if variant.is_some() {
-                    MonErrorCode::Arity
-                } else {
-                    MonErrorCode::MissingField
-                },
-                Some(span),
-                &field_path,
-                if variant.is_some() {
-                    "MON choice is missing a required field"
-                } else {
-                    "MON record is missing a required field"
-                },
-            ));
-        };
+    for (field, supplied) in fields.iter().zip(supplied) {
+        if let Some(value) = supplied {
+            // Output labels belong to the parent constructor, not a default expansion.
+            charge_decoded_bytes(budget, field.name.len(), Some(span), &path[..parent_depth])?;
+            output.push((field.name.clone(), value));
+            continue;
+        }
         charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-        output.push((field.name.clone(), value));
+        path.push(PathSegment::Field(field.name.clone()));
+        let Some(default) = &field.default else {
+            let (code, detail) = if variant.is_some() {
+                (
+                    MonErrorCode::Arity,
+                    "MON choice is missing a required field",
+                )
+            } else {
+                (
+                    MonErrorCode::MissingField,
+                    "MON record is missing a required field",
+                )
+            };
+            return Err(MonError::new(code, Some(span), path, detail));
+        };
+        charge_default(budget, Some(span), path)?;
+        let value = clone_default(default, budget, path, depth + 1, Some(span))?;
+        let Some(PathSegment::Field(name)) = path.pop() else {
+            unreachable!("default completion preserves the field path");
+        };
+        output.push((name, value));
     }
-    Ok(match owned_header {
-        Some((qualifier, variant)) => Value::Choice {
+    if variant.is_some() {
+        let Some(PathSegment::Variant(variant)) = path.pop() else {
+            unreachable!("field completion preserves the selected variant path");
+        };
+        Ok(Value::Choice {
             qualifier,
             variant,
             fields: output,
-        },
-        None => Value::Record(output),
-    })
+        })
+    } else {
+        Ok(Value::Record(output))
+    }
 }
 
 fn validate_map(

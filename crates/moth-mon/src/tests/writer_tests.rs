@@ -271,10 +271,9 @@ fn unnamed_and_field_only_custom_types_encode_at_both_entry_points() {
     if let Value::Choice { qualifier, .. } = &mut ready {
         *qualifier = Some("Event".into());
     }
-    assert_eq!(
-        encode_value(&ready, &anonymous).unwrap_err().code,
-        MonErrorCode::QualifierMismatch
-    );
+    let error = encode_value(&ready, &anonymous).unwrap_err();
+    assert_eq!(error.code, MonErrorCode::QualifierMismatch);
+    assert!(error.detail.contains("without qualifier"));
 }
 
 #[test]
@@ -423,6 +422,7 @@ fn writer_rejects_qualifier_numeric_float_depth_and_node_errors() {
     )
     .unwrap_err();
     assert_eq!(qualifier_error.code, MonErrorCode::QualifierMismatch);
+    assert!(qualifier_error.detail.contains("Theme"));
 
     let integer_schema = schema(vec![Field::required("value", SchemaType::Integer)]);
     let numeric_error = encode_document(

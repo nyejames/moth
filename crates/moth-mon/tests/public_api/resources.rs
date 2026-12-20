@@ -460,6 +460,10 @@ fn compound_value_errors_project_defaults_and_preserve_supplied_categories() {
         default_path.extend(path);
         assert_eq!(default_error.code, MonErrorCode::InvalidDefault);
         assert_eq!(default_error.path, default_path);
+        if supplied_code == MonErrorCode::QualifierMismatch {
+            assert!(default_error.detail.contains("Theme"));
+            assert!(supplied_error.detail.contains("Theme"));
+        }
         assert_eq!(default_error.span, None);
     }
 }
