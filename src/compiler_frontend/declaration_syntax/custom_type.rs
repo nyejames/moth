@@ -51,14 +51,15 @@ impl CustomTypeSyntax {
     pub(crate) fn visit_definitions<'a, E>(
         &'a self,
         owner: PathId,
-        visit: &mut impl FnMut(PathId, &'a Self) -> Result<(), E>,
+        origin: Option<SourceSpan>,
+        visit: &mut impl FnMut(PathId, &'a Self, Option<SourceSpan>) -> Result<(), E>,
     ) -> Result<(), E> {
         for member in self.all_fields() {
             if let super::signature_members::SignatureMemberKind::Inline(child) = &member.kind {
-                child.visit_definitions(member.id, visit)?;
+                child.visit_definitions(member.id, member.span, visit)?;
             }
         }
-        visit(owner, self)
+        visit(owner, self, origin)
     }
 
     /// A field-only empty child supplies a default even without an authored expression.

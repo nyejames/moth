@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "inferred nested argument Hello 4 7 4"
+rendered_output_exact = "inferred nested argument Hello 9 7 4"

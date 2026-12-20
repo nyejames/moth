@@ -104,6 +104,13 @@ struct NominalRegistration {
     // identities before consumers may interpret empty payloads as bare variants.
     members_published: bool,
     origin: NominalOrigin,
+    diagnostic_origin: Option<crate::compiler_frontend::source::SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyRestriction {
+    MissingCopyGuarantee,
+    NonCopyableType,
 }
 
 /// Owns resolved frontend semantic type identity.
@@ -1093,16 +1100,43 @@ impl TypeEnvironment {
     }
 
     /// Literal sites have ordinary fields but no independent source type binding.
-    pub(crate) fn register_literal_type(&mut self, definition: CustomTypeDefinition) -> TypeId {
-        self.register_custom(definition, true, NominalOrigin::Literal)
-            .1
+    pub(crate) fn register_literal_type(
+        &mut self,
+        definition: CustomTypeDefinition,
+        span: crate::compiler_frontend::source::SourceSpan,
+    ) -> TypeId {
+        let (nominal, type_id) = self.register_custom(definition, true, NominalOrigin::Literal);
+        let local_index = nominal.0 as usize - self.inherited_nominal_count();
+        self.nominal_registrations[local_index].diagnostic_origin = Some(span);
+        type_id
+    }
+
+    /// Local authored origins are diagnostic metadata, not nominal identity.
+    pub(crate) fn anonymous_diagnostic_origin(
+        &self,
+        type_id: TypeId,
+    ) -> Option<crate::compiler_frontend::source::SourceSpan> {
+        if self.base.is_some() || !self.is_anonymous_custom_type(type_id) {
+            return None;
+        }
+        let nominal = self.custom_type_for(type_id)?.id;
+        // An inherited fork can use a different source-id domain from its base. A matching
+        // numeric SourceId alone does not make an inherited span local to the diagnostic.
+        let local_index = (nominal.0 as usize).checked_sub(self.inherited_nominal_count())?;
+        self.nominal_registrations
+            .get(local_index)?
+            .diagnostic_origin
     }
 
     pub(crate) fn register_inline_shell(
         &mut self,
         definition: CustomTypeDefinition,
+        span: Option<crate::compiler_frontend::source::SourceSpan>,
     ) -> (NominalTypeId, TypeId) {
-        self.register_custom(definition, false, NominalOrigin::Inline)
+        let (nominal, type_id) = self.register_custom(definition, false, NominalOrigin::Inline);
+        let local_index = nominal.0 as usize - self.inherited_nominal_count();
+        self.nominal_registrations[local_index].diagnostic_origin = span;
+        (nominal, type_id)
     }
 
     fn nominal_origin(&self, id: TypeId) -> Option<NominalOrigin> {
@@ -1159,6 +1193,7 @@ impl TypeEnvironment {
             type_id,
             members_published,
             origin,
+            diagnostic_origin: None,
         });
         self.nominal_by_path.insert(canonical_path, nominal_id);
         (nominal_id, type_id)
@@ -1632,7 +1667,7 @@ impl TypeEnvironment {
     }
 
     /// Copy eligibility is a property of the complete type, including inactive payloads.
-    pub(crate) fn supports_explicit_copy(&self, id: TypeId) -> bool {
+    pub(crate) fn check_explicit_copy(&self, id: TypeId) -> Result<(), CopyRestriction> {
         let mut pending = vec![id];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(current) = pending.pop() {
@@ -1646,14 +1681,17 @@ impl TypeEnvironment {
                 }
                 Some(TypeDefinition::Custom(_) | TypeDefinition::GenericInstance(_)) => {
                     if !self.custom_members_published(current) {
-                        return false;
+                        return Err(CopyRestriction::NonCopyableType);
                     }
                     pending.extend(self.all_custom_fields(current).map(|field| field.type_id));
                 }
-                _ => return false,
+                Some(TypeDefinition::GenericParameter(_)) => {
+                    return Err(CopyRestriction::MissingCopyGuarantee);
+                }
+                _ => return Err(CopyRestriction::NonCopyableType),
             }
         }
-        true
+        Ok(())
     }
 
     /// Static equality covers all possible payloads, not just the currently active one.

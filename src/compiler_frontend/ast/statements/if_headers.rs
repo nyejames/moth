@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::statements::condition_validation::ensure_if_s
 use crate::compiler_frontend::ast::statements::match_headers::{
     parse_match_arm_header, parse_scrutinee_until_is, retained_match_subject,
 };
-use crate::compiler_frontend::ast::statements::match_patterns::MatchSubject;
+use crate::compiler_frontend::ast::statements::match_patterns::{
+    MatchSubject, visible_qualifier_nominal_id,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -437,14 +439,12 @@ fn is_choice_predicate_pattern(
     if matches!(receiver, PredicateReceiver::Value) && is_choice_predicate_end(rhs.current_tag()) {
         return Ok(true);
     }
-    if let Some(qualifier_path) =
-        name.and_then(|name| context.get_reference(&name))
-            .and_then(|reference| {
-                reference
-                    .ready_declaration()
-                    .map(|declaration| declaration.id)
-            })
-        && environment.nominal_path(choice_type) != Some(&qualifier_path)
+    if let Some(name) = name
+        && context.get_reference(&name).is_some()
+        && visible_qualifier_nominal_id(context, environment, name)
+            != environment
+                .custom_type_for(choice_type)
+                .map(|definition| definition.id)
     {
         return Ok(false);
     }

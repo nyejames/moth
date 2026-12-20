@@ -490,12 +490,14 @@ fn resolve_field_member(
 
     // Resolve the declaration slot before consulting a folded value: its selected payload
     // is stored alongside common fields but does not become accessible through a dot.
-    let common_index = type_environment
+    let common_field = type_environment
         .fields_for(receiver_type_id)
         .and_then(|fields| {
             fields
                 .iter()
-                .position(|field| path_fork.component(field.name) == Some(field_name))
+                .enumerate()
+                .find(|(_, field)| path_fork.component(field.name) == Some(field_name))
+                .map(|(index, field)| (index, field.type_id))
         })
         .or_else(|| {
             if type_environment.custom_members_published(receiver_type_id) {
@@ -505,17 +507,23 @@ fn resolve_field_member(
             resolved_struct_fields_by_path?
                 .get(nominal_path)?
                 .iter()
-                .position(|field| path_fork.component(field.id) == Some(field_name))
+                .enumerate()
+                .find(|(_, field)| path_fork.component(field.id) == Some(field_name))
+                .map(|(index, field)| (index, field.type_id))
         });
-    if type_environment.custom_type_for(receiver_type_id).is_some() && common_index.is_none() {
+    if type_environment.custom_type_for(receiver_type_id).is_some() && common_field.is_none() {
         return Ok(None);
     }
-    let common_index = common_index.map(u32::try_from).transpose().map_err(|_| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "field index exceeds expression capacity",
-        )
-    })?;
+    let common_field = common_field
+        .map(|(index, type_id)| u32::try_from(index).map(|index| (index, type_id)))
+        .transpose()
+        .map_err(|_| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "field index exceeds expression capacity",
+            )
+        })?;
+    let common_index = common_field.map(|(index, _)| index);
 
     let projected_field = if let Some(receiver) = receiver_value {
         let view = expression_builder.view(receiver)?;
@@ -648,26 +656,7 @@ fn resolve_field_member(
         )));
     }
 
-    // Try canonical TypeEnvironment first; fall back to AST-owned struct shells
-    // when the struct was registered with an empty field list during early
-    // identity-only registration (e.g. during constant resolution before final
-    // field types are resolved).
-    let Some(field_type_id) = type_environment
-        .field_for(receiver_type_id, field_name, path_fork)
-        .map(|field| field.type_id)
-        .or_else(|| {
-            let nominal_path = type_environment.nominal_path(receiver_type_id)?;
-            let fields = resolved_struct_fields_by_path?.get(nominal_path)?;
-            let declaration = fields
-                .iter()
-                .find(|f| path_fork.component(f.id) == Some(field_name))?;
-            Some(declaration.type_id)
-        })
-    else {
-        return Ok(None);
-    };
-
-    let Some(common_index) = common_index else {
+    let Some((common_index, field_type_id)) = common_field else {
         return Ok(None);
     };
     Ok(Some(resolved_projected_field(

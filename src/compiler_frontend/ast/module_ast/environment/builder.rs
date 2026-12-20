@@ -405,6 +405,8 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     // Copy-on-write for the same reason as the side tables above.
     pub(crate) nominal_type_ids_by_path: Rc<FxHashMap<PathId, TypeId>>,
     pub(super) imported_type_ids_by_origin: FxHashMap<OriginTypeId, TypeId>,
+    pub(super) imported_nominal_consumer_spans:
+        FxHashMap<OriginTypeId, crate::compiler_frontend::source::SourceSpan>,
     imported_generic_parameter_type_ids: FxHashMap<
         crate::compiler_frontend::canonical_type_identity::ExportedGenericParameterIdentity,
         TypeId,
@@ -466,6 +468,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             type_environment: TypeEnvironment::new(),
             nominal_type_ids_by_path: Rc::new(FxHashMap::default()),
             imported_type_ids_by_origin: FxHashMap::default(),
+            imported_nominal_consumer_spans: FxHashMap::default(),
             imported_generic_parameter_type_ids: FxHashMap::default(),
             imported_generic_parameter_registrations: Vec::new(),
             pending_imported_generic_methods: Vec::new(),
@@ -1169,8 +1172,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             // body parsing sees the same `DeclarationValue::Default` as imported struct fields.
             for field in &mut fields {
                 if let Some(folded) = folded_defaults_by_field_path.get(&field.id) {
-                    let default_id =
-                        self.project_imported_folded_value(folded, field.type_id, string_table)?;
+                    let default_id = self.project_imported_folded_value(
+                        folded,
+                        field.type_id,
+                        string_table,
+                        field.binding_span,
+                    )?;
                     field.value = DeclarationValue::Default(default_id);
                 }
             }

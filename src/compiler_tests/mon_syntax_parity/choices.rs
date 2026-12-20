@@ -151,11 +151,7 @@ fn choice_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for (layout_name, separator, line_break) in [
-        ("lf", "\n", "\n"),
-        ("crlf", "\r\n", "\r\n"),
-        ("line_comment", " -- c\n", "\n"),
-    ] {
+    for (layout_name, separator) in [("lf", "\n"), ("crlf", "\r\n"), ("line_comment", " -- c\n")] {
         let literal = format!("status = Theme::Pair{separator}(first = 1, second = 2)");
         fixtures.push(fixture(
             format!("choice_payload_head_separated_{layout_name}"),
@@ -165,9 +161,9 @@ fn choice_fixtures() -> Vec<ParityFixture> {
             SourceExpectation::Reject {
                 code: "MOTH-RULE-0029",
                 reason: SourceReason::InvalidChoiceVariant(
-                    InvalidChoiceVariantReason::PayloadVariantMissingArguments,
+                    InvalidChoiceVariantReason::VariantMissingParentheses,
                 ),
-                site: in_literal(&literal, line_break, 1),
+                site: in_literal(&literal, "Pair", 1),
             },
             MonExpectation::Reject {
                 code: MonErrorCode::MissingComma,

@@ -305,7 +305,7 @@ impl<'a> HirBuilder<'a> {
                 )
             }
             Value::Record(fields) => {
-                let struct_id = self.resolve_const_struct_id(type_id)?;
+                let struct_id = self.struct_id_for_type(type_id)?;
                 let mut hir_fields = Vec::with_capacity(fields.len());
                 for field in fields {
                     if may_load
@@ -326,12 +326,8 @@ impl<'a> HirBuilder<'a> {
                         .append_struct_fields(&hir_fields, *span)?,
                 }
             }
-            Value::Choice {
-                nominal_path,
-                tag,
-                fields,
-            } => {
-                let choice_id = self.resolve_const_choice_id(nominal_path, type_id, span)?;
+            Value::Choice { tag, fields } => {
+                let choice_id = self.choice_id_for_type(type_id)?;
                 let mut hir_fields = Vec::with_capacity(fields.len());
                 for field in fields {
                     if may_load
@@ -441,22 +437,6 @@ impl<'a> HirBuilder<'a> {
         }
 
         Ok(())
-    }
-
-    fn resolve_const_struct_id(
-        &mut self,
-        type_id: TypeId,
-    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
-        self.struct_id_for_type(type_id)
-    }
-
-    fn resolve_const_choice_id(
-        &mut self,
-        _nominal_path: &PathId,
-        type_id: TypeId,
-        _span: &Option<SourceSpan>,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        self.choice_id_for_type(type_id)
     }
 
     pub(crate) fn register_struct_declaration(

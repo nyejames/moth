@@ -356,7 +356,6 @@ unit_code! {
         NamedFeature = 1,
         CaptureTaggedPattern = 2,
         NegatedMatchPattern = 3,
-        NamedPayloadPatternAssignment = 4,
         NestedPayloadPattern = 5,
         GenericReceiverMethod = 7,
         DeclaredRegion = 8,
@@ -375,9 +374,6 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::NamedFeature { feature } => (Self::NamedFeature, Some(*feature)),
             DeferredFeatureReason::CaptureTaggedPattern => (Self::CaptureTaggedPattern, None),
             DeferredFeatureReason::NegatedMatchPattern => (Self::NegatedMatchPattern, None),
-            DeferredFeatureReason::NamedPayloadPatternAssignment => {
-                (Self::NamedPayloadPatternAssignment, None)
-            }
             DeferredFeatureReason::NestedPayloadPattern => (Self::NestedPayloadPattern, None),
             DeferredFeatureReason::GenericReceiverMethod => (Self::GenericReceiverMethod, None),
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
@@ -391,9 +387,6 @@ impl DeferredFeatureCode {
             Self::NamedFeature => DeferredFeatureReason::NamedFeature { feature: feature? },
             Self::CaptureTaggedPattern => DeferredFeatureReason::CaptureTaggedPattern,
             Self::NegatedMatchPattern => DeferredFeatureReason::NegatedMatchPattern,
-            Self::NamedPayloadPatternAssignment => {
-                DeferredFeatureReason::NamedPayloadPatternAssignment
-            }
             Self::NestedPayloadPattern => DeferredFeatureReason::NestedPayloadPattern,
             Self::GenericReceiverMethod => DeferredFeatureReason::GenericReceiverMethod,
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,

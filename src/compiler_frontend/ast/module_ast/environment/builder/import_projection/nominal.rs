@@ -12,6 +12,7 @@ use crate::compiler_frontend::public_interface::{
     PublicCallableReturnContract, PublicFieldTypeSlot,
 };
 use crate::compiler_frontend::semantic_identity::CustomTypeMemberRouteSegment;
+use crate::compiler_frontend::source::SourceSpan;
 
 fn collect_semantic_type_origins(
     semantics: &PublicDeclarationSemantics,
@@ -47,9 +48,11 @@ fn collect_semantic_type_origins(
             collect_canonical_type_origins(&constant.type_identity, origins);
             collect_folded_type_origins(&constant.folded_value, origins);
         }
-        // Trait requirements are not walked here. `reachable_imported_type_origins` seeds them
-        // for every retained trait, because trait projection covers the whole closure.
-        PublicDeclarationSemantics::Trait(_) => {}
+        PublicDeclarationSemantics::Trait(semantics) => {
+            for identity in semantics.concrete_type_identities() {
+                collect_canonical_type_origins(identity, origins);
+            }
+        }
     }
 }
 
@@ -146,7 +149,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        let reachable_origins = self.reachable_imported_type_origins();
+        let (reachable_origins, consumer_spans) = self.reachable_imported_type_origins();
+        self.imported_nominal_consumer_spans = consumer_spans;
         let mut imported_nominals = self
             .binding_environment
             .imported_declarations_by_origin
@@ -267,6 +271,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 self.imported_type_ids_by_origin[origin],
                 semantics,
                 string_table,
+                self.imported_nominal_consumer_spans
+                    .get(origin)
+                    .copied()
+                    .or(self.binding_environment.imported_projection_request_span),
             )?;
         }
 
@@ -358,75 +366,85 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
-    /// Computes the nominal declaration closure required by directly imported declarations and by
-    /// every retained trait's requirement signatures.
-    fn reachable_imported_type_origins(&self) -> FxHashSet<OriginTypeId> {
-        let mut reachable = FxHashSet::default();
-        for evidence in self
-            .binding_environment
-            .imported_evidence_by_identity
-            .values()
-        {
-            // Reusable evidence carries a canonical target that may be a generic nominal
-            // instance even when the generated body never names that type directly. Its target
-            // declaration is therefore part of the imported nominal closure before evidence is
-            // projected into consumer-local TypeIds.
-            collect_canonical_type_origins(
-                evidence.identity.target_type_identity(),
-                &mut reachable,
-            );
-        }
-        for origin in self
-            .binding_environment
+    /// Walk each reachable nominal once, retaining the earliest authored root as its witness.
+    fn reachable_imported_type_origins(
+        &self,
+    ) -> (FxHashSet<OriginTypeId>, FxHashMap<OriginTypeId, SourceSpan>) {
+        let bindings = &self.binding_environment;
+        let mut roots = bindings
             .imported_declarations_by_local_path
-            .values()
-        {
-            if let OriginDeclarationId::Type(type_origin) = origin {
-                reachable.insert(type_origin.clone());
-            }
-            if let Some(record) = self
-                .binding_environment
-                .imported_declarations_by_origin
-                .get(origin)
-            {
-                collect_semantic_type_origins(&record.semantics, &mut reachable);
-            }
-        }
-        // Trait projection covers every retained trait, not only the traits the consumer imports
-        // directly. The nominals their requirements name must be declared before traits resolve,
-        // otherwise trait projection cannot intern those requirement types.
-        for record in self
-            .binding_environment
-            .imported_declarations_by_origin
-            .values()
-        {
-            if let PublicDeclarationSemantics::Trait(semantics) = &record.semantics {
-                for identity in semantics.concrete_type_identities() {
-                    collect_canonical_type_origins(identity, &mut reachable);
+            .iter()
+            .map(|(path, origin)| {
+                (
+                    bindings
+                        .imported_declaration_spans_by_local_path
+                        .get(path)
+                        .copied(),
+                    origin,
+                )
+            })
+            .collect::<Vec<_>>();
+        roots.sort_by_key(|(span, _)| (span.is_none(), *span));
+        let mut reachable = FxHashSet::default();
+        let mut spans = FxHashMap::default();
+        let mut visited_bindings = FxHashSet::default();
+        let mut pending = Vec::new();
+        let mut walk = |pending: &mut Vec<OriginTypeId>, span: Option<SourceSpan>| {
+            while let Some(origin) = pending.pop() {
+                if !reachable.insert(origin.clone()) {
+                    continue;
+                }
+                if let Some(span) = span {
+                    spans.insert(origin.clone(), span);
+                }
+                if let Some(record) = bindings
+                    .imported_declarations_by_origin
+                    .get(&OriginDeclarationId::Type(origin))
+                {
+                    let mut nested = FxHashSet::default();
+                    collect_semantic_type_origins(&record.semantics, &mut nested);
+                    pending.extend(nested);
                 }
             }
-        }
+        };
 
-        let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
-        let mut next = 0;
-        while let Some(origin) = pending.get(next).cloned() {
-            next += 1;
-            let Some(record) = self
-                .binding_environment
-                .imported_declarations_by_origin
-                .get(&OriginDeclarationId::Type(origin))
-            else {
+        for (span, origin) in roots {
+            if !visited_bindings.insert(origin) {
                 continue;
-            };
-            let mut discovered_origins = FxHashSet::default();
-            collect_semantic_type_origins(&record.semantics, &mut discovered_origins);
-            for discovered in discovered_origins {
-                if reachable.insert(discovered.clone()) {
-                    pending.push(discovered);
-                }
+            }
+            let mut discovered = FxHashSet::default();
+            if let OriginDeclarationId::Type(origin) = origin {
+                discovered.insert(origin.clone());
+            } else if let Some(record) = bindings.imported_declarations_by_origin.get(origin) {
+                collect_semantic_type_origins(&record.semantics, &mut discovered);
+            }
+            pending.extend(discovered);
+            walk(&mut pending, span);
+        }
+        // Prefer a visible declaration. For closure-only members follow the actual provider
+        // root, not a different import of a declaration in the same defining module.
+        let mut extra = Vec::new();
+        let mut discovered = FxHashSet::default();
+        for identity in bindings.imported_evidence_by_identity.keys() {
+            collect_canonical_type_origins(identity.target_type_identity(), &mut discovered);
+            let span = bindings.imported_evidence_spans.get(identity).copied();
+            extra.extend(discovered.drain().map(|origin| (span, origin)));
+        }
+        for record in bindings.imported_declarations_by_origin.values() {
+            if matches!(&record.semantics, PublicDeclarationSemantics::Trait(_))
+                && !visited_bindings.contains(&record.origin)
+            {
+                collect_semantic_type_origins(&record.semantics, &mut discovered);
+                let span = bindings.imported_trait_spans.get(&record.origin).copied();
+                extra.extend(discovered.drain().map(|origin| (span, origin)));
             }
         }
-        reachable
+        extra.sort_unstable_by_key(|(span, _)| (span.is_none(), *span));
+        for (span, origin) in extra {
+            pending.push(origin);
+            walk(&mut pending, span);
+        }
+        (reachable, spans)
     }
 
     pub(in crate::compiler_frontend::ast::module_ast::environment::builder) fn register_imported_generic_parameters(
@@ -569,8 +587,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         type_id: TypeId,
         semantics: &PublicCustomSemantics,
         string_table: &mut StringTable,
+        span: Option<SourceSpan>,
     ) -> Result<(), ExpressionParseError> {
-        let nominal_path = self
+        let definition = self
             .type_environment
             .custom_type_for(type_id)
             .ok_or_else(|| {
@@ -578,30 +597,38 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     CompilerStage::AstConstruction,
                     "Imported Custom Type disappeared before default projection",
                 )
-            })?
-            .path;
+            })?;
+        let nominal_path = definition.path;
+        if definition.variants.len() != semantics.variants.len() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Imported variant count changed before default projection",
+            )
+            .into());
+        }
         let fields = self.project_imported_field_declarations(
-            nominal_path,
+            type_id,
+            None,
             &semantics.fields,
             string_table,
+            span,
         )?;
         Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(nominal_path, fields);
 
         let mut variants = Vec::with_capacity(semantics.variants.len());
-        for variant in &semantics.variants {
-            let name = string_table.intern(&variant.name);
-            let variant_namespace = self
-                .path_fork
-                .try_intern_child(nominal_path, string_table.intern(VARIANT_NAMESPACE))
-                .ok_or_else(token_lexical::logical_path_capacity)?;
-            let variant_path = self
-                .path_fork
-                .try_intern_child(variant_namespace, name)
-                .ok_or_else(token_lexical::logical_path_capacity)?;
+        for (index, variant) in semantics.variants.iter().enumerate() {
+            let name = self
+                .type_environment
+                .custom_type_for(type_id)
+                .expect("the imported shape remains installed")
+                .variants[index]
+                .name;
             let fields = self.project_imported_field_declarations(
-                variant_path,
+                type_id,
+                Some(index),
                 &variant.payload_fields,
                 string_table,
+                span,
             )?;
             let payload = if fields.is_empty() {
                 ChoiceVariantPayload::Unit
@@ -635,27 +662,56 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
     fn project_imported_field_declarations(
         &mut self,
-        parent_path: PathId,
+        type_id: TypeId,
+        variant: Option<usize>,
         fields: &[PublicFieldTypeSlot],
         string_table: &mut StringTable,
+        span: Option<SourceSpan>,
     ) -> Result<Vec<Declaration>, ExpressionParseError> {
+        let definition = self
+            .type_environment
+            .custom_type_for(type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Imported Custom Type disappeared during default projection",
+                )
+            })?;
+        let definitions = match variant {
+            Some(index) => &definition.variants[index].payload,
+            None => &definition.fields,
+        };
+        if definitions.len() != fields.len() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Imported field count changed before default projection",
+            )
+            .into());
+        }
         let mut declarations = Vec::with_capacity(fields.len());
-        for field in fields {
-            let type_id = self.intern_imported_canonical_type(&field.type_identity)?;
-            let id = self
-                .path_fork
-                .try_intern_child(parent_path, string_table.intern(&field.name))
-                .ok_or_else(token_lexical::logical_path_capacity)?;
-            let value =
-                match &field.folded_default {
-                    Some(default) => DeclarationValue::Default(
-                        self.project_imported_folded_value(default, type_id, string_table)?,
-                    ),
-                    None => DeclarationValue::Absent,
-                };
+        for (index, field) in fields.iter().enumerate() {
+            let definition = self
+                .type_environment
+                .custom_type_for(type_id)
+                .expect("the imported shape remains installed");
+            let definition = match variant {
+                Some(variant) => &definition.variants[variant].payload[index],
+                None => &definition.fields[index],
+            };
+            let field_type_id = definition.type_id;
+            let id = definition.name;
+            let value = match &field.folded_default {
+                Some(default) => DeclarationValue::Default(self.project_imported_folded_value(
+                    default,
+                    field_type_id,
+                    string_table,
+                    span,
+                )?),
+                None => DeclarationValue::Absent,
+            };
             declarations.push(Declaration {
                 id,
-                type_id,
+                type_id: field_type_id,
                 type_syntax: None,
                 value_mode: ValueMode::ImmutableReference,
                 value,

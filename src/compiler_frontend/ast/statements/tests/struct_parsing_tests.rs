@@ -18,8 +18,9 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span, parse_single_file_ast,
-    parse_single_file_ast_build_result, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_build_result,
+    parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -253,6 +254,98 @@ fn parses_builtin_error_with_default_code_field() {
     };
     assert_eq!(default_code.scalar(), FixedScalar::U32);
     assert_eq!(default_code.as_u64(), Some(0));
+}
+
+#[test]
+fn choice_payload_and_unknown_member_diagnostics_follow_declared_fields() {
+    let declaration = "Response = (code I32 : Failed = (message I32), Ready)\n";
+    let cases = [
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "failure #= Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "failure ~= Response::Failed(1, 2)\n~failure.message = 3\n",
+            "invalid_field_access.choice_payload_mutation",
+        ),
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.missing\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "make {value U64 -> Response: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "make {value U64 -> Response: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+    ];
+    for (source, reason) in cases {
+        let failure = parse_single_file_ast_diagnostic(&format!("{declaration}{source}"));
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0048", Some(reason));
+        let message = ast_first_error_rendered_message(&failure);
+        if reason == "invalid_field_access.choice_payload_mutation" {
+            assert!(message.contains("mutable capture"), "{message}");
+        } else if reason == "invalid_field_access.choice_payload_projection" {
+            assert!(message.contains("Match the variant"), "{message}");
+        } else {
+            assert!(message.contains("not found"), "{message}");
+        }
+    }
+
+    let generic_declaration = "Response type T = (code T : Failed = (message T), Ready)\n";
+    for (source, reason) in [
+        (
+            "failure Response of I32 = Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message()\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "make {value U64 -> Response of I32: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "make {value U64 -> Response of I32: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{generic_declaration}{source}"));
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0048", Some(reason));
+    }
+
+    let typo = format!("{declaration}failure = Response::Failed(1, 2)\nvalue = failure.ready\n");
+    let failure = parse_single_file_ast_diagnostic(&typo);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.unknown_member"),
+    );
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(message.contains("Available: [code]"), "{message}");
 }
 
 #[test]

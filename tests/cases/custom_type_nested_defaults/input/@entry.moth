@@ -1,3 +1,7 @@
+Holder = (state = (: Ready))
+Size = (width I32 = 1280)
+NamedHolder = (size Size)
+
 Window = (
     title String,
     settings = (
@@ -6,6 +10,12 @@ Window = (
     ),
 )
 
+holder = Holder(state = ::Ready)
+named_holder = NamedHolder(size = Size())
+state_label = if holder.state {
+    case Ready: then "ready"
+}
+assert(named_holder.size.width is 1280)
 first ~= Window("Game")
 second = Window("Game", settings = ())
 third = Window("Game", settings = (bounds = (width = 1920)))
@@ -14,4 +24,4 @@ assert(second.settings.visible)
 assert(third.settings.visible)
 assert(first.settings.bounds.width is 1280)
 ~first.settings.bounds.width = 640
-~[:[first.settings.bounds.width]x[first.settings.bounds.height] [second.settings.bounds.width]x[second.settings.bounds.height] [third.settings.bounds.width]x[third.settings.bounds.height]]
+~[:[state_label] [first.settings.bounds.width]x[first.settings.bounds.height] [second.settings.bounds.width]x[second.settings.bounds.height] [third.settings.bounds.width]x[third.settings.bounds.height]]

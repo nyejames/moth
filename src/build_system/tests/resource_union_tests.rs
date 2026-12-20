@@ -37,8 +37,9 @@ use crate::compiler_frontend::public_interface::{
     PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, ModuleRootRole, OriginConstantId, OriginDeclarationId, OriginTypeCategory,
-    OriginTypeId, PublicExportRoute, StableModuleOriginIdentity, StablePackageIdentity,
+    CustomTypeMemberRouteSegment, ExportBinding, ModuleRootRole, OriginConstantId,
+    OriginDeclarationId, OriginTypeCategory, OriginTypeId, PublicExportRoute,
+    StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -330,6 +331,8 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
     let common = origin("assets/common.svg");
     let first = origin("assets/first.svg");
     let second = origin("assets/second.svg");
+    let nested = origin("assets/nested.svg");
+    let unrelated = origin("assets/unrelated.svg");
     let module_origin = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("resource-union-tests"),
         String::new(),
@@ -340,6 +343,20 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
         "Artwork".to_owned(),
         OriginTypeCategory::Custom,
     );
+    let details_origin = type_origin.with_member(CustomTypeMemberRouteSegment::CommonField(
+        "details".to_owned(),
+    ));
+    let nested_origin = details_origin.with_member(CustomTypeMemberRouteSegment::CommonField(
+        "metadata".to_owned(),
+    ));
+    let unrelated_origin = OriginTypeId::new(
+        module_origin.clone(),
+        "Unrelated".to_owned(),
+        OriginTypeCategory::Custom,
+    )
+    .with_member(CustomTypeMemberRouteSegment::CommonField(
+        "details".to_owned(),
+    ));
     let field = |name: &str, resource: &StableResourceOriginId| PublicFieldTypeSlot {
         name: name.to_owned(),
         type_identity: CanonicalTypeIdentity::string(),
@@ -357,25 +374,79 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
         )],
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
-        declarations: vec![PublicDeclarationRecord {
-            origin: OriginDeclarationId::Type(type_origin),
-            synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
-                generic_parameters: Vec::new(),
-                fields: vec![field("common", &common)],
-                variants: vec![
-                    PublicChoiceVariantSurface {
-                        name: "First".to_owned(),
-                        payload_fields: vec![field("image", &first)],
-                    },
-                    PublicChoiceVariantSurface {
-                        name: "Second".to_owned(),
-                        payload_fields: vec![field("image", &second)],
-                    },
-                ],
-                receiver_methods: Vec::new(),
-            }),
-        }],
+        declarations: vec![
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(type_origin),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![
+                        field("common", &common),
+                        PublicFieldTypeSlot {
+                            name: "details".to_owned(),
+                            type_identity: CanonicalTypeIdentity::SourceNominal(
+                                details_origin.clone(),
+                            ),
+                            folded_default: None,
+                        },
+                    ],
+                    variants: vec![
+                        PublicChoiceVariantSurface {
+                            name: "First".to_owned(),
+                            payload_fields: vec![field("image", &first)],
+                        },
+                        PublicChoiceVariantSurface {
+                            name: "Second".to_owned(),
+                            payload_fields: vec![field("image", &second)],
+                        },
+                    ],
+                    receiver_methods: Vec::new(),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(details_origin),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![
+                        PublicFieldTypeSlot {
+                            name: "name".to_owned(),
+                            type_identity: CanonicalTypeIdentity::string(),
+                            folded_default: None,
+                        },
+                        PublicFieldTypeSlot {
+                            name: "metadata".to_owned(),
+                            type_identity: CanonicalTypeIdentity::SourceNominal(
+                                nested_origin.clone(),
+                            ),
+                            folded_default: None,
+                        },
+                    ],
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(nested_origin),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![field("image", &nested)],
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(unrelated_origin),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![field("image", &unrelated)],
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                }),
+            },
+        ],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
@@ -384,7 +455,8 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
     let mut union = ResourceOriginUnion::new();
     append_exported_interface_resources(&mut union, &interface)
         .expect("well-formed exports should have declarations");
-    assert_eq!(union.origins(), &[common, first, second]);
+    assert_eq!(union.origins(), &[common, first, second, nested]);
+    assert!(!union.origins().contains(&unrelated));
 }
 
 #[test]

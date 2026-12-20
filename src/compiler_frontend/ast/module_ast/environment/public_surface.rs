@@ -97,25 +97,29 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     }
 
                     HeaderKind::Custom { members, .. } => {
-                        members.visit_definitions(header.declaration_path, &mut |path, _| {
-                            for field in self.custom_fields(&path) {
-                                // A declaration-owned inline field is public through its owner;
-                                // check the nested member types, not its unnameable path.
-                                if self.type_environment.nominal_path(field.type_id)
-                                    == Some(&field.id)
-                                {
-                                    continue;
+                        members.visit_definitions(
+                            header.declaration_path,
+                            None,
+                            &mut |path, _, _| {
+                                for field in self.custom_fields(&path) {
+                                    // A declaration-owned inline field is public through its owner;
+                                    // check the nested member types, not its unnameable path.
+                                    if self.type_environment.nominal_path(field.type_id)
+                                        == Some(&field.id)
+                                    {
+                                        continue;
+                                    }
+                                    self.validate_public_type_id(
+                                        exported_name,
+                                        field.type_id,
+                                        &public_root_file,
+                                        field.binding_span,
+                                        trait_environment,
+                                    )?;
                                 }
-                                self.validate_public_type_id(
-                                    exported_name,
-                                    field.type_id,
-                                    &public_root_file,
-                                    field.binding_span,
-                                    trait_environment,
-                                )?;
-                            }
-                            Ok::<_, ExpressionParseError>(())
-                        })?;
+                                Ok::<_, ExpressionParseError>(())
+                            },
+                        )?;
                     }
 
                     HeaderKind::TypeAlias { .. } => {

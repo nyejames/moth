@@ -788,21 +788,10 @@ impl<'a> HirDisplayContext<'a> {
                 };
                 format!("variant_construct({carrier_label}, tag={variant_index}){fields_str}")
             }
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                source,
-                variant_index,
-                field_index,
-            } => {
-                let carrier_label = self.variant_carrier_label(carrier);
-                format!(
-                    "variant_payload_get({}, tag={}, field={}) from {}",
-                    carrier_label,
-                    variant_index,
-                    field_index,
-                    self.render_expression(expressions, *source)
-                )
-            }
+            HirExpressionKind::OptionPayloadGet { source } => format!(
+                "option_payload_get from {}",
+                self.render_expression(expressions, *source)
+            ),
         }
     }
 

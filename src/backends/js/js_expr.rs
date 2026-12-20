@@ -139,19 +139,8 @@ impl<'hir> JsEmitter<'hir> {
                 js_cast_expression_for_policy(*policy, &lowered_source)
             }
 
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                source,
-                variant_index,
-                field_index,
-            } => {
-                let field = self.lower_variant_payload_get(
-                    carrier,
-                    *source,
-                    *variant_index,
-                    *field_index,
-                    false,
-                )?;
+            HirExpressionKind::OptionPayloadGet { source, .. } => {
+                let field = self.lower_option_payload_get(*source, false)?;
                 if expression.ty == self.type_environment.builtins().string {
                     Ok(format!("__moth_unwrap_text({field})"))
                 } else {
@@ -317,29 +306,19 @@ impl<'hir> JsEmitter<'hir> {
         Ok(format!("{{ {} }}", all_entries.join(", ")))
     }
 
-    // WHAT: lowers a variant payload field access into a JS bracket-access expression.
-    // WHY: bracket access is safe for field names that collide with JS reserved words.
-    pub(super) fn lower_variant_payload_get(
+    // Preserve retained text transport when extracting the present option value.
+    pub(super) fn lower_option_payload_get(
         &mut self,
-        carrier: &HirVariantCarrier,
         source: HirValueId,
-        variant_index: usize,
-        field_index: usize,
         retain: bool,
     ) -> Result<String, InfrastructureFailure> {
         let source_js = self.lower_expr(source)?;
-        let field_name_js = match carrier {
-            HirVariantCarrier::Choice { choice_id } => {
-                self.choice_payload_field_name(*choice_id, variant_index, field_index)?
-            }
-            HirVariantCarrier::Option => "\"value\"".to_owned(),
-        };
         if retain {
             Ok(format!(
-                "__moth_retain_text_payload({source_js}, {field_name_js})"
+                "__moth_retain_text_payload({source_js}, \"value\")"
             ))
         } else {
-            Ok(format!("({source_js})[{field_name_js}]"))
+            Ok(format!("({source_js})[\"value\"]"))
         }
     }
 

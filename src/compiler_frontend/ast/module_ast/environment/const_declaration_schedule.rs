@@ -116,35 +116,39 @@ impl<'a> ConstDeclarationSchedule<'a> {
                 if let HeaderKind::Custom { members, .. } = &header.kind
                     && members.has_field_defaults()
                 {
-                    members.visit_definitions(header.declaration_path, &mut |owner, syntax| {
-                        let lists = std::iter::once((None, &syntax.fields)).chain(
-                            syntax
-                                .variants
-                                .iter()
-                                .enumerate()
-                                .map(|(index, variant)| (Some(index), &variant.fields)),
-                        );
-                        for (variant, list) in lists {
-                            for (index, member) in list.iter().enumerate() {
-                                if member.default.is_some()
-                                    || matches!(member.kind, SignatureMemberKind::Inline(_))
-                                {
-                                    fields.insert(
-                                        member.id,
-                                        DefaultSlot {
-                                            declaration: id,
-                                            owner,
-                                            variant,
-                                            index,
-                                            member,
-                                            status: Status::Unseen,
-                                        },
-                                    );
+                    members.visit_definitions(
+                        header.declaration_path,
+                        None,
+                        &mut |owner, syntax, _| {
+                            let lists = std::iter::once((None, &syntax.fields)).chain(
+                                syntax
+                                    .variants
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, variant)| (Some(index), &variant.fields)),
+                            );
+                            for (variant, list) in lists {
+                                for (index, member) in list.iter().enumerate() {
+                                    if member.default.is_some()
+                                        || matches!(member.kind, SignatureMemberKind::Inline(_))
+                                    {
+                                        fields.insert(
+                                            member.id,
+                                            DefaultSlot {
+                                                declaration: id,
+                                                owner,
+                                                variant,
+                                                index,
+                                                member,
+                                                status: Status::Unseen,
+                                            },
+                                        );
+                                    }
                                 }
                             }
-                        }
-                        Ok::<_, InfrastructureFailure>(())
-                    })?;
+                            Ok::<_, InfrastructureFailure>(())
+                        },
+                    )?;
                 }
             }
             states.resize(lanes.ordered.len(), Status::Unseen);

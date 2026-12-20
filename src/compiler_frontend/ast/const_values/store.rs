@@ -524,7 +524,6 @@ pub(crate) enum ConstValueVisit<'a, T> {
     Map(Vec<MapEntry<T>>),
     Record(Vec<ConstValueFieldVisit<'a, T>>),
     Choice {
-        nominal_path: &'a PathId,
         tag: usize,
         fields: Vec<ConstValueFieldVisit<'a, T>>,
     },
@@ -3108,12 +3107,7 @@ impl ConstValueStore {
                         ConstValuePayload::Record(fields) => ConstValueVisit::Record(
                             self.drain_fold_fields::<T, E>(fields, results, result_start)?,
                         ),
-                        ConstValuePayload::Choice {
-                            nominal_path,
-                            tag,
-                            fields,
-                        } => ConstValueVisit::Choice {
-                            nominal_path,
+                        ConstValuePayload::Choice { tag, fields, .. } => ConstValueVisit::Choice {
                             tag: *tag,
                             fields: self.drain_fold_fields::<T, E>(
                                 fields,

@@ -740,12 +740,11 @@ pub(crate) enum DeferredCall {
     ///      keeps the template, argument routing and reserved ticket, and completion runs the
     ///      shared generic resolver exactly once.
     Generic(Box<DeferredGenericCall>),
-    /// A generic struct or choice constructor whose numeric-dependent arguments need resolution.
+    /// A generic Custom Type constructor retained for numeric or inherited receiver resolution.
     ///
-    /// WHY: the instance is selected only after its linked origins resolve, so the producer keeps
-    ///      the declared self shape, the seeded bindings and the authored fields or variant;
-    ///      completion infers and finishes the instance exactly once. It carries no call count,
-    ///      error slot or bang semantics, so it is not a `Struct` or `Choice` call.
+    /// WHY: the producer keeps the declared self shape, seeded bindings and selected fields.
+    ///      Completion binds inherited receiver and instance edges before resolving arguments,
+    ///      then infers and finishes the instance exactly once.
     GenericNominal(Box<DeferredGenericNominalCall>),
 }
 
@@ -1329,24 +1328,16 @@ pub(crate) enum DeferredArmPattern {
     PendingOption(PendingOptionPattern),
 }
 
-/// A pending choice arm pattern: variant identity is known at parse time.
-///
-/// WHAT: names the declared choice variant by tag and records its captures; each capture's field
-///       type is read from the subject's resolved owner when the arm is finished.
-/// WHY: a generic subject's variants come from its declaration, but a payload field's type is only
-///      meaningful through the instance's bindings, which are final only at body completion.
-/// MUST NOT: carry a field type here; `finish_pending_choice_pattern` reads it from the owner.
+/// The declaration fixes selectors and any tag. Only body completion knows the instance
+/// whose substitutions determine the common and payload field types.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoicePattern {
-    pub(crate) nominal_path: PathId,
     pub(crate) tag: Option<usize>,
     pub(crate) captures: Vec<PendingChoiceCapture>,
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// One payload capture of a pending choice arm, before its field type is resolved.
-///
-/// WHAT: a record field index and the arm-local binding name that receives it.
+/// A common or payload selector and its arm-local binding, before field type resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoiceCapture {
     pub(crate) selector: crate::compiler_frontend::ast::statements::match_patterns::CaptureSelector,

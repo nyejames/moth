@@ -1090,9 +1090,9 @@ pub(crate) fn invalid_choice_variant_message(
         InvalidChoiceVariantReason::MissingVariant => "This Custom Type requires a variant. Use `Type::Variant` and supply its fields.".to_owned(),
         InvalidChoiceVariantReason::AliasConstructor => "An alias cannot construct or qualify a Custom Type. Use the original type name.".to_owned(),
         InvalidChoiceVariantReason::UnreceivedVariant => "`::Variant` needs a known receiving type. Qualify it with the type name.".to_owned(),
-        InvalidChoiceVariantReason::PayloadVariantMissingArguments => {
+        InvalidChoiceVariantReason::VariantMissingParentheses => {
             format!(
-                "Payload variant '{choice_name}::{variant_name}' requires constructor arguments."
+                "Variant '{choice_name}::{variant_name}' has fields and requires constructor parentheses. Use `()` when all fields have defaults."
             )
         }
     }
@@ -1207,9 +1207,6 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         }
         DeferredFeatureReason::NegatedMatchPattern => {
             "Negated match patterns (for example 'case not ...:') are deferred."
-        }
-        DeferredFeatureReason::NamedPayloadPatternAssignment => {
-            "Named payload pattern assignment is deferred. Use positional capture with the field name."
         }
         DeferredFeatureReason::NestedPayloadPattern => {
             "Nested payload patterns are deferred. Use flat capture bindings with declared field names only."

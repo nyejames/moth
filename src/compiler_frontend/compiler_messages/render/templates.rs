@@ -232,21 +232,21 @@ pub(crate) fn compile_time_evaluation_error_message(
         }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => match limit {
             Some(limit) => {
-                format!("Const function execution exhausted `const_work_limit` at {limit} steps.")
+                format!("Compile-time evaluation exhausted `const_work_limit` at {limit} steps.")
             }
-            None => "Const function execution exhausted `const_work_limit`.".to_owned(),
+            None => "Compile-time evaluation exhausted `const_work_limit`.".to_owned(),
         },
         CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => match limit {
             Some(limit) => format!(
-                "Const function execution exhausted `const_memory_limit_mb` at {} MiB.",
+                "Compile-time evaluation exhausted `const_memory_limit_mb` at {} MiB.",
                 limit / (1024 * 1024)
             ),
-            None => "Const function execution exhausted `const_memory_limit_mb`.".to_owned(),
+            None => "Compile-time evaluation exhausted `const_memory_limit_mb`.".to_owned(),
         },
         CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => {
             // The typed `limit` fact carries the fixed bound, but the family has no fact word for
             // its unit, so a bare count here would not tell the reader what was exhausted.
-            "Const function execution reached a fixed compiler safety limit.".to_owned()
+            "Compile-time evaluation reached a fixed compiler safety limit.".to_owned()
         }
         CompileTimeEvaluationErrorReason::ConstAssertionFailed => {
             "A compile-time assert in this const function failed.".to_owned()
@@ -339,10 +339,10 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
             "Use a literal or a completed constant declared outside the function as the directive operand."
         }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => {
-            "Raise `const_work_limit` or reduce the call's compile-time work."
+            "Raise `const_work_limit` or reduce the compile-time work."
         }
         CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => {
-            "Raise `const_memory_limit_mb` or reduce the call's retained values."
+            "Raise `const_memory_limit_mb` or reduce the retained values."
         }
         CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => {
             "Reduce call depth or the size of the folded value; this fixed safety limit cannot be raised."

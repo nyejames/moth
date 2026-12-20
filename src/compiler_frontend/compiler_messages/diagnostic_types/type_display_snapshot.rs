@@ -137,6 +137,8 @@ pub(crate) struct TypeDisplaySnapshot {
     pub(super) callables: Vec<CallableSummary>,
     pub(super) generic_instances: Vec<GenericInstanceSummary>,
     pub(super) collections: Vec<CollectionSummary>,
+    /// Stable origin descriptions exist only for hidden nominal types.
+    pub(super) anonymous_origins: Vec<(TypeDisplayId, String)>,
 }
 
 #[cfg(any(test, feature = "data_layout_memory_probe"))]
@@ -291,6 +293,12 @@ impl TypeDisplaySnapshot {
                 .iter()
                 .filter_map(|instance| instance.base_path),
         );
+    }
+
+    pub(crate) fn anonymous_origin(&self, type_id: TypeDisplayId) -> Option<&str> {
+        self.anonymous_origins
+            .iter()
+            .find_map(|(id, origin)| (*id == type_id).then_some(origin.as_str()))
     }
 
     /// Renders the spelling of `type_id`. The result matches `display_type` for the live type.
@@ -453,6 +461,10 @@ impl TypeDisplaySnapshot {
         self.callables.extend(other.callables);
         self.generic_instances.extend(other.generic_instances);
         self.collections.extend(other.collections);
+        for (id, origin) in other.anonymous_origins {
+            self.anonymous_origins
+                .push((offset_type_display_id(id, record_base)?, origin));
+        }
         Ok(record_base)
     }
 }

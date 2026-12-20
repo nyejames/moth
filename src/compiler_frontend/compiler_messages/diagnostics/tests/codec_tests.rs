@@ -434,6 +434,14 @@ fn every_label_message_maps_to_its_code() {
             LabelMessageCode::PREVIOUS_DECLARATION,
         ),
         (
+            LabelDraftMessage::EarlierSelectedField,
+            LabelMessageCode::EARLIER_SELECTED_FIELD,
+        ),
+        (
+            LabelDraftMessage::EarlierCaptureBinding,
+            LabelMessageCode::EARLIER_CAPTURE_BINDING,
+        ),
+        (
             LabelDraftMessage::ConflictingAccess,
             LabelMessageCode::CONFLICTING_ACCESS,
         ),

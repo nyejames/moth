@@ -32,13 +32,12 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 
-/// One suspended generic struct or choice constructor.
+/// One suspended generic Custom Type constructor.
 ///
 /// WHAT: the nominal identity and its contextual seed, the ordered retained arguments, the symbolic
 ///       result shape the consumer receives, and the constructor facts used at completion.
-/// WHY: the instance is inferred only from completed argument types, so no pending instance key is
-///      interned early. The result shape is the nominal's declared self shape, which is the same
-///      identity the declaration site uses.
+/// WHY: contextual and inherited receiver bindings join completed argument evidence before the
+///      instance is selected. The result shape preserves the nominal's declared self shape.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredGenericNominalCall {
     pub(crate) nominal_path: PathId,
@@ -66,8 +65,8 @@ impl DeferredGenericNominalCall {
 /// WHAT: completes every retained argument through the session's shared call-argument service,
 ///       then infers the generic instance from the completed argument types and builds the value
 ///       through the constructor's own finisher.
-/// WHY: the instance can be selected only after the argument leaves are concrete. Reusing the
-///      immediate lane's inference and finisher keeps shape, defaults, routing and access unchanged.
+/// WHY: the receiver and instance edges bind before argument completion. Reusing the immediate
+///      lane's inference and finisher keeps shape, defaults, routing and access unchanged.
 pub(crate) fn complete_deferred_generic_nominal_call<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
@@ -145,12 +144,17 @@ pub(crate) fn complete_deferred_generic_nominal_call<
 
 /// The declared type one argument slot of a retained constructor receives, before the instance's bindings apply.
 ///
-/// WHAT: a struct's declared field type, or the declared payload field type of the selected choice variant.
-///       A unit variant, or a slot past the declared fields, has no type.
+/// WHAT: a declared common or selected payload field type. A slot past the selected fields has
+///       no type, even when a fieldless variant has no payload of its own.
 /// WHY: the slots are the same declared views the immediate lane reads, so the receiving type is read by
 ///      index from them without building a second view list.
 fn declared_slot_type(constructor: &CustomConstructor, slot: usize) -> Option<TypeId> {
-    constructor.fields.get(slot).map(|field| field.type_id)
+    constructor
+        .fields
+        .as_deref()
+        .expect("generic constructors retain declared slots")
+        .get(slot)
+        .map(|field| field.type_id)
 }
 
 /// Settles and binds the instance's own binding edges into the seed's contextual bindings.

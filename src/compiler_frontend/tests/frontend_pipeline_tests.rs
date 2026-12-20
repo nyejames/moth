@@ -1235,6 +1235,116 @@ fn multi_file_same_shape_static_branches_project_evidence_per_source() {
 
 #[test]
 fn frontend_diagnostics_preserve_source_spans() {
+    let source = "left #= (count = 2)\nright #= (count = 2)\nvalue ~= left\n~value = right\n";
+    let mut project = FrontendProject::new(
+        &[("src/@entry.moth", source)],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("distinct literal sites have distinct nominal types");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let labels: Vec<_> = diagnostic.durable_labels().collect();
+    assert_eq!(labels.len(), 2);
+    assert!(matches!(
+        labels[0].message,
+        DurableLabelMessage::ExpectedTypeOrigin
+    ));
+    assert!(matches!(
+        labels[1].message,
+        DurableLabelMessage::FoundTypeOrigin
+    ));
+    let spans = diagnostic_label_spans(diagnostic);
+    let expected_left = source.find('(').expect("left literal");
+    let expected_right = source.rfind('(').expect("right literal");
+    assert_eq!(
+        spans[0]
+            .expect("expected origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        expected_left
+    );
+    assert_eq!(
+        spans[1]
+            .expect("found origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        expected_right
+    );
+
+    let mut project = FrontendProject::new(
+        &[(
+            "src/@entry.moth",
+            "left #= (count = 2)\nvalue ~= left\n~value = left\n",
+        )],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    project.ast();
+
+    let mut project = FrontendProject::new(
+        &[
+            (
+                "src/@entry.moth",
+                "@helper left\nright #= (count = 2)\nvalue ~= left\n~value = right\n",
+            ),
+            ("src/helper.moth", "left #= (count = 2)\n"),
+        ],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("different source-owned literal sites are distinct");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let spans = diagnostic_label_spans(diagnostic);
+    assert_eq!(spans.len(), 2);
+    let left = spans[0].expect("helper literal origin");
+    let right = spans[1].expect("entry literal origin");
+    assert_ne!(left.source(), right.source());
+    assert_eq!(
+        right.source(),
+        diagnostic_primary_span(diagnostic)
+            .expect("assignment")
+            .source()
+    );
+
+    let source = "Left = (child = (count I32))\nRight = (child = (count I32))\nleft = Left(child = (count = 1))\nright = Right(child = (count = 1))\nvalue ~= left.child\n~value = right.child\n";
+    let mut project = FrontendProject::new(
+        &[("src/@entry.moth", source)],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("same-shaped children of different owners are distinct");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let spans = diagnostic_label_spans(diagnostic);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(
+        spans[0]
+            .expect("left child origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        source.find("child").expect("left child")
+    );
+    assert_eq!(
+        spans[1]
+            .expect("right child origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        source.find("Right = (child").expect("right owner") + "Right = (".len()
+    );
+
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", "bad #= io.line(\"runtime host call\")\n")],
         "src/@entry.moth",

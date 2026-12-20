@@ -134,10 +134,11 @@ with independently decoded MON using equivalent types/schemas. Accepted cases
 assert typed values before comparison. Invalid cases assert each parser's own
 rejection reason and span. Never compare fabricated tokens or helper outputs.
 `gaps.rs` documents and independently checks framing, nominal identity,
-literal-data/expression differences, quoted text and resource limits. Keep
-undelivered `["[=]"]`, Unicode escapes and contextual `::Variant` linked to the
-roadmap and progress matrix. Moth-native `$mon`, automatic schemas and the
-static builder remain separate future work.
+literal-data/expression differences, quoted text and resource limits. Compare
+empty maps and contextual `::Variant` construction with receiving types.
+Keep undelivered source Unicode escapes linked to the roadmap and progress
+matrix. Moth-native `$mon`, automatic schemas and the static builder remain
+separate future work.
 
 Use package-scoped commands so standalone tests don't depend on compiler feature
 unification:

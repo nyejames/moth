@@ -1,90 +1,157 @@
 //! AST-owned constructor parameter semantic views.
 //!
-//! WHAT: replaces fake `Declaration` values used for struct and choice constructor
-//! validation with lightweight views that carry canonical `TypeId`s and optional folded
-//! default handles, and names the one parse result struct and choice constructors share.
-//! WHY: semantic `FieldDefinition` and `CustomVariantDefinition` carry resolved types
-//! but not defaults; constructor validation needs both without reconstructing
-//! synthetic AST declarations with placeholder types.
+//! Common fields and the selected payload remain borrowed until a parser or numeric
+//! retention boundary needs independent slot facts.
 
-use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::ast_nodes::{
+    ChoiceVariantPayload, Declaration, DeclarationValue,
+};
 use crate::compiler_frontend::ast::expressions::call_validation::ParameterDefault;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::OwnedExpr;
 use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
-/// One parsed nominal constructor.
-///
-/// WHAT: a constructor that finished at its authored position, or one retained call-shaped
-///       operand whose numeric-dependent arguments resume at the body root.
-/// WHY: struct and choice constructors share the same retained-argument lane, so one result type
-///      keeps the identifier dispatch's two constructor arms identical and stops either surface
-///      from fabricating a value for a constructor whose arguments have no selected type yet.
+/// A unified constructor either finishes here or resumes its retained numeric operand at the body root.
 pub(crate) enum ParsedConstructorExpression {
-    /// The constructor completed at its authored position.
     Value(OwnedExpr),
-    /// At least one argument was retained; the constructor resumes exactly once at the body root.
     RetainedOperand(ExpressionRpnItem),
 }
 
-/// Lightweight view of one constructor parameter for call validation.
-///
-/// WHAT: carries everything `resolve_call_arguments` needs to build
-/// `ParameterExpectation` for struct and choice payload constructors.
-/// WHY: constructor fields expose their optional defaults without manufacturing declarations.
-#[derive(Debug, Clone)]
+/// One constructor slot's type, identity and optional declaration-owned default.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ConstructorField {
     pub name: PathId,
     pub type_id: TypeId,
     pub default_value: Option<ParameterDefault>,
 }
 
-impl ConstructorField {
-    /// Build views from AST field declarations, retaining authored or completed defaults.
-    pub(crate) fn from_declarations(declarations: &[Declaration]) -> Vec<ConstructorField> {
-        // One view per FIELD, not per constructor definition or call.
-        #[cfg(feature = "benchmark_counters")]
-        add_frontend_counter(
-            FrontendCounter::CensusConstructorFieldViewsCreated,
-            declarations.len(),
-        );
-        declarations
-            .iter()
-            .map(|declaration| ConstructorField {
-                name: declaration.id,
-                type_id: declaration.type_id,
-                // Presence comes from the declaration; fold state only chooses the representation.
-                default_value: match &declaration.value {
-                    DeclarationValue::Default(value) => Some(ParameterDefault::Folded(*value)),
-                    DeclarationValue::PendingDefault | DeclarationValue::Initializer(_) => {
-                        Some(ParameterDefault::PendingField(declaration.id))
-                    }
-                    DeclarationValue::Absent
-                    | DeclarationValue::PendingConstant
-                    | DeclarationValue::Shell(_) => None,
-                },
+/// The ordered common and selected payload slices. Declaration defaults accompany substituted
+/// semantic types when both representations have the same shape.
+pub(crate) struct ConstructorFieldViews<'a> {
+    common: ConstructorFieldSlice<'a>,
+    payload: ConstructorFieldSlice<'a>,
+}
+
+struct ConstructorFieldSlice<'a> {
+    declarations: Option<&'a [Declaration]>,
+    definitions: &'a [FieldDefinition],
+}
+
+impl<'a> ConstructorFieldViews<'a> {
+    pub(crate) fn new(
+        context: &'a ScopeContext,
+        environment: &'a TypeEnvironment,
+        nominal_path: PathId,
+        type_id: TypeId,
+        variant: Option<usize>,
+    ) -> Self {
+        let declarations = context
+            .resolved_struct_fields_by_path
+            .as_ref()
+            .and_then(|all| all.get(&nominal_path))
+            .map(|fields| fields.as_slice());
+        let definitions = environment.fields_for(type_id).unwrap_or(&[]);
+        let shell = variant
+            .and_then(|index| {
+                context
+                    .choice_variant_shells_by_path
+                    .as_ref()
+                    .and_then(|all| all.get(&nominal_path))
+                    .and_then(|variants| variants.get(index))
             })
-            .collect()
+            .and_then(|variant| match &variant.payload {
+                ChoiceVariantPayload::Unit => None,
+                ChoiceVariantPayload::Record { fields } => Some(fields.as_slice()),
+            });
+        let payload = variant
+            .and_then(|index| {
+                environment
+                    .variants_for(type_id)
+                    .and_then(|variants| variants.get(index))
+            })
+            .map(|variant| variant.payload.as_ref())
+            .unwrap_or(&[]);
+        Self {
+            common: ConstructorFieldSlice {
+                declarations,
+                definitions,
+            },
+            payload: ConstructorFieldSlice {
+                declarations: shell,
+                definitions: payload,
+            },
+        }
     }
 
-    /// Build views from semantic definitions where no declaration defaults are available.
-    pub(crate) fn from_definitions(field_definitions: &[FieldDefinition]) -> Vec<ConstructorField> {
+    pub(crate) fn len(&self) -> usize {
+        self.common.len() + self.payload.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn get(&self, slot: usize) -> Option<ConstructorField> {
+        if slot < self.common.len() {
+            self.common.get(slot)
+        } else {
+            self.payload.get(slot - self.common.len())
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = ConstructorField> + '_ {
+        (0..self.len()).map(|slot| self.get(slot).expect("slot is bounded by the view length"))
+    }
+
+    pub(crate) fn record_views(&self) {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(
             FrontendCounter::CensusConstructorFieldViewsCreated,
-            field_definitions.len(),
+            self.len(),
         );
-        field_definitions
-            .iter()
-            .map(|field_definition| ConstructorField {
-                name: field_definition.name,
-                type_id: field_definition.type_id,
+    }
+}
+
+impl ConstructorFieldSlice<'_> {
+    fn len(&self) -> usize {
+        self.declarations
+            .map_or(self.definitions.len(), |fields| fields.len())
+    }
+
+    fn get(&self, slot: usize) -> Option<ConstructorField> {
+        if let Some(declarations) = self.declarations {
+            let declaration = declarations.get(slot)?;
+            let type_id = if declarations.len() == self.definitions.len() {
+                self.definitions[slot].type_id
+            } else {
+                declaration.type_id
+            };
+            let default_value = match &declaration.value {
+                DeclarationValue::Default(value) => Some(ParameterDefault::Folded(*value)),
+                DeclarationValue::PendingDefault | DeclarationValue::Initializer(_) => {
+                    Some(ParameterDefault::PendingField(declaration.id))
+                }
+                DeclarationValue::Absent
+                | DeclarationValue::PendingConstant
+                | DeclarationValue::Shell(_) => None,
+            };
+            Some(ConstructorField {
+                name: declaration.id,
+                type_id,
+                default_value,
+            })
+        } else {
+            self.definitions.get(slot).map(|field| ConstructorField {
+                name: field.name,
+                type_id: field.type_id,
                 default_value: None,
             })
-            .collect()
+        }
     }
 }

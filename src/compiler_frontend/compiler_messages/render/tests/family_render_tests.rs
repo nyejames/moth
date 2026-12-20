@@ -517,6 +517,17 @@ fn syntax_and_choice_renderers_use_user_facing_messages_not_reason_debug_names()
             "Unit variant 'Status::Ready' cannot be called with empty parentheses",
             "UnitVariantWithParentheses",
         ),
+        (
+            choices_control_flow::invalid_choice_variant(
+                InvalidChoiceVariantReason::VariantMissingParentheses,
+                Some(choice_name),
+                Some(variant_name),
+                Vec::new(),
+                None,
+            ),
+            "Variant 'Status::Ready' has fields and requires constructor parentheses. Use `()` when all fields have defaults.",
+            "VariantMissingParentheses",
+        ),
     ];
     for (draft, expected_message, debug_name) in cases {
         let compact = compact_bag_for_test(DiagnosticBag::from(draft), None);

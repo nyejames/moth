@@ -42,7 +42,7 @@ pub(crate) enum MatchSubject {
     Known(TypeId),
     /// The subject is a pending numeric origin whose exact type is not selected yet.
     Pending,
-    /// The subject is a retained generic choice: its declared owner fixes the variant names.
+    /// The retained generic owner fixes common fields and any available variants.
     PendingChoice(DeclaredCustomSubject),
     /// The subject is a retained optional: its inner shape is known while the optional instance
     /// stays unselected, so a payload capture or value pattern can name its payload shape.
@@ -56,7 +56,7 @@ pub struct ParsedCustomCapture {
     pub selector: CaptureSelector,
     pub mutable: bool,
     pub type_id: TypeId,
-    /// Exact span of the declared payload field name in the pattern.
+    /// Span of the selected common or payload field, before any rename.
     pub span: Option<SourceSpan>,
     /// Exact span of the actual local binding (`as` alias or field name).
     pub binding_span: Option<SourceSpan>,
@@ -72,7 +72,7 @@ pub struct CustomCapture {
     pub mutable: bool,
     pub type_id: TypeId,
     pub binding_path: PathId,
-    /// Exact span of the declared payload field name in the pattern.
+    /// Span of the selected common or payload field, before any rename.
     pub span: Option<SourceSpan>,
     /// Exact span of the actual local binding (`as` alias or field name).
     pub binding_span: Option<SourceSpan>,
@@ -159,7 +159,6 @@ pub enum MatchPattern {
     },
 
     Custom {
-        nominal_path: PathId,
         tag: Option<usize>,
         captures: Vec<CustomCapture>,
         span: Option<SourceSpan>,
@@ -205,7 +204,6 @@ impl MatchPattern {
 }
 
 pub struct ParsedCustomPattern {
-    pub nominal_path: PathId,
     pub variant: Option<StringId>,
     pub tag: Option<usize>,
     pub captures: Vec<ParsedCustomCapture>,

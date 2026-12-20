@@ -51,6 +51,22 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[test]
+fn choice_call_diagnostic_names_preserve_contextual_and_aliased_spelling() {
+    let mut strings = StringTable::new();
+    let variant = strings.intern("Ready");
+    let alias = strings.intern("Local");
+    for (choice_name, expected) in [(None, "::Ready"), (Some(alias), "Local::Ready")] {
+        let name = CallDiagnosticName::ChoiceVariant {
+            choice_name,
+            variant_name: variant,
+        };
+        assert_eq!(name.rendered_callee_name(&strings), expected);
+        let interned = name.diagnostic_callee_name(&mut strings);
+        assert_eq!(strings.resolve(interned), expected);
+    }
+}
+
 fn ast_const_payload_is_fixed_scalar(
     const_values: &crate::compiler_frontend::ast::const_values::store::ConstValueStore,
     id: crate::compiler_frontend::ast::const_values::store::ConstValueId,

@@ -244,6 +244,8 @@ define_stable_reason_keys! {
     &UnsupportedBackendFeatureReason::LinkedFunctionTargets => "unsupported_backend_feature.linked_function_targets",
     &UnsupportedBackendFeatureReason::MatchTerminators => "unsupported_backend_feature.match_terminators",
     &UnsupportedBackendFeatureReason::ProjectedAssignmentTargets => "unsupported_backend_feature.projected_assignment_targets",
+    &UnsupportedBackendFeatureReason::CustomTypeCopy => "unsupported_backend_feature.custom_type_copy",
+    &UnsupportedBackendFeatureReason::CustomTypeEquality => "unsupported_backend_feature.custom_type_equality",
     &UnsupportedBackendFeatureReason::PayloadFreeVariantValues => "unsupported_backend_feature.payload_free_variant_values",
     },
 
@@ -617,7 +619,7 @@ define_stable_reason_keys! {
     &InvalidChoiceVariantReason::MissingVariant => "invalid_choice_variant.missing_variant",
     &InvalidChoiceVariantReason::AliasConstructor => "invalid_choice_variant.alias_constructor",
     &InvalidChoiceVariantReason::UnreceivedVariant => "invalid_choice_variant.unreceived_variant",
-    &InvalidChoiceVariantReason::PayloadVariantMissingArguments => "invalid_choice_variant.payload_variant_missing_arguments",
+    &InvalidChoiceVariantReason::VariantMissingParentheses => "invalid_choice_variant.variant_missing_parentheses",
     },
 
     InvalidScopeLayoutReason => {
@@ -853,6 +855,7 @@ define_stable_reason_keys! {
     &InvalidCopyTargetReason::FunctionCall => "invalid_copy_target.function_call",
     &InvalidCopyTargetReason::NonPlace => "invalid_copy_target.non_place",
     &InvalidCopyTargetReason::MutableMarkerNotAllowed => "invalid_copy_target.mutable_marker_not_allowed",
+    &InvalidCopyTargetReason::GenericCopyNotGuaranteed => "invalid_copy_target.generic_copy_not_guaranteed",
     &InvalidCopyTargetReason::NonCopyableType => "invalid_copy_target.non_copyable_type",
     },
 
@@ -860,7 +863,7 @@ define_stable_reason_keys! {
     &InvalidFieldAccessReason::ExpectedNameAfterDot => "invalid_field_access.expected_name_after_dot",
     &InvalidFieldAccessReason::FieldNotMethod => "invalid_field_access.field_not_method",
     &InvalidFieldAccessReason::ChoicePayloadMutation => "invalid_field_access.choice_payload_mutation",
-    &InvalidFieldAccessReason::ChoicePayloadDeferred => "invalid_field_access.choice_payload_deferred",
+    &InvalidFieldAccessReason::ChoicePayloadProjection => "invalid_field_access.choice_payload_projection",
     &InvalidFieldAccessReason::UnknownExternalMember => "invalid_field_access.unknown_external_member",
     &InvalidFieldAccessReason::UnknownMember => "invalid_field_access.unknown_member",
     },
@@ -876,6 +879,8 @@ define_stable_reason_keys! {
     &InvalidMatchPatternReason::AliasMustBeLocalBinding => "invalid_match_pattern.alias_must_be_local_binding",
     &InvalidMatchPatternReason::DuplicateCaptureBinding => "invalid_match_pattern.duplicate_capture_binding",
     &InvalidMatchPatternReason::DuplicateSelectedField => "invalid_match_pattern.duplicate_selected_field",
+    &InvalidMatchPatternReason::CaptureAssignment => "invalid_match_pattern.capture_assignment",
+    &InvalidMatchPatternReason::CustomCaptureContinuation => "invalid_match_pattern.custom_capture_continuation",
     &InvalidMatchPatternReason::UnknownSelectedField => "invalid_match_pattern.unknown_selected_field",
     &InvalidMatchPatternReason::MutableCaptureRequiresPlace => "invalid_match_pattern.mutable_capture_requires_place",
     &InvalidMatchPatternReason::ParenthesisedCapture => "invalid_match_pattern.parenthesised_capture",
@@ -1041,7 +1046,6 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::NamedFeature => "deferred_feature.named_feature",
         &DeferredFeatureCode::CaptureTaggedPattern => "deferred_feature.capture_tagged_pattern",
         &DeferredFeatureCode::NegatedMatchPattern => "deferred_feature.negated_match_pattern",
-        &DeferredFeatureCode::NamedPayloadPatternAssignment => "deferred_feature.named_payload_pattern_assignment",
         &DeferredFeatureCode::NestedPayloadPattern => "deferred_feature.nested_payload_pattern",
         &DeferredFeatureCode::GenericReceiverMethod => "deferred_feature.generic_receiver_method",
         &DeferredFeatureCode::DeclaredRegion => "deferred_feature.declared_region",

@@ -23,7 +23,9 @@ pub use types::{
 // pub(super) surface re-exported to the `statements` parent module.
 pub(super) use types::ParsedCustomPattern;
 
-pub(super) use choice::{finish_pending_choice_pattern, parse_custom_pattern};
+pub(super) use choice::{
+    finish_pending_choice_pattern, parse_custom_pattern, visible_qualifier_nominal_id,
+};
 pub(super) use literal::{
     ensure_pattern_compatible_with_subject, finish_retained_pattern, parse_non_choice_pattern,
 };

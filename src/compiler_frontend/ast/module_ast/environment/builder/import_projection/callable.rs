@@ -28,6 +28,7 @@ use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
 use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -73,6 +74,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 &function.parameters,
                 &function.return_contract,
                 string_table,
+                self.binding_environment
+                    .imported_declaration_spans_by_local_path
+                    .get(&local_path)
+                    .copied()
+                    .or(self.binding_environment.imported_projection_request_span),
             )?;
             let declaration = Declaration {
                 id: local_path,
@@ -166,7 +172,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     )
                     .into());
                 };
-                self.materialise_projected_const_function(const_origin, local_path, string_table)?;
+                let budget_span = self
+                    .binding_environment
+                    .imported_declaration_spans_by_local_path
+                    .get(&local_path)
+                    .copied()
+                    .or(self.binding_environment.imported_projection_request_span);
+                self.materialise_projected_const_function(
+                    const_origin,
+                    local_path,
+                    string_table,
+                    budget_span,
+                )?;
                 continue;
             }
 
@@ -212,6 +229,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn const_materialisation_target<'a>(
         &'a mut self,
         string_table: &'a mut StringTable,
+        budget_span: Option<SourceSpan>,
     ) -> ConstFunctionMaterialisationTarget<'a> {
         ConstFunctionMaterialisationTarget {
             declaration_table: &mut self.declaration_table,
@@ -231,6 +249,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             materialised_const_provider_origins: &mut self.materialised_const_provider_origins,
             materialised_const_function_paths: &mut self.materialised_const_function_paths,
             materialised_const_constant_paths: &mut self.materialised_const_constant_paths,
+            budget_span,
+            budget_owner: self
+                .binding_environment
+                .imported_projection_request_owner
+                .clone(),
         }
     }
 
@@ -239,7 +262,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         declaring: &ModuleMaterialisationContext,
         methods: &[(PathId, usize)],
         string_table: &mut StringTable,
-    ) -> Result<(), InfrastructureFailure> {
+    ) -> Result<(), ExpressionParseError> {
+        let budget_span = self.binding_environment.imported_projection_request_span;
         for &(path, row) in methods {
             self.has_const_functions = true;
             materialise_retained_const_function(
@@ -247,7 +271,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 row,
                 false,
                 path,
-                &mut self.const_materialisation_target(string_table),
+                &mut self.const_materialisation_target(string_table, budget_span),
             )?;
             let resolved = self
                 .early_const_function_signatures
@@ -272,13 +296,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         origin: &OriginFunctionId,
         local_path: PathId,
         string_table: &mut StringTable,
+        budget_span: Option<SourceSpan>,
     ) -> Result<(), ExpressionParseError> {
         // The registry is present for canonical module compilation. Generated and
         // config-only AST builds import no source const callables, so absence here stays
         // the pre-existing signature-only path.
         if let Some(registry) = self.context.provider_materialisations {
             self.has_const_functions = true;
-            let mut target = self.const_materialisation_target(string_table);
+            let mut target = self.const_materialisation_target(string_table, budget_span);
             materialise_imported_const_function(origin, local_path, registry, &mut target)?;
         }
         Ok(())
@@ -369,6 +394,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let receiver_generic_parameter_list_id = self
                 .register_imported_generic_parameters(generic_parameter_surfaces, string_table)?;
 
+            let receiver_span = self
+                .binding_environment
+                .imported_declaration_spans_by_local_path
+                .get(&imported_type_path)
+                .copied()
+                .or_else(|| {
+                    self.imported_nominal_consumer_spans
+                        .get(receiver_origin)
+                        .copied()
+                })
+                .or(self.binding_environment.imported_projection_request_span);
             for method in methods {
                 let method_name = string_table.intern(method.method_origin.defining_name());
                 let method_path = self
@@ -383,6 +419,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &method.parameters,
                     &method.return_contract,
                     string_table,
+                    receiver_span,
                 )?;
                 self.resolved_function_signatures_by_path.insert(
                     method_path,
@@ -403,6 +440,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         &method.method_origin,
                         method_path,
                         string_table,
+                        receiver_span,
                     )?;
                     continue;
                 }
@@ -578,6 +616,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         parameter_surfaces: &[PublicParameterTypeSlot],
         return_surfaces: &PublicCallableReturnContract,
         string_table: &mut StringTable,
+        span: Option<SourceSpan>,
     ) -> Result<MaterialisedFunctionSignature, ExpressionParseError> {
         let mut parameters = Vec::with_capacity(parameter_surfaces.len());
         for (index, parameter) in parameter_surfaces.iter().enumerate() {
@@ -592,9 +631,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 PublicCallParameterAccess::Mutable => ValueMode::MutableReference,
             };
             let default = match &parameter.folded_default {
-                Some(default) => {
-                    Some(self.project_imported_folded_value(default, type_id, string_table)?)
-                }
+                Some(default) => Some(self.project_imported_folded_value(
+                    default,
+                    type_id,
+                    string_table,
+                    span,
+                )?),
                 None => None,
             };
             parameters.push(FunctionParameter {

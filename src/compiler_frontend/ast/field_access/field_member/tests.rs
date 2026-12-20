@@ -236,6 +236,28 @@ fn folded_choice_projects_common_fields_but_not_selected_payload() {
         .unwrap();
         assert_eq!(result.is_some(), expected);
     }
+
+    // A known receiver without a folded value must retain the same slot and type.
+    let common = resolve_field_member(FieldMemberResolution {
+        receiver_value: None,
+        receiver_type_id: response,
+        field_name: common_name,
+        type_environment: &types,
+        resolved_struct_fields_by_path: None,
+        template_ir_store: None,
+        scope_context: None,
+        path_fork: &paths,
+        expression_builder: &mut expressions,
+        const_values: &constants,
+        member_span: None,
+        preserve_place: true,
+        stored_template_use: StoredTemplateUse::ORDINARY,
+    })
+    .unwrap()
+    .expect("common field resolves on a known receiver");
+    assert_eq!(common.common_index, 0);
+    assert_eq!(common.type_id, bool_type);
+    assert!(common.const_inline_value.is_none());
 }
 
 #[test]

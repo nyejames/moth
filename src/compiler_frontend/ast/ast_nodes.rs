@@ -71,14 +71,14 @@ pub struct Declaration {
 /// Declaration state is distinct from a value-producing expression.
 #[derive(Debug, Clone)]
 pub enum DeclarationValue {
-    /// An authored expression. In struct-field shells it is an unfolded default that the strict
-    /// member pass folds to `Default`; a folded field never keeps this variant.
+    /// An authored expression. The declaration schedule replaces a field initializer with
+    /// `Default` after its dependencies publish.
     Initializer(ExprId),
     /// Folded content owned by the callable or field-default contract, not an executable root.
     Default(ConstValueId),
     /// A caller or control-flow owner supplies the binding value.
     Absent,
-    /// This field can be omitted before its declaration-owned initializer has been typed.
+    /// Omission is known before typing an authored initializer or deriving an inline default.
     PendingDefault,
     /// An authored constant-header value awaiting folding.
     PendingConstant,
@@ -280,7 +280,7 @@ impl RangeLoopSpec {
 pub enum MatchExhaustiveness {
     /// The match has an explicit `else:` arm.
     HasDefault,
-    /// The match has no explicit default, but AST proved it covers every choice variant.
+    /// The AST proved coverage by variants, an unguarded common pattern or option cases.
     ExhaustiveChoice,
 }
 

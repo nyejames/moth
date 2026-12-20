@@ -31,6 +31,10 @@ pub(crate) struct GenericSubstitutionDiagnostic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LabelDraftMessage {
     PreviousDeclaration,
+    ExpectedTypeOrigin,
+    FoundTypeOrigin,
+    EarlierSelectedField,
+    EarlierCaptureBinding,
     ConflictingAccess,
     MapKeyUse,
     /// The earlier entry whose known key a later entry repeats.
@@ -92,6 +96,8 @@ pub(super) struct LabelMessageCode(u8);
 impl LabelMessageCode {
     pub(super) const NONE: Self = Self(0);
     pub(super) const PREVIOUS_DECLARATION: Self = Self(1);
+    pub(super) const EARLIER_SELECTED_FIELD: Self = Self(52);
+    pub(super) const EARLIER_CAPTURE_BINDING: Self = Self(53);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -131,6 +137,8 @@ impl LabelMessageCode {
     pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
     pub(super) const EARLIER_MAP_KEY: Self = Self(40);
     pub(super) const SLOT_LOOP_STARTS_HERE: Self = Self(41);
+    pub(super) const EXPECTED_TYPE_ORIGIN: Self = Self(50);
+    pub(super) const FOUND_TYPE_ORIGIN: Self = Self(51);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -156,6 +164,10 @@ impl LabelMessageCode {
         match self {
             Self::NONE => "NONE",
             Self::PREVIOUS_DECLARATION => "PREVIOUS_DECLARATION",
+            Self::EXPECTED_TYPE_ORIGIN => "EXPECTED_TYPE_ORIGIN",
+            Self::FOUND_TYPE_ORIGIN => "FOUND_TYPE_ORIGIN",
+            Self::EARLIER_SELECTED_FIELD => "EARLIER_SELECTED_FIELD",
+            Self::EARLIER_CAPTURE_BINDING => "EARLIER_CAPTURE_BINDING",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
             Self::MAP_KEY_USE => "MAP_KEY_USE",
             Self::CONST_REFERENCE_ACQUIRED => "CONST_REFERENCE_ACQUIRED",
@@ -265,6 +277,12 @@ pub(super) fn encode_label(
     };
     Ok(match message {
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
+        LabelDraftMessage::ExpectedTypeOrigin => plain(LabelMessageCode::EXPECTED_TYPE_ORIGIN),
+        LabelDraftMessage::FoundTypeOrigin => plain(LabelMessageCode::FOUND_TYPE_ORIGIN),
+        LabelDraftMessage::EarlierSelectedField => plain(LabelMessageCode::EARLIER_SELECTED_FIELD),
+        LabelDraftMessage::EarlierCaptureBinding => {
+            plain(LabelMessageCode::EARLIER_CAPTURE_BINDING)
+        }
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
         LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
         LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
@@ -449,6 +467,10 @@ impl LabelWord {
         match self.message_code() {
             LabelMessageCode::NONE => DurableLabelMessage::None,
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
+            LabelMessageCode::EXPECTED_TYPE_ORIGIN => DurableLabelMessage::ExpectedTypeOrigin,
+            LabelMessageCode::FOUND_TYPE_ORIGIN => DurableLabelMessage::FoundTypeOrigin,
+            LabelMessageCode::EARLIER_SELECTED_FIELD => DurableLabelMessage::EarlierSelectedField,
+            LabelMessageCode::EARLIER_CAPTURE_BINDING => DurableLabelMessage::EarlierCaptureBinding,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
             LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
             LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
@@ -588,6 +610,10 @@ impl SecondaryDiagnosticLabel {
 pub(crate) enum DurableLabelMessage<'a> {
     None,
     PreviousDeclaration,
+    ExpectedTypeOrigin,
+    FoundTypeOrigin,
+    EarlierSelectedField,
+    EarlierCaptureBinding,
     ConflictingAccess,
     MapKeyUse,
     /// The earlier entry whose known key a later entry repeats.

@@ -2820,11 +2820,8 @@ fn hir_option_projection_problem_with_rebinding(rebind: bool) -> BorrowProblem {
     );
     let projected = append_hir_expression(
         &mut module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier: HirVariantCarrier::Option,
+        HirExpressionKind::OptionPayloadGet {
             source: source_load,
-            variant_index: OPTION_SOME_VARIANT_INDEX,
-            field_index: 0,
         },
         ValueKind::RValue,
         region,

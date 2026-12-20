@@ -1741,7 +1741,7 @@ impl TemplateConstructionContext {
     /// Records one retained conditional selector as a payload-free TIR position.
     ///
     /// WHAT: appends a `RetainedNumericIntake` node where the `conditional` node belongs, allocates
-    ///       the branch's selector site, keeps an option-present capture pattern in store scratch,
+    ///       the branch's selector site, keeps the optional or Custom Type pattern in scratch,
     ///       and registers the retained fragment under the enclosing body's domain.
     /// WHY: a branch's subject type is selected at the body root, so the conditional node cannot be
     ///      built at parse time even though the branch body still parses under the selector's

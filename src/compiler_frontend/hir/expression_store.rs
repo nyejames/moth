@@ -419,7 +419,7 @@ impl HirExpressionStore {
             } => ExpressionChildren::Pair([*left, *right].into_iter()),
             HirExpressionKind::UnaryOp { operand, .. } => ExpressionChildren::One(Some(*operand)),
             HirExpressionKind::Cast { source, .. }
-            | HirExpressionKind::VariantPayloadGet { source, .. } => {
+            | HirExpressionKind::OptionPayloadGet { source, .. } => {
                 ExpressionChildren::One(Some(*source))
             }
             HirExpressionKind::StructConstruct { fields, .. } => {
@@ -451,7 +451,7 @@ impl HirExpressionStore {
             HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
                 visit(place, value)
             }
-            HirExpressionKind::VariantPayloadGet { source, .. }
+            HirExpressionKind::OptionPayloadGet { source, .. }
             | HirExpressionKind::Cast {
                 source,
                 policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,

@@ -1659,13 +1659,9 @@ fn fold_value_maps_mixed_composites_in_postorder() {
                     ConstValueVisit::Range { start, end } => ("range", format!("({start}..{end})")),
                     ConstValueVisit::Coerced(child) => ("coerced", format!("cast{child}")),
                     ConstValueVisit::OptionSome(child) => ("optional", format!("some({child})")),
-                    ConstValueVisit::Choice {
-                        nominal_path: visited_path,
-                        tag,
-                        fields,
-                    } => {
-                        assert_eq!(*visited_path, nominal_path);
+                    ConstValueVisit::Choice { tag, fields } => {
                         assert_eq!(fields.len(), 1);
+                        assert_eq!(*fields[0].name, field_name);
                         let child = fields.into_iter().next().expect("choice field").value;
                         ("choice", format!("choice{tag}({child})"))
                     }

@@ -136,6 +136,14 @@ impl ModulePrivateExecutableIdentity {
     pub(crate) fn module_origin(&self) -> &StableModuleOriginIdentity {
         &self.module_origin
     }
+
+    pub(crate) fn declaring_source(&self) -> &str {
+        &self.declaring_source
+    }
+
+    pub(crate) fn receiver_path(&self) -> Option<&str> {
+        self.receiver_path.as_deref()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

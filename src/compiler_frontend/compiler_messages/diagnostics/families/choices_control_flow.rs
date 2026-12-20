@@ -94,7 +94,7 @@ unit_code! {
         MissingVariant = 12,
         AliasConstructor = 13,
         UnreceivedVariant = 14,
-        PayloadVariantMissingArguments = 10,
+        VariantMissingParentheses = 10,
     }
 }
 
@@ -143,6 +143,8 @@ unit_code! {
         AliasMustBeLocalBinding = 10,
         DuplicateCaptureBinding = 11,
         DuplicateSelectedField = 29,
+        CaptureAssignment = 33,
+        CustomCaptureContinuation = 34,
         UnknownSelectedField = 30,
         MutableCaptureRequiresPlace = 31,
         ParenthesisedCapture = 32,
@@ -842,7 +844,7 @@ diagnostic_family! {
             variant_name: OptStringFact,
             scrutinee_name: OptStringFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_SELECTED_FIELD, LabelMessageCode::EARLIER_CAPTURE_BINDING],
         extra: StringIds,
         ctor: manual,
         reason_key: reason,

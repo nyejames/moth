@@ -656,9 +656,9 @@ impl Completion<'_, '_> {
                 )?;
                 continue;
             }
-            // An option-present selector finishes its deferred capture pattern against the
+            // A selector resolves its deferred pattern against the
             // completed subject's type here, outside the store borrow, because finishing a
-            // retained payload resolves through this body root.
+            // selected field resolves through this body root.
             let pending_selector_pattern = self
                 .context
                 .template_ir_store
@@ -3428,9 +3428,9 @@ fn immutable_binding_diagnostic(
     }
 }
 
-/// Finishes one retained option selector's capture pattern against its completed subject.
+/// Finish an option or Custom Type pattern against its completed subject.
 ///
-/// WHAT: a pending option capture resolves its payload from the completed subject type, and a
+/// WHAT: pending selectors resolve fields or option payloads from the completed type, and a
 ///       ready pattern checks its compatibility with that type.
 /// WHY: a template selector's subject type is known only once its value completes at the body
 ///      root, so its capture pattern cannot finish while the template head parses.
@@ -3462,8 +3462,7 @@ fn finish_retained_selector_pattern<'env>(
         }
         DeferredArmPattern::Retained(_) => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
-            "A retained template option selector carried a pattern only a choice or \
-                 retained arm can hold.",
+            "A template selector carried a statement-only retained pattern.",
         )
         .into()),
     }

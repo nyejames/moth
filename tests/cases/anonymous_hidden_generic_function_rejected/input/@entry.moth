@@ -1,0 +1,6 @@
+Holder = (child = (value I32))
+identity type T {value T -> T:
+    return value
+}
+holder = Holder(child = (value = 7))
+result = identity(holder.child)

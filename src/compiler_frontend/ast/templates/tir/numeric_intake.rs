@@ -328,9 +328,9 @@ enum RetainedRangeCompletion {
     },
 }
 
-/// One store-owned option-present capture pattern of a retained conditional selector.
+/// An option or Custom Type pattern for a retained selector.
 ///
-/// WHAT: the parsed pattern of a branch whose option subject still awaits its selected type.
+/// WHAT: the parsed pattern of a branch whose subject still awaits its selected type.
 /// WHY: the conditional node only exists once the subject completes, so the pattern waits here
 ///      instead of inside TIR; installing it keeps the authored capture shape exactly.
 #[derive(Debug)]
@@ -604,7 +604,7 @@ impl TemplateIrStore {
         });
     }
 
-    /// Registers the parsed option-present capture pattern of one retained selector.
+    /// Registers the pattern of one retained selector.
     ///
     /// WHY: the pattern is authored AST data that the conditional node needs at completion; keeping
     ///      it in store scratch keeps the position itself payload-free.
@@ -1232,7 +1232,7 @@ impl TemplateIrStore {
     /// Puts the completed value back in its authored intake position.
     ///
     /// WHAT: replaces the payload-free position with the completed value and closes the intake.
-    ///       An option-present selector also takes its finished capture pattern.
+    ///       A pattern selector also takes its finished pattern.
     /// WHY: the TIR position must carry the ordinary intake result, never a pending recipe or a
     ///      typed placeholder.
     pub(crate) fn install_completed_numeric_intake(
@@ -1342,7 +1342,7 @@ impl TemplateIrStore {
             role => Some(require_retained_control_flow_render_unit(role, node_id)?),
         };
 
-        // An option-present selector installs with the capture pattern its body root finished
+        // A pattern selector installs with the pattern its body root finished
         // against the completed subject.
         let capture_pattern = match (role, selector_pattern) {
             (
@@ -1362,8 +1362,7 @@ impl TemplateIrStore {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "numeric template intake site {site} completed an option-present selector \
-                     without its capture pattern."
+                        "numeric template intake site {site} completed a selector without its pattern."
                     ),
                 ));
             }
@@ -1424,8 +1423,7 @@ impl TemplateIrStore {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
                             format!(
-                                "numeric template intake site {site} completed an option-present \
-                             selector without its capture pattern."
+                                "numeric template intake site {site} completed a selector without its pattern."
                             ),
                         ));
                     }

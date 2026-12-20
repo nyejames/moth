@@ -319,13 +319,17 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
     assert_eq!(consumer_string_type_id, builtin_type_ids::STRING);
     let mut consumer_constants = ConstValueStore::default();
     let _path_fork = PathInternerFork::empty();
-    let materialised = materialize_public_folded_value(
+    let consumer_span = SourceSpan::new(
+        crate::compiler_frontend::source::SourceId::COMPILATION_ROOT,
+        crate::compiler_frontend::source::LocalSpan::source_start(),
+    );
+    let materialised = super::import_folded_value(
         &mut consumer_materialiser,
         &constant.folded_value,
         consumer_string_type_id,
         &mut consumer_constants,
         &mut consumer_string_table,
-        None,
+        super::ImportedRootMetadata::new(Some(consumer_span), None, None),
     )
     .expect("consumer import projection should materialise structural string pieces");
     let ConstValuePayload::String(ConstStringValue::Pieces(consumer_pieces)) = consumer_constants
@@ -351,6 +355,15 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
         .origin
         .clone();
     assert_eq!(consumer_origin, producer_resource_origin);
+    assert_eq!(
+        consumer_materialiser
+            .module_resources
+            .try_origin(*consumer_resource)
+            .expect("resource origin exists")
+            .first_authored_span,
+        None,
+        "the consumer's budget witness is not an authored resource location",
+    );
 }
 
 #[test]
@@ -1483,12 +1496,16 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
         ),
         template(Vec::new(), Vec::new(), provenance),
     ];
+    let consumer_span = SourceSpan::new(
+        crate::compiler_frontend::source::SourceId::COMPILATION_ROOT,
+        crate::compiler_frontend::source::LocalSpan::source_start(),
+    );
     let expected = ConstBudgetExhaustion {
         category: ConstBudgetCategory::Memory,
         unit: ConstBudgetUnit::Mib,
         limit: LIMIT as u64,
         setting: Some("const_memory_limit_mb"),
-        span: None,
+        span: Some(consumer_span),
         span_owner: None,
         call_chain: Vec::new(),
     }
@@ -1500,7 +1517,7 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
             builtin_type_ids::STRING,
             &mut constants,
             &mut strings,
-            None,
+            Some(consumer_span),
         )
         .expect_err("large imported payload must exhaust the consumer memory allowance");
         let ConstValueStoreError::Diagnostic(diagnostic) = error else {

@@ -4,13 +4,15 @@ use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisat
 use super::semantic_closure::collect_reachable_nominal_identities;
 use super::stable_types::{
     GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
-    MaterialisationNominalSource, const_store_error_into_prepared_failure,
-    import_canonical_folded_value,
+    MaterialisationNominalSource,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     ChoiceVariant, ChoiceVariantPayload, Declaration, DeclarationShell, DeclarationValue,
 };
 use crate::compiler_frontend::ast::const_values::store::{ConstValueStore, ConstValueStoreError};
+use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
+    ImportedRootMetadata, import_folded_value,
+};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
     ExportedGenericParameterIdentity, ExternalOpaqueTypeIdentity, GenericDeclarationOrigin,
@@ -18,8 +20,8 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CapacityResource;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, TypeDefinition,
 };
@@ -213,7 +215,7 @@ pub(super) fn materialised_struct_fields(
     services: &mut GeneratedValueMaterialisationServices<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<Option<Vec<Declaration>>, PreparedFailure> {
+) -> Result<Option<Vec<Declaration>>, ConstValueStoreError> {
     if !matches!(
         type_environment.get(type_id),
         Some(TypeDefinition::Custom(_))
@@ -243,7 +245,7 @@ fn materialised_fields(
     services: &mut GeneratedValueMaterialisationServices<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<Vec<Declaration>, PreparedFailure> {
+) -> Result<Vec<Declaration>, ConstValueStoreError> {
     if fields.len() != blueprint_fields.len() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::GenericMaterialisation,
@@ -272,17 +274,18 @@ fn materialised_fields(
                 module_resources: Rc::clone(&services.module_resources),
                 path_fork,
             };
-            let value_id = import_canonical_folded_value(
+            let value_id = import_folded_value(
                 &mut materialiser,
                 default,
                 field.type_id,
                 services.const_values,
                 string_table,
-                field_span,
-            )
-            .map_err(|error| {
-                const_store_error_into_prepared_failure(error, string_table, Some(type_environment))
-            })?;
+                ImportedRootMetadata::new(
+                    services.budget_span,
+                    services.budget_owner.as_ref(),
+                    field_span,
+                ),
+            )?;
             DeclarationValue::Default(value_id)
         } else {
             DeclarationValue::Absent
@@ -308,7 +311,7 @@ pub(super) fn materialised_variant_shells(
     services: &mut GeneratedValueMaterialisationServices<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<Vec<ChoiceVariant>, PreparedFailure> {
+) -> Result<Vec<ChoiceVariant>, ConstValueStoreError> {
     let variants = type_environment
         .variants_for(type_id)
         .unwrap_or_default()

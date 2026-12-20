@@ -694,7 +694,6 @@ fn projected_custom_loop_subject_selects_matching_payload_once_per_item() {
         TemplateBranchSelector::Pattern {
             scrutinee: label_subject,
             pattern: Box::new(MatchPattern::Custom {
-                nominal_path: label,
                 tag: None,
                 captures: vec![CustomCapture {
                     selector: CaptureSelector::Common(0),
@@ -714,7 +713,6 @@ fn projected_custom_loop_subject_selects_matching_payload_once_per_item() {
         TemplateBranchSelector::Pattern {
             scrutinee: subject,
             pattern: Box::new(MatchPattern::Custom {
-                nominal_path: owner,
                 tag: Some(0),
                 captures: vec![CustomCapture {
                     selector: CaptureSelector::Payload(0),
@@ -795,9 +793,6 @@ fn custom_selector_preserves_refusal_from_unchanged_constructor_operand() {
     let field = paths
         .try_intern_portable_path("field", &mut strings)
         .expect("field");
-    let owner = paths
-        .try_intern_portable_path("Record", &mut strings)
-        .expect("owner");
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let value = constants
@@ -856,7 +851,6 @@ fn custom_selector_preserves_refusal_from_unchanged_constructor_operand() {
         TemplateBranchSelector::Pattern {
             scrutinee: subject,
             pattern: Box::new(MatchPattern::Custom {
-                nominal_path: owner,
                 tag: None,
                 captures: vec![],
                 span: None,
@@ -909,9 +903,6 @@ fn custom_selector_preserves_refusal_from_loop_binding_substitution() {
     let field = paths
         .try_intern_portable_path("field", &mut strings)
         .expect("field path");
-    let owner = paths
-        .try_intern_portable_path("Record", &mut strings)
-        .expect("owner path");
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let structural = constants
@@ -996,7 +987,6 @@ fn custom_selector_preserves_refusal_from_loop_binding_substitution() {
         TemplateBranchSelector::Pattern {
             scrutinee: subject,
             pattern: Box::new(MatchPattern::Custom {
-                nominal_path: owner,
                 tag: None,
                 captures: vec![],
                 span: None,
@@ -2361,7 +2351,6 @@ fn projected_guard_retains_custom_selector_provenance_on_both_tag_edges() {
             TemplateBranchSelector::Pattern {
                 scrutinee: subject,
                 pattern: Box::new(MatchPattern::Custom {
-                    nominal_path: owner,
                     tag: Some(tag),
                     captures: vec![],
                     span: None,

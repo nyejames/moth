@@ -38,7 +38,8 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalReturnAlias};
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_FIELD_INDEX,
+    OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -626,7 +627,9 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .map(|projection| match projection {
                 HirProjection::Field(field) => self.field_ordinals[field],
                 HirProjection::Payload { variant, field, .. } => payload(*variant, *field),
-                HirProjection::OptionInner => payload(OPTION_SOME_VARIANT_INDEX, 0),
+                HirProjection::OptionInner => {
+                    payload(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX)
+                }
                 HirProjection::Index(_) => CallField::Elem,
             })
             .chain(tail.iter().copied())
@@ -1254,14 +1257,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 source,
                 policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
             } => ValuePredecessor::Selected(source, tail.into()),
-            HirExpressionKind::VariantPayloadGet {
+            HirExpressionKind::OptionPayloadGet { source } => ValuePredecessor::Selected(
                 source,
-                variant_index,
-                field_index,
-                ..
-            } => ValuePredecessor::Selected(
-                source,
-                join_selectors(&[payload(variant_index, field_index)], tail),
+                join_selectors(
+                    &[payload(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX)],
+                    tail,
+                ),
             ),
             ref kind if kind.is_aggregate_construction() => ValuePredecessor::Construction,
             _ => ValuePredecessor::None,

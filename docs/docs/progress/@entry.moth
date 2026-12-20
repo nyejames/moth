@@ -298,7 +298,7 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Partial]
             [: Construction tests cover argument order, nested defaults, contextual literals and generic members. Whole-value constant tests cover imports, shared children and independent materialisations.]
             [: Frontend / HIR / JS / HTML]
-            [$md: Named declarations and inline children have distinct nominal identities. Runtime anonymous literals need a receiving type, while each anonymous constant literal has its own identity. Eligible values support equality and explicit copy on HTML-JS. HTML-Wasm rejects reachable unsupported aggregate operations. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
+            [$md: Named declarations and inline children have distinct nominal identities. Anonymous literals use their receiving type. Only constant literals can introduce a distinct identity without a receiver. Eligible values support equality and explicit copy on HTML-JS. HTML-Wasm rejects reachable unsupported aggregate operations. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
         ]
 
         [data:
@@ -822,7 +822,7 @@ See @../directives (Directives).]
             [: Moth-native MON integration]
             [: Deferred]
             [: None]
-            [: Separate accepted follow-up for compiler-owned [$html:<code>$mon</code>] convenience, schemas derived from ordinary Moth types, checked anonymous-custom-type generation, source/runtime encode/decode operations and the static [$html:<code>.mon</code>] asset builder. Exact directive and command syntax remains undecided. Unicode escapes and contextual [$html:<code>::Variant</code>] construction remain undelivered despite their availability in MON data.]
+            [: Separate accepted follow-up for compiler-owned [$html:<code>$mon</code>] convenience, schemas derived from ordinary Moth types, checked anonymous-custom-type generation, source/runtime encode/decode operations and the static [$html:<code>.mon</code>] asset builder. Exact directive and command syntax remains undecided. Moth source supports [$html:<code>::Variant</code>] with a receiving type. Unicode escapes remain available only in MON data.]
         ]
 
         [data:
@@ -907,7 +907,7 @@ See @../directives (Directives).]
             [: `as` keyword domains]
             [: Supported]
             [: Targeted success and invalid-position diagnostics.]
-            [: [$html:<code>as</code>] is valid for type aliases, dependency namespace/direct-selection aliases and choice payload capture renames. Other positions are rejected.]
+            [: [$html:<code>as</code>] is valid for type aliases, dependency namespace/direct-selection aliases and renames of common or selected payload fields in patterns. Other positions are rejected.]
         ]
 
         [data:

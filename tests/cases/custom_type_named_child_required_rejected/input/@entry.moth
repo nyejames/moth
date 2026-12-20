@@ -1,0 +1,3 @@
+Size = (width I32 = 1280)
+Holder = (size Size)
+holder = Holder()

@@ -388,6 +388,15 @@ pub(crate) struct HeaderBindingEnvironment {
     /// WHY: imported declarations cross the interface boundary without provider source spans, but
     ///      a consumer diagnostic can still point at the binding that introduced the callee.
     pub(crate) imported_declaration_spans_by_local_path: FxHashMap<PathId, SourceSpan>,
+    /// Unselected trait and evidence roots can still pull default graphs into the consumer.
+    /// Two facades of one module need not expose the same roots.
+    pub(crate) imported_trait_spans: FxHashMap<OriginDeclarationId, SourceSpan>,
+    pub(crate) imported_evidence_spans: FxHashMap<CanonicalEvidenceIdentity, SourceSpan>,
+    /// Requester site for generated imports and evidence-only closure roots without a binding.
+    pub(crate) imported_projection_request_span: Option<SourceSpan>,
+    /// Identity domain of the generated request site, when different from this module.
+    pub(crate) imported_projection_request_owner:
+        Option<crate::compiler_frontend::source::FrozenIdentityHandle>,
     /// Resolved targets for authored expression-qualified references.
     ///
     /// WHAT: one shared map with one entry per `(owning source, authored path row)` occurrence.

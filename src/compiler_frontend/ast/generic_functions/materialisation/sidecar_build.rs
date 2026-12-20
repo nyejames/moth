@@ -274,6 +274,8 @@ where
                 .module_resources,
         ),
         const_values: &mut phase_context.const_values,
+        budget_span: requester_call_span,
+        budget_owner: Some(requester_context.frozen_identity_handle.clone()),
     };
     install_generated_request_evidence(
         identity,
@@ -992,19 +994,30 @@ fn install_generated_requester_template<N: MaterialisationNominalSource>(
         }
         generic_parameter_type_ids.push(type_id);
     }
-    let MaterialisedFunctionSignature { signature, .. } = template.signature.materialise(
-        &method_path,
-        &mut super::artefact_emit::StableFunctionMaterialisationContext {
-            generic_parameter_type_ids: &generic_parameter_type_ids,
-            nominal_source,
-            type_environment: &mut environment.type_environment,
-            const_values: &mut *services.const_values,
-            external_package_registry: services.external_registry,
-            module_resources: Rc::clone(&services.module_resources),
-            path_fork,
-            string_table,
-        },
-    )?;
+    let MaterialisedFunctionSignature { signature, .. } = template
+        .signature
+        .materialise(
+            &method_path,
+            &mut super::artefact_emit::StableFunctionMaterialisationContext {
+                generic_parameter_type_ids: &generic_parameter_type_ids,
+                nominal_source,
+                type_environment: &mut environment.type_environment,
+                const_values: &mut *services.const_values,
+                budget_span: services.budget_span,
+                budget_owner: services.budget_owner.clone(),
+                external_package_registry: services.external_registry,
+                module_resources: Rc::clone(&services.module_resources),
+                path_fork,
+                string_table,
+            },
+        )
+        .map_err(|error| {
+            const_store_error_into_prepared_failure(
+                error,
+                string_table,
+                Some(&environment.type_environment),
+            )
+        })?;
     let receiver = if template.receiver.is_some() {
         Some(super::artefact_emit::materialised_receiver_key(
             &signature,

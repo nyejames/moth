@@ -1,11 +1,24 @@
+entry = "."
+
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0056"]
+diagnostic_codes = ["MOTH-RULE-0056", "MOTH-RULE-0056"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0056"
-reason = "invalid_copy_target.non_copyable_type"
+reason = "invalid_copy_target.generic_copy_not_guaranteed"
 path = "input/@entry.moth"
 line = 2
 column = 12
+count = 2
+occurrence = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0056"
+reason = "invalid_copy_target.generic_copy_not_guaranteed"
+path = "input/bounded/@entry.moth"
+line = 2
+column = 12
+count = 2
+occurrence = 2

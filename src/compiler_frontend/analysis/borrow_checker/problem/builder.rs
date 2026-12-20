@@ -16,7 +16,8 @@ use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageReg
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirMapOp, HirVariantCarrier, ValueKind,
+    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_FIELD_INDEX,
+    OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -146,11 +147,7 @@ enum ExpressionPlan {
     Copy(HirPlace),
     Literal,
     CollectionCapacityErasure(HirValueId),
-    VariantPayloadGet {
-        source: HirValueId,
-        variant_index: usize,
-        field_index: usize,
-    },
+    OptionPayloadGet { source: HirValueId },
     Aggregate,
     Other,
 }
@@ -517,15 +514,9 @@ impl<'a> FunctionProblemBuilder<'a> {
         source: &EventSource,
         event_ids: &mut Vec<EventId>,
     ) -> Result<Option<(PlaceId, Vec<LoanId>)>, InfrastructureFailure> {
-        let selections: Vec<_> = self
-            .module
-            .side_table
-            .guard_selections_for_block(block)
-            .cloned()
-            .collect();
         let mut places = Vec::new();
         let module = self.module;
-        for selection in selections {
+        for selection in module.side_table.guard_selections_for_block(block) {
             let HirExpressionKind::Load(subject) =
                 &module.expressions.expression(selection.scrutinee).kind
             else {
@@ -819,7 +810,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                     values.extend((0..).map_while(|index| self.expression_child(value, index)));
                 }
                 ExpressionPlan::CollectionCapacityErasure(source) => values.push(source),
-                ExpressionPlan::Load(_) | ExpressionPlan::VariantPayloadGet { .. } => return true,
+                ExpressionPlan::Load(_) | ExpressionPlan::OptionPayloadGet { .. } => return true,
                 ExpressionPlan::Copy(_) | ExpressionPlan::Literal | ExpressionPlan::Other => {}
             }
         }
@@ -908,18 +899,14 @@ impl<'a> FunctionProblemBuilder<'a> {
                     event_ids,
                 )?;
             }
-            ExpressionPlan::VariantPayloadGet {
-                source: value,
-                variant_index,
-                field_index,
-            } => {
+            ExpressionPlan::OptionPayloadGet { source: value } => {
                 let value_ref = self.lower_expression(value, source, event_ids)?;
                 self.emit_projection_write(
                     target,
                     value_ref,
                     ProjectionElem::Payload {
-                        variant: variant_index as u32,
-                        field: field_index as u32,
+                        variant: OPTION_SOME_VARIANT_INDEX as u32,
+                        field: OPTION_SOME_FIELD_INDEX as u32,
                     },
                     source,
                     event_ids,
@@ -1013,16 +1000,9 @@ impl<'a> FunctionProblemBuilder<'a> {
                 source,
                 policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
             } => ExpressionPlan::CollectionCapacityErasure(*source),
-            HirExpressionKind::VariantPayloadGet {
-                source,
-                variant_index,
-                field_index,
-                ..
-            } => ExpressionPlan::VariantPayloadGet {
-                source: *source,
-                variant_index: *variant_index,
-                field_index: *field_index,
-            },
+            HirExpressionKind::OptionPayloadGet { source } => {
+                ExpressionPlan::OptionPayloadGet { source: *source }
+            }
             HirExpressionKind::StructConstruct { .. }
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
@@ -1057,7 +1037,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 expressions.values(*elements).get(index).copied()
             }
             HirExpressionKind::Range { start, end } => [*start, *end].get(index).copied(),
-            HirExpressionKind::VariantPayloadGet { source, .. } => (index == 0).then_some(*source),
+            HirExpressionKind::OptionPayloadGet { source, .. } => (index == 0).then_some(*source),
             HirExpressionKind::VariantConstruct { fields, .. } => expressions
                 .variant_fields(*fields)
                 .get(index)
@@ -1179,7 +1159,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 )?;
                 Ok(None)
             }
-            ExpressionPlan::VariantPayloadGet { .. }
+            ExpressionPlan::OptionPayloadGet { .. }
             | ExpressionPlan::CollectionCapacityErasure(_)
             | ExpressionPlan::Other => {
                 self.push_expression_frame(expression_id, source, FrameState::Children);
@@ -1297,11 +1277,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             });
         }
         let value = match self.expression_plan(expression_id) {
-            ExpressionPlan::VariantPayloadGet {
-                variant_index,
-                field_index,
-                ..
-            } => {
+            ExpressionPlan::OptionPayloadGet { .. } => {
                 let source_ref = awaited.ok_or_else(|| {
                     internal_failure("Boracle problem extraction lost a variant payload source")
                 })?;
@@ -1309,8 +1285,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                     expression_id,
                     source_ref,
                     ProjectionElem::Payload {
-                        variant: variant_index as u32,
-                        field: field_index as u32,
+                        variant: OPTION_SOME_VARIANT_INDEX as u32,
+                        field: OPTION_SOME_FIELD_INDEX as u32,
                     },
                     &source,
                     event_ids,
@@ -2102,8 +2078,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                             let payload = self.project_place(
                                 place,
                                 ProjectionElem::Payload {
-                                    variant: crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX as u32,
-                                    field: 0,
+                                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                                    field: OPTION_SOME_FIELD_INDEX as u32,
                                 },
                             )?;
                             self.emit_read(payload, source, event_ids)?;
@@ -2501,9 +2477,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                 })
             }
             HirProjection::OptionInner => PlaceProjectionStep::Resolved(ProjectionElem::Payload {
-                variant: crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX
-                    as u32,
-                field: 0,
+                variant: OPTION_SOME_VARIANT_INDEX as u32,
+                field: OPTION_SOME_FIELD_INDEX as u32,
             }),
             HirProjection::Index(index_id) => {
                 let fixed_index = match &self.module.expressions.expression(*index_id).kind {

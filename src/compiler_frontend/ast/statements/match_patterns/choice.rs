@@ -1,9 +1,7 @@
-//! Choice-variant pattern parsing.
+//! Custom Type pattern parsing.
 //!
-//! WHAT: parses patterns such as `case Variant:` and `case Variant |field|:`,
-//! resolving variant names against the scrutinee choice declaration.
-//! WHY: choice patterns have distinct qualified names, payload captures and
-//! field-name validation.
+//! Resolves optional variant tags and common or payload field selectors against the
+//! subject's declaration. A common-only pattern does not select a variant.
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -14,18 +12,19 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, names_declarations, token_lexical,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, InvalidMatchPatternReason,
 };
 use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
 use super::diagnostics::reject_deferred_pattern_lead_token;
 use super::types::{
@@ -40,10 +39,15 @@ type ChoicePatternResult<T> = Result<T, ExpressionParseError>;
 
 /// Resolve the optional tag and named field selectors on the subject's member view.
 /// A common-only pattern does not inspect the tag.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pattern parsing borrows its subject members, scope and independent frontend stores"
+)]
 pub fn parse_custom_pattern(
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
     choice_nominal_path: &PathId,
+    type_environment: &TypeEnvironment,
     variants: &[CustomVariantDefinition],
     common_fields: &[FieldDefinition],
     string_table: &mut StringTable,
@@ -62,12 +66,19 @@ pub fn parse_custom_pattern(
             token_stream,
             match_context,
             choice_nominal_path,
+            type_environment,
             path_fork,
             string_table,
         )?;
         let index = resolve_variant_to_tag(variants, name, span, || {
             qualifier.or_else(|| {
-                choice_visible_name(match_context, choice_nominal_path, path_fork, string_table)
+                choice_visible_name(
+                    match_context,
+                    choice_nominal_path,
+                    type_environment,
+                    path_fork,
+                    string_table,
+                )
             })
         })?;
         (Some(name), Some(index), span)
@@ -83,7 +94,6 @@ pub fn parse_custom_pattern(
         path_fork,
     )?;
     Ok(ParsedCustomPattern {
-        nominal_path: *choice_nominal_path,
         variant,
         tag,
         captures,
@@ -93,10 +103,8 @@ pub fn parse_custom_pattern(
 
 /// Build one pending choice arm's pattern once its subject instance is selected.
 ///
-/// WHAT: keeps the variant identity and capture bindings fixed at parse time, and reads each
-///       captured field's type from the selected instance's pre-substituted variant view.
-/// WHY: a pending generic subject names its variant from the declared owner, but a payload
-///      field's type is only concrete once the origin selects the instance.
+/// Keeps the optional tag and capture selectors fixed at parse time. Common selectors read
+/// the selected instance's common fields; payload selectors read its selected variant.
 pub(in crate::compiler_frontend::ast::statements) fn finish_pending_choice_pattern(
     pattern: PendingChoicePattern,
     subject_type_id: TypeId,
@@ -131,7 +139,6 @@ pub(in crate::compiler_frontend::ast::statements) fn finish_pending_choice_patte
         });
     }
     Ok(MatchPattern::Custom {
-        nominal_path: pattern.nominal_path,
         tag: pattern.tag,
         captures,
         span: pattern.span,
@@ -159,8 +166,8 @@ fn parse_custom_captures(
     }
     token_stream.advance();
     let mut captures = Vec::new();
-    let mut seen_fields = FxHashSet::default();
-    let mut seen_names = FxHashSet::default();
+    let mut seen_fields = FxHashMap::default();
+    let mut seen_names = FxHashMap::default();
     loop {
         token_stream.skip_newlines();
         let span = Some(token_stream.current_span());
@@ -229,8 +236,10 @@ fn parse_custom_captures(
             (name, field_span)
         };
         if token_stream.current_tag() == TokenTag::ASSIGN {
-            return Err(names_declarations::deferred_feature_reason(
-                DeferredFeatureReason::NamedPayloadPatternAssignment,
+            return Err(choices_control_flow::invalid_match_pattern(
+                InvalidMatchPatternReason::CaptureAssignment,
+                None,
+                None,
                 Some(token_stream.current_span()),
             )
             .into());
@@ -242,22 +251,24 @@ fn parse_custom_captures(
             )
             .into());
         }
-        if !seen_fields.insert(name) {
+        if let Some(previous) = seen_fields.insert(name, field_span) {
             return Err(choices_control_flow::invalid_match_pattern(
                 InvalidMatchPatternReason::DuplicateSelectedField,
                 Some(name),
                 None,
                 field_span,
             )
+            .with_label(previous, Some(LabelDraftMessage::EarlierSelectedField))
             .into());
         }
-        if !seen_names.insert(binding_name) {
+        if let Some(previous) = seen_names.insert(binding_name, binding_span) {
             return Err(choices_control_flow::invalid_match_pattern(
                 InvalidMatchPatternReason::DuplicateCaptureBinding,
                 Some(binding_name),
                 None,
                 binding_span,
             )
+            .with_label(previous, Some(LabelDraftMessage::EarlierCaptureBinding))
             .into());
         }
         let common = common_fields
@@ -293,7 +304,7 @@ fn parse_custom_captures(
             token_stream.advance();
         } else if token_stream.current_tag() != TokenTag::TYPE_PARAMETER_BRACKET {
             return Err(choices_control_flow::invalid_match_pattern(
-                InvalidMatchPatternReason::MissingClosingPipe,
+                InvalidMatchPatternReason::CustomCaptureContinuation,
                 None,
                 None,
                 Some(token_stream.current_span()),
@@ -309,6 +320,7 @@ fn parse_variant_name(
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
     choice_nominal_path: &PathId,
+    type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
     string_table: &mut StringTable,
 ) -> ChoicePatternResult<(StringId, Option<SourceSpan>, Option<StringId>)> {
@@ -334,9 +346,10 @@ fn parse_variant_name(
                     .into());
                 }
 
-                let expected_choice_name = path_fork.component(*choice_nominal_path);
-                if expected_choice_name.is_some_and(|expected| first_name != expected)
-                    && !qualifier_resolves_to_choice(match_context, first_name, choice_nominal_path)
+                let subject_nominal = type_environment.nominal_id_for_path(choice_nominal_path);
+                if subject_nominal.is_none()
+                    || visible_qualifier_nominal_id(match_context, type_environment, first_name)
+                        != subject_nominal
                 {
                     return Err(choices_control_flow::invalid_match_pattern(
                         InvalidMatchPatternReason::QualifierDoesNotMatchScrutinee,
@@ -344,6 +357,7 @@ fn parse_variant_name(
                         choice_visible_name(
                             match_context,
                             choice_nominal_path,
+                            type_environment,
                             path_fork,
                             string_table,
                         ),
@@ -401,19 +415,20 @@ fn parse_variant_name(
     }
 }
 
-/// Check whether a leading qualifier symbol resolves to the scrutinee choice type.
-fn qualifier_resolves_to_choice(
+/// Resolve a source-visible nominal qualifier through the consumer's registered path.
+pub(in crate::compiler_frontend::ast::statements) fn visible_qualifier_nominal_id(
     match_context: &ScopeContext,
+    type_environment: &TypeEnvironment,
     qualifier: StringId,
-    choice_nominal_path: &PathId,
-) -> bool {
-    match_context
-        .get_reference(&qualifier)
-        .is_some_and(|reference| {
-            reference
-                .ready_declaration()
-                .is_some_and(|declaration| declaration.id == *choice_nominal_path)
-        })
+) -> Option<NominalTypeId> {
+    if let Some(visibility) = &match_context.file_visibility {
+        return visibility
+            .visible_source_names
+            .get(&qualifier)
+            .and_then(|target| type_environment.nominal_id_for_path(target.local_path()));
+    }
+    let reference = match_context.get_reference(&qualifier)?;
+    type_environment.nominal_id_for_path(&reference.ready_declaration()?.id)
 }
 
 /// Look up a variant name in the declared choice variant list and return its positional tag.
@@ -444,17 +459,38 @@ fn resolve_variant_to_tag(
     Ok(variant_index)
 }
 
-/// Resolves the choice name as the current file spells it, falling back to the canonical name.
+/// Resolves a visible choice name as the current file spells it.
 ///
 /// WHY: an aliased import should be named by the local spelling the author wrote.
 fn choice_visible_name(
     match_context: &ScopeContext,
     choice_nominal_path: &PathId,
+    type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
     string_table: &StringTable,
 ) -> Option<StringId> {
-    let canonical = path_fork.component(*choice_nominal_path);
-    match_context
-        .visible_name_for_declaration(choice_nominal_path, canonical, string_table)
-        .or(canonical)
+    let nominal = type_environment.nominal_id_for_path(choice_nominal_path)?;
+    let preferred = path_fork.component(*choice_nominal_path);
+    if let Some(visibility) = &match_context.file_visibility {
+        if preferred.is_some_and(|name| {
+            visible_qualifier_nominal_id(match_context, type_environment, name) == Some(nominal)
+        }) {
+            return preferred;
+        }
+        return visibility
+            .visible_source_names
+            .iter()
+            .filter(|(_, target)| {
+                type_environment.nominal_id_for_path(target.local_path()) == Some(nominal)
+            })
+            .map(|(name, _)| *name)
+            .min_by(|left, right| {
+                string_table
+                    .resolve(*left)
+                    .cmp(string_table.resolve(*right))
+            });
+    }
+    preferred.filter(|name| {
+        visible_qualifier_nominal_id(match_context, type_environment, *name) == Some(nominal)
+    })
 }

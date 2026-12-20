@@ -17,7 +17,6 @@ use super::nominal_blueprints::{
 };
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
-    import_canonical_folded_value,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     ChoiceVariant, Declaration, DeclarationShell, DeclarationValue,
@@ -27,9 +26,13 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     executable_for_const_declaration,
 };
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::function_body_to_ast;
 use crate::compiler_frontend::ast::module_ast::emission::emitter::enclosing_callable_contract;
+use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
+    ImportedRootMetadata, import_folded_value,
+};
 use crate::compiler_frontend::ast::module_ast::environment::{
     ResolvedConstantSet, TopLevelDeclarationTable,
 };
@@ -56,6 +59,7 @@ use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::semantic_identity::OriginFunctionId;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -85,6 +89,8 @@ pub(crate) struct ConstFunctionMaterialisationTarget<'a> {
     pub(crate) materialised_const_provider_origins: &'a mut FxHashMap<OriginFunctionId, PathId>,
     pub(crate) materialised_const_function_paths: &'a mut FxHashSet<PathId>,
     pub(crate) materialised_const_constant_paths: &'a mut FxHashSet<PathId>,
+    pub(crate) budget_span: Option<SourceSpan>,
+    pub(crate) budget_owner: Option<FrozenIdentityHandle>,
 }
 
 /// Resolve and materialise one published const origin into an already-live consumer target.
@@ -93,7 +99,7 @@ pub(crate) fn materialise_imported_const_function(
     imported_local_path: PathId,
     registry: &ProviderMaterialisationRegistry,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     // A repeated import aliases the consumer-domain entry path already prepared for this stable
     // origin. This must happen before registry lookup and context rebase: both are cold-path work.
     if let Some(entry_path) = target
@@ -101,7 +107,8 @@ pub(crate) fn materialise_imported_const_function(
         .get(origin)
         .copied()
     {
-        return reuse_materialised_const_function(entry_path, imported_local_path, target);
+        return reuse_materialised_const_function(entry_path, imported_local_path, target)
+            .map_err(Into::into);
     }
     let published = registry.const_function(origin).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -120,7 +127,8 @@ pub(crate) fn materialise_imported_const_function(
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!("Imported const function {origin:?} has no published provider row"),
-        ));
+        )
+        .into());
     }
     let path = materialise_retained_const_function(
         &published.context,
@@ -143,7 +151,7 @@ pub(crate) fn materialise_retained_const_function(
     rebase_required: bool,
     local_path: PathId,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<PathId, InfrastructureFailure> {
+) -> Result<PathId, ExpressionParseError> {
     let (indices, entry_position) =
         reachable_const_row_indices(context.published_const_functions(), row_index)?;
     let selected = select_reachable_const_rows(context, rebase_required, &indices, target)?;
@@ -443,34 +451,26 @@ fn reuse_materialised_const_function(
 fn install_materialised_function_signature(
     row: &ConstFunctionArtefact,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<FunctionSignature, InfrastructureFailure> {
+) -> Result<FunctionSignature, ExpressionParseError> {
     let function_path = row.function_path;
     let MaterialisedFunctionSignature {
         signature,
         function_type_id,
-    } = row
-        .signature
-        .materialise(
-            &function_path,
-            &mut StableFunctionMaterialisationContext {
-                generic_parameter_type_ids: &[],
-                nominal_source: row,
-                type_environment: target.type_environment,
-                const_values: target.const_values,
-                external_package_registry: target.external_package_registry,
-                module_resources: materialisation_module_resources(target.file_value_resolution),
-                path_fork: target.path_fork,
-                string_table: target.string_table,
-            },
-        )
-        .map_err(|failure| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "Published const function signature could not be materialised: {failure:?}"
-                ),
-            )
-        })?;
+    } = row.signature.materialise(
+        &function_path,
+        &mut StableFunctionMaterialisationContext {
+            generic_parameter_type_ids: &[],
+            nominal_source: row,
+            type_environment: target.type_environment,
+            const_values: target.const_values,
+            budget_span: target.budget_span,
+            budget_owner: target.budget_owner.clone(),
+            external_package_registry: target.external_package_registry,
+            module_resources: materialisation_module_resources(target.file_value_resolution),
+            path_fork: target.path_fork,
+            string_table: target.string_table,
+        },
+    )?;
     let receiver = row
         .has_receiver
         .then(|| materialised_receiver_key(&signature, target.type_environment))
@@ -528,13 +528,13 @@ fn materialise_provider_const_functions(
     context: &ModuleMaterialisationContext,
     rows: &[ConstFunctionArtefact],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     let closure = register_materialised_const_rows(rows, target)?;
     #[cfg(test)]
     reuse_probe::record_preparations(&closure.rows, target.path_fork, target.string_table);
     materialise_dependent_constants(&closure.rows, target)?;
     materialise_foreign_const_callees(&closure.rows, target)?;
-    install_materialised_const_executables(context, closure, target)
+    install_materialised_const_executables(context, closure, target).map_err(Into::into)
 }
 
 /// One provider row whose declaration, signature and member types the consumer now owns.
@@ -560,7 +560,7 @@ struct MaterialisedProviderClosure<'rows> {
 fn register_materialised_const_rows<'rows>(
     rows: &'rows [ConstFunctionArtefact],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<MaterialisedProviderClosure<'rows>, InfrastructureFailure> {
+) -> Result<MaterialisedProviderClosure<'rows>, ExpressionParseError> {
     let mut materialised_rows = Vec::with_capacity(rows.len());
     let mut struct_fields = FxHashMap::default();
     let mut variants = FxHashMap::default();
@@ -590,7 +590,7 @@ fn register_materialised_type_aliases(
     row: &ConstFunctionArtefact,
     resolved_type_aliases: &mut FxHashMap<PathId, ResolvedTypeAlias>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     for alias in &row.aliases {
         let target_type_id = intern_generated_canonical_type(
             &alias.target_type_identity,
@@ -599,13 +599,7 @@ fn register_materialised_type_aliases(
             row,
             target.string_table,
             target.path_fork,
-        )
-        .map_err(|error| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Published const alias target could not be materialised: {error:?}"),
-            )
-        })?;
+        )?;
         resolved_type_aliases
             .entry(alias.local_path)
             .or_insert(ResolvedTypeAlias {
@@ -617,12 +611,12 @@ fn register_materialised_type_aliases(
 }
 
 /// Intern one row's published nominal types and their struct field declarations.
-fn register_materialised_nominals(
+pub(super) fn register_materialised_nominals(
     row: &ConstFunctionArtefact,
     resolved_struct_fields: &mut FxHashMap<PathId, Vec<Declaration>>,
     variants: &mut FxHashMap<PathId, Vec<ChoiceVariant>>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     for nominal in &row.nominals {
         let type_id = intern_generated_canonical_type(
             &nominal.identity,
@@ -631,68 +625,9 @@ fn register_materialised_nominals(
             row,
             target.string_table,
             target.path_fork,
-        )
-        .map_err(|error| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Published const nominal type could not be materialised: {error:?}"),
-            )
-        })?;
+        )?;
         let declaration =
             materialised_nominal_declaration(nominal.local_path, type_id, target.type_environment)?;
-        if let Some(blueprint) = row.nominal_blueprints.get(&nominal.identity) {
-            let module_resources = materialisation_module_resources(target.file_value_resolution);
-            let mut services = GeneratedValueMaterialisationServices {
-                external_registry: target.external_package_registry,
-                template_ir_store: target.template_ir_store,
-                module_resources,
-                const_values: target.const_values,
-            };
-            let fields = materialised_struct_fields(
-                type_id,
-                target.type_environment,
-                blueprint,
-                row,
-                &mut services,
-                target.string_table,
-                target.path_fork,
-            )
-            .map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("Published const nominal fields could not be materialised: {error:?}"),
-                )
-            })?;
-            if !blueprint.definition.variants.is_empty() {
-                let shells = materialised_variant_shells(
-                    type_id,
-                    target.type_environment,
-                    blueprint,
-                    row,
-                    &mut services,
-                    target.string_table,
-                    target.path_fork,
-                )
-                .map_err(|error| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "Published const nominal variants could not be materialised: {error:?}"
-                        ),
-                    )
-                })?;
-                if let Some(path) = target.type_environment.nominal_path(type_id) {
-                    variants.entry(*path).or_insert(shells);
-                }
-            }
-            if let (Some(fields), Some(struct_path)) =
-                (fields, target.type_environment.nominal_path(type_id))
-            {
-                resolved_struct_fields
-                    .entry(struct_path.to_owned())
-                    .or_insert(fields);
-            }
-        }
         if target
             .declaration_table
             .get_by_path(&nominal.local_path)
@@ -701,7 +636,7 @@ fn register_materialised_nominals(
             append_materialised_declaration(target, declaration)?;
         }
     }
-    // Descendants have no source-visible nominal row but own independent defaults.
+    // Restore each blueprint once, including descendants without a visible nominal row.
     let mut identities = row.nominal_blueprints.keys().collect::<Vec<_>>();
     identities.sort();
     for identity in identities {
@@ -713,13 +648,7 @@ fn register_materialised_nominals(
             row,
             target.string_table,
             target.path_fork,
-        )
-        .map_err(|error| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Published const descendant could not be materialised: {error:?}"),
-            )
-        })?;
+        )?;
         let Some(path) = target.type_environment.nominal_path(type_id).copied() else {
             continue;
         };
@@ -728,6 +657,8 @@ fn register_materialised_nominals(
             template_ir_store: target.template_ir_store,
             module_resources: materialisation_module_resources(target.file_value_resolution),
             const_values: target.const_values,
+            budget_span: target.budget_span,
+            budget_owner: target.budget_owner.clone(),
         };
         if let std::collections::hash_map::Entry::Vacant(entry) = resolved_struct_fields.entry(path)
         {
@@ -739,15 +670,7 @@ fn register_materialised_nominals(
                 &mut services,
                 target.string_table,
                 target.path_fork,
-            )
-            .map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "Published const descendant fields could not be materialised: {error:?}"
-                    ),
-                )
-            })?;
+            )?;
             if let Some(fields) = fields {
                 entry.insert(fields);
             }
@@ -761,15 +684,7 @@ fn register_materialised_nominals(
                 &mut services,
                 target.string_table,
                 target.path_fork,
-            )
-            .map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "Published const descendant variants could not be materialised: {error:?}"
-                    ),
-                )
-            })?;
+            )?;
             variants.insert(path, shells);
         }
     }
@@ -785,12 +700,15 @@ fn register_materialised_nominals(
 fn materialise_dependent_constants(
     rows: &[MaterialisedConstRow<'_>],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     for materialised in rows {
         let row = materialised.row;
         for constant in &row.constants {
             let local_path = &constant.local_path;
-            if !target.materialised_const_constant_paths.insert(*local_path) {
+            if target
+                .materialised_const_constant_paths
+                .contains(local_path)
+            {
                 continue;
             }
             let type_id = intern_generated_canonical_type(
@@ -800,13 +718,7 @@ fn materialise_dependent_constants(
                 row,
                 target.string_table,
                 target.path_fork,
-            )
-            .map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("Published const closure type could not be materialised: {error:?}"),
-                )
-            })?;
+            )?;
             let module_resources = materialisation_module_resources(target.file_value_resolution);
             let mut materialiser = GeneratedFoldedValueMaterialiser {
                 type_environment: target.type_environment,
@@ -815,20 +727,18 @@ fn materialise_dependent_constants(
                 module_resources,
                 path_fork: target.path_fork,
             };
-            let value_id = import_canonical_folded_value(
+            let value_id = import_folded_value(
                 &mut materialiser,
                 &constant.value,
                 type_id,
                 target.const_values,
                 target.string_table,
-                constant.span,
-            )
-            .map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("Published const closure value could not be materialised: {error:?}"),
-                )
-            })?;
+                ImportedRootMetadata::new(
+                    target.budget_span,
+                    target.budget_owner.as_ref(),
+                    constant.span,
+                ),
+            )?;
             if let Some(existing) = target.declaration_table.get_by_path(local_path)
                 && !matches!(
                     &existing.value,
@@ -838,7 +748,8 @@ fn materialise_dependent_constants(
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "Published const constant path collides with an existing declaration",
-                ));
+                )
+                .into());
             }
             target
                 .const_values
@@ -867,6 +778,7 @@ fn materialise_dependent_constants(
                 )?,
             };
             Rc::make_mut(target.resolved_constants).insert(declaration_id);
+            target.materialised_const_constant_paths.insert(*local_path);
         }
     }
     Ok(())
@@ -876,7 +788,7 @@ fn materialise_dependent_constants(
 fn materialise_foreign_const_callees(
     rows: &[MaterialisedConstRow<'_>],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     for materialised in rows {
         for (path, origin) in &materialised.row.callees {
             let Some(origin) = origin else { continue };

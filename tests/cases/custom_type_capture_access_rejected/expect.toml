@@ -4,3 +4,34 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0049", "MOTH-RULE-0049", "MOTH-RULE-0044", "MOTH-RULE-0049"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.mutable_capture_requires_place"
+path = "input/@entry.moth"
+line = 3
+occurrence = 1
+count = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.mutable_capture_requires_place"
+path = "input/temporary/@entry.moth"
+line = 2
+occurrence = 3
+count = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.unknown_selected_field"
+path = "input/common/@entry.moth"
+line = 3
+occurrence = 2
+count = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0044"
+reason = "invalid_assignment_target.immutable_binding"
+path = "input/shared/@entry.moth"
+line = 3
+count = 1

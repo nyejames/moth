@@ -420,14 +420,10 @@ fn const_required_custom_pattern_rejects_a_runtime_subject() {
         |builder, table, expressions, _| {
             let body =
                 builder.push_text_node(table.intern("body"), 4, TemplateSegmentOrigin::Body, None);
-            let owner = PathInternerFork::empty()
-                .try_intern_portable_path("Event", table)
-                .expect("owner");
             builder.push_conditional_node(
                 TemplateBranchSelector::Pattern {
                     scrutinee: runtime_expression(expressions, table),
                     pattern: Box::new(MatchPattern::Custom {
-                        nominal_path: owner,
                         tag: Some(0),
                         captures: vec![],
                         span: None,
@@ -933,9 +929,6 @@ fn projected_pattern_subject_uses_enclosing_loop_binding() {
     let item_path = paths
         .try_intern_portable_path("item", &mut strings)
         .expect("path");
-    let owner = paths
-        .try_intern_portable_path("Event", &mut strings)
-        .expect("path");
     let field = strings.intern("event");
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
@@ -986,7 +979,6 @@ fn projected_pattern_subject_uses_enclosing_loop_binding() {
             TemplateBranchSelector::Pattern {
                 scrutinee: subject,
                 pattern: Box::new(MatchPattern::Custom {
-                    nominal_path: owner,
                     tag: Some(0),
                     captures: vec![],
                     span: None,

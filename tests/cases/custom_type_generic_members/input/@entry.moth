@@ -19,22 +19,31 @@ outer = Outer(Envelope(payload = (value = "nested")))
 view = View::Shown(Envelope(payload = (value = "variant")))
 inferred = Envelope(payload = (value = "inferred"))
 result = show(Envelope(payload = (value = "argument")))
-first Envelope of String = Envelope(payload = (value = "Hello"))
+first ~Envelope of String = Envelope(payload = (value = "Hello"))
+same Envelope of String = Envelope(payload = (value = "same"), settings = (limit = 9))
+~first.settings = same.settings
 second Envelope of I32 = Envelope(payload = (value = 7))
 split = Split::Present(common = "common", detail = ((label = "detail")), payload = true)
 child_split = ChildSplit::Present(common = "outer", detail = (value = true))
 numeric = Numeric::Present(common = 4294967297, detail = (label = "number"), payload = "payload")
+numeric_reordered = Numeric::Present(payload = "reordered", common = 4294967299, detail = (label = "order"))
 child_numeric = ChildSplit::Present(common = "outer", detail = (value = 4294967298))
 wide U64 = numeric.common
+reordered_wide U64 = numeric_reordered.common
+assert(reordered_wide is 4294967299)
+assert(numeric_reordered.detail.label is "order")
 assert(wide is 4294967297)
 assert(split.common is "common")
 assert(split.detail.label is "detail")
 assert(numeric.detail.label is "number")
 if split {
-    case Present |payload|: assert(payload)
+    case Split::Present |payload|: assert(payload)
 }
 if numeric {
     case Present |payload|: assert(payload is "payload")
+}
+if numeric_reordered {
+    case Present |payload|: assert(payload is "reordered")
 }
 if child_split {
     case Present |detail|: assert(detail.value)
@@ -59,8 +68,9 @@ mixed Mixed of String = if true {
 else:
     then ::Some(value = "unused")
 }
+if named is Maybe::Empty { assert(true) }
 if named {
-    case Empty: assert(true)
+    case Maybe::Empty: assert(true)
     case Some |value|: assert(value is "unused")
 }
 if contextual {

@@ -1855,6 +1855,66 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
 }
 
 #[test]
+fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut selections = Vec::new();
+    let mut clauses = Vec::new();
+    let mut providers = Vec::new();
+    for (index, (facade, marker, name)) in [
+        ("small", "FIRST", "READ_SMALL"),
+        ("large", "SECOND", "READ_HEAVY"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut provider = constant_provider(facade, &[marker]);
+        // The two facades re-export different traits declared in the same module.
+        let record = trait_provider("common", name).declarations.pop().unwrap();
+        provider.export_bindings.push(ExportBinding::new(
+            provider.module_origin.clone(),
+            PublicExportRoute::ROOT,
+            name.to_owned(),
+            record.origin.clone(),
+        ));
+        provider.declarations.push(record);
+        let mut clause = test_dependency(intern_path(&[facade], &mut strings, &mut paths));
+        clause.dependency.dependency_shell_id =
+            DependencyShellId::new(SourceId::from_index(0), index as u32);
+        let span = SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(20 * index as u32, 5, &mut spans).unwrap(),
+        );
+        clause.dependency.span = span;
+        add_selection(&mut clause, &mut selections, marker, None, &mut strings);
+        selections.last_mut().unwrap().source_span = span;
+        clauses.push(clause);
+        providers.push((provider, span));
+    }
+    let dependencies = SourceProviderDependencySet::new(
+        providers
+            .iter()
+            .zip(&clauses)
+            .map(|((interface, _), clause)| SourceProviderDependency {
+                kind: ProviderDependencyKind::Authored {
+                    shell: clause.dependency.dependency_shell_id,
+                    route: PublicExportRoute::ROOT,
+                },
+                interface,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut symbols = single_file_module_symbols(clauses, selections, &mut strings, &mut paths);
+    let env = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths).unwrap();
+    for (provider, span) in &providers {
+        let origin = &provider.declarations.last().unwrap().origin;
+        assert_eq!(env.imported_trait_spans.get(origin), Some(span));
+    }
+}
+
+#[test]
 fn provider_semantics_bind_once_across_many_shells() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();

@@ -4868,8 +4868,8 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
         ValueKind::Const,
     );
 
-    // The left chain bottoms out in a dangling operand. The right chain bottoms out in an
-    // out-of-range payload index, which only the post-check on Exit can reject.
+    // The left chain bottoms out in a dangling operand. The right chain extracts from a Bool,
+    // which only the post-check on Exit can reject.
     let mut left = append_hir_expression(
         &mut module,
         HirExpressionKind::UnaryOp {
@@ -4895,12 +4895,7 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
 
     let mut right = append_hir_expression(
         &mut module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier: HirVariantCarrier::Option,
-            source: leaf,
-            variant_index: 5,
-            field_index: 0,
-        },
+        HirExpressionKind::OptionPayloadGet { source: leaf },
         builtin_type_ids::BOOL,
         entry_region,
         ValueKind::RValue,
@@ -4940,9 +4935,13 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
     .expect_err("validator should reject the malformed left chain");
 
     // Children are walked left to right, so the left chain's dangling operand is reported before
-    // the right chain's payload index is ever checked.
+    // the right chain's payload type is ever checked.
     assert!(error.message.contains("Invalid expression id"));
-    assert!(!error.message.contains("VariantPayloadGet variant index"));
+    assert!(
+        !error
+            .message
+            .contains("OptionPayloadGet source must be an option")
+    );
 }
 
 #[test]
@@ -5132,23 +5131,16 @@ fn append_variant_row(
     )
 }
 
-/// Appends `VariantPayloadGet` field 0. Each chain link reads the row built just before it.
+/// Appends an option payload extraction reading the preceding row.
 fn append_payload_get_row(
     module: &mut HirModule,
-    carrier: HirVariantCarrier,
     source: HirValueId,
-    variant_index: usize,
     type_id: TypeId,
     region: RegionId,
 ) -> HirValueId {
     append_hir_expression(
         module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier,
-            source,
-            variant_index,
-            field_index: 0,
-        },
+        HirExpressionKind::OptionPayloadGet { source },
         type_id,
         region,
         ValueKind::RValue,
@@ -5157,7 +5149,7 @@ fn append_payload_get_row(
 
 #[test]
 fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
-    // Rows per cycle: numeric 2, Bool 7, Tree 9. The phases total about 25,000 rows, past the
+    // The phases total over 25,000 rows, past the
     // 20,000-row depth that overflowed a recursive walk on the 1 MiB child stack.
     const NUMERIC_CYCLES: usize = 1_000;
     const BOOL_CYCLES: usize = 2_000;
@@ -5210,6 +5202,9 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             let collection_type = type_environment.intern_collection(tree_type, None);
             let map_type = type_environment.intern_map(bool_type, tree_type);
             let option_bool_type = type_environment.intern_option(bool_type);
+            let option_tree_type = type_environment.intern_option(tree_type);
+            let option_holder_type = type_environment.intern_option(holder_type);
+            let option_map_type = type_environment.intern_option(map_type);
 
             let value_name = string_table.intern("value");
             let holder_name = string_table.intern("holder");
@@ -5376,7 +5371,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 ValueKind::RValue,
             );
 
-            // Bool phase: Not, And, Eq, then Option wrap and unwrap, then Tree.Leaf wrap and unwrap.
+            // Bool phase: Not, And, Eq, option extraction and a wrapped Tree comparison.
             for _ in 0..BOOL_CYCLES {
                 let negated = append_hir_expression(
                     &mut module,
@@ -5419,14 +5414,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     option_bool_type,
                     region,
                 );
-                let unwrapped = append_payload_get_row(
-                    &mut module,
-                    HirVariantCarrier::Option,
-                    some,
-                    OPTION_SOME_VARIANT_INDEX,
-                    bool_type,
-                    region,
-                );
+                let unwrapped = append_payload_get_row(&mut module, some, bool_type, region);
                 let leafed = append_variant_row(
                     &mut module,
                     tree_carrier(),
@@ -5436,13 +5424,27 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     tree_type,
                     region,
                 );
-                flag = append_payload_get_row(
+                let wrapped_tree = append_variant_row(
                     &mut module,
-                    tree_carrier(),
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     leafed,
-                    LEAF_VARIANT,
+                    option_tree_type,
+                    region,
+                );
+                let unwrapped_tree =
+                    append_payload_get_row(&mut module, wrapped_tree, tree_type, region);
+                flag = append_hir_expression(
+                    &mut module,
+                    HirExpressionKind::BinOp {
+                        op: HirBinOp::Eq,
+                        left: unwrapped_tree,
+                        right: leaf_tree,
+                    },
                     bool_type,
                     region,
+                    ValueKind::RValue,
                 );
             }
 
@@ -5475,8 +5477,8 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 region,
             );
 
-            // Tree phase: Collection, StructConstruct, Holder wrap and unwrap, a MapLiteral whose value
-            // child is the spine, then Dict wrap and unwrap.
+            // Tree phase: Collection and StructConstruct, option extraction, then a MapLiteral
+            // whose value is the spine and another option extraction.
             for _ in 0..TREE_CYCLES {
                 let items = module
                     .expressions
@@ -5505,21 +5507,14 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 );
                 let wrapped = append_variant_row(
                     &mut module,
-                    tree_carrier(),
-                    HOLDER_VARIANT,
-                    holder_name,
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     holder,
-                    tree_type,
+                    option_holder_type,
                     region,
                 );
-                let held = append_payload_get_row(
-                    &mut module,
-                    tree_carrier(),
-                    wrapped,
-                    HOLDER_VARIANT,
-                    holder_type,
-                    region,
-                );
+                let held = append_payload_get_row(&mut module, wrapped, holder_type, region);
                 let rewrapped = append_variant_row(
                     &mut module,
                     tree_carrier(),
@@ -5548,21 +5543,14 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 );
                 let dict = append_variant_row(
                     &mut module,
-                    tree_carrier(),
-                    DICT_VARIANT,
-                    entries_name,
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     map,
-                    tree_type,
+                    option_map_type,
                     region,
                 );
-                let mapped = append_payload_get_row(
-                    &mut module,
-                    tree_carrier(),
-                    dict,
-                    DICT_VARIANT,
-                    map_type,
-                    region,
-                );
+                let mapped = append_payload_get_row(&mut module, dict, map_type, region);
                 tree = append_variant_row(
                     &mut module,
                     tree_carrier(),

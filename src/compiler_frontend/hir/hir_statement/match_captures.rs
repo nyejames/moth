@@ -7,7 +7,7 @@ use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, Hi
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_side_table::GuardCapture;
-use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId, LocalId};
+use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::source::SourceSpan;
@@ -15,10 +15,10 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 
 impl<'a> HirBuilder<'a> {
     /// Register fresh capture locals in the current block, without extending name scope.
-    pub(crate) fn register_pattern_capture_locals(
+    pub(in crate::compiler_frontend::hir) fn register_pattern_capture_locals(
         &mut self,
         pattern: &MatchPattern,
-        readonly: bool,
+        phase: super::CapturePhase,
     ) -> Result<Vec<LocalId>, HirConstructionFailure> {
         let mut locals = Vec::new();
         match pattern {
@@ -27,7 +27,7 @@ impl<'a> HirBuilder<'a> {
                     locals.push(self.register_pattern_capture_local(
                         capture.binding_path,
                         capture.type_id,
-                        capture.mutable && !readonly,
+                        phase.allows_mutation(capture.mutable),
                         capture.binding_span,
                     )?);
                 }
@@ -42,7 +42,7 @@ impl<'a> HirBuilder<'a> {
                 locals.push(self.register_pattern_capture_local(
                     *binding_path,
                     *inner_type_id,
-                    *mutable && !readonly,
+                    phase.allows_mutation(*mutable),
                     *binding_span,
                 )?);
             }
@@ -211,24 +211,5 @@ impl<'a> HirBuilder<'a> {
             _ => Vec::new(),
         };
         self.with_temporary_local_bindings(bindings, f)
-    }
-
-    pub(super) fn choice_id_for_scrutinee_type(
-        &mut self,
-        _nominal_path: &PathId,
-        scrutinee_type_id: TypeId,
-        _span: &Option<SourceSpan>,
-    ) -> Result<ChoiceId, HirConstructionFailure> {
-        if !self
-            .type_environment
-            .custom_type_for(scrutinee_type_id)
-            .is_some_and(|definition| definition.has_variants())
-        {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Choice pattern used with non-choice scrutinee type",
-            )
-            .into());
-        }
-        self.choice_id_for_type(scrutinee_type_id)
     }
 }

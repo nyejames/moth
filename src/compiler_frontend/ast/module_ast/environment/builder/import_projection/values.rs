@@ -177,6 +177,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 &declaration_provenance,
                 &origin,
                 string_table,
+                self.binding_environment
+                    .imported_declaration_spans_by_local_path
+                    .get(&local_path)
+                    .copied()
+                    .or(self.binding_environment.imported_projection_request_span),
             )?;
             append_projected_constant(
                 &mut self.declaration_table,
@@ -194,6 +199,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         declaration_provenance: &SyntheticInterfaceProvenance,
         origin: &OriginDeclarationId,
         string_table: &mut StringTable,
+        span: Option<SourceSpan>,
     ) -> Result<Declaration, ExpressionParseError> {
         let type_id = self.intern_imported_canonical_type(&constant.type_identity)?;
         let mut synthetic_interface_provenance = declaration_provenance.clone();
@@ -227,10 +233,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 owner: site_owners.handle(sites.owner.as_ref()),
             });
         }
-        let root = ImportedRootMetadata {
-            synthetic_interface_provenance,
-            template_sites,
-        };
+        let budget_owner = self
+            .binding_environment
+            .imported_projection_request_owner
+            .clone();
         let id = self.with_owned_const_values(|builder, const_values| {
             import_folded_value(
                 builder,
@@ -238,8 +244,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 type_id,
                 const_values,
                 string_table,
-                None,
-                root,
+                ImportedRootMetadata {
+                    synthetic_interface_provenance,
+                    template_sites,
+                    ..ImportedRootMetadata::new(span, budget_owner.as_ref(), None)
+                },
             )
         })?;
         self.context
@@ -276,17 +285,21 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         folded: &PublicFoldedValue,
         expected_type_id: TypeId,
         string_table: &mut StringTable,
+        span: Option<SourceSpan>,
     ) -> Result<ConstValueId, ConstValueStoreError> {
-        // Public folded values intentionally omit declaration spans, so imported projections
-        // have no authored range to carry into a consumer-local resource table.
+        // The consumer site explains the budget, but is not an authored resource location.
+        let budget_owner = self
+            .binding_environment
+            .imported_projection_request_owner
+            .clone();
         self.with_owned_const_values(|builder, const_values| {
-            materialize_folded_value(
+            import_folded_value(
                 builder,
                 folded,
                 expected_type_id,
                 const_values,
                 string_table,
-                None,
+                ImportedRootMetadata::new(span, budget_owner.as_ref(), None),
             )
         })
     }
@@ -388,6 +401,7 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
                 const_values: candidate,
                 strings,
                 span,
+                budget_span: span,
                 budget,
                 allocations: ImportedAllocations::default(),
                 peak: 0,
@@ -465,7 +479,8 @@ pub(crate) fn materialize_public_folded_value<M: FoldedValueMaterialiser>(
     .map_err(const_store_error_into_infrastructure_failure)
 }
 
-/// Shared decoder for direct dependency imports and generated defaults/private constants.
+/// Test entry using the same source site for budget and resource provenance.
+#[cfg(test)]
 pub(in crate::compiler_frontend::ast) fn materialize_folded_value<M: FoldedValueMaterialiser>(
     materialiser: &mut M,
     folded: &PublicFoldedValue,
@@ -480,8 +495,7 @@ pub(in crate::compiler_frontend::ast) fn materialize_folded_value<M: FoldedValue
         expected_type_id,
         const_values,
         string_table,
-        span,
-        ImportedRootMetadata::default(),
+        ImportedRootMetadata::new(span, None, span),
     )
 }
 
@@ -520,9 +534,29 @@ impl ImportedSiteOwners {
 /// WHAT: carries declaration provenance and the published sites of each template the value holds.
 /// WHY: nested folded children never inherit declaration facts, so only the root node stores them.
 #[derive(Default)]
-struct ImportedRootMetadata {
+pub(in crate::compiler_frontend::ast) struct ImportedRootMetadata<'a> {
     synthetic_interface_provenance: SyntheticInterfaceProvenance,
     template_sites: Vec<LocalTemplateSites>,
+    budget_span: Option<SourceSpan>,
+    budget_owner: Option<&'a FrozenIdentityHandle>,
+    resource_span: Option<SourceSpan>,
+}
+
+impl<'a> ImportedRootMetadata<'a> {
+    /// The caller pays for decoding. Resource provenance stays with the authored value,
+    /// even when the caller and the declaration use different source identity domains.
+    pub(in crate::compiler_frontend::ast) fn new(
+        consumer: Option<SourceSpan>,
+        owner: Option<&'a FrozenIdentityHandle>,
+        resource_span: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            budget_span: consumer.or(resource_span),
+            budget_owner: consumer.and(owner),
+            resource_span,
+            ..Self::default()
+        }
+    }
 }
 
 /// Converts a constant-store failure raised while projecting an imported value.
@@ -546,22 +580,29 @@ fn const_store_error_into_infrastructure_failure(
 
 #[derive(Default)]
 struct ImportedAllocations {
+    // Reserve an index before decoding its payload. Only completed definitions may be
+    // referenced, excluding forward, self and ancestor references and cross-root reuse.
     definitions: Vec<Option<(ConstValueId, usize)>>,
     has_capacity_erasure: bool,
     template_sites: Option<std::vec::IntoIter<LocalTemplateSites>>,
 }
 
-fn import_folded_value<M: FoldedValueMaterialiser>(
+pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMaterialiser>(
     materialiser: &mut M,
     folded: &PublicFoldedValue,
     expected_type_id: TypeId,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-    root: ImportedRootMetadata,
+    root: ImportedRootMetadata<'_>,
 ) -> Result<ConstValueId, ConstValueStoreError> {
-    let (_, work) = standalone_template_budget(const_values, span);
-    let mut budget = EagerOrderedPublication::new(&work, span);
+    let ImportedRootMetadata {
+        budget_span,
+        budget_owner,
+        resource_span: span,
+        ..
+    } = root;
+    let (_, work) = standalone_template_budget(const_values, budget_span);
+    let mut budget = EagerOrderedPublication::new(&work, budget_span);
     let id = const_values
         .stage_values_with_budget(&mut budget, |candidate, budget| {
             let mut decoder = FoldedImport {
@@ -569,6 +610,7 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
                 const_values: candidate,
                 strings: string_table,
                 span,
+                budget_span,
                 budget,
                 allocations: ImportedAllocations {
                     template_sites: (!root.template_sites.is_empty())
@@ -588,6 +630,28 @@ fn import_folded_value<M: FoldedValueMaterialiser>(
             };
             decoder.finish_root(id)?;
             Ok::<_, TemplateError>(Some(id))
+        })
+        .map_err(|error| match error {
+            TemplateError::Budget(mut exhaustion) => {
+                if exhaustion.span == budget_span
+                    && budget_span.is_some()
+                    && exhaustion.span_owner.is_none()
+                {
+                    exhaustion.span_owner = budget_owner.cloned();
+                }
+                TemplateError::Budget(exhaustion)
+            }
+            TemplateError::Diagnostic(mut diagnostic) => {
+                if diagnostic.descriptor().code == "MOTH-RULE-0053"
+                    && diagnostic.primary_span() == budget_span
+                    && budget_span.is_some()
+                    && let Some(owner) = budget_owner
+                {
+                    diagnostic.set_primary_frozen_identity_handle_if_missing(owner.clone());
+                }
+                TemplateError::Diagnostic(diagnostic)
+            }
+            other => other,
         })?
         .ok_or_else(|| {
             InfrastructureFailure::internal(M::IMPORT_STAGE, "Imported value has no staged root")
@@ -603,6 +667,7 @@ struct FoldedImport<'a, 'store, 'input, M> {
     const_values: &'a mut ConstValueCandidate<'store>,
     strings: &'a mut StringTable,
     span: Option<SourceSpan>,
+    budget_span: Option<SourceSpan>,
     budget: &'a mut EagerOrderedPublication,
     allocations: ImportedAllocations,
     // Deepest visited level within the current shared definition, including reused edges.
@@ -713,7 +778,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         }
     }
     fn check_depth(&mut self, height: usize) -> Result<(), ConstValueStoreError> {
-        check_const_graph_height(self.parents.len(), height, self.span)?;
+        check_const_graph_height(self.parents.len(), height, self.budget_span)?;
         self.peak = self.peak.max(self.parents.len() + height);
         Ok(())
     }
@@ -922,6 +987,8 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 },
             );
         };
+        // The folded layout is the common prefix followed by the selected variant payload;
+        // positional canonical identities are authoritative even when names repeat across arms.
         let definition = if fields.len() < common.len() {
             &common[fields.len()]
         } else {
@@ -1679,8 +1746,6 @@ fn charge_imported_string(
     Ok(())
 }
 
-/// `None` reserves the first authored index before decoding its payload. Only completed slots may
-/// be referenced, ruling out forward, self and ancestor references as well as cross-root reuse.
 fn insert_imported_value(
     candidate: &mut ConstValueCandidate<'_>,
     budget: &mut EagerOrderedPublication,

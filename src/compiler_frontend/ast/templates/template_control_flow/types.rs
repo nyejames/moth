@@ -137,7 +137,7 @@ pub(crate) enum TemplateLoopHeaderDraft {
 /// WHAT: a concrete selector, or a selector whose retaining expression is a retained numeric
 ///       fragment.
 /// WHY: a branch's selector type is selected at the body root, so a template `if` suffix whose
-///      condition or option subject still references a pending numeric origin cannot build the
+///      condition or pattern subject still references a pending numeric origin cannot build the
 ///      conditional node at parse time even though the body must still parse under its binding
 ///      scope.
 // `Concrete` is the common conditional path, moved once into `TemplateIfBodyParseInput`, which is
@@ -157,15 +157,14 @@ pub(crate) enum TemplateBranchSelectorDraft {
         deferred: Box<DeferredNumericExpression>,
     },
 
-    /// Option-present subject retained until body-root numeric completion; the deferred capture
+    /// Pattern subject retained until body-root numeric completion; the deferred
     /// pattern travels with the position and finishes against the completed subject there.
     RetainedPattern {
         /// Numeric body domain the fragment was raised in; its body root owns completion.
         domain: NumericConstructionDomainId,
         /// Retained fragment and its receiving metadata.
         deferred: Box<DeferredNumericExpression>,
-        /// Deferred option-present capture pattern; the body root finishes it against the
-        /// completed subject.
+        /// The body root resolves the pattern against the completed subject.
         pattern: Box<DeferredArmPattern>,
     },
 }

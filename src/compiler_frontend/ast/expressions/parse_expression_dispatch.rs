@@ -37,6 +37,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_da
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::datatypes::environment::CopyRestriction;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 use crate::ast_log;
@@ -1300,12 +1301,18 @@ fn dispatch_non_group_expression_token(
                 path_fork,
             )? {
                 ParsedCopyPlace::Ready { place, type_id } => {
-                    if !type_interner.environment().supports_explicit_copy(type_id) {
-                        return Err(calls_data::invalid_copy_target(
-                            InvalidCopyTargetReason::NonCopyableType,
-                            copy_span,
-                        )
-                        .into());
+                    if let Err(restriction) =
+                        type_interner.environment().check_explicit_copy(type_id)
+                    {
+                        let reason = match restriction {
+                            CopyRestriction::MissingCopyGuarantee => {
+                                InvalidCopyTargetReason::GenericCopyNotGuaranteed
+                            }
+                            CopyRestriction::NonCopyableType => {
+                                InvalidCopyTargetReason::NonCopyableType
+                            }
+                        };
+                        return Err(calls_data::invalid_copy_target(reason, copy_span).into());
                     }
                     let copy_expression = expression_builder.copy_with_type_id(
                         place,

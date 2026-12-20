@@ -4414,7 +4414,7 @@ fn configured_budget_facts_and_advice_name_typed_units() {
     );
     assert_eq!(
         message,
-        "Const function execution exhausted `const_memory_limit_mb` at 16 MiB."
+        "Compile-time evaluation exhausted `const_memory_limit_mb` at 16 MiB."
     );
     let message = compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded,
@@ -4425,7 +4425,7 @@ fn configured_budget_facts_and_advice_name_typed_units() {
     );
     assert_eq!(
         message,
-        "Const function execution exhausted `const_work_limit` at 1000 steps."
+        "Compile-time evaluation exhausted `const_work_limit` at 1000 steps."
     );
 }
 
@@ -4464,7 +4464,7 @@ fn fixed_safety_limit_facts_preserve_the_effective_limit() {
     );
     assert_eq!(
         message,
-        "Const function execution reached a fixed compiler safety limit."
+        "Compile-time evaluation reached a fixed compiler safety limit."
     );
 }
 

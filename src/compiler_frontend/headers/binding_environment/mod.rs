@@ -126,7 +126,7 @@ pub(crate) fn prepare_binding_environment(
         path_fork: input.path_fork,
         environment: HeaderBindingEnvironment::default(),
         warnings: DiagnosticBag::new(),
-        provider_semantics_registered: rustc_hash::FxHashSet::default(),
+        provider_semantics_registered: rustc_hash::FxHashMap::default(),
     };
 
     let source_files = builder

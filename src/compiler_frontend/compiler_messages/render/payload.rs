@@ -144,6 +144,13 @@ pub(crate) fn render_type_mismatch(
         context.string_table,
         context.path_table(),
     );
+    let with_origin = |display: String, type_id| match diagnostic.types().anonymous_origin(type_id)
+    {
+        Some(origin) => format!("{display} from {origin}"),
+        None => display,
+    };
+    let expected = with_origin(expected, facts.expected);
+    let found = with_origin(found, facts.found);
     RenderedPayload {
         message: type_mismatch_message(facts.context, &expected, &found),
         guidance: type_mismatch_guidance(facts.context, &expected, &found),

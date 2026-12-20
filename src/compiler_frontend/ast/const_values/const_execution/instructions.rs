@@ -45,7 +45,7 @@ pub(super) enum ConstInstructionKind {
         then_body: Rc<[ConstInstruction]>,
         else_body: Rc<[ConstInstruction]>,
     },
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     Match {
         scrutinee: ExprId,
         arms: Rc<[ConstMatchArm]>,
@@ -375,7 +375,7 @@ impl BodyCompiler<'_> {
         Ok(Some(body))
     }
 
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     fn match_instruction(
         &self,
         scrutinee: ExprId,

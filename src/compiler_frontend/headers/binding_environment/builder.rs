@@ -177,7 +177,7 @@ pub(crate) struct BindingEnvironmentBuilder<'a> {
     /// WHAT: the first shell referencing a provider registers its declarations, evidence and
     ///       summaries once; later direct-selection, namespace, receiver and implicit-template dependencies
     ///       reuse those tables.
-    pub(super) provider_semantics_registered: FxHashSet<ProviderInterfaceId>,
+    pub(super) provider_semantics_registered: FxHashMap<ProviderInterfaceId, Option<SourceSpan>>,
 }
 
 impl<'a> BindingEnvironmentBuilder<'a> {
@@ -627,12 +627,39 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     pub(super) fn register_provider_semantics_once(
         &mut self,
         provider_id: ProviderInterfaceId,
+        consumer_span: Option<SourceSpan>,
     ) -> BuilderResult<()> {
-        if !self.provider_semantics_registered.insert(provider_id) {
+        let previous = self.provider_semantics_registered.get(&provider_id);
+        if let Some(previous) = previous
+            && (consumer_span.is_none() || previous.is_some_and(|span| Some(span) <= consumer_span))
+        {
             return Ok(());
         }
-
+        let first_registration = previous.is_none();
+        self.provider_semantics_registered
+            .insert(provider_id, consumer_span);
         let interface = self.source_provider_dependencies.interface(provider_id)?;
+        if let Some(span) = consumer_span {
+            for declaration in &interface.declarations {
+                if matches!(declaration.origin, OriginDeclarationId::Trait(_)) {
+                    self.environment
+                        .imported_trait_spans
+                        .entry(declaration.origin.clone())
+                        .and_modify(|previous| *previous = (*previous).min(span))
+                        .or_insert(span);
+                }
+            }
+            for evidence in &interface.reusable_evidence {
+                self.environment
+                    .imported_evidence_spans
+                    .entry(evidence.identity.clone())
+                    .and_modify(|previous| *previous = (*previous).min(span))
+                    .or_insert(span);
+            }
+        }
+        if !first_registration {
+            return Ok(());
+        }
 
         for provider_declaration in &interface.declarations {
             insert_agreed(
@@ -821,7 +848,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         );
         let provider_id = resolved_clause.provider;
         let requested_route = resolved_clause.route;
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, Some(dependency.dependency.span))?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -915,6 +942,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             self.environment
                 .imported_declarations_by_local_path
                 .insert(local_path, binding.origin().clone());
+            if let Some(span) = namespace_span {
+                self.environment
+                    .imported_declaration_spans_by_local_path
+                    .entry(local_path)
+                    .or_insert(span);
+            }
         }
 
         for binding in &interface.binding_exports {
@@ -968,7 +1001,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         provider_id: ProviderInterfaceId,
         dependency_span: Option<SourceSpan>,
     ) -> BuilderResult<()> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, dependency_span)?;
 
         for method in methods {
             let method_name = self
@@ -1131,7 +1164,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         provider_id: ProviderInterfaceId,
         prelude_constants: &mut Vec<TemplatePreludeConstant>,
     ) -> BuilderResult<()> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, None)?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -1555,7 +1588,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         selection: &DependencySelection,
         route: &PublicExportRoute,
     ) -> BuilderResult<ResolvedSelectedTarget> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, Some(selection.source_span))?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -2082,6 +2115,10 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             origin,
             "qualified-reference declaration path",
         )?;
+        self.environment
+            .imported_declaration_spans_by_local_path
+            .entry(local_path)
+            .or_insert(selected_span);
 
         let receiver_methods = match &declaration.semantics {
             PublicDeclarationSemantics::Custom(custom) => Some(&custom.receiver_methods),

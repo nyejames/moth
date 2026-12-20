@@ -234,7 +234,6 @@ fn custom_selector_keeps_subject_and_selected_field_provenance() {
         .expect("expression")
         .id();
     let pattern = |tag| MatchPattern::Custom {
-        nominal_path: owner,
         tag: Some(tag),
         captures: vec![CustomCapture {
             selector: CaptureSelector::Common(0),

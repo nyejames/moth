@@ -636,6 +636,55 @@ contract = "language.choices.payload_mutable_field_rejected"
 role = "primary"
 
 [[case]]
+id = "custom_type_inline_variant_required_rejected"
+path = "custom_type_inline_variant_required_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.custom_types.inline_missing_default_rejected"
+role = "boundary"
+
+[[case]]
+id = "custom_type_named_child_required_rejected"
+path = "custom_type_named_child_required_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.custom_types.inline_missing_default_rejected"
+role = "boundary"
+
+[[case]]
+id = "custom_type_hidden_specialisation_mismatch_rejected"
+path = "custom_type_hidden_specialisation_mismatch_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.custom_types.generic_members"
+role = "boundary"
+
+[[case]]
+id = "anonymous_hidden_map_value_rejected"
+path = "anonymous_hidden_map_value_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.constants.anonymous_const_record_collection_element_rejected"
+role = "boundary"
+
+[[case]]
+id = "anonymous_hidden_generic_function_rejected"
+path = "anonymous_hidden_generic_function_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.constants.anonymous_const_record_collection_element_rejected"
+role = "boundary"
+
+[[case]]
+id = "anonymous_hidden_generic_constructor_rejected"
+path = "anonymous_hidden_generic_constructor_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.constants.anonymous_const_record_collection_element_rejected"
+role = "boundary"
+
+[[case]]
+id = "anonymous_hidden_named_parent_boundaries"
+path = "anonymous_hidden_named_parent_boundaries"
+tags = ["custom-types"]
+contract = "language.constants.anonymous_const_record_collection_element_rejected"
+role = "boundary"
+
+[[case]]
 id = "custom_type_payload_field_defaults"
 path = "custom_type_payload_field_defaults"
 tags = ["integration","language","choices"]
@@ -17161,14 +17210,14 @@ role = "primary"
 id = "custom_type_default_callable_cycle_rejected"
 path = "custom_type_default_callable_cycle_rejected"
 tags = ["custom-types", "diagnostics"]
-contract = "language.custom_types.default_cycle"
+contract = "language.custom_types.default_cycle_rejected"
 role = "boundary"
 
 [[case]]
 id = "custom_type_local_default_cycle_rejected"
 path = "custom_type_local_default_cycle_rejected"
 tags = ["custom-types", "diagnostics"]
-contract = "language.custom_types.default_cycle"
+contract = "language.custom_types.default_cycle_rejected"
 role = "boundary"
 
 [[case]]

@@ -1399,7 +1399,7 @@ fn search_expression(
             }
             HirExpressionKind::StructConstruct { .. }
             | HirExpressionKind::Range { .. }
-            | HirExpressionKind::VariantPayloadGet { .. } => {
+            | HirExpressionKind::OptionPayloadGet { .. } => {
                 search.record(
                     UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
                     expression.span,
@@ -1411,7 +1411,7 @@ fn search_expression(
                     && is_custom_aggregate(expression.ty, type_environment)
                 {
                     search.record(
-                        UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
+                        UnsupportedBackendFeatureReason::CustomTypeCopy,
                         expression.span,
                     );
                 }
@@ -1430,7 +1430,7 @@ fn search_expression(
                         || is_custom_aggregate(expressions.expression(*right).ty, type_environment))
                 {
                     search.record(
-                        UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
+                        UnsupportedBackendFeatureReason::CustomTypeEquality,
                         expression.span,
                     );
                 }

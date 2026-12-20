@@ -3874,8 +3874,8 @@ show type T {value T  -> T:
 #[test]
 fn callable_only_nominal_signature_retains_private_blueprint() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "Packet = (details = (text String))\n",
-        "make {  -> Packet:\n    return Packet(details = (text = \"retained\"))\n}\n",
+        "Packet = (details = (text String = \"retained\"))\n",
+        "make {  -> Packet:\n    return Packet()\n}\n",
         "draw type T {value T  -> String:\n    return make().details.text\n}\n",
     ))
     .expect("private callable nominal source should build");
@@ -4349,8 +4349,8 @@ fn lower_closure_request(
 #[test]
 fn callable_only_choice_signature_retains_private_hir_shell() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "Signal = (:\n    Ready,\n    Waiting,\n)\n",
-        "make {  -> Signal:\n    return Signal::Ready\n}\n",
+        "Signal = (label String = \"ready\" :\n    Ready = (detail = (count I32 = 4)),\n    Waiting,\n)\n",
+        "make {  -> Signal:\n    return Signal::Ready()\n}\n",
         "draw type T {value T  -> Bool:\n    return make() is make()\n}\n",
     ))
     .expect("private callable choice source should build");

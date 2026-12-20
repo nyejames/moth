@@ -56,6 +56,8 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
     extra: ExtraDataKind::None,
     labels: &[
         LabelMessageCode::PREVIOUS_DECLARATION,
+        LabelMessageCode::EARLIER_SELECTED_FIELD,
+        LabelMessageCode::EARLIER_CAPTURE_BINDING,
         LabelMessageCode::CONFLICTING_ACCESS,
         LabelMessageCode::CONST_REFERENCE_ACQUIRED,
         LabelMessageCode::CONST_INVALIDATING_WRITE,
@@ -99,6 +101,14 @@ fn label_cases(
         (
             LabelDraftMessage::PreviousDeclaration,
             "previous declaration here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::EarlierSelectedField,
+            "field first selected here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::EarlierCaptureBinding,
+            "binding first used here".to_owned(),
         ),
         (
             LabelDraftMessage::ConflictingAccess,

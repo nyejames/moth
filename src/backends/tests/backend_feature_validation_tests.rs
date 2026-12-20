@@ -22,6 +22,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
     CompactDiagnosticBagForTest, compact_bag_for_test,
 };
+use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, UnsupportedBackendFeatureReason,
 };
@@ -179,11 +180,25 @@ fn wasm_rejects_selected_custom_equality_and_copy_but_not_dormant_operations() {
             &mut strings,
             "selected aggregate operation must be rejected",
         );
-        assert_unsupported_feature(
-            &diagnostic,
-            &mut strings,
-            UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
-        );
+        let reason = if operation.is_some() {
+            UnsupportedBackendFeatureReason::CustomTypeEquality
+        } else {
+            UnsupportedBackendFeatureReason::CustomTypeCopy
+        };
+        assert_unsupported_feature(&diagnostic, &mut strings, reason);
+        assert_eq!(diagnostic.primary_span, Some(test_source_span(50)));
+        let view = diagnostic
+            .compact
+            .first()
+            .expect("selected operation diagnostic");
+        let render = view.family().render.expect("backend feature renderer");
+        let message = render(&view, DiagnosticRenderContext::new(&strings)).message;
+        let action = if operation.is_some() {
+            "equality"
+        } else {
+            "copying"
+        };
+        assert!(message.contains(action), "{message}");
         let reachability = test_reachability(&module);
         assert!(
             validate_hir_backend_feature_support(

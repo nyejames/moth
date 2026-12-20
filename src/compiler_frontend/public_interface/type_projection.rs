@@ -1096,8 +1096,8 @@ pub(super) fn project_callable_return_contract(
     Ok(PublicCallableReturnContract::Returns { success, error })
 }
 
-/// Total-join retained struct field declarations against the canonical
-/// common fields of a [`CustomTypeDefinition`] and project stable field slots with folded defaults.
+/// Total-join retained common or variant payload declarations against their canonical fields
+/// and project stable field slots with folded defaults.
 ///
 fn project_fields_with_defaults(
     root_type_id: TypeId,

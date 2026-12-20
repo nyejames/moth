@@ -2466,6 +2466,81 @@ outer type T {value T  -> T:
 }
 
 #[test]
+fn nested_generic_budget_refusal_uses_requester_identity_with_colliding_sources() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().expect("create project");
+    let package = tempfile::tempdir().expect("create package");
+    let project_path = project.path().join("src/@entry.moth");
+    let package_path = package.path().join("@package.moth");
+    fs::create_dir_all(project.path().join("src")).expect("create source directory");
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+    )
+    .expect("write config");
+    fs::write(
+        &package_path,
+        "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\ninner type U {value U -> U:\n    count = items.length()\n    return value\n}\n$export\nouter type T {value T -> T:\n    return inner(value)\n}\n$export\nmarker #I32 = 1\n",
+    ).expect("write package");
+    let compile = |entry: &str| {
+        fs::write(&project_path, entry).expect("write requester");
+        let mut config = Config::new(project.path().join("src"));
+        config.const_execution_limits.max_attempt_memory_bytes = 16 << 10;
+        let mut surface = BuilderSurface::with_mandatory_core();
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/pkg",
+                package.path().to_path_buf(),
+                PackageOrigin::Builder,
+            )
+            .expect("register package");
+        let mut warnings = BoundaryAccumulator::with_root_string_table(StringTable::new());
+        compile_project_frontend_with_inputs(
+            &mut config,
+            None,
+            &StyleDirectiveRegistry::built_ins(),
+            &mut surface,
+            &mut warnings,
+            &mut None,
+            &mut None,
+            Default::default(),
+            &BuildConfigInputSet::new(),
+            FrontendCompilationMode::Canonical,
+        )
+    };
+    successful_compilation_value(compile("@builder/test/pkg marker\n"));
+    let result = compile("@builder/test/pkg outer\nvalue I32 = outer(1)\n");
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let project_path = fs::canonicalize(project_path).expect("canonical project");
+    let package_path = fs::canonicalize(package_path).expect("canonical package");
+    let (report, view) = reports
+        .iter()
+        .find(|(report, view)| {
+            view.descriptor().code == "MOTH-RULE-0053"
+                && DiagnosticRenderContext::for_report(report)
+                    .site_position(view.primary_site())
+                    .is_some_and(|position| position.host_path == Some(package_path.as_path()))
+        })
+        .expect("nested budget refusal must name the package-owned inner call");
+    let crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef::Foreign {
+        span,
+        ..
+    } = view.primary_site()
+    else {
+        panic!("nested requester must carry its frozen source identity");
+    };
+    let colliding = report
+        .context()
+        .get(span.source())
+        .expect("colliding project source");
+    assert_eq!(
+        colliding.canonical_os_path.as_deref(),
+        Some(project_path.as_path())
+    );
+}
+
+#[test]
 fn generated_sidecars_reconstruct_complete_generic_nominal_members() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -5080,6 +5155,82 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
             "a facade re-export of a registered const function must fold through both packages under {flags:?}"
         );
     }
+}
+
+#[test]
+fn registered_package_const_reexport_preserves_hidden_mismatch_origins() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let packages = [
+        (
+            "builder/test/leafpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\nleft #= (count = 1)\n$export\nright #= (count = 1)\n",
+            )][..],
+        ),
+        (
+            "builder/test/reexportpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\n@builder/test/leafpkg left as first, right as second\n",
+            )][..],
+        ),
+    ];
+    let result = compile_registered_packages_project(
+        &packages,
+        "@builder/test/reexportpkg first, second\nvalue ~= first\n~value = second\n",
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    assert!(
+        reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .any(|(_, view)| view.descriptor().code == "MOTH-TYPE-0001")
+    );
+    let messages = terse::format_terse_compilation_result(&result);
+    assert!(
+        messages.iter().any(|message| message.contains("leafpkg")
+            && message.contains("left")
+            && message.contains("right")),
+        "re-exported mismatches must retain both defining origins: {messages:?}"
+    );
+
+    let packages = [
+        (
+            "builder/test/leafpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\nLeft type T = (child = (value T))\n$export\nRight type T = (child = (value T))\n",
+            )][..],
+        ),
+        (
+            "builder/test/reexportpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\n@builder/test/leafpkg Left, Right\n",
+            )][..],
+        ),
+    ];
+    let result = compile_registered_packages_project(
+        &packages,
+        "@builder/test/reexportpkg Left, Right\nleft Left of I32 = Left(child = (value = 1))\nright Right of I32 = Right(child = (value = 1))\nvalue ~= left.child\n~value = right.child\n",
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    assert!(
+        reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .any(|(_, view)| view.descriptor().code == "MOTH-TYPE-0001")
+    );
+    let messages = terse::format_terse_compilation_result(&result);
+    assert!(
+        messages.iter().any(|message| message.contains("Left.child")
+            && message.contains("Right.child")
+            && message.contains("I32")),
+        "substituted children retain their distinct canonical base routes: {messages:?}"
+    );
 }
 
 // Keep this occurrence identical to the short service test's in-memory template.

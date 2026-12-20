@@ -149,65 +149,70 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 Some(list_id)
             };
 
-            members.visit_definitions(header.declaration_path, &mut |path, syntax| {
-                let definition = CustomTypeDefinition {
-                    id: NominalTypeId(0),
-                    path,
-                    generic_parameters: generic_param_list_id,
-                    fields: Box::new([]),
-                    variants: syntax
-                        .variants
-                        .iter()
-                        .enumerate()
-                        .map(|(tag, variant)| CustomVariantDefinition {
-                            name: variant.id,
-                            tag,
-                            payload: Box::new([]),
-                            span: variant.span,
-                        })
-                        .collect(),
-                };
-                let (nominal, base) = if path == header.declaration_path {
-                    self.type_environment.register_nominal_shell(definition)
-                } else {
-                    self.type_environment.register_inline_shell(definition)
-                };
-                let type_id = if path != header.declaration_path
-                    && let Some(list_id) = generic_param_list_id
-                {
-                    // Hidden identities include *all* enclosing arguments, even those unused
-                    // in this child. Generic-use checks below examine the actual leaves only.
-                    let parameters = self
-                        .type_environment
-                        .generic_parameters(list_id)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                "missing enclosing generic parameter list",
-                            )
-                        })?;
-                    let arguments = parameters
-                        .parameters
-                        .iter()
-                        .map(|parameter| {
-                            self.type_environment
-                                .type_id_for_generic_parameter(parameter.id)
-                                .ok_or_else(|| {
-                                    InfrastructureFailure::internal(
-                                        CompilerStage::AstConstruction,
-                                        "missing enclosing generic parameter type",
-                                    )
-                                })
-                        })
-                        .collect::<Result<Box<[_]>, _>>()?;
-                    self.type_environment
-                        .intern_generic_instance(nominal, arguments)
-                } else {
-                    base
-                };
-                Rc::make_mut(&mut self.nominal_type_ids_by_path).insert(path, type_id);
-                Ok::<_, InfrastructureFailure>(())
-            })?;
+            members.visit_definitions(
+                header.declaration_path,
+                None,
+                &mut |path, syntax, origin| {
+                    let definition = CustomTypeDefinition {
+                        id: NominalTypeId(0),
+                        path,
+                        generic_parameters: generic_param_list_id,
+                        fields: Box::new([]),
+                        variants: syntax
+                            .variants
+                            .iter()
+                            .enumerate()
+                            .map(|(tag, variant)| CustomVariantDefinition {
+                                name: variant.id,
+                                tag,
+                                payload: Box::new([]),
+                                span: variant.span,
+                            })
+                            .collect(),
+                    };
+                    let (nominal, base) = if path == header.declaration_path {
+                        self.type_environment.register_nominal_shell(definition)
+                    } else {
+                        self.type_environment
+                            .register_inline_shell(definition, origin)
+                    };
+                    let type_id = if path != header.declaration_path
+                        && let Some(list_id) = generic_param_list_id
+                    {
+                        // Hidden identities include *all* enclosing arguments, even those unused
+                        // in this child. Generic-use checks below examine the actual leaves only.
+                        let parameters = self
+                            .type_environment
+                            .generic_parameters(list_id)
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "missing enclosing generic parameter list",
+                                )
+                            })?;
+                        let arguments = parameters
+                            .parameters
+                            .iter()
+                            .map(|parameter| {
+                                self.type_environment
+                                    .type_id_for_generic_parameter(parameter.id)
+                                    .ok_or_else(|| {
+                                        InfrastructureFailure::internal(
+                                            CompilerStage::AstConstruction,
+                                            "missing enclosing generic parameter type",
+                                        )
+                                    })
+                            })
+                            .collect::<Result<Box<[_]>, _>>()?;
+                        self.type_environment
+                            .intern_generic_instance(nominal, arguments)
+                    } else {
+                        base
+                    };
+                    Rc::make_mut(&mut self.nominal_type_ids_by_path).insert(path, type_id);
+                    Ok::<_, InfrastructureFailure>(())
+                },
+            )?;
             let type_id = self.nominal_type_ids_by_path[&header.declaration_path];
 
             self.replace_declaration(
@@ -227,13 +232,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
-    /// Build unresolved member shells after local aliases are available.
-    ///
-    /// WHAT: stores unresolved struct field and choice payload shells used as constructor
-    /// scaffold. Final TypeIds still come from the later constant-aware member pass.
-    /// WHY: member types may name same-module aliases, so this must follow alias resolution
-    /// without waiting for folded constant capacities.
-    /// Struct defaults stay unfolded here; the strict member pass folds them once constants publish.
+    /// Build common and payload shells after alias resolution, before constant capacities are
+    /// known. The declaration schedule publishes each default after its own dependencies.
     pub(in crate::compiler_frontend::ast) fn prepare_nominal_member_shells(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
@@ -396,16 +396,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 }
 
                 HeaderKind::Custom { members, .. } => {
-                    members.visit_definitions(header.declaration_path, &mut |path, _| {
-                        for field in self.custom_fields(&path) {
-                            self.validate_nominal_generic_bound_type_id(
-                                field.type_id,
-                                field.binding_span,
-                                &validation_context,
-                            )?;
-                        }
-                        Ok::<_, ExpressionParseError>(())
-                    })?;
+                    members.visit_definitions(
+                        header.declaration_path,
+                        None,
+                        &mut |path, _, _| {
+                            for field in self.custom_fields(&path) {
+                                self.validate_nominal_generic_bound_type_id(
+                                    field.type_id,
+                                    field.binding_span,
+                                    &validation_context,
+                                )?;
+                            }
+                            Ok::<_, ExpressionParseError>(())
+                        },
+                    )?;
                 }
 
                 HeaderKind::Function { .. } => {
@@ -688,6 +692,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     }
                                 }
                             } else {
+                                // Only field-only children with defaults for every member qualify.
+                                // ResolveField scheduled those members before this publication.
                                 let entries = self.resolved_struct_fields_by_path[&path]
                                     .iter()
                                     .map(|child| ConstValueField {
@@ -702,6 +708,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     .derive_record_default(metadata, entries)?
                             };
                             drop(scope);
+                            // The schedule and typed shells retain the same owner and source-list
+                            // order. Publication changes a slot's value, never its position.
                             let fields = match slot.variant {
                                 None => Rc::make_mut(&mut self.resolved_struct_fields_by_path)
                                     .get_mut(&slot.owner)
@@ -752,7 +760,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             let mut defaults = Vec::new();
                             members.visit_definitions(
                                 header.declaration_path,
-                                &mut |_, syntax| {
+                                None,
+                                &mut |_, syntax, _| {
                                     defaults.extend(
                                         syntax
                                             .all_fields()
@@ -1293,7 +1302,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         })?;
         let source = AstCursor::from_source_tokens(&owner, range)?;
         let mut used = FxHashSet::default();
-        members.visit_definitions(header.declaration_path, &mut |path, syntax| {
+        members.visit_definitions(header.declaration_path, None, &mut |path, syntax, _| {
             // Drop the shared scope before writing the member maps to avoid an Rc clone
             // of every earlier declaration on each insertion.
             let (fields, variants) = {

@@ -9,3 +9,4 @@ reason = "invalid_match_pattern.duplicate_selected_field"
 path = "input/@entry.moth"
 line = 12
 column = 32
+secondary_labels = [{ occurrence = 1, path = "input/@entry.moth", line = 12, column = 19 }]

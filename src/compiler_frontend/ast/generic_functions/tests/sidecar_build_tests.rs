@@ -148,6 +148,8 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         template_ir_store: &phase_context.template_ir_store,
         module_resources: resources,
         const_values: &mut phase_context.const_values,
+        budget_span: None,
+        budget_owner: None,
     };
     install_generated_requester_template(
         method_path,

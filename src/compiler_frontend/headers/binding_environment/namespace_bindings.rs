@@ -809,7 +809,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             })?;
         let provider_id = resolved_clause.provider;
         let provider_route = resolved_clause.route;
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, span)?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -894,6 +894,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             self.environment
                 .imported_declarations_by_local_path
                 .insert(local_path, origin);
+            if let Some(span) = span {
+                self.environment
+                    .imported_declaration_spans_by_local_path
+                    .entry(local_path)
+                    .or_insert(span);
+            }
             return Ok(());
         }
 

@@ -190,20 +190,6 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         ValueKind::Place,
         &mut expressions,
     );
-    let payload_get = expression(
-        HirExpressionKind::VariantPayloadGet {
-            carrier: HirVariantCarrier::Choice {
-                choice_id: ChoiceId(0),
-            },
-            source: choice_read,
-            variant_index: 0,
-            field_index: 0,
-        },
-        types.i32,
-        region,
-        ValueKind::RValue,
-        &mut expressions,
-    );
     let equal = expression(
         HirExpressionKind::BinOp {
             left: choice_read,
@@ -218,14 +204,7 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
     let updated = i32_expression(42, types.i32, region, &mut expressions);
     let payload_updated = i32_expression(43, types.i32, region, &mut expressions);
     let returns = append_values(
-        &[
-            common_read,
-            payload,
-            equal,
-            choice_read,
-            payload_get,
-            initial_payload,
-        ],
+        &[common_read, payload, equal, choice_read, initial_payload],
         &mut expressions,
     );
     let block = HirBlock {
@@ -286,7 +265,6 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
                 types.boolean,
                 layout.frontend_type_id,
                 types.i32,
-                types.i32,
             ],
             None,
         )),
@@ -335,11 +313,11 @@ fn mixed_choice_fields_use_safe_keys_for_places_payloads_copy_and_equality() {
         let key = crate::backends::js::js_expr::escape_js_string(&key);
         let script = format!(
             r#"{}
-const [common, payload, equal, original, payloadGet, initial] = {}();
+const [common, payload, equal, original, initial] = {}();
 const copy = __moth_clone_value(original);
 const initiallyEqual = __moth_choice_eq(original, copy);
 copy[{}] = 99;
-console.log(initial, common, payload, equal, initiallyEqual, __moth_choice_eq(original, copy), original[{}], copy[{}], payloadGet);
+console.log(initial, common, payload, equal, initiallyEqual, __moth_choice_eq(original, copy), original[{}], copy[{}]);
 const nested = {{ child: {{ inner: {{ tag: "some", value: {{ count: 4 }} }} }} }};
 const same = __moth_clone_value(nested);
 const nestedEqual = __moth_choice_eq(nested, same);
@@ -354,7 +332,7 @@ console.log(Object.hasOwn(specialCopy, "__proto__"), special["__proto__"].value,
         );
         assert_eq!(
             run_javascript(&script).trim(),
-            "30 42 43 true true false 43 99 43\ntrue false 4\ntrue 7 8"
+            "30 42 43 true true false 43 99\ntrue false 4\ntrue 7 8"
         );
     }
 }

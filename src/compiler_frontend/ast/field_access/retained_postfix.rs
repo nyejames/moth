@@ -30,7 +30,7 @@ use super::field_member::{
 use super::map_builtin::{MapBuiltinReceiver, resolve_map_builtin_member};
 use super::parse_chain::{
     collect_known_member_names, pending_numeric_member_access_error, previous_token_span,
-    type_id_is_external,
+    unknown_member_reason,
 };
 use super::receiver_access::{
     ReceiverAccessDiagnostic, reject_temporary_receiver_access, validate_place_receiver_access,
@@ -92,7 +92,6 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
-use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -922,7 +921,7 @@ pub(crate) fn retain_pending_operand_member_access(
         // The rejected member's authored syntax goes through the shared member-name and
         // call-argument owners, so a nested call's own parameter expectations still witness the
         // origins they constrain while the member itself has no signature to validate against.
-        let (member_name, member_span) = consume_invalid_member_access(
+        let occurrence = consume_invalid_member_access(
             token_stream,
             scope_context,
             type_interner,
@@ -936,10 +935,7 @@ pub(crate) fn retain_pending_operand_member_access(
         expression.push(invalid_member_operand(
             operand,
             Vec::new(),
-            body_symbol::PendingNumericMemberAccess {
-                member_name,
-                member_span,
-            },
+            occurrence,
             value_mode,
             expression_builder,
         )?);
@@ -1632,9 +1628,16 @@ pub(crate) fn complete_retained_operand_continuation<
                 .view_owned(receiver)?
                 .require_single(ValueReceiverContext::ReceiverBase)?
         };
-        return Err(
-            body_symbol::pending_member_access_diagnostic(&occurrence, receiver_type_id).into(),
-        );
+        let services = session.session_services();
+        return Err(unknown_member_diagnostic(
+            receiver_type_id,
+            occurrence.member_name,
+            occurrence.member_span,
+            occurrence.next_token,
+            services.context,
+            services.type_interner,
+            services.path_fork,
+        ));
     }
 
     let value = session.resolve_fragment(operand, expected, &value_mode)?;
@@ -1945,6 +1948,7 @@ fn complete_retained_declared_field_step<'env, S: DeferredExpressionCompletion<'
             field_name,
             field_span,
             None,
+            services.context,
             services.type_interner,
             services.path_fork,
         ));
@@ -2012,6 +2016,7 @@ fn parse_retained_postfix_steps(
 
         let member_name = parse_member_name_typed(token_stream, string_table)?;
         let member_span = Some(token_stream.current_span());
+        let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
         // A step with no single value leaves no receiver for this member. The member is recorded
         // here and reported by the completed chain once its receiver's type is known.
         let Some(resolved_shape) = current_shape else {
@@ -2027,6 +2032,7 @@ fn parse_retained_postfix_steps(
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
+                    next_token,
                 },
             );
         };
@@ -2672,6 +2678,7 @@ fn parse_retained_postfix_steps(
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
+                    next_token,
                 },
             );
         };
@@ -2691,18 +2698,19 @@ fn parse_retained_postfix_steps(
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
+                    next_token,
                 },
             );
         }
 
         // No handler matched on the known receiver type: the ordinary member diagnostic, exactly as
         // the completed chain reports it, with the known receiver type and its member names.
-        let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
         return Err(unknown_member_diagnostic(
             current_type_id,
             member_name,
             member_span,
             next_token,
+            scope_context,
             type_interner,
             path_fork,
         ));
@@ -2725,25 +2733,18 @@ fn unknown_member_diagnostic(
     member_name: StringId,
     member_span: Option<SourceSpan>,
     next_token: Option<TokenTag>,
+    scope_context: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
     path_fork: &PathInternerFork,
 ) -> ExpressionParseError {
-    let reason = if type_interner
-        .environment()
-        .custom_type_for(receiver_type_id)
-        .is_some_and(CustomTypeDefinition::has_variants)
-        && next_token != Some(TokenTag::OPEN_PARENTHESIS)
-    {
-        if next_token.is_some_and(TokenTag::is_assignment_operator) {
-            InvalidFieldAccessReason::ChoicePayloadMutation
-        } else {
-            InvalidFieldAccessReason::ChoicePayloadDeferred
-        }
-    } else if type_id_is_external(receiver_type_id, type_interner) {
-        InvalidFieldAccessReason::UnknownExternalMember
-    } else {
-        InvalidFieldAccessReason::UnknownMember
-    };
+    let reason = unknown_member_reason(
+        receiver_type_id,
+        member_name,
+        next_token,
+        scope_context,
+        type_interner,
+        path_fork,
+    );
 
     let known_fields = collect_known_member_names(receiver_type_id, type_interner, path_fork);
     calls_data::invalid_field_access(
@@ -2798,7 +2799,7 @@ fn consume_invalid_member_access(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> Result<(StringId, Option<SourceSpan>), ExpressionParseError> {
+) -> Result<body_symbol::PendingNumericMemberAccess, ExpressionParseError> {
     let dot_span = Some(token_stream.current_span());
     token_stream.advance();
 
@@ -2817,6 +2818,7 @@ fn consume_invalid_member_access(
 
     let member_span = Some(token_stream.current_span());
     let member_name = parse_member_name_typed(token_stream, string_table)?;
+    let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
     consume_rejected_member_steps(
         token_stream,
         scope_context,
@@ -2826,7 +2828,11 @@ fn consume_invalid_member_access(
         string_table,
         path_fork,
     )?;
-    Ok((member_name, member_span))
+    Ok(body_symbol::PendingNumericMemberAccess {
+        member_name,
+        member_span,
+        next_token,
+    })
 }
 
 /// Consume one rejected member and every following step without recursing over authored input.

@@ -1091,8 +1091,7 @@ pub(crate) fn resume_deferred_match<'env>(
                 pattern
             }
             DeferredArmPattern::PendingChoice(pending) => {
-                // The subject instance is selected now, so each captured field takes its payload
-                // type from that instance's variant view.
+                // The selected instance now supplies concrete common and payload field types.
                 let services = completion.session_services();
                 finish_pending_choice_pattern(
                     pending,

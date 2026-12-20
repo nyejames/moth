@@ -32,7 +32,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidAssignmentTargetReason, InvalidFieldAccessReason, InvalidReceiverCallReason,
     InvalidTemplateStructureReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -85,10 +85,57 @@ pub(super) fn previous_token_span(token_stream: &AstCursor<'_>) -> Option<Source
 fn next_token_tag(token_stream: &AstCursor<'_>) -> Option<TokenTag> {
     token_stream.token_ref_at_offset(1).map(|token| token.tag())
 }
-/// Narrow tag boundary: classifies the already-read lookahead tag without re-reading
-/// the cursor, preserving the exact single-lookahead semantics.
-fn next_token_is_assignment_operator(next_token: Option<TokenTag>) -> bool {
-    next_token.is_some_and(TokenTag::is_assignment_operator)
+/// Classify only declared payload names as inaccessible payload projections.
+pub(super) fn unknown_member_reason(
+    receiver_type_id: TypeId,
+    member_name: StringId,
+    next_token: Option<TokenTag>,
+    context: &ScopeContext,
+    type_interner: &AstTypeInterner<'_>,
+    path_fork: &PathInternerFork,
+) -> InvalidFieldAccessReason {
+    let environment = type_interner.environment();
+    let is_payload = next_token != Some(TokenTag::OPEN_PARENTHESIS)
+        && if environment.custom_members_published(receiver_type_id) {
+            environment
+                .variants_for(receiver_type_id)
+                .is_some_and(|variants| {
+                    variants.iter().any(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .any(|field| path_fork.component(field.name) == Some(member_name))
+                    })
+                })
+        } else {
+            environment
+                .nominal_path(receiver_type_id)
+                .is_some_and(|path| {
+                    context
+                        .choice_variant_shells_by_path
+                        .as_ref()
+                        .and_then(|shells| shells.get(path))
+                        .is_some_and(|variants| {
+                            variants.iter().any(|variant| {
+                                variant
+                                    .fields()
+                                    .iter()
+                                    .any(|field| path_fork.component(field.id) == Some(member_name))
+                            })
+                        })
+                })
+        };
+    if is_payload {
+        if next_token.is_some_and(TokenTag::is_assignment_operator) {
+            InvalidFieldAccessReason::ChoicePayloadMutation
+        } else {
+            InvalidFieldAccessReason::ChoicePayloadProjection
+        }
+    } else if type_id_is_external(receiver_type_id, type_interner) {
+        InvalidFieldAccessReason::UnknownExternalMember
+    } else {
+        InvalidFieldAccessReason::UnknownMember
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -829,25 +876,16 @@ fn parse_postfix_chain_typed(
             }
         }
 
-        // No handler matched. Preserve the user-facing distinction between
-        // deferred choice payload access, opaque externals, and ordinary
+        // Distinguish declared payloads from misspelled or unknown members.
         let next_token = next_token_tag(token_stream);
-        let reason = if type_interner
-            .environment()
-            .custom_type_for(receiver_type_id)
-            .is_some_and(CustomTypeDefinition::has_variants)
-            && next_token != Some(TokenTag::OPEN_PARENTHESIS)
-        {
-            if next_token_is_assignment_operator(next_token) {
-                InvalidFieldAccessReason::ChoicePayloadMutation
-            } else {
-                InvalidFieldAccessReason::ChoicePayloadDeferred
-            }
-        } else if type_id_is_external(receiver_type_id, type_interner) {
-            InvalidFieldAccessReason::UnknownExternalMember
-        } else {
-            InvalidFieldAccessReason::UnknownMember
-        };
+        let reason = unknown_member_reason(
+            receiver_type_id,
+            member_name,
+            next_token,
+            context,
+            type_interner,
+            path_fork,
+        );
 
         let known_fields = collect_known_member_names(receiver_type_id, type_interner, path_fork);
         return Err(calls_data::invalid_field_access(
@@ -1244,7 +1282,7 @@ pub(crate) fn pending_numeric_member_access_error(
     )
 }
 
-/// Collect known struct field names and choice variant names for a receiver type.
+/// Collect accessible common field names for a receiver type.
 ///
 /// WHAT: gathers the member names that are valid on the receiver so the diagnostic renderer
 /// can offer a "did you mean?" suggestion when a name is misspelled.
@@ -1265,13 +1303,6 @@ pub(super) fn collect_known_member_names(
             if let Some(name) = path_fork.component(field.name) {
                 names.push(name);
             }
-        }
-    }
-
-    // Choice variant names are already plain StringId values.
-    if let Some(variants) = environment.variants_for(receiver_type_id) {
-        for variant in variants {
-            names.push(variant.name);
         }
     }
 

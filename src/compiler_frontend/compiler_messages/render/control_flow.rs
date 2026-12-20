@@ -262,6 +262,12 @@ pub(crate) fn invalid_match_pattern_message(
         InvalidMatchPatternReason::DuplicateSelectedField => {
             format!("Field {variant_text} is selected more than once in this pattern.")
         }
+        InvalidMatchPatternReason::CaptureAssignment => {
+            "Use `as` to rename a selected field, for example `|field as name|`.".to_string()
+        }
+        InvalidMatchPatternReason::CustomCaptureContinuation => {
+            "Expected `,` between selected fields or `|` to close the capture.".to_string()
+        }
         InvalidMatchPatternReason::UnknownSelectedField => {
             format!("Field {variant_text} is not available in this pattern.")
         }

@@ -1,10 +1,10 @@
 //! Construction of named and contextually received Custom Types.
 //!
 //! The same ordered field view, argument parser and finisher serve common fields and a selected
-//! payload. Numeric-dependent arguments retain that view and resume without routing it again.
+//! payload. Numeric-dependent arguments retain their routing and resume without parsing again.
 
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariantPayload, DeclarationValue};
+use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::const_eval::{
     ConstantFoldOutcome, FoldServices, constant_fold_initializer,
 };
@@ -17,12 +17,12 @@ use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
-    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterDefault,
-    ParameterExpectation, expectations_from_constructor_fields,
-    expectations_from_constructor_fields_with_substitution, resolve_constructor_arguments,
+    CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName,
+    ExpectedParameterType, ParameterDefault, ParameterExpectation,
+    expectations_from_constructor_fields, resolve_constructor_arguments,
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::{
-    ConstructorField, ParsedConstructorExpression,
+    ConstructorField, ConstructorFieldViews, ParsedConstructorExpression,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression::ChoiceConstructInput;
@@ -89,7 +89,9 @@ pub(crate) enum CustomConstructorTarget {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CustomConstructor {
-    pub(crate) fields: Vec<ConstructorField>,
+    pub(crate) fields: Option<Vec<ConstructorField>>,
+    pub(crate) nominal_path: PathId,
+    pub(crate) declared_type_id: TypeId,
     pub(crate) target: CustomConstructorTarget,
     pub(crate) value_mode: ValueMode,
     pub(crate) enforce_constant_context: bool,
@@ -125,28 +127,27 @@ pub(super) fn parse_custom_constructor(
         .and_then(|shells| shells.get(&nominal_path));
     let has_variants =
         !variants.is_empty() || shell_variants.is_some_and(|shells| !shells.is_empty());
-    let mut fields = context
-        .resolved_struct_fields_by_path
-        .as_ref()
-        .and_then(|all| all.get(&nominal_path))
-        .map(|declarations| ConstructorField::from_declarations(declarations))
-        .unwrap_or_else(|| {
-            ConstructorField::from_definitions(environment.fields_for(type_id).unwrap_or(&[]))
-        });
-    if let Some(concrete_fields) = environment.fields_for(type_id)
-        && concrete_fields.len() == fields.len()
-    {
-        for (field, concrete) in fields.iter_mut().zip(concrete_fields) {
-            field.type_id = concrete.type_id;
-        }
-    }
-
     if matches!(syntax, CustomConstructorSyntax::Named { .. }) {
         token_stream.advance();
     }
     let selecting_variant = matches!(syntax, CustomConstructorSyntax::ContextualVariant)
         || (matches!(syntax, CustomConstructorSyntax::Named { .. })
             && token_stream.current_tag() == TokenTag::DOUBLE_COLON);
+    let choice_name = if selecting_variant {
+        match (syntax, diagnostic_name) {
+            (CustomConstructorSyntax::ContextualVariant, _) => None,
+            (CustomConstructorSyntax::Named { .. }, CallDiagnosticName::Interned(name)) => {
+                Some(name)
+            }
+            _ => context.visible_name_for_declaration(
+                &nominal_path,
+                path_fork.component(nominal_path),
+                string_table,
+            ),
+        }
+    } else {
+        None
+    };
     if selecting_variant && !has_variants {
         return Err(choices_control_flow::invalid_choice_variant(
             InvalidChoiceVariantReason::FieldOnlyQualifier,
@@ -226,32 +227,13 @@ pub(super) fn parse_custom_constructor(
             };
             return Err(choices_control_flow::invalid_choice_variant(
                 InvalidChoiceVariantReason::UnknownVariant,
-                path_fork.component(nominal_path),
+                choice_name,
                 Some(name),
                 available,
                 span,
             )
             .into());
         };
-        let concrete_payload = variants
-            .get(index)
-            .map(|variant| variant.payload.as_ref())
-            .unwrap_or(&[]);
-        let shell_payload = shell_variants
-            .and_then(|shells| shells.get(index))
-            .and_then(|variant| match &variant.payload {
-                ChoiceVariantPayload::Unit => None,
-                ChoiceVariantPayload::Record { fields } => Some(fields.as_slice()),
-            });
-        let mut payload = shell_payload
-            .map(ConstructorField::from_declarations)
-            .unwrap_or_else(|| ConstructorField::from_definitions(concrete_payload));
-        if payload.len() == concrete_payload.len() {
-            for (field, concrete) in payload.iter_mut().zip(concrete_payload) {
-                field.type_id = concrete.type_id;
-            }
-        }
-        fields.extend(payload);
         token_stream.advance();
         CustomConstructorTarget::Variant { index, name, span }
     } else {
@@ -260,19 +242,24 @@ pub(super) fn parse_custom_constructor(
     let diagnostic_name = match target {
         CustomConstructorTarget::Fields => diagnostic_name,
         CustomConstructorTarget::Variant { name, .. } => CallDiagnosticName::ChoiceVariant {
-            choice_name: path_fork.component(nominal_path),
+            choice_name,
             variant_name: name,
         },
     };
-    let constructor = CustomConstructor {
-        fields,
-        target,
-        value_mode,
-        enforce_constant_context: context.kind.is_constant_context(),
+    let variant = match target {
+        CustomConstructorTarget::Fields => None,
+        CustomConstructorTarget::Variant { index, .. } => Some(index),
     };
+    let fields = ConstructorFieldViews::new(
+        context,
+        type_interner.environment(),
+        nominal_path,
+        type_id,
+        variant,
+    );
     let has_parentheses = token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS;
-    if let CustomConstructorTarget::Variant { name, span, .. } = constructor.target {
-        if constructor.fields.is_empty() && has_parentheses {
+    if let CustomConstructorTarget::Variant { name, span, .. } = target {
+        if fields.is_empty() && has_parentheses {
             let reason = if token_stream.peek_next_tag() == Some(TokenTag::CLOSE_PARENTHESIS) {
                 InvalidChoiceVariantReason::UnitVariantWithParentheses
             } else {
@@ -280,20 +267,20 @@ pub(super) fn parse_custom_constructor(
             };
             return Err(choices_control_flow::invalid_choice_variant(
                 reason,
-                path_fork.component(nominal_path),
+                choice_name,
                 Some(name),
                 vec![],
                 span,
             )
             .into());
         }
-        if !constructor.fields.is_empty() && !has_parentheses {
+        if !fields.is_empty() && !has_parentheses {
             return Err(choices_control_flow::invalid_choice_variant(
-                InvalidChoiceVariantReason::PayloadVariantMissingArguments,
-                path_fork.component(nominal_path),
+                InvalidChoiceVariantReason::VariantMissingParentheses,
+                choice_name,
                 Some(name),
                 vec![],
-                Some(token_stream.current_span()),
+                span,
             )
             .into());
         }
@@ -306,6 +293,16 @@ pub(super) fn parse_custom_constructor(
             .generic_declarations_by_path
             .as_ref()
             .is_some_and(|all| all.contains_key(&nominal_path)),
+    };
+    fields.record_views();
+    let mut expectations = expectations_from_constructor_fields(fields.iter(), path_fork);
+    let constructor = CustomConstructor {
+        fields: None,
+        nominal_path,
+        declared_type_id: type_id,
+        target,
+        value_mode,
+        enforce_constant_context: context.kind.is_constant_context(),
     };
     let seed = if generic {
         Some(seed_generic_nominal_constructor(
@@ -329,7 +326,6 @@ pub(super) fn parse_custom_constructor(
     } else {
         None
     };
-    let mut expectations = expectations_from_constructor_fields(&constructor.fields, path_fork);
     if let Some(seed) = &seed {
         seed.bind_parse_expectations(
             &mut expectations,
@@ -413,10 +409,27 @@ pub(super) fn parse_custom_constructor(
         }
         ParsedCallArguments::Retained(arguments) => {
             let operand = if let Some(seed) = seed {
+                // Numeric linking and later argument completion mutate the interner while
+                // reading declared slots, so only the retained lane owns this snapshot.
+                let mut constructor = constructor;
+                constructor.fields = Some(
+                    ConstructorFieldViews::new(
+                        context,
+                        type_interner.environment(),
+                        nominal_path,
+                        type_id,
+                        variant,
+                    )
+                    .iter()
+                    .collect(),
+                );
                 let result_shape = link_generic_nominal_result_shape(GenericNominalShapeInput {
                     nominal_path: &nominal_path,
                     diagnostic_name,
-                    declared_fields: &constructor.fields,
+                    declared_fields: constructor
+                        .fields
+                        .as_deref()
+                        .expect("generic constructors retain declared slots"),
                     arguments: &arguments,
                     seeded_bindings: seed.bindings(),
                     allow_open_inherited: defer_hidden,
@@ -472,6 +485,10 @@ pub(crate) fn complete_generic_custom_instance(
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let variant = match constructor.target {
+        CustomConstructorTarget::Fields => None,
+        CustomConstructorTarget::Variant { index, .. } => Some(index),
+    };
     let inference = infer_generic_nominal_constructor(
         GenericNominalConstructorInput {
             context: GenericNominalConstructorContext {
@@ -479,7 +496,8 @@ pub(crate) fn complete_generic_custom_instance(
                 diagnostic_name,
                 span,
             },
-            constructor_fields: &constructor.fields,
+            declared_type_id: constructor.declared_type_id,
+            variant,
             raw_args: &arguments,
             expression_builder,
         },
@@ -488,12 +506,22 @@ pub(crate) fn complete_generic_custom_instance(
         type_interner,
         string_table,
     )?;
-    let expectations = expectations_from_constructor_fields_with_substitution(
-        &constructor.fields,
-        path_fork,
-        type_interner.environment_mut_for_derived_types(),
-        inference.bindings.replacement_map(),
+    let fields = ConstructorFieldViews::new(
+        context,
+        type_interner.environment(),
+        constructor.nominal_path,
+        constructor.declared_type_id,
+        variant,
     );
+    let mut expectations = expectations_from_constructor_fields(fields.iter(), path_fork);
+    let environment = type_interner.environment_mut_for_derived_types();
+    for expectation in &mut expectations {
+        // Constructor views always create known type expectations.
+        let ExpectedParameterType::Known(type_id) = &mut expectation.expected_type else {
+            unreachable!("constructor field expectations have known types");
+        };
+        *type_id = environment.substitute_type_id(*type_id, inference.bindings.replacement_map());
+    }
     finish_custom_constructor(
         constructor,
         inference.instance_type_id,
@@ -537,8 +565,19 @@ fn finish_custom_constructor(
         }
     };
     let type_check = type_interner.type_check_context();
+    let variant = match constructor.target {
+        CustomConstructorTarget::Fields => None,
+        CustomConstructorTarget::Variant { index, .. } => Some(index),
+    };
+    let borrowed_fields = ConstructorFieldViews::new(
+        context,
+        type_check.type_environment,
+        constructor.nominal_path,
+        constructor.declared_type_id,
+        variant,
+    );
     let mut missing_name = |slot: usize, strings: &mut StringTable| {
-        let field = constructor.fields.get(slot)?;
+        let field = borrowed_fields.get(slot)?;
         let all = context.resolved_struct_fields_by_path.as_ref()?;
         let mut current = field.name;
         let mut parts = vec![path_fork.component(current)?];
@@ -590,11 +629,32 @@ fn finish_custom_constructor(
         },
         &mut missing_name,
     )?;
-    let mut fields = Vec::with_capacity(constructor.fields.len());
-    for (slot, (field, argument)) in constructor.fields.iter().zip(arguments).enumerate() {
-        let mut value = argument.value;
-        let deferred_default = argument.authored_ordinal.is_none()
-            && matches!(field.default_value, Some(ParameterDefault::PendingField(_)));
+    // Install slot identities in the output before folding can mutate the interner. This reuses
+    // the required output allocation rather than retaining a second merged field snapshot.
+    let mut fields = Vec::with_capacity(expectations.len());
+    for (slot, argument) in arguments.into_iter().enumerate() {
+        let field = borrowed_fields
+            .get(slot)
+            .expect("validated constructor arguments match the selected slots");
+        fields.push(CompletedConstructorField {
+            name: field.name,
+            authored_ordinal: argument.authored_ordinal,
+            slot: u32::try_from(slot).map_err(|_| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "constructor field slot exceeds u32",
+                )
+            })?,
+            value: argument.value,
+        });
+    }
+    for (slot, field) in fields.iter_mut().enumerate() {
+        let mut value = field.value;
+        let deferred_default = field.authored_ordinal.is_none()
+            && matches!(
+                expectations[slot].default_value,
+                Some(ParameterDefault::PendingField(_))
+            );
         // The declaration owns a pending omission, including any receiving coercion.
         if constructor.enforce_constant_context
             && !deferred_default
@@ -696,17 +756,7 @@ fn finish_custom_constructor(
                 )?;
             }
         }
-        fields.push(CompletedConstructorField {
-            name: field.name,
-            authored_ordinal: argument.authored_ordinal,
-            slot: u32::try_from(slot).map_err(|_| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "constructor field slot exceeds u32",
-                )
-            })?,
-            value,
-        });
+        field.value = value;
     }
     let mode = if constructor.enforce_constant_context {
         ValueMode::ImmutableOwned

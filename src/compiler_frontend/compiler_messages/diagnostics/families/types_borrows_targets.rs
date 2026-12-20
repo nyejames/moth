@@ -152,6 +152,8 @@ unit_code! {
         MatchTerminators = 25,
         ProjectedAssignmentTargets = 26,
         PayloadFreeVariantValues = 27,
+        CustomTypeCopy = 28,
+        CustomTypeEquality = 29,
     }
 }
 
@@ -196,12 +198,37 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Type mismatch",
         facts: [expected: TypeFact, found: TypeFact, context: UnitFact<TypeMismatchContext>],
-        labels: [],
+        labels: [LabelMessageCode::EXPECTED_TYPE_ORIGIN, LabelMessageCode::FOUND_TYPE_ORIGIN],
         extra: None,
         ctor: generated type_mismatch,
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+/// Attach local anonymous origins while the semantic environment is still alive.
+pub(crate) fn attach_anonymous_type_origins(
+    mut draft: DiagnosticDraft,
+    environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+) -> DiagnosticDraft {
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b11 != 0b11 {
+        return draft;
+    }
+    for (type_id, message) in [
+        (
+            TypeId(draft.core.facts[0]),
+            LabelDraftMessage::ExpectedTypeOrigin,
+        ),
+        (
+            TypeId(draft.core.facts[1]),
+            LabelDraftMessage::FoundTypeOrigin,
+        ),
+    ] {
+        if let Some(span) = environment.anonymous_diagnostic_origin(type_id) {
+            draft = draft.with_label(Some(span), Some(message));
+        }
+    }
+    draft
 }
 
 /// A receiving caller can retain the exact operand span while replacing a

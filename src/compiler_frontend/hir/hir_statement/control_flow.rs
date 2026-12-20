@@ -269,14 +269,8 @@ impl<'a> HirBuilder<'a> {
         self.lower_while_statement_impl(expressions, condition, body, span, authored_span)
     }
 
-    /// Lower an AST match statement into explicit CFG blocks and a `Match` terminator.
-    ///
-    /// WHAT: creates a block per arm (plus optional default and merge blocks), emits
-    /// the `HirTerminator::Match`, then lowers each arm body and wires non-terminal
-    /// arms to a shared merge block.
-    /// WHY: HIR represents control flow as a flat block graph, so structured match
-    /// syntax must be decomposed here. Lazy merge-block creation avoids empty blocks
-    /// when every arm terminates explicitly.
+    /// Unguarded arms share one dispatch. With any guard, each pattern hit enters its own
+    /// guard or body; a failed guard resumes at the next pattern without replaying effects.
     #[allow(
         clippy::too_many_arguments,
         reason = "match dispatch keeps the mutable builder, scrutinee, arms, default, exhaustiveness and spans separate"
@@ -293,62 +287,6 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(), HirConstructionFailure> {
         self.validate_match_exhaustiveness_contract(exhaustiveness, default)?;
 
-        self.lower_match_statement_with_cfg_guards(
-            expressions,
-            scrutinee,
-            arms,
-            default,
-            exhaustiveness,
-            span,
-            authored_span,
-        )
-    }
-
-    fn validate_match_exhaustiveness_contract(
-        &self,
-        exhaustiveness: MatchExhaustiveness,
-        default: Option<&[AstNode]>,
-    ) -> Result<(), HirConstructionFailure> {
-        match exhaustiveness {
-            MatchExhaustiveness::HasDefault if default.is_none() => {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Match marked as having a default arm but no default body was provided",
-                )
-                .into());
-            }
-            MatchExhaustiveness::ExhaustiveChoice if default.is_some() => {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Match marked as exhaustive choice but also provided a default arm",
-                )
-                .into());
-            }
-            _ => {}
-        }
-
-        Ok(())
-    }
-
-    /// Lower a match whose guards need active CFG mutation before arm selection completes.
-    ///
-    /// WHAT: expands the match into a sequence of tiny pattern-dispatch `Match` terminators. A
-    /// pattern hit for a CFG guard enters its guard block, then branches to the arm body or the
-    /// next dispatch block. Guard statements execute only after the pattern succeeds.
-    /// WHY: guard expressions can contain effects and error edges, and evaluating them before
-    /// pattern dispatch would run effects for arms that did not match.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "fallible guard lowering keeps the mutable builder, scrutinee, arms, default, exhaustiveness and spans separate"
-    )]
-    fn lower_match_statement_with_cfg_guards(
-        &mut self,
-        expressions: &ExpressionStore,
-        scrutinee: ExpressionView<'_>,
-        arms: &[MatchArm],
-        default: Option<&[AstNode]>,
-        exhaustiveness: MatchExhaustiveness,
-        span: &Option<SourceSpan>,
-        authored_span: Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
         let value = self.lower_expression_value_to_current_block(scrutinee)?;
         let compact_dispatch = arms.iter().all(|arm| arm.guard.is_none());
         let has_captures = arms.iter().any(|arm| match &arm.pattern {
@@ -409,8 +347,9 @@ impl<'a> HirBuilder<'a> {
 
             let capture_registration_block = guard_block.unwrap_or(arm_body_block);
             self.set_current_block(capture_registration_block)?;
+            // Guard locals are readonly. Only the successful edge installs authored body aliases.
             let guard_locals = if cfg_guard.is_some() {
-                self.register_pattern_capture_locals(&arm.pattern, true)?
+                self.register_pattern_capture_locals(&arm.pattern, super::CapturePhase::Guard)?
             } else {
                 Vec::new()
             };
@@ -462,7 +401,8 @@ impl<'a> HirBuilder<'a> {
             }
 
             self.set_current_block(arm_body_block)?;
-            let capture_locals = self.register_pattern_capture_locals(&arm.pattern, false)?;
+            let capture_locals =
+                self.register_pattern_capture_locals(&arm.pattern, super::CapturePhase::Body)?;
             if !capture_locals.is_empty() {
                 let place = scrutinee_place.ok_or_else(|| {
                     InfrastructureFailure::hir_transformation("Capture subject has no place")
@@ -795,15 +735,9 @@ impl<'a> HirBuilder<'a> {
                     value: lowered_value,
                 })
             }
-            MatchPattern::Custom {
-                nominal_path,
-                tag,
-                span,
-                ..
-            } => {
+            MatchPattern::Custom { tag, .. } => {
                 if let Some(variant_index) = tag {
-                    let choice_id =
-                        self.choice_id_for_scrutinee_type(nominal_path, scrutinee_type_id, span)?;
+                    let choice_id = self.choice_id_for_type(scrutinee_type_id)?;
                     Ok(HirPattern::ChoiceVariant {
                         choice_id,
                         variant_index: *variant_index,
@@ -815,12 +749,32 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
-    /// Lower a match arm guard when a preceding pattern dispatch has already selected the arm.
-    ///
-    /// WHAT: emits any required guard CFG, including fallible propagation, into the active guard
-    /// block and returns the boolean value used by the guard's final `If` terminator.
-    /// WHY: guards that contain `expr!` or short-circuit control flow cannot stay embedded in a
-    /// `Match` terminator expression, but they still must run only after their pattern matches.
+    fn validate_match_exhaustiveness_contract(
+        &self,
+        exhaustiveness: MatchExhaustiveness,
+        default: Option<&[AstNode]>,
+    ) -> Result<(), HirConstructionFailure> {
+        match exhaustiveness {
+            MatchExhaustiveness::HasDefault if default.is_none() => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "Match marked as having a default arm but no default body was provided",
+                )
+                .into());
+            }
+            MatchExhaustiveness::ExhaustiveChoice if default.is_some() => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "Match marked as exhaustive choice but also provided a default arm",
+                )
+                .into());
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    /// Only a pattern hit enters this guard. Its short-circuit or fallible edges can move the
+    /// current block before the final branch chooses the body or the next dispatch.
     fn lower_match_guard_value_to_current_block(
         &mut self,
         guard: ExpressionView<'_>,

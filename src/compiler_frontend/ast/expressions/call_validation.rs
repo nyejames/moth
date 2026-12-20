@@ -22,7 +22,6 @@ use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
-use rustc_hash::FxHashMap;
 
 use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
@@ -31,7 +30,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidCallShapeReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 
 use crate::compiler_frontend::external_packages::{
@@ -139,7 +138,7 @@ impl<'a> CallDiagnosticName<'a> {
             } => {
                 let choice_name = choice_name
                     .map(|name| string_table.resolve(name))
-                    .unwrap_or("<choice>");
+                    .unwrap_or("");
                 let variant_name = string_table.resolve(variant_name);
                 string_table.get_or_intern(format!("{choice_name}::{variant_name}"))
             }
@@ -164,7 +163,7 @@ impl<'a> CallDiagnosticName<'a> {
             } => {
                 let choice_name = choice_name
                     .map(|name| string_table.resolve(name))
-                    .unwrap_or("<choice>");
+                    .unwrap_or("");
                 let variant_name = string_table.resolve(variant_name);
                 format!("{choice_name}::{variant_name}")
             }
@@ -398,31 +397,11 @@ pub(crate) fn expectations_from_host_function(
 }
 
 pub(crate) fn expectations_from_constructor_fields(
-    fields: &[ConstructorField],
+    fields: impl Iterator<Item = ConstructorField>,
     path_fork: &PathInternerFork,
 ) -> Vec<ParameterExpectation> {
     fields
-        .iter()
-        .map(|field| parameter_expectation_from_constructor_field(field, path_fork, field.type_id))
-        .collect()
-}
-
-/// Builds post-inference expectations directly from declared constructor views.
-///
-/// WHY: only the expected TypeIds change after generic inference; names and defaults still
-/// belong to the original field descriptors and need no substituted field-vector copy.
-pub(crate) fn expectations_from_constructor_fields_with_substitution(
-    fields: &[ConstructorField],
-    path_fork: &PathInternerFork,
-    type_environment: &mut TypeEnvironment,
-    replacements: &FxHashMap<GenericParameterId, TypeId>,
-) -> Vec<ParameterExpectation> {
-    fields
-        .iter()
-        .map(|field| {
-            let type_id = type_environment.substitute_type_id(field.type_id, replacements);
-            parameter_expectation_from_constructor_field(field, path_fork, type_id)
-        })
+        .map(|field| parameter_expectation_from_constructor_field(&field, path_fork, field.type_id))
         .collect()
 }
 

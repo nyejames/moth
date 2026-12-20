@@ -339,6 +339,8 @@ pub enum UnsupportedBackendFeatureReason {
     MatchTerminators,
     ProjectedAssignmentTargets,
     PayloadFreeVariantValues,
+    CustomTypeCopy,
+    CustomTypeEquality,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -374,6 +376,8 @@ impl UnsupportedBackendFeatureReason {
             Self::MatchTerminators => "match control flow",
             Self::ProjectedAssignmentTargets => "projected assignment targets",
             Self::PayloadFreeVariantValues => "payload-free variant values",
+            Self::CustomTypeCopy => "copying Custom Type values",
+            Self::CustomTypeEquality => "comparing Custom Type values for equality",
         }
     }
 }
@@ -1316,7 +1320,7 @@ pub enum InvalidChoiceVariantReason {
     MissingVariant,
     AliasConstructor,
     UnreceivedVariant,
-    PayloadVariantMissingArguments,
+    VariantMissingParentheses,
 }
 
 /// Why an authored scope closer violates the physical-line layout contract.
@@ -1640,6 +1644,7 @@ pub enum InvalidCopyTargetReason {
     NonPlace,
     MutableMarkerNotAllowed,
     NonCopyableType,
+    GenericCopyNotGuaranteed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1647,7 +1652,7 @@ pub enum InvalidFieldAccessReason {
     ExpectedNameAfterDot,
     FieldNotMethod,
     ChoicePayloadMutation,
-    ChoicePayloadDeferred,
+    ChoicePayloadProjection,
     UnknownExternalMember,
     UnknownMember,
 }
@@ -1664,6 +1669,8 @@ pub enum InvalidMatchPatternReason {
     AliasMustBeLocalBinding,
     DuplicateCaptureBinding,
     DuplicateSelectedField,
+    CaptureAssignment,
+    CustomCaptureContinuation,
     UnknownSelectedField,
     MutableCaptureRequiresPlace,
     ParenthesisedCapture,
@@ -2202,7 +2209,6 @@ pub enum DeferredFeatureReason {
     NamedFeature { feature: StringId },
     CaptureTaggedPattern,
     NegatedMatchPattern,
-    NamedPayloadPatternAssignment,
     NestedPayloadPattern,
     GenericReceiverMethod,
     DeclaredRegion,

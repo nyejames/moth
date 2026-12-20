@@ -608,7 +608,7 @@ impl<'a> HirValidator<'a> {
             // logical unary expressions need no additional pre-walk checks.
             HirExpressionKind::Range { .. }
             | HirExpressionKind::UnaryOp { .. }
-            | HirExpressionKind::VariantPayloadGet { .. }
+            | HirExpressionKind::OptionPayloadGet { .. }
             | HirExpressionKind::Cast { .. } => {}
         }
         Ok(())
@@ -641,55 +641,15 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            // Variant payload extraction: check carrier bounds once the source has validated.
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                variant_index,
-                field_index,
-                ..
-            } => match carrier {
-                HirVariantCarrier::Choice { choice_id } => {
-                    let Some(choice) = self.module.choices.get(choice_id.0 as usize) else {
-                        return Err(self.error_with_hir(format!(
-                            "Invalid ChoiceId {choice_id:?} in VariantPayloadGet"
-                        )));
-                    };
-                    if *variant_index >= choice.variants.len() {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet variant index {variant_index} out of range for choice {choice_id:?} with {} variants",
-                                    choice.variants.len()
-                                ),
-                            ));
-                    }
-                    let variant = &choice.variants[*variant_index];
-                    if *field_index >= variant.fields.len() {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet field index {field_index} out of range for variant with {} fields",
-                                    variant.fields.len()
-                                ),
-                            ));
-                    }
+            // Validate the source first so malformed child expressions retain diagnostic order.
+            HirExpressionKind::OptionPayloadGet { source } => {
+                let source_type = self.expression_row(*source)?.ty;
+                if self.type_environment.option_inner_type(source_type) != Some(expression.ty) {
+                    return Err(self.error_with_hir(
+                        "OptionPayloadGet source must be an option of the result type",
+                    ));
                 }
-                HirVariantCarrier::Option => {
-                    if *variant_index > 1 {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet variant index {variant_index} out of range for Option (valid: 0..=1)",
-                                ),
-                            ));
-                    }
-                    let max_fields = if *variant_index == 0 { 0 } else { 1 };
-                    if *field_index >= max_fields {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet field index {field_index} out of range for Option variant {variant_index} with {max_fields} fields",
-                                ),
-                            ));
-                    }
-                }
-            },
+            }
 
             HirExpressionKind::Cast {
                 source,

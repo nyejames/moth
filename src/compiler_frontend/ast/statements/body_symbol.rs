@@ -69,8 +69,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticCompoundAssignmentOperator, InvalidAssignmentTargetReason, InvalidDeclarationReason,
-    InvalidFieldAccessReason, InvalidMultiBindReason, InvalidStandaloneStatementReason,
-    ReservedNameOwner, ValueReceiverContext,
+    InvalidMultiBindReason, InvalidStandaloneStatementReason, ReservedNameOwner,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
@@ -283,35 +283,15 @@ fn push_retained_accessed_symbol_statement(
 //  Symbol-led statement parsing
 // --------------------------
 
-/// One authored invalid member access on an unresolved numeric binding, retained with its span.
+/// An invalid member on a receiver whose concrete type is not yet available.
 ///
-/// WHAT: the member name and authored span; the operand separately retains the binding reference.
-/// WHY: completing that operand supplies the selected receiver type after ordinary binding
-///      resolution, so the occurrence can report the ordinary delayed diagnostic without a
-///      fabricated receiver or a duplicate continuation record.
+/// The authored lookahead distinguishes a field read, write or call after the operand completes.
+/// The operand separately retains the binding or call that supplies the eventual receiver type.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingNumericMemberAccess {
     pub(crate) member_name: StringId,
     pub(crate) member_span: Option<SourceSpan>,
-}
-
-/// The ordinary member diagnostic for one retained occurrence, after its binding resolved.
-///
-/// WHAT: the same unknown-member diagnostic a known receiver type reports, with the selected
-///       receiver type and no member suggestions (a numeric scalar has no members to suggest).
-/// WHY: the diagnostic must be issued after independent binding resolution and its normal
-///      range/conflict handling, in the exact shape the completed member path uses.
-pub(crate) fn pending_member_access_diagnostic(
-    occurrence: &PendingNumericMemberAccess,
-    receiver_type_id: TypeId,
-) -> DiagnosticDraft {
-    calls_data::invalid_field_access(
-        InvalidFieldAccessReason::UnknownMember,
-        Some(occurrence.member_name),
-        Some(receiver_type_id),
-        Vec::new(),
-        occurrence.member_span,
-    )
+    pub(crate) next_token: Option<TokenTag>,
 }
 
 /// Build the construction-only operand item for one pending numeric binding reference.

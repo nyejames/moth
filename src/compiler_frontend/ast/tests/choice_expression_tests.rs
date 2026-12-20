@@ -16,7 +16,8 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 
 #[test]
@@ -136,6 +137,65 @@ fn reports_unknown_choice_variant_with_targeted_diagnostic() {
         &failure,
         "MOTH-RULE-0029",
         Some("invalid_choice_variant.unknown_variant"),
+    );
+}
+
+#[test]
+fn contextual_variant_requires_a_receiving_type() {
+    let source = "Status = (: Ready)\nvalue = ::Ready\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unreceived_variant"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("::", 0).span_in(source))
+    );
+}
+
+#[test]
+fn variant_parentheses_follow_total_selected_fields() {
+    for source in [
+        "Status = (count I32 = 0 : Ready)\nvalue = Status::Ready\n",
+        "Status = (: Ready = (count I32 = 0))\nvalue = Status::Ready\n",
+        "Status = (count I32 : Ready)\nvalue = Status::Ready\n",
+        "Status = (count I32 = 0 : Ready)\nvalue Status = ::Ready\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0029",
+            Some("invalid_choice_variant.variant_missing_parentheses"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("Ready", 1).span_in(source))
+        );
+    }
+
+    let missing_field =
+        parse_single_file_ast_diagnostic("Status = (count I32 : Ready)\nvalue = Status::Ready()\n");
+    assert_ast_diagnostic(
+        &missing_field,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.missing_argument"),
+    );
+    let fieldless =
+        parse_single_file_ast_diagnostic("Direction = (: North)\nvalue = Direction::North()\n");
+    assert_ast_diagnostic(
+        &fieldless,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unit_variant_with_parentheses"),
+    );
+
+    parse_single_file_ast(
+        "Status = (count I32 = 0 : Ready, Done = (value I32 = 1))\n\
+         first = Status::Ready()\n\
+         second Status = ::Done()\n\
+         Direction = (: North)\n\
+         third = Direction::North\n",
     );
 }
 

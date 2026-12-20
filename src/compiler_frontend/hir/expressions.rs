@@ -35,8 +35,9 @@ pub enum HirVariantCarrier {
     Option,
 }
 
-/// Variant index used for `some` inside `HirVariantCarrier::Option`.
+/// Variant and payload field indices used for `some` inside `HirVariantCarrier::Option`.
 pub const OPTION_SOME_VARIANT_INDEX: usize = 1;
+pub const OPTION_SOME_FIELD_INDEX: usize = 0;
 
 /// One field inside a `VariantConstruct`.
 ///
@@ -199,16 +200,9 @@ pub enum HirExpressionKind {
         variant_index: usize,
         fields: HirVariantFieldRange,
     },
-    /// Extract a payload field from a variant-shaped value.
-    ///
-    /// WHY: match-arm capture bindings are materialized as local assignments from the
-    /// scrutinee. Using a dedicated HIR expression keeps backend lowering uniform and
-    /// preserves the carrier type for field-name resolution.
-    VariantPayloadGet {
-        carrier: HirVariantCarrier,
+    /// Extract the present value during option propagation. Choice captures use places.
+    OptionPayloadGet {
         source: HirValueId,
-        variant_index: usize,
-        field_index: usize,
     },
 
     // -------------------------

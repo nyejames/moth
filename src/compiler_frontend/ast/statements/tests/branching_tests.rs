@@ -17,8 +17,10 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, PatternValue, PatternValueKind, RelationalPatternOp,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data::InvalidValueReceiverView, choices_control_flow::InvalidMatchPatternView,
-    names_declarations::DuplicateDeclarationView, token_lexical::CommonSyntaxMistakeView,
+    calls_data::InvalidValueReceiverView,
+    choices_control_flow::{InvalidChoiceVariantView, InvalidMatchPatternView},
+    names_declarations::DuplicateDeclarationView,
+    token_lexical::CommonSyntaxMistakeView,
     types_borrows_targets::TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::{
@@ -32,8 +34,8 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
 };
 use crate::compiler_frontend::tests::parse_support::{
     LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
-    ast_error_primary_span, first_ast_error_view, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    ast_error_primary_span, ast_first_error_rendered_message, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -862,7 +864,6 @@ fn guarded_choice_arms_warn_only_after_unguarded_coverage() {
 #[test]
 fn pending_choice_coverage_only_tracks_unguarded_variants() {
     let pattern = DeferredArmPattern::PendingChoice(PendingChoicePattern {
-        nominal_path: PathId::ROOT,
         tag: Some(0),
         captures: vec![],
         span: None,
@@ -1388,6 +1389,129 @@ fn relational_patterns_without_default_are_not_exhaustive() {
         Some("non_exhaustive_match.missing_else_arm"),
     );
     assert!(diagnostic.string_ids().is_empty());
+}
+
+#[test]
+fn contextual_choice_constructor_diagnostics_keep_authored_spelling() {
+    for (construction, reason) in [
+        (
+            "::Empty()",
+            "invalid_choice_variant.unit_variant_with_parentheses",
+        ),
+        (
+            "::Ready",
+            "invalid_choice_variant.variant_missing_parentheses",
+        ),
+        ("::Ready()", "invalid_call_shape.missing_argument"),
+    ] {
+        let source = format!(
+            "Envelope = (state = (: Empty, Ready = (count I32)))\nitem = Envelope(state = {construction})\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let code = if construction == "::Ready()" {
+            "MOTH-RULE-0054"
+        } else {
+            "MOTH-RULE-0029"
+        };
+        assert_ast_diagnostic(&failure, code, Some(reason));
+        let message = ast_first_error_rendered_message(&failure);
+        let variant = if construction == "::Empty()" {
+            "::Empty"
+        } else {
+            "::Ready"
+        };
+        assert!(message.contains(variant), "{construction}: {message}");
+        assert!(!message.contains("state::"), "{construction}: {message}");
+        assert!(!message.contains("<choice>"), "{construction}: {message}");
+    }
+}
+
+#[test]
+fn hidden_choice_diagnostics_never_publish_a_member_as_a_qualifier() {
+    for source in [
+        "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state {\n    case Readi: io.line(\"bad\")\n    else:\n}\n",
+        "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state is Readi { io.line(\"bad\") }\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0049",
+            Some("invalid_match_pattern.unknown_variant"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidMatchPatternView>()
+            .expect("match facts");
+        assert_eq!(facts.scrutinee_name, None, "{source}");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("Readi").span_in(source))
+        );
+    }
+
+    let source = "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Readi)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unknown_variant"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidChoiceVariantView>()
+        .expect("choice facts");
+    assert_eq!(facts.choice_name, None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("Readi").span_in(source))
+    );
+}
+
+#[test]
+fn custom_patterns_reject_hidden_qualifiers_and_invalid_captures() {
+    for (source, reason, token) in [
+        (
+            "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state {\n    case state::Ready: io.line(\"ready\")\n    else:\n}\n",
+            "invalid_match_pattern.qualifier_does_not_match_scrutinee",
+            LayoutSite::nth("state", 3),
+        ),
+        (
+            "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state is state::Ready { io.line(\"ready\") }\n",
+            "invalid_match_pattern.qualifier_does_not_match_scrutinee",
+            LayoutSite::nth("state", 3),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x = local| { io.line(\"bad\") }\n",
+            "invalid_match_pattern.capture_assignment",
+            LayoutSite::nth("=", 2),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x y| { io.line(\"bad\") }\n",
+            "invalid_match_pattern.custom_capture_continuation",
+            LayoutSite::nth("y", 1),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x { io.line(\"bad\") }\n",
+            "invalid_match_pattern.custom_capture_continuation",
+            LayoutSite::first("{"),
+        ),
+        (
+            "Event = (: Ready = (message String))\ne = Event::Ready(\"ok\")\nif e is Ready |message(inner)| { io.line(\"bad\") }\n",
+            "deferred_feature.nested_payload_pattern",
+            LayoutSite::nth("(", 3),
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let code = if reason == "deferred_feature.nested_payload_pattern" {
+            "MOTH-DEFERRED-0001"
+        } else {
+            "MOTH-RULE-0049"
+        };
+        let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(token.span_in(source)),
+            "{source}"
+        );
+    }
 }
 
 #[test]

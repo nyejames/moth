@@ -1319,7 +1319,7 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::VariantPayloadGet { .. } => {}
+            | HirExpressionKind::OptionPayloadGet { .. } => {}
         }
 
         self.hir.expressions.push_child_values_in_source_order(

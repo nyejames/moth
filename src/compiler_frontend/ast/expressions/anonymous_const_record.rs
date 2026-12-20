@@ -159,13 +159,16 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
             )
         })?
     } else {
-        let id = types.register_literal_type(CustomTypeDefinition {
-            id: NominalTypeId(0),
-            path,
-            generic_parameters: None,
-            fields: definitions.into_boxed_slice(),
-            variants: Box::new([]),
-        });
+        let id = types.register_literal_type(
+            CustomTypeDefinition {
+                id: NominalTypeId(0),
+                path,
+                generic_parameters: None,
+                fields: definitions.into_boxed_slice(),
+                variants: Box::new([]),
+            },
+            record_span,
+        );
         let owner = match context
             .file_value_resolution
             .as_ref()

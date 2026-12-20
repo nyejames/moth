@@ -805,7 +805,187 @@ fn imported_ordered_members_charge_the_consumer_attempt() {
     };
     successful_compilation_value(compile(4, "@data items\n"));
     successful_compilation_value(compile(64, "@data marker\n"));
-    assert_ordered_const_memory_exhaustion(compile(64, "@data items\n"), "0 MiB");
+    let result = compile(64, "@data items\n");
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported constant must exhaust the consumer budget in the diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb")
+                && line.contains("@entry.moth|1:")
+                && line.contains("Compile-time evaluation exhausted")
+                && !line.contains("Const function execution")),
+        "the consumer import owns the budget refusal: {diagnostics:?}"
+    );
+
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@relay items\n"),
+            ("src/relay/@mod.moth", "$export\n@data items\n"),
+            ("src/relay/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("re-export projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb")
+                && line.contains("relay/@mod.moth|2:")),
+        "the re-exporting consumer owns the refusal: {diagnostics:?}"
+    );
+
+    let result = compile_with_ordered_limits(
+        &[
+            (
+                "src/@entry.moth",
+                "@data as data\ncount = data.items.length()\n",
+            ),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("namespace projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the namespace import owns the refusal: {diagnostics:?}"
+    );
+
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "value #= @data items\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("qualified projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the qualified reference owns the refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn shared_const_helpers_use_the_same_variant_default() {
+    let provider = "row #[I32] = [1, 2, 3, 4]\n\
+         Choice = (:Ready = (values [I32] = [loop 0 to 64 |i|:[row]]),)\n\
+         first #{ -> I32:\n    value = Choice::Ready()\n    if value {\n        case Ready |values|: return values.length()\n    }\n}\n\
+         second #{ -> I32:\n    value = Choice::Ready()\n    if value {\n        case Ready |values|: return values.length()\n    }\n}\n\
+         $export\nanswer #{ -> I32:\n    return first() + second()\n}\n";
+    let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
+        (
+            "src/@entry.moth",
+            "@data answer\nresult #= answer()\n[:[result]]\n",
+        ),
+        ("src/data/@mod.moth", provider),
+    ]));
+    assert_entry_folded_output(&compiled, "512");
+}
+
+#[test]
+fn imported_const_closure_budget_refusal_points_to_consumer_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\ncount #{ -> I32:\n    return items.length()\n}\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data count\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported const closure must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the const-function import owns the closure refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_const_receiver_budget_refusal_points_to_type_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\nParcel = (size I32)\nread #{this Parcel -> I32:\n    return items.length()\n}\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data Parcel\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported const receiver closure must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the receiver's type import owns the closure refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_nested_default_budget_refusal_points_to_consumer_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nInner = (values [I32] = [loop 0 to 64 |i|:[row]])\n$export\nOuter = (inner Inner)\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data Outer\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported nested default must exhaust the consumer budget in the diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the import that reaches the nested default owns the refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn retained_trait_default_budget_refusal_points_to_its_provider() {
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nHeavy = (values [I32] = [loop 0 to 64 |i|:[row]])\n\
+                  $export\nREAD_HEAVY = { read {This -> Heavy} }\n$export\nmarker #I32 = 1\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@small Small\n@data marker\n"),
+            ("src/small/@mod.moth", "$export\nSmall = ()\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("a retained trait result must project the default in the consumer");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|2:")),
+        "{diagnostics:?}"
+    );
 }
 
 fn compile_ordered_members_with_memory_limits(

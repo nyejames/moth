@@ -1323,6 +1323,102 @@ fn synthetic_single_file_distinguishes_anonymous_constants_in_private_helpers() 
 }
 
 #[test]
+fn imported_choice_patterns_compare_nominal_identity_and_render_authored_names() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = |source: &str| {
+        let fixture = EntryFixture::new(source, true);
+        let root = fixture.directory.path().join("src");
+        fs::create_dir_all(root.join("facade/provider")).expect("create facade and provider");
+        fs::write(
+            root.join("facade/provider/@mod.moth"),
+            "$export\nStatus = (: Empty, Ready = (count I32))\n",
+        )
+        .expect("write provider");
+        fs::write(root.join("facade/@mod.moth"), "$export\n@provider Status\n")
+            .expect("write re-export");
+        fs::create_dir(root.join("provider")).expect("create direct provider");
+        fs::write(root.join("provider/@mod.moth"),
+        "$export\nStatus = (: Empty, Ready = (count I32))\n$export\nBox type T = (: Full = (value T))\n").expect("write direct provider");
+        fixture
+    };
+    let fixture = project(
+        "@provider Status as Direct\n@facade Status as Renamed\n@provider Box as Crate\n\
+         direct = Direct::Ready(7)\nrenamed = Renamed::Empty\n\
+         if direct is Direct::Ready |count| { assert(count is 7) }\n\
+         if renamed is Renamed::Empty { assert(true) }\n\
+         if direct {\n    case Direct::Ready |count|: assert(count is 7)\n    else: assert(false)\n}\n\
+         if renamed {\n    case Renamed::Empty: assert(true)\n    else: assert(false)\n}\n\
+         generic = Crate::Full(7)\n\
+         if generic is Crate::Full |value| { assert(value is 7) }\n\
+         if generic {\n    case Crate::Full |value|: assert(value is 7)\n}\n",
+    );
+    let mut surface = BuilderSurface::with_mandatory_core();
+    expect_success_with_warnings(fixture.try_frontend_with_surface(&mut surface));
+
+    // Both providers define Status::Ready. Only nominal identity distinguishes them.
+    let wrong = project(
+        "@provider Status as Direct\n@facade Status as Renamed\n\
+        direct = Direct::Ready(7)\nif direct {\n    case Renamed::Ready: assert(false)\n    else: assert(true)\n}\n",
+    );
+    let reports = expect_diagnosed(
+        wrong.try_frontend_with_surface(&mut BuilderSurface::with_mandatory_core()),
+    );
+    let (report, diagnostic) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| {
+            view.reason_key() == Some("invalid_match_pattern.qualifier_does_not_match_scrutinee")
+        })
+        .expect("a qualifier from another provider is not the subject type");
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .unwrap();
+    assert_eq!(position.start, LinePosition { line: 4, column: 9 });
+    assert_eq!(
+        position.end,
+        LinePosition {
+            line: 4,
+            column: 16
+        }
+    );
+
+    for (source, reason, spelling) in [
+        (
+            "v = Renamed::Empty()\n",
+            "invalid_choice_variant.unit_variant_with_parentheses",
+            "Renamed::Empty",
+        ),
+        (
+            "v = Renamed::Ready\n",
+            "invalid_choice_variant.variant_missing_parentheses",
+            "Renamed::Ready",
+        ),
+        (
+            "v = Renamed::Ready()\n",
+            "invalid_call_shape.missing_argument",
+            "Renamed::Ready",
+        ),
+        (
+            "v = Renamed::Empty\nif v {\n    case Readi: assert(false)\n    else:\n}\n",
+            "invalid_match_pattern.unknown_variant",
+            "Renamed::Readi",
+        ),
+    ] {
+        let fixture = project(&format!("@facade Status as Renamed\n{source}"));
+        let mut surface = BuilderSurface::with_mandatory_core();
+        let reports = expect_diagnosed(fixture.try_frontend_with_surface(&mut surface));
+        assert!(
+            reports
+                .iter_severity(DiagnosticSeverity::Error)
+                .any(|(_, diagnostic)| diagnostic.reason_key() == Some(reason)),
+            "{source}"
+        );
+        let rendered = format_terse_diagnostic_reports(&reports).join("\n");
+        assert!(rendered.contains(spelling), "{source}: {rendered}");
+        assert!(!rendered.contains("<imported>"), "{source}: {rendered}");
+    }
+}
+
+#[test]
 fn exported_provider_alias_names_only_its_exact_generic_specialisation() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for (argument, should_succeed) in [("String", true), ("I32", false)] {

@@ -10,12 +10,8 @@ use super::nominal_blueprints::{
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::semantic_closure::{StableLocalAlias, StableLocalConstant};
 use super::visibility::StableFileVisibility;
-use crate::compiler_frontend::ast::const_values::store::{
-    ConstValueId, ConstValueStore, ConstValueStoreError,
-};
-use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
-    FoldedValueMaterialiser, materialize_folded_value,
-};
+use crate::compiler_frontend::ast::const_values::store::{ConstValueStore, ConstValueStoreError};
+use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::FoldedValueMaterialiser;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     FileValueResolutionServices, Stage0ResolutionFacts,
 };
@@ -479,25 +475,8 @@ pub(super) struct GeneratedValueMaterialisationServices<'a> {
         &'a Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     pub(super) module_resources: Rc<RefCell<ModuleResourceTable>>,
     pub(super) const_values: &'a mut ConstValueStore,
-}
-
-/// Rebuild a generated default or provider-private constant using the ordinary folded decoder.
-pub(super) fn import_canonical_folded_value(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    folded: &PublicFoldedValue,
-    expected_type_id: TypeId,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    materialize_folded_value(
-        materialiser,
-        folded,
-        expected_type_id,
-        const_values,
-        string_table,
-        span,
-    )
+    pub(super) budget_span: Option<SourceSpan>,
+    pub(super) budget_owner: Option<FrozenIdentityHandle>,
 }
 
 pub(super) fn const_store_error_into_prepared_failure(

@@ -228,7 +228,6 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                 arms: vec![
                     MatchArm {
                         pattern: MatchPattern::Custom {
-                            nominal_path: status_path,
                             tag: Some(0),
                             captures: vec![],
                             span: None,
@@ -241,7 +240,6 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                     },
                     MatchArm {
                         pattern: MatchPattern::Custom {
-                            nominal_path: status_path,
                             tag: Some(1),
                             captures: vec![],
                             span: None,
@@ -1343,7 +1341,6 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
             arms: vec![
                 MatchArm {
                     pattern: MatchPattern::Custom {
-                        nominal_path: status_path,
                         tag: Some(0),
                         captures: vec![],
                         span: None,
@@ -1353,7 +1350,6 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
                 },
                 MatchArm {
                     pattern: MatchPattern::Custom {
-                        nominal_path: status_path,
                         tag: Some(1),
                         captures: vec![],
                         span: None,

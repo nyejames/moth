@@ -280,7 +280,7 @@ pub(crate) fn lower_expression(
         // variant payload expressions (`StructRangeVariantPayloadExpressions`) before lowering.
         HirExpressionKind::StructConstruct { .. }
         | HirExpressionKind::Range { .. }
-        | HirExpressionKind::VariantPayloadGet { .. } => crate::compiler_bug!(
+        | HirExpressionKind::OptionPayloadGet { .. } => crate::compiler_bug!(
             CompilerStage::BackendLowering,
             "Wasm lowering does not yet support this HIR expression"
         ),

@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallDiagnosticName, CallValidationError, ExpectedParameterType, ParameterExpectation,
 };
-use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
+use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorFieldViews;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, OwnedExpr,
 };
@@ -133,7 +133,8 @@ impl GenericNominalConstructorSeed {
 
 pub(crate) struct GenericNominalConstructorInput<'a> {
     pub context: GenericNominalConstructorContext<'a>,
-    pub constructor_fields: &'a [ConstructorField],
+    pub declared_type_id: TypeId,
+    pub variant: Option<usize>,
     pub raw_args: &'a [CallArgument<OwnedExpr>],
     pub expression_builder: &'a AstExpressionBuilder,
 }
@@ -189,6 +190,7 @@ pub(crate) fn infer_generic_nominal_constructor(
     // Constructor-argument evidence extends the context-derived partial bindings.
     collect_constructor_argument_bindings(
         &input,
+        context,
         type_interner.environment(),
         &mut bindings,
         &mut evidence_locations,
@@ -420,12 +422,19 @@ fn collect_expected_type_bindings(
 /// (e.g. a parameter that only appears in a field whose type is not fixed by the context).
 fn collect_constructor_argument_bindings(
     input: &GenericNominalConstructorInput<'_>,
+    context: &ScopeContext,
     type_environment: &TypeEnvironment,
     bindings: &mut GenericTypeBindings,
     evidence_locations: &mut NominalBindingEvidenceLocations,
     string_table: &mut StringTable,
 ) -> Result<(), CallValidationError> {
-    let fields = input.constructor_fields;
+    let fields = ConstructorFieldViews::new(
+        context,
+        type_environment,
+        *input.context.nominal_path,
+        input.declared_type_id,
+        input.variant,
+    );
     let raw_args = input.raw_args;
 
     let resolved_slots = order_call_argument_refs_by_retained_slot(raw_args, fields.len(), 0)?;

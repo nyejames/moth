@@ -6,10 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Hidden nominal qualifier accepted by pattern matching
-
-- `ast/statements/match_patterns/choice.rs` accepts the final component of a hidden declaration path as a type name. For `Envelope = (state = (: Ready, Busy))`, a match on `item.state` accepts `case state::Ready:` without a visible declaration. Resolve explicit qualifiers by visible nominal identity, not spelling; preserve bare tags and dependency renames. Static trace from `3ac3178138`; check predicate and deferred consumers too.
-
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.

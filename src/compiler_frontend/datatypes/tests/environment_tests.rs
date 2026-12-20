@@ -7,7 +7,7 @@ use crate::compiler_frontend::datatypes::definitions::{
 };
 use crate::compiler_frontend::datatypes::display::display_type;
 use crate::compiler_frontend::datatypes::environment::{
-    TypeEnvironment, TypeEnvironmentRemapCache,
+    CopyRestriction, TypeEnvironment, TypeEnvironmentRemapCache,
 };
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
 use crate::compiler_frontend::datatypes::ids::{
@@ -1250,9 +1250,12 @@ fn copy_eligibility_checks_inactive_payloads_and_nested_containers() {
         ]
         .into_boxed_slice(),
     });
-    assert!(env.supports_explicit_copy(scalar));
+    assert_eq!(env.check_explicit_copy(scalar), Ok(()));
     for ineligible in [opaque, nested, callback, response] {
-        assert!(!env.supports_explicit_copy(ineligible));
+        assert_eq!(
+            env.check_explicit_copy(ineligible),
+            Err(CopyRestriction::NonCopyableType)
+        );
     }
 }
 
@@ -1308,9 +1311,15 @@ fn copy_eligibility_checks_substituted_inactive_generic_payload() {
     );
     let ineligible = env.intern_generic_instance(nominal, Box::new([callback]));
 
-    assert!(!env.supports_explicit_copy(symbolic));
-    assert!(env.supports_explicit_copy(eligible));
-    assert!(!env.supports_explicit_copy(ineligible));
+    assert_eq!(
+        env.check_explicit_copy(symbolic),
+        Err(CopyRestriction::MissingCopyGuarantee)
+    );
+    assert_eq!(env.check_explicit_copy(eligible), Ok(()));
+    assert_eq!(
+        env.check_explicit_copy(ineligible),
+        Err(CopyRestriction::NonCopyableType)
+    );
 }
 
 #[test]

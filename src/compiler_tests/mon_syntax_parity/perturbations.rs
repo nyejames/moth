@@ -884,13 +884,13 @@ fn choice_head_gap(trivia: TriviaClass) -> super::support::ParityFixture {
     )]);
     let (source, mon) = match trivia.source_line_break {
         None => (SourceExpectation::Accept, MonExpectation::Accept(expected)),
-        Some(line_break) => (
+        Some(_) => (
             SourceExpectation::Reject {
                 code: "MOTH-RULE-0029",
                 reason: SourceReason::InvalidChoiceVariant(
-                    InvalidChoiceVariantReason::PayloadVariantMissingArguments,
+                    InvalidChoiceVariantReason::VariantMissingParentheses,
                 ),
-                site: in_literal(&literal, line_break, 1),
+                site: in_literal(&literal, "Pair", 1),
             },
             MonExpectation::Reject {
                 code: MonErrorCode::MissingComma,

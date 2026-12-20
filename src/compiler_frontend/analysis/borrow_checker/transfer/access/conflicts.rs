@@ -463,9 +463,8 @@ fn validate_access_in_scope<const SCOPED: bool>(
     Ok(())
 }
 
-/// A selected discriminant remains observed throughout the guard, even when neither outcome
-/// subsequently reads it. Resolve against the current physical alias graph so sibling storage
-/// remains available and writes through a different alias still conflict.
+/// A guard protects its selected projections even when no tag was tested. Check the current
+/// alias graph so unrelated siblings stay writable and replacement through an alias conflicts.
 fn validate_guard_selections(
     check: &AccessCheckContext<'_, '_>,
     access: &AccessFootprint,
