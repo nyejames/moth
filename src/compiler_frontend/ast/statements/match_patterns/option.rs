@@ -195,7 +195,7 @@ pub(crate) fn parse_option_capture_binding(
 /// WHY: literal patterns are scalar literals whose type must match the inner type, and every
 ///      scalar supports runtime equality, so a failing equality check is a compiler invariant.
 /// MUST NOT: accept any other variant; the non-choice parser returns only these two for options.
-fn wrap_option_present_value(
+pub(in crate::compiler_frontend::ast::statements) fn wrap_option_present_value(
     pattern: MatchPattern,
     inner_type_id: TypeId,
     type_environment: &TypeEnvironment,

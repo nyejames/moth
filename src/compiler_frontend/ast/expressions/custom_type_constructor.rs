@@ -796,12 +796,9 @@ pub(crate) fn complete_deferred_custom_call<
     S: DeferredExpressionCompletion<'env> + ?Sized,
 >(
     deferred: DeferredCustomCall,
+    arguments: Vec<CallArgument<OwnedExpr>>,
     session: &mut S,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    let mut arguments = Vec::with_capacity(deferred.arguments.len());
-    for argument in deferred.arguments {
-        arguments.push(session.complete_call_argument(argument)?);
-    }
     let DeferredExpressionServices {
         context,
         type_interner,

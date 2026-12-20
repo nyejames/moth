@@ -36,12 +36,13 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
     prepare_control_flow_render_units,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    CapacityProofMode, ClaimedTemplateOperand, ConstructionOutput, ContributionEvidence,
-    NumericTemplateIntakeSiteId, RuntimeTemplateReason, TemplateConstructionContext,
-    TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, TemplateReceivingEvidence, TemplateTirPhase, TirView,
-    WrapperApplicationInputs, apply_head_receiver, named_insert_head_target,
-    prepare_tir_view_with_source_scope, prove_fixed_template_capacity, resolve_construction_output,
+    CapacityProofMode, ClaimedTemplateOperand, ConstructionContribution, ConstructionOutput,
+    ContributionEvidence, NumericTemplateIntakeSiteId, RuntimeTemplateReason,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplatePreparation,
+    TemplatePreparationMode, TemplatePreparationOutcome, TemplateReceivingEvidence,
+    TemplateTirPhase, TemplateTirReference, TirView, WrapperApplicationInputs, apply_head_receiver,
+    named_insert_head_target, prepare_tir_view_with_source_scope, prove_fixed_template_capacity,
+    resolve_construction_output,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -78,7 +79,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -286,6 +287,50 @@ struct TemplateReplayDraft {
     finish: TemplateFinish,
     intakes: Vec<ReplayOperand>,
     retained_positions: Vec<TemplateIrNodeId>,
+}
+
+/// A selected receiver and its intake remain owned by replay while a required
+/// declaration completes. The replay cell stays Resolving until publication.
+pub(crate) struct TemplateReplayFrame {
+    finish: TemplateFinish,
+    intakes: Vec<ReplayOperand>,
+    retained_positions: Vec<TemplateIrNodeId>,
+    output: Option<ConstructionOutput>,
+    pending_payload: bool,
+    pending_receiver: Option<(usize, SourceSpanCover)>,
+    inference: Option<(usize, NumericTemplateIntakeSiteId)>,
+    inference_complete: bool,
+    contribution: Option<ReplayContributionFrame>,
+    finalizing: bool,
+}
+
+pub(crate) struct TemplateFinishFrame {
+    scope: Option<ScopeContext<()>>,
+    end_position: Option<usize>,
+    build_state: TemplateBuildState,
+    construction_span: Option<SourceSpan>,
+    control_flow_validation: TemplateControlFlowValidationMode,
+    preparation_mode: TemplatePreparationMode,
+    structural_child: bool,
+    is_insert_carrier: bool,
+    is_application: bool,
+    tir_reference: TemplateTirReference,
+}
+
+pub(crate) struct TemplateTypedReplayFrame {
+    template: Template,
+    positions: Vec<TemplateIrNodeId>,
+}
+
+struct ReplayContributionFrame {
+    intakes: std::iter::Peekable<std::vec::IntoIter<ReplayOperand>>,
+    entries: std::iter::Enumerate<std::vec::IntoIter<ConstructionContribution>>,
+    current: (
+        usize,
+        ConstructionContribution,
+        NumericTemplateIntakeSiteId,
+        bool,
+    ),
 }
 
 #[derive(Debug)]
@@ -587,6 +632,24 @@ impl Template {
         const_values: &mut ConstValueStore,
         construction: NestedTemplateConstruction<'_>,
     ) -> Result<NestedTemplate, TemplateError> {
+        if let Some(DirectiveFrame::TemplateFinish(frame)) =
+            context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::TemplateFinish(_)))
+        {
+            token_stream
+                .set_position(frame.end_position.ok_or_else(DirectiveFrame::wrong_owner)?)?;
+            return resume_template_finish(
+                *frame,
+                DeferredExpressionServices {
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table: construction.tables.string_table,
+                    path_fork: construction.tables.path_fork,
+                },
+            )
+            .map(NestedTemplate::Prepared);
+        }
         let NestedTemplateConstruction {
             parse_options,
             tables,
@@ -1221,6 +1284,15 @@ impl Template {
             },
         )
         .map(NestedTemplate::Prepared)
+        .map_err(|error| match error {
+            TemplateError::DirectiveOperand(mut wait) => {
+                if let Some(DirectiveFrame::TemplateFinish(frame)) = wait.frames.last_mut() {
+                    frame.end_position = Some(token_stream.position());
+                }
+                TemplateError::DirectiveOperand(wait)
+            }
+            error => error,
+        })
     }
 }
 impl DeferredTemplateConstruction {
@@ -1278,11 +1350,77 @@ pub(crate) fn complete_deferred_template<'env>(
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let DeferredTemplateConstruction { shape, replay, .. } = deferred;
     let shape = *shape;
-    let TemplateReplayDraft {
+    if let Some(DirectiveFrame::TemplateTypedReplay(frame)) = session
+        .session_services()
+        .context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::TemplateTypedReplay(_)))
+    {
+        if !matches!(&*replay.borrow(), TemplateReplay::Resolving) {
+            return Err(invalid_template_replay(
+                "a typed replay resumed outside its owner",
+            ));
+        }
+        return complete_typed_replay(deferred, *frame, value_mode, session);
+    }
+    let resumed = session
+        .session_services()
+        .context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::TemplateReplay(_)));
+    if resumed.is_some() && !matches!(&*replay.borrow(), TemplateReplay::Resolving) {
+        return Err(invalid_template_replay(
+            "a template replay resumed outside its owner",
+        ));
+    }
+    let resumed = match resumed {
+        Some(DirectiveFrame::TemplateReplay(frame)) if frame.finalizing => {
+            if let Err(error) = session.resolve_template_intake_positions(&frame.retained_positions)
+            {
+                if let ExpressionParseError::DirectiveOperand(mut wait) = error {
+                    wait.frames.push(DirectiveFrame::TemplateReplay(frame));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                return Err(error);
+            }
+            let output = frame
+                .output
+                .ok_or_else(|| invalid_template_replay("a finishing replay lost its receiver"))?;
+            let value = finish_replay_after_intakes(frame.finish, output, value_mode, session)?;
+            *replay.borrow_mut() = TemplateReplay::Complete(value.id());
+            return Ok(value);
+        }
+        other => other,
+    };
+    let (
         mut finish,
         mut intakes,
         retained_positions,
-    } = {
+        saved,
+        inference,
+        inference_complete,
+        contribution,
+    ) = if let Some(DirectiveFrame::TemplateReplay(frame)) = resumed {
+        let TemplateReplayFrame {
+            finish,
+            intakes,
+            retained_positions,
+            output,
+            pending_payload,
+            pending_receiver,
+            inference,
+            inference_complete,
+            contribution,
+            finalizing: _,
+        } = *frame;
+        (
+            finish,
+            intakes,
+            retained_positions,
+            Some((output, pending_payload, pending_receiver)),
+            inference,
+            inference_complete,
+            contribution,
+        )
+    } else {
         let mut replay = replay.borrow_mut();
         if let TemplateReplay::Complete(value) = *replay {
             return Ok(session.session_services().expression_builder.own(value));
@@ -1290,33 +1428,27 @@ pub(crate) fn complete_deferred_template<'env>(
         let work = std::mem::replace(&mut *replay, TemplateReplay::Resolving);
         drop(replay);
         match work {
-            TemplateReplay::Pending(draft) => *draft,
+            TemplateReplay::Pending(draft) => {
+                let TemplateReplayDraft {
+                    finish,
+                    intakes,
+                    retained_positions,
+                } = *draft;
+                (finish, intakes, retained_positions, None, None, false, None)
+            }
             TemplateReplay::Typed {
                 template,
                 positions,
             } => {
-                session.resolve_template_intake_positions(&positions)?;
-                let services = session.session_services();
-                let output = services
-                    .context
-                    .template_ir_store
-                    .borrow()
-                    .get_template(template.tir_reference.root)
-                    .ok_or_else(|| {
-                        invalid_template_replay("a typed template lost its composed root")
-                    })?
-                    .output;
-                // Typed replay admits only closed, ordinary template roots.
-                let value = finish_replayed_template(
-                    template,
-                    None,
-                    output,
-                    output.is_ordered(),
+                return complete_typed_replay(
+                    deferred,
+                    TemplateTypedReplayFrame {
+                        template,
+                        positions,
+                    },
                     value_mode,
-                    services,
-                )?;
-                *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
-                return Ok(value);
+                    session,
+                );
             }
             TemplateReplay::Structural(_) => {
                 return Err(invalid_template_replay(
@@ -1331,26 +1463,38 @@ pub(crate) fn complete_deferred_template<'env>(
         }
     };
     let construction = &mut finish.construction_context;
-    let pending_payload = construction.pending_payload_shape().is_some();
-    let pending_receiver = construction.pending_receiver().map(|(index, _)| {
-        // pending_receiver reads this same head's boundary.
-        let head = construction.head_receiver.take().unwrap_or_else(|| {
-            crate::compiler_bug!(
-                CompilerStage::AstConstruction,
-                "pending receiver has no head"
-            )
-        });
-        (index, head.span)
+    let pending_payload = saved
+        .map(|(_, pending_payload, _)| pending_payload)
+        .unwrap_or_else(|| construction.pending_payload_shape().is_some());
+    let pending_receiver = saved.map(|(_, _, receiver)| receiver).unwrap_or_else(|| {
+        construction.pending_receiver().map(|(index, _)| {
+            // pending_receiver reads this same head's boundary.
+            let head = construction.head_receiver.take().unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "pending receiver has no head"
+                )
+            });
+            (index, head.span)
+        })
     });
     let mut retained_failure = None;
-    for operand in &mut intakes {
+    let selected = saved.and_then(|(output, _, _)| output);
+    for operand in intakes
+        .iter_mut()
+        .filter(|_| selected.is_none() && !inference_complete)
+    {
         if pending_payload {
             break;
         }
         let index = operand.index;
         let entry = &mut construction.contributions[index];
         let receiver = pending_receiver.filter(|(boundary, _)| index == *boundary);
+        if inference.is_some_and(|(waiting, _)| index < waiting) {
+            continue;
+        }
         if receiver.is_none()
+            && !inference.is_some_and(|(waiting, _)| index == waiting)
             && !matches!(
                 entry.evidence,
                 ContributionEvidence::Retained {
@@ -1362,22 +1506,51 @@ pub(crate) fn complete_deferred_template<'env>(
         {
             continue;
         }
-        let ReplayValue::Pending(intake) =
-            std::mem::replace(&mut operand.value, ReplayValue::Consumed)
-        else {
-            crate::compiler_bug!(
-                CompilerStage::AstConstruction,
-                "replay consumed an operand twice"
-            )
+        let (intake_site, result) =
+            if let Some((waiting, site)) = inference.filter(|(waiting, _)| *waiting == index) {
+                let _ = waiting;
+                (site, session.resume_template_operand())
+            } else {
+                let ReplayValue::Pending(intake) =
+                    std::mem::replace(&mut operand.value, ReplayValue::Consumed)
+                else {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "replay consumed an operand twice"
+                    )
+                };
+                let site = intake.site;
+                let result = session.resolve_template_operand(
+                    DeferredNumericExpression {
+                        span: entry.span,
+                        ..intake.expression
+                    },
+                    intake.policy,
+                );
+                (site, result)
+            };
+        let result = match result {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                    TemplateReplayFrame {
+                        finish,
+                        intakes,
+                        retained_positions,
+                        output: None,
+                        pending_payload,
+                        pending_receiver,
+                        inference: Some((index, intake_site)),
+                        inference_complete: false,
+                        contribution: None,
+                        finalizing: false,
+                    },
+                )));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            result => result,
         };
         if let Some((_, site)) = receiver {
-            let value = session.resolve_template_operand(
-                DeferredNumericExpression {
-                    span: entry.span,
-                    ..intake.expression
-                },
-                intake.policy,
-            )?;
+            let value = result?;
             let node = entry.node;
             let services = session.session_services();
             let expression = services.expression_builder.view_owned(value)?;
@@ -1401,7 +1574,7 @@ pub(crate) fn complete_deferred_template<'env>(
                     span: template.span,
                     owner: None,
                 });
-                store.install_completed_numeric_intake(intake.site, value.id(), None)?;
+                store.install_completed_numeric_intake(intake_site, value.id(), None)?;
                 store.install_child(node, &reference, false)?;
                 (output, declaration, schema)
             };
@@ -1411,27 +1584,19 @@ pub(crate) fn complete_deferred_template<'env>(
             })?;
             break;
         }
-        let value = session
-            .resolve_template_operand(
-                DeferredNumericExpression {
-                    span: entry.span,
-                    ..intake.expression
-                },
-                intake.policy,
-            )
-            .and_then(|value| {
-                let result_type = session
-                    .session_services()
-                    .expression_builder
-                    .view_owned(value)?
-                    .require_single(ValueReceiverContext::TemplateInterpolation)?;
-                Ok((result_type, value.id()))
-            });
+        let value = result.and_then(|value| {
+            let result_type = session
+                .session_services()
+                .expression_builder
+                .view_owned(value)?
+                .require_single(ValueReceiverContext::TemplateInterpolation)?;
+            Ok((result_type, value.id()))
+        });
         match value {
             Ok((result_type, value)) => {
                 entry.evidence = ContributionEvidence::Ready(result_type);
                 operand.value = ReplayValue::Ready {
-                    site: intake.site,
+                    site: intake_site,
                     value,
                 };
             }
@@ -1441,86 +1606,200 @@ pub(crate) fn complete_deferred_template<'env>(
             }
         }
     }
-    let output = select_inferred_output(
-        construction,
-        &mut session.session_services(),
-        retained_failure,
-    )?;
+    let output = match selected {
+        Some(output) => output,
+        None => match select_inferred_output(
+            construction,
+            &mut session.session_services(),
+            retained_failure,
+        ) {
+            Ok(output) => output,
+            Err(TemplateError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                    TemplateReplayFrame {
+                        finish,
+                        intakes,
+                        retained_positions,
+                        output: None,
+                        pending_payload,
+                        pending_receiver,
+                        inference: None,
+                        inference_complete: true,
+                        contribution: None,
+                        finalizing: false,
+                    },
+                )));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error.into()),
+        },
+    };
     // Numeric replay already owns the result. It cannot hand a second
     // structural continuation to a head that has finished parsing.
-    complete_declarations(construction, Some(output), &mut session.session_services())?;
-    let mut intakes = intakes.into_iter().peekable();
+    if contribution.is_none()
+        && let Err(error) =
+            complete_declarations(construction, Some(output), &mut session.session_services())
+    {
+        if let TemplateError::DirectiveOperand(mut wait) = error {
+            wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                TemplateReplayFrame {
+                    finish,
+                    intakes,
+                    retained_positions,
+                    output: Some(output),
+                    pending_payload,
+                    pending_receiver,
+                    inference: None,
+                    inference_complete: true,
+                    contribution: None,
+                    finalizing: false,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        return Err(error.into());
+    }
+    let (mut intakes, mut entries, mut resumed_operand) = match contribution {
+        Some(frame) => (frame.intakes, frame.entries, Some(frame.current)),
+        None => (
+            intakes.into_iter().peekable(),
+            std::mem::take(&mut construction.contributions)
+                .into_iter()
+                .enumerate(),
+            None,
+        ),
+    };
     let expected =
         output.interpolation_expected_type(session.session_services().type_interner.environment());
-    for (index, entry) in std::mem::take(&mut construction.contributions)
-        .into_iter()
-        .enumerate()
-    {
+    loop {
+        let resumed = resumed_operand.take();
+        let (index, entry) = match resumed {
+            Some((index, entry, _, _)) => (index, entry),
+            None => match entries.next() {
+                Some(entry) => entry,
+                None => break,
+            },
+        };
         if pending_receiver.is_some_and(|(boundary, _)| index == boundary) {
             intakes.next();
             continue;
         }
         hint_contribution(&entry, output, &mut session.session_services());
-        let replayed = match intakes.next_if(|operand| operand.index == index) {
-            Some(ReplayOperand {
-                value: ReplayValue::Ready { site, value },
-                structural_child,
-                ..
-            }) => Some((site, value, structural_child)),
-            Some(ReplayOperand {
-                value: ReplayValue::Pending(intake),
-                structural_child,
-                ..
-            }) => {
-                // A fill borrows the whole contract. An ordinary child can
-                // instead occupy one row of a nested ordered receiver.
-                if let Some(template) = deferred_operand(&intake.expression.items)
-                    && let TemplateReplay::Pending(child) = &mut *template.replay.borrow_mut()
-                    && child
-                        .finish
-                        .construction_context
-                        .pending_payload_shape()
-                        .is_some()
-                {
-                    let services = session.session_services();
-                    let environment = services.type_interner.environment_mut_for_derived_types();
-                    let child = &mut child.finish.construction_context;
-                    let target = if !child.is_slot_insert_head
-                        && let ConstructionOutput::Ordered { element_type, .. } = output
-                        && let Some(row) = super::tir::collection_receiver_output(
-                            ExpectedType::Known(element_type),
-                            environment,
-                        ) {
-                        row
-                    } else {
-                        output.unbounded(environment)
-                    };
-                    child.set_output(target);
-                }
-                let value = session.resolve_template_operand(
-                    DeferredNumericExpression {
-                        expected: if matches!(intake.expression.expected, ExpectedType::Infer)
-                            && matches!(
-                                entry.evidence,
-                                ContributionEvidence::Retained { weak: Some(_), .. }
-                            ) {
-                            expected
-                        } else {
-                            intake.expression.expected
+        let replayed = if let Some((_, _, site, structural_child)) = resumed {
+            let value = match session.resume_template_operand() {
+                Ok(value) => value,
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                        TemplateReplayFrame {
+                            finish,
+                            intakes: Vec::new(),
+                            retained_positions,
+                            output: Some(output),
+                            pending_payload,
+                            pending_receiver,
+                            inference: None,
+                            inference_complete: true,
+                            contribution: Some(ReplayContributionFrame {
+                                intakes,
+                                entries,
+                                current: (index, entry, site, structural_child),
+                            }),
+                            finalizing: false,
                         },
-                        span: entry.span,
-                        ..intake.expression
-                    },
-                    intake.policy,
-                )?;
-                Some((intake.site, value.id(), structural_child))
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            };
+            Some((site, value.id(), structural_child))
+        } else {
+            match intakes.next_if(|operand| operand.index == index) {
+                Some(ReplayOperand {
+                    value: ReplayValue::Ready { site, value },
+                    structural_child,
+                    ..
+                }) => Some((site, value, structural_child)),
+                Some(ReplayOperand {
+                    value: ReplayValue::Pending(intake),
+                    structural_child,
+                    ..
+                }) => {
+                    // A fill borrows the whole contract. An ordinary child can
+                    // instead occupy one row of a nested ordered receiver.
+                    if let Some(template) = deferred_operand(&intake.expression.items)
+                        && let TemplateReplay::Pending(child) = &mut *template.replay.borrow_mut()
+                        && child
+                            .finish
+                            .construction_context
+                            .pending_payload_shape()
+                            .is_some()
+                    {
+                        let services = session.session_services();
+                        let environment =
+                            services.type_interner.environment_mut_for_derived_types();
+                        let child = &mut child.finish.construction_context;
+                        let target = if !child.is_slot_insert_head
+                            && let ConstructionOutput::Ordered { element_type, .. } = output
+                            && let Some(row) = super::tir::collection_receiver_output(
+                                ExpectedType::Known(element_type),
+                                environment,
+                            ) {
+                            row
+                        } else {
+                            output.unbounded(environment)
+                        };
+                        child.set_output(target);
+                    }
+                    let value = session.resolve_template_operand(
+                        DeferredNumericExpression {
+                            expected: if matches!(intake.expression.expected, ExpectedType::Infer)
+                                && matches!(
+                                    entry.evidence,
+                                    ContributionEvidence::Retained { weak: Some(_), .. }
+                                ) {
+                                expected
+                            } else {
+                                intake.expression.expected
+                            },
+                            span: entry.span,
+                            ..intake.expression
+                        },
+                        intake.policy,
+                    );
+                    let value = match value {
+                        Ok(value) => value,
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                                TemplateReplayFrame {
+                                    finish,
+                                    intakes: Vec::new(),
+                                    retained_positions,
+                                    output: Some(output),
+                                    pending_payload,
+                                    pending_receiver,
+                                    inference: None,
+                                    inference_complete: true,
+                                    contribution: Some(ReplayContributionFrame {
+                                        intakes,
+                                        entries,
+                                        current: (index, entry, intake.site, structural_child),
+                                    }),
+                                    finalizing: false,
+                                },
+                            )));
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    Some((intake.site, value.id(), structural_child))
+                }
+                Some(_) => {
+                    return Err(invalid_template_replay(
+                        "receiver operand reached contribution replay",
+                    ));
+                }
+                None => None,
             }
-            Some(_) => {
-                return Err(invalid_template_replay(
-                    "receiver operand reached contribution replay",
-                ));
-            }
-            None => None,
         };
         complete_contribution(
             construction,
@@ -1546,7 +1825,71 @@ pub(crate) fn complete_deferred_template<'env>(
         );
     }
     prepare_template_finish(&finish, &mut session.session_services())?;
-    session.resolve_template_intake_positions(&retained_positions)?;
+    if let Err(error) = session.resolve_template_intake_positions(&retained_positions) {
+        if let ExpressionParseError::DirectiveOperand(mut wait) = error {
+            wait.frames.push(DirectiveFrame::TemplateReplay(Box::new(
+                TemplateReplayFrame {
+                    finish,
+                    intakes: Vec::new(),
+                    retained_positions,
+                    output: Some(output),
+                    pending_payload,
+                    pending_receiver,
+                    inference: None,
+                    inference_complete: true,
+                    contribution: None,
+                    finalizing: true,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        return Err(error);
+    }
+    let value = finish_replay_after_intakes(finish, output, value_mode, session)?;
+    *replay.borrow_mut() = TemplateReplay::Complete(value.id());
+    Ok(value)
+}
+
+fn complete_typed_replay<'env>(
+    deferred: &DeferredTemplateConstruction,
+    frame: TemplateTypedReplayFrame,
+    value_mode: ValueMode,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    if let Err(error) = session.resolve_template_intake_positions(&frame.positions) {
+        if let ExpressionParseError::DirectiveOperand(mut wait) = error {
+            wait.frames
+                .push(DirectiveFrame::TemplateTypedReplay(Box::new(frame)));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        return Err(error);
+    }
+    let services = session.session_services();
+    let output = services
+        .context
+        .template_ir_store
+        .borrow()
+        .get_template(frame.template.tir_reference.root)
+        .ok_or_else(|| invalid_template_replay("a typed template lost its composed root"))?
+        .output;
+    let value = finish_replayed_template(
+        frame.template,
+        None,
+        output,
+        output.is_ordered(),
+        value_mode,
+        services,
+    )?;
+    *deferred.replay.borrow_mut() = TemplateReplay::Complete(value.id());
+    Ok(value)
+}
+
+fn finish_replay_after_intakes<'env>(
+    finish: TemplateFinish,
+    output: ConstructionOutput,
+    value_mode: ValueMode,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
     // A closed ordered expression has the same value boundary as one that
     // never suspended. Structural children and open receivers still need their
     // TIR; finalisation of a retained expression can fold text, not collections.
@@ -1562,7 +1905,6 @@ pub(crate) fn complete_deferred_template<'env>(
         value_mode,
         session.session_services(),
     )?;
-    *replay.borrow_mut() = TemplateReplay::Complete(value.id());
     Ok(value)
 }
 
@@ -1648,7 +1990,7 @@ fn finish_prepared_template(
 ) -> PreparedTemplateConstructionResult {
     let TemplateFinish {
         mut construction_context,
-        mut build_state,
+        build_state,
         construction_span,
         control_flow_validation,
         preparation_mode,
@@ -1791,10 +2133,22 @@ fn finish_prepared_template(
     // before preparation reads the authoritative view. A const-required template expression
     // parsed inside another constant context joins that parent's domain and is deliberately
     // excluded; its positions stay with the enclosing scope instead of being drained here.
+    let mut frame = TemplateFinishFrame {
+        scope: None,
+        end_position: None,
+        build_state,
+        construction_span,
+        control_flow_validation,
+        preparation_mode,
+        structural_child,
+        is_insert_carrier,
+        is_application,
+        tir_reference,
+    };
     if matches!(preparation_mode, TemplatePreparationMode::ConstRequired)
         && complete_independent_body
     {
-        complete_numeric_body(
+        let result = complete_numeric_body(
             BodyDraft::new(),
             context,
             type_interner,
@@ -1802,8 +2156,95 @@ fn finish_prepared_template(
             const_values,
             string_table,
             path_fork,
-        )?;
+        );
+        if let Err(error) = result {
+            if let ExpressionParseError::DirectiveOperand(mut wait) = error {
+                frame.scope = Some(context.suspend());
+                wait.frames
+                    .push(DirectiveFrame::TemplateFinish(Box::new(frame)));
+                return Err(TemplateError::DirectiveOperand(wait));
+            }
+            return Err(error.into());
+        }
     }
+    finish_prepared_after_numeric(
+        frame,
+        DeferredExpressionServices {
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        },
+    )
+}
+
+fn resume_template_finish(
+    frame: TemplateFinishFrame,
+    services: DeferredExpressionServices<'_, '_>,
+) -> PreparedTemplateConstructionResult {
+    let context = frame
+        .scope
+        .as_ref()
+        .ok_or_else(DirectiveFrame::wrong_owner)?
+        .resume(services.context);
+    let result =
+        crate::compiler_frontend::ast::statements::numeric_body_completion::resume_numeric_body(
+            DeferredExpressionServices {
+                context: &context,
+                type_interner: &mut *services.type_interner,
+                expression_builder: &mut *services.expression_builder,
+                const_values: &mut *services.const_values,
+                string_table: &mut *services.string_table,
+                path_fork: &mut *services.path_fork,
+            },
+        );
+    if let Err(error) = result {
+        if let ExpressionParseError::DirectiveOperand(mut wait) = error {
+            wait.frames
+                .push(DirectiveFrame::TemplateFinish(Box::new(frame)));
+            return Err(TemplateError::DirectiveOperand(wait));
+        }
+        return Err(error.into());
+    }
+    finish_prepared_after_numeric(
+        frame,
+        DeferredExpressionServices {
+            context: &context,
+            type_interner: services.type_interner,
+            expression_builder: services.expression_builder,
+            const_values: services.const_values,
+            string_table: services.string_table,
+            path_fork: services.path_fork,
+        },
+    )
+}
+
+fn finish_prepared_after_numeric(
+    frame: TemplateFinishFrame,
+    services: DeferredExpressionServices<'_, '_>,
+) -> PreparedTemplateConstructionResult {
+    let TemplateFinishFrame {
+        scope: _,
+        end_position: _,
+        mut build_state,
+        construction_span,
+        control_flow_validation,
+        preparation_mode,
+        structural_child,
+        is_insert_carrier,
+        is_application,
+        tir_reference,
+    } = frame;
+    let DeferredExpressionServices {
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork: _,
+    } = services;
 
     // Preparation from the effective TirView of the final
     // reference (post-composition).

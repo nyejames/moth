@@ -132,6 +132,7 @@ struct DependencyTracker {
     ordered_dependencies: Option<FxHashMap<PathId, Vec<RequiredDependency>>>,
     temp_mark: FxHashSet<PathId>,
     visited: FxHashSet<PathId>,
+    reported_cycle_nodes: FxHashSet<PathId>,
     stack: Vec<PathId>,
     visit_count: usize,
 }
@@ -141,6 +142,7 @@ impl DependencyTracker {
             ordered_dependencies: None,
             temp_mark: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
             visited: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
+            reported_cycle_nodes: FxHashSet::default(),
             stack: Vec::with_capacity(capacity),
             visit_count: 0,
         }
@@ -599,7 +601,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());
 
         for path in graph.ordered_paths() {
-            if !tracker.visited.contains(path) {
+            if !tracker.visited.contains(path) && !tracker.reported_cycle_nodes.contains(path) {
                 let diagnostic_span = graph
                     .header_for_path(path)
                     .and_then(|header| header.name_span);
@@ -695,7 +697,7 @@ fn visit_node(
 
     if tracker.is_in_current_stack(&resolved_path) {
         // Preserve the established primary site: the declaration whose walk entered the cycle.
-        // The retained stack labels every participant in walk order; the re-entered declaration is
+        // The retained stack labels a bounded suffix in walk order; the re-entered declaration is
         // the primary site, so it is labelled once there rather than again in the chain.
         let mut diagnostic = project_config::circular_dependency(resolved_path, diagnostic_span);
         let Some(cycle_start) = tracker.stack.iter().position(|node| *node == resolved_path) else {
@@ -704,6 +706,11 @@ fn visit_node(
                 "dependency ordering re-entered a path that is missing from its own stack"
             );
         };
+        // Only the active cycle suffix belongs to this report. Ancestors may still lead
+        // to independent failures when visited from another root.
+        tracker
+            .reported_cycle_nodes
+            .extend(tracker.stack[cycle_start..].iter().copied());
         let mut labelled_spans = Vec::new();
         for node in tracker.stack[cycle_start..]
             .iter()
@@ -716,6 +723,9 @@ fn visit_node(
             if header.name_span == diagnostic_span || labelled_spans.contains(&header.name_span) {
                 continue;
             }
+            if labelled_spans.len() == project_config::MAX_CYCLE_PARTICIPANTS {
+                break;
+            }
             labelled_spans.push(header.name_span);
             diagnostic = diagnostic.with_label(
                 header.name_span,
@@ -723,6 +733,12 @@ fn visit_node(
             );
         }
         return Err(diagnostic);
+    }
+
+    // The module cannot be published after a cycle. Skip its reported participants
+    // during later recovery walks, while continuing to discover independent errors.
+    if tracker.reported_cycle_nodes.contains(&resolved_path) {
+        return Ok(());
     }
 
     if !tracker.visited.contains(&resolved_path) {

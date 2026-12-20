@@ -56,8 +56,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidAssignmentTargetReason, InvalidControlFlowStatementReason, InvalidMultiBindReason,
-    TypeMismatchContext,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason,
+    InvalidControlFlowStatementReason, InvalidMultiBindReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -370,6 +370,14 @@ fn validate_multi_bind_target_identifiers(
 
             context.get_reference(&target.name)
         };
+        if context.names_enclosing_initializer_local(target.name, existing.as_ref()) {
+            return Err(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                Some(target.name),
+                Some(target.name_span),
+            )
+            .into());
+        }
         if let Some(existing) = existing {
             if target.binding_mode.is_mutable() {
                 return Err(calls_data::invalid_multi_bind(

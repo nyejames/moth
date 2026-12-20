@@ -373,12 +373,12 @@ pub(crate) fn prepare_const_value_block(
         handler_bodies: Rc::new(FxHashMap::default()),
         donor_identity: None,
     };
-    validate_const_body_expressions(
-        &mut executable,
-        expressions,
-        references,
-        ConstBodyKind::Initializer,
-    )?;
+    let kind = if references.scope.is_const_body() {
+        ConstBodyKind::Function
+    } else {
+        ConstBodyKind::Initializer
+    };
+    validate_const_body_expressions(&mut executable, expressions, references, kind)?;
     Ok(executable)
 }
 

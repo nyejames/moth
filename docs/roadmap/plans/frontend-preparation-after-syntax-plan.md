@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 1 partially complete | D2, parameter readiness and explicit body-local `#` calls | A slot operand can first suspend inside numeric replay, after its statement frame has gone | Decide how to retain numeric completion across a declaration wait before lifting the slot refusal |
+| Task 1 in progress | Stage 3 reason split, required-fact stack and superseded storage | None | Finish auditing the Stage 3 prerequisite split and failed-fact propagation before Task 2 |
 
 ## Prerequisites and completion boundary
 
@@ -108,12 +108,8 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 - [ ] Extend the current heap stack so required children finish or fail before a parent resumes. Cycle detection keys the active required fact, not just its enclosing declaration. Use stable authored order for the witness and report one cause per failed dependency group.
 - [x] Preserve validation of unused defaults and uncalled bodies at their owning checkpoint. Completing the supplied D2 path does not waive the default that was not used by that call.
 - [x] Complete required source calls in explicit body-local `#` bindings inside const functions before binding, including nested templates. Suspend the typed statement owner for missing executable prerequisites without restarting the body. Replace `const_call_in_const_body_local` only when earlier and later methods, unused declarations, real cycles and parameter rejection are covered.
-- [ ] Use the same body readiness for slot defaults inside const functions. Cover required defaults in a slot loop with no iterations. Retire decorator-only obligations with the structural cutover. Replace `const_call_in_const_body_directive` only after preserving mandatory completion, including nested and unused declarations, for free functions and methods in both orders. Keep interpreted calls separate.
+- [x] Use the same body readiness for slot defaults inside const functions. Cover required defaults in a slot loop with no iterations. Retire decorator-only obligations with the structural cutover. Replace `const_call_in_const_body_directive` only after preserving mandatory completion, including nested and unused declarations, for free functions and methods in both orders. Keep interpreted calls separate.
 - [ ] Delete superseded whole-declaration assumptions and duplicated dependency storage in the migrated path. Run genuine self/mutual/body/default-cycle controls and independent-error checks.
-
-**Partial checkpoint — numeric replay.** With the slot refusal lifted, `value ~= 1` followed by `output = [[:[value][from = [number()]]]:]` in a const function can first demand `number` after numeric output selection. The pending operand survives but its caller does not: template replay has consumed the intake, numeric binding completion owns the recipe and expression prefix on the stack, and leaving the domain releases them. Resuming at the statement boundary loses that state. Keep `const_call_in_const_body_directive` until this is resolved. The regression `numeric_receiver_keeps_the_const_body_directive_diagnostic` covers direct and nested-catch cases.
-
-Proposed boundary: retain the existing numeric completion domain, exact selected output, template intake and unfinished expression frames on a wait. Resume through those owners before releasing the domain. Do not restart a body, guess a receiver or introduce another body representation. Review the lifetime and cost of this extension before proceeding. This is not the handoff to remaining const-function work.
 
 **Exit:** D2 is implemented through the shared owners. A required child cannot be parked as completed, and a failed fact never produces an unknown-name or not-constant cascade from every consumer.
 

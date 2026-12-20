@@ -415,76 +415,95 @@ pub(crate) fn parse_function_body_statements(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> StatementDispatchResult<ParsedBody> {
-    let (mut draft, mut constraints, mut body_warnings) =
-        if let Some(DirectiveFrame::StatementBody(frame)) =
-            context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::StatementBody(_)))
-        {
-            let StatementBodyFrame {
-                scope,
-                statement_position,
-                draft,
-                constraints,
-                warnings,
-            } = *frame;
-            context = scope.resume(&context);
-            token_stream.set_position(statement_position)?;
-            (draft, constraints, warnings)
-        } else {
-            (BodyDraft::new(), None, DiagnosticBag::new())
-        };
-    let mut statement_position = token_stream.position();
-    let statements = parse_body_draft(
-        token_stream,
-        &mut context,
-        body_opening,
-        &mut draft,
-        &mut constraints,
-        &mut statement_position,
-        &mut body_warnings,
-        StatementTemplateResources {
+    let completed = if let Some(DirectiveFrame::BodyCompletion(scope, position)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::BodyCompletion(..)))
+    {
+        context = scope.resume(&context);
+        token_stream.set_position(position)?;
+        super::numeric_body_completion::resume_numeric_body(
+            crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices {
+                context: &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        )
+    } else {
+        let (mut draft, mut constraints, mut body_warnings) =
+            if let Some(DirectiveFrame::StatementBody(frame)) = context
+                .directive_frame_if(|frame| matches!(frame, DirectiveFrame::StatementBody(_)))
+            {
+                let StatementBodyFrame {
+                    scope,
+                    statement_position,
+                    draft,
+                    constraints,
+                    warnings,
+                } = *frame;
+                context = scope.resume(&context);
+                token_stream.set_position(statement_position)?;
+                (draft, constraints, warnings)
+            } else {
+                (BodyDraft::new(), None, DiagnosticBag::new())
+            };
+        let mut statement_position = token_stream.position();
+        let statements = parse_body_draft(
+            token_stream,
+            &mut context,
+            body_opening,
+            &mut draft,
+            &mut constraints,
+            &mut statement_position,
+            &mut body_warnings,
+            StatementTemplateResources {
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        );
+        if let Err(ExpressionParseError::DirectiveOperand(mut wait)) = statements {
+            wait.frames.push(DirectiveFrame::StatementBody(Box::new(
+                StatementBodyFrame {
+                    scope: context.suspend(),
+                    statement_position,
+                    draft,
+                    constraints,
+                    warnings: body_warnings,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        warnings.append(body_warnings);
+        statements?;
+
+        if let Some(pending) = constraints.take() {
+            finish_pending_statement_constraints(&mut context, token_stream, pending);
+        }
+        warnings.extend(context.take_emitted_warnings());
+        if !context.is_numeric_body_root() {
+            return Ok(ParsedBody::Draft(draft));
+        }
+
+        complete_numeric_body(
+            draft,
+            &context,
             type_interner,
             expression_builder,
             const_values,
             string_table,
             path_fork,
-        },
-    );
-    if let Err(ExpressionParseError::DirectiveOperand(mut wait)) = statements {
-        wait.frames.push(DirectiveFrame::StatementBody(Box::new(
-            StatementBodyFrame {
-                scope: context.suspend(),
-                statement_position,
-                draft,
-                constraints,
-                warnings: body_warnings,
-            },
-        )));
-        return Err(ExpressionParseError::DirectiveOperand(wait));
-    }
-    warnings.append(body_warnings);
-    statements?;
-
-    if let Some(pending) = constraints.take() {
-        finish_pending_statement_constraints(&mut context, token_stream, pending);
-    }
-    warnings.extend(context.take_emitted_warnings());
-    if !context.is_numeric_body_root() {
-        return Ok(ParsedBody::Draft(draft));
-    }
-
-    let completed = complete_numeric_body(
-        draft,
-        &context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    );
+        )
+    };
 
     // Chained numeric decisions can emit warnings after the draft parses, even on failure.
     warnings.extend(context.take_emitted_warnings());
-    let body_nodes = completed?;
+    let body_nodes = DirectiveFrame::retain(completed, || {
+        DirectiveFrame::BodyCompletion(Box::new(context.suspend()), token_stream.position())
+    })?;
 
     // Only completed callable bodies prove infallibility. Branch/loop bodies and unresolved
     // recursive edges cannot close the callee's failure contract on their own.

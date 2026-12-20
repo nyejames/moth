@@ -31,6 +31,6 @@ pub(super) use literal::{
 };
 pub(super) use option::{
     OptionCaptureBinding, finish_pending_option_pattern, parse_option_capture_binding,
-    parse_option_value_pattern,
+    parse_option_value_pattern, wrap_option_present_value,
 };
 pub(crate) use types::MatchSubject;

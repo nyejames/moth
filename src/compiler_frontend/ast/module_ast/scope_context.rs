@@ -738,6 +738,18 @@ impl ScopeContext {
             .is_some_and(|early| early.borrow().declaration_schedule.is_some())
     }
 
+    /// An independent declaration's handler locals must finish before the
+    /// enclosing body. Nested handlers join that same interpreted body.
+    pub(crate) fn enter_initializer_handler(&mut self, independent_body: bool) {
+        if self.is_local_const_initializer() && !self.in_const_initializer_body() {
+            self.open_const_initializer_body();
+            if independent_body {
+                self.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));
+                self.numeric_body_root = true;
+            }
+        }
+    }
+
     pub(crate) fn open_const_initializer_body(&mut self) {
         self.required_calls = if self.schedules_required_calls() {
             RequiredCalls::ScheduledInitializerBody
@@ -783,27 +795,38 @@ impl ScopeContext {
         let ordinary = !self.in_required_declaration();
         let interpreted = self.in_const_initializer_body();
         let static_const_body = self.is_const_body();
-        (ordinary || interpreted || static_const_body || self.in_discarded_payload()).then(|| {
-            let mut scope = self.new_expression_policy_context();
-            scope.numeric_policy.get_mut().discarded = false;
-            scope.numeric_policy.get_mut().staging_operands = false;
-            if interpreted {
-                scope.close_const_initializer_body();
-                scope.mark_local_const_initializer(self);
-            } else if ordinary {
-                scope.retain_declaration_calls();
-            }
-            if static_const_body {
-                // Unlike a local initializer, a slot can first acquire its exact
-                // receiver inside numeric replay, after the statement frame is gone.
-                scope.required_calls = RequiredCalls::ConstBodyDirective;
-            }
-            scope
-        })
-    }
-
-    pub(crate) fn in_const_body_directive(&self) -> bool {
-        self.required_calls == RequiredCalls::ConstBodyDirective
+        (ordinary
+            || interpreted
+            || static_const_body
+            || self.in_discarded_payload()
+            || self.enclosing_callable.is_some()
+            || self.loop_depth > 0)
+            .then(|| {
+                let mut scope = self.new_expression_policy_context();
+                scope.numeric_policy.get_mut().discarded = false;
+                scope.numeric_policy.get_mut().staging_operands = false;
+                // This value executes independently of its enclosing callable or loop.
+                scope.enclosing_callable = None;
+                scope.loop_depth = 0;
+                scope.active_value_target = None;
+                scope.loop_blocks_value_target = false;
+                if interpreted {
+                    scope.close_const_initializer_body();
+                    scope.mark_local_const_initializer(self);
+                } else if ordinary {
+                    scope.retain_declaration_calls();
+                }
+                if static_const_body {
+                    scope.mark_local_const_initializer(self);
+                    if self.has_active_declaration_schedule() {
+                        scope.schedule_declaration_calls();
+                    } else {
+                        // Donor replay has a completed registry and no declaration driver.
+                        scope.retain_declaration_calls();
+                    }
+                }
+                scope
+            })
     }
 
     pub(crate) fn presence_only_scope(&self) -> Option<Self> {
@@ -926,7 +949,6 @@ enum RequiredCalls {
     Ordinary,
     Local,
     Scheduled,
-    ConstBodyDirective,
     LocalInitializerBody,
     ScheduledInitializerBody,
 }
@@ -1233,6 +1255,23 @@ impl ScopeContext {
                 Some((LocalDeclarationSlot::Pending { .. }, _))
             )
         })
+    }
+
+    /// Whether an initializer statement roots at a ready or pending local of its enclosing body.
+    ///
+    /// `reference` is the target's resolved place, including `this`.
+    /// WHY: ordinary lookup hides a pending binding owned by another numeric domain, so the
+    /// pending check reads the initializer's own enclosing scope instead.
+    pub(crate) fn names_enclosing_initializer_local(
+        &self,
+        name: StringId,
+        reference: Option<&ScopeDeclarationRef<'_>>,
+    ) -> bool {
+        self.const_initializer_scope.is_some()
+            && (self.is_pending_initializer_local(name)
+                || reference
+                    .and_then(ScopeDeclarationRef::ready_declaration)
+                    .is_some_and(|declaration| self.rejects_const_initializer_operand(declaration)))
     }
 
     pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {

@@ -743,14 +743,6 @@ pub(crate) fn validate_const_call_arguments(
     {
         callees.borrow_mut().push(*callee_path);
     }
-    if context.in_const_body_directive() {
-        return Err(choices_control_flow::compile_time_evaluation_error(
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective,
-            path_fork.component(*callee_path),
-            call_span,
-        )
-        .into());
-    }
     if context.is_const_body() && !context.is_local_const_initializer() {
         return Ok(());
     }

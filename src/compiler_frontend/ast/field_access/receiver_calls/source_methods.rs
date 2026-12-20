@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
 };
@@ -977,16 +978,82 @@ pub(crate) fn complete_deferred_receiver_call<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
 >(
-    deferred: DeferredReceiverCall,
+    mut deferred: DeferredReceiverCall,
     session: &mut S,
     completion: CallCompletion,
 ) -> Result<CompletedExpression, ExpressionParseError> {
-    // A generic method's ticket was reserved at the authored site, whether declared-owner or
-    // concrete. Any failure before publication must release that slot so the ordered ledger never
-    // keeps a pending request.
-    let ticket = deferred.reserved_ledger_ticket();
-    match complete_reserved_receiver_call(deferred, session, completion) {
-        Ok(completed) => Ok(completed),
+    let arguments = std::mem::take(&mut deferred.arguments).into_iter();
+    let completed_arguments = Vec::with_capacity(arguments.len());
+    let frame = NumericReceiverFrame {
+        deferred,
+        completion,
+        arguments,
+        completed_arguments,
+    };
+    complete_receiver_arguments(frame, session, false)
+}
+
+/// A receiver call awaiting one argument. The reserved generic request remains owned by the call.
+pub(crate) struct NumericReceiverFrame {
+    deferred: DeferredReceiverCall,
+    completion: CallCompletion,
+    arguments: std::vec::IntoIter<DeferredCallArgument>,
+    completed_arguments: Vec<CallArgument<OwnedExpr>>,
+}
+
+pub(crate) fn resume_deferred_receiver_call<
+    'env,
+    S: DeferredExpressionCompletion<'env> + ?Sized,
+>(
+    frame: NumericReceiverFrame,
+    session: &mut S,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    complete_receiver_arguments(frame, session, true)
+}
+
+fn complete_receiver_arguments<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    mut frame: NumericReceiverFrame,
+    session: &mut S,
+    resume: bool,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    let ticket = frame.deferred.reserved_ledger_ticket();
+    let result = (|| {
+        if resume {
+            match session.resume_call_argument() {
+                Ok(argument) => frame.completed_arguments.push(argument),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames
+                        .push(DirectiveFrame::NumericReceiver(Box::new(frame)));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        while let Some(argument) = frame.arguments.next() {
+            let argument = if matches!(frame.deferred.callee, DeferredReceiverCallee::Generic(_)) {
+                choose_retained_argument_destination(argument, session)?
+            } else {
+                argument
+            };
+            match session.complete_call_argument(argument) {
+                Ok(argument) => frame.completed_arguments.push(argument),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames
+                        .push(DirectiveFrame::NumericReceiver(Box::new(frame)));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        complete_reserved_receiver_call(
+            frame.deferred,
+            frame.completed_arguments,
+            session,
+            frame.completion,
+        )
+    })();
+    match result {
+        Err(error @ ExpressionParseError::DirectiveOperand(_)) => Err(error),
         Err(error) => {
             if let Some(ticket) = ticket {
                 session
@@ -996,6 +1063,7 @@ pub(crate) fn complete_deferred_receiver_call<
             }
             Err(error)
         }
+        result => result,
     }
 }
 
@@ -1008,6 +1076,7 @@ pub(crate) fn complete_deferred_receiver_call<
 ///      named at the authored site.
 fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     deferred: DeferredReceiverCall,
+    completed_arguments: Vec<CallArgument<OwnedExpr>>,
     session: &mut S,
     completion: CallCompletion,
 ) -> Result<CompletedExpression, ExpressionParseError> {
@@ -1019,7 +1088,7 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
         receiver,
         receiver_mutable,
         authored_marker_span,
-        arguments,
+        arguments: _,
         unchanged_expectations,
         call_span,
         generic_request,
@@ -1036,20 +1105,6 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
         )
         .into());
     };
-
-    // Arguments complete before the session services are borrowed: both take the session mutably.
-    // A generic method's retained arguments choose their template-owned destinations first, as a
-    // generic free call does.
-    let is_generic = matches!(callee, DeferredReceiverCallee::Generic(_));
-    let mut completed_arguments = Vec::with_capacity(arguments.len());
-    for argument in arguments {
-        let argument = if is_generic {
-            choose_retained_argument_destination(argument, session)?
-        } else {
-            argument
-        };
-        completed_arguments.push(session.complete_call_argument(argument)?);
-    }
 
     let DeferredExpressionServices {
         context,

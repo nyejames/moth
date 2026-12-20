@@ -597,7 +597,11 @@ impl ScopeContext {
                 }
                 if let Some(&start) = active_positions.get(&path) {
                     let mut diagnostic = project_config::circular_dependency(path, active[start].1);
-                    for &(_, site) in &active[start + 1..] {
+                    // Keep the active suffix bounded while retaining the selected method site.
+                    for &(_, site) in active[start + 1..]
+                        .iter()
+                        .take(project_config::MAX_CYCLE_PARTICIPANTS)
+                    {
                         diagnostic = diagnostic
                             .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
                     }

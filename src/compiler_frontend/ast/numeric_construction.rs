@@ -1159,6 +1159,7 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
     ) -> Result<Option<TypeId>, ExpressionParseError>;
 
     /// Splice one retained nested body in authored order, resuming any continuation on demand.
+    fn resume_deferred_body(&mut self) -> Result<Vec<AstNode>, ExpressionParseError>;
     fn resolve_deferred_body(
         &mut self,
         body: DeferredBody,
@@ -1202,6 +1203,9 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         policy: NumericPolicy,
     ) -> Result<OwnedExpr, ExpressionParseError>;
 
+    /// Continue the already claimed operand under its captured policy.
+    fn resume_template_operand(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+
     /// Install the remaining numeric intake positions before a deferred template becomes a value.
     fn resolve_template_intake_positions(
         &mut self,
@@ -1226,6 +1230,26 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         &mut self,
         expression: StatementExpression,
     ) -> Result<OwnedExpr, ExpressionParseError>;
+
+    /// Resume the interrupted child of a retained constructor. No original
+    /// operands are accepted here: their owners already consumed them.
+    fn resume_continuation_nodes(
+        &mut self,
+        id: NumericContinuationId,
+        expectations: &[TypeId],
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_deferred_body_with_expectations(
+        &mut self,
+        expectations: Option<&[TypeId]>,
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_fragment(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_forward_producer(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_protected_statement_expression(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_call_argument(&mut self) -> Result<CallArgument<OwnedExpr>, ExpressionParseError>;
+    fn resume_settle_forward_producers(
+        &mut self,
+        shape: KnownShapeId,
+    ) -> Result<(), ExpressionParseError>;
 
     /// Complete one retained ordered fragment against its authored expectation.
     fn resolve_fragment(

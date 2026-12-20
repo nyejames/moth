@@ -68,9 +68,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticCompoundAssignmentOperator, InvalidAssignmentTargetReason, InvalidDeclarationReason,
-    InvalidMultiBindReason, InvalidStandaloneStatementReason, ReservedNameOwner,
-    ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, DiagnosticCompoundAssignmentOperator,
+    InvalidAssignmentTargetReason, InvalidDeclarationReason, InvalidMultiBindReason,
+    InvalidStandaloneStatementReason, ReservedNameOwner, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
@@ -1038,6 +1038,19 @@ pub(crate) fn parse_symbol_statement(
 
         (symbol_id, context.get_reference(&symbol_id))
     };
+
+    // An independent initializer, such as a slot default's catch handler, runs before its
+    // enclosing body. A statement rooted at that body's local would read or write state
+    // that does not exist yet, exactly like an expression operand naming it.
+    if context.names_enclosing_initializer_local(symbol_id, reference.as_ref()) {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                Some(symbol_id),
+                Some(token_stream.current_span()),
+            ),
+        ));
+    }
 
     if let Some(existing_reference) = reference {
         let reference_span = Some(token_stream.current_span());

@@ -23,10 +23,11 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
@@ -205,6 +206,17 @@ pub(super) fn declaration_operand(
         }
         operand
     };
+    // A catch must execute its protected expression and selected handler together.
+    // Rewriting calls separately would execute calls in an unselected handler.
+    if matches!(
+        resources
+            .expression_builder
+            .view_owned(operand)?
+            .operation(),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
+    ) {
+        return Ok(operand);
+    }
     Ok(
         crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
             context,

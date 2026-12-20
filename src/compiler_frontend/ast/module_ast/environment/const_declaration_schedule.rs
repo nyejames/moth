@@ -109,6 +109,8 @@ fn cycle(
         .iter()
         .skip_while(|(p, _)| *p != path)
         .skip(1)
+        // Keep the diagnostic bounded independently of declaration-stack depth.
+        .take(project_config::MAX_CYCLE_PARTICIPANTS)
     {
         diagnostic =
             diagnostic.with_label(span, Some(LabelDraftMessage::DependencyCycleParticipant));

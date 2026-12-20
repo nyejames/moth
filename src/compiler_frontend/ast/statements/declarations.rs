@@ -647,22 +647,18 @@ pub fn resolve_declaration_syntax(
         {
             expression_context.kind = ContextKind::Constant;
             expression_context.mark_local_const_initializer(context);
-            // A catch or branch nested in a slot default inherits its caller's
-            // completion boundary; it cannot resume as an outer statement.
-            if !context.in_const_body_directive() {
-                if context.in_const_initializer_body() {
-                    // An explicit local constant is itself a mandatory declaration, not an
-                    // operand of the selected branch.
-                    expression_context.close_const_initializer_body();
-                } else if context.is_const_body() && context.has_active_declaration_schedule() {
-                    // The enclosing executable is unfinished. Only this declaration's
-                    // independent initializer joins the scheduler, not interpreted body calls.
-                    expression_context.schedule_declaration_calls();
-                } else if context.has_const_functions() {
-                    // Ordinary bodies already have the complete executable registry.
-                    // Keep calls typed until the whole initializer can select them.
-                    expression_context.retain_declaration_calls();
-                }
+            if context.in_const_initializer_body() {
+                // An explicit local constant is itself a mandatory declaration, not an
+                // operand of the selected branch.
+                expression_context.close_const_initializer_body();
+            } else if context.is_const_body() && context.has_active_declaration_schedule() {
+                // The enclosing executable is unfinished. Only this declaration's
+                // independent initializer joins the scheduler, not interpreted body calls.
+                expression_context.schedule_declaration_calls();
+            } else if context.has_const_functions() {
+                // Ordinary bodies already have the complete executable registry.
+                // Keep calls typed until the whole initializer can select them.
+                expression_context.retain_declaration_calls();
             }
         } else {
             expression_context.kind = context.kind.clone();
@@ -679,6 +675,25 @@ pub fn resolve_declaration_syntax(
         {
             initializer_stream.set_position(position)?;
             value
+        } else if let Some(DirectiveFrame::NumericInitializer(saved, position)) = expression_context
+            .directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericInitializer(..)))
+        {
+            expression_context = saved.resume(&expression_context);
+            initializer_stream.set_position(position)?;
+            DirectiveFrame::retain(
+                complete_numeric_initializer(
+                    None,
+                    DeferredExpressionServices {
+                        context: &expression_context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        string_table,
+                        path_fork,
+                    },
+                ),
+                || DirectiveFrame::NumericInitializer(saved, position),
+            )?
         } else if let Some(value_block_result) = try_parse_value_block_at_receiver(
             &mut initializer_stream,
             &expression_context,
@@ -700,15 +715,23 @@ pub fn resolve_declaration_syntax(
                     let deferral = retained.into_deferral(&value_mode).take_numeric_deferral(
                         "the value-block initializer of a module constant",
                     )?;
-                    complete_numeric_initializer(
-                        deferral,
-                        DeferredExpressionServices {
-                            context: &expression_context,
-                            type_interner,
-                            expression_builder,
-                            const_values,
-                            string_table,
-                            path_fork,
+                    DirectiveFrame::retain(
+                        complete_numeric_initializer(
+                            Some(deferral),
+                            DeferredExpressionServices {
+                                context: &expression_context,
+                                type_interner,
+                                expression_builder,
+                                const_values,
+                                string_table,
+                                path_fork,
+                            },
+                        ),
+                        || {
+                            DirectiveFrame::NumericInitializer(
+                                Box::new(expression_context.suspend()),
+                                initializer_stream.position(),
+                            )
                         },
                     )?
                 }
@@ -799,15 +822,23 @@ pub fn resolve_declaration_syntax(
                     {
                         let deferral = error
                             .take_numeric_deferral("a compile-time declaration initializer")?;
-                        complete_numeric_initializer(
-                            deferral,
-                            DeferredExpressionServices {
-                                context: &expression_context,
-                                type_interner,
-                                expression_builder,
-                                const_values,
-                                string_table,
-                                path_fork,
+                        DirectiveFrame::retain(
+                            complete_numeric_initializer(
+                                Some(deferral),
+                                DeferredExpressionServices {
+                                    context: &expression_context,
+                                    type_interner,
+                                    expression_builder,
+                                    const_values,
+                                    string_table,
+                                    path_fork,
+                                },
+                            ),
+                            || {
+                                DirectiveFrame::NumericInitializer(
+                                    Box::new(expression_context.suspend()),
+                                    initializer_stream.position(),
+                                )
                             },
                         )?
                     } else {
@@ -841,7 +872,8 @@ pub fn resolve_declaration_syntax(
             }
         };
 
-        let expression = if expression_context.is_local_const_initializer()
+        let expression = if declaration_syntax.binding_mode.is_compile_time()
+            && expression_context.is_local_const_initializer()
             && has_deferred_required_call(expression.id(), expression_builder, &expression_context)?
         {
             // Only a local `#` waits for dependencies introduced by omitted fields. The

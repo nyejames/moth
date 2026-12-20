@@ -38,11 +38,13 @@ use super::receiver_access::{
 use super::receiver_calls::{
     DeferredCallReceiver, DeferredReceiverCall, DeferredReceiverCallee, ReservedGenericRequest,
     complete_deferred_receiver_call, generic_parameter_receiver_type, lookup_receiver_method,
-    recover_pending_producer,
+    recover_pending_producer, resume_deferred_receiver_call,
 };
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
     parse_call_arguments_typed_with_numeric_retention, parse_call_arguments_without_expectations,
@@ -1610,64 +1612,123 @@ pub(crate) fn complete_retained_operand_continuation<
         value_mode,
         invalid_member,
     } = payload;
-    if let Some(occurrence) = invalid_member {
-        // The occurrence's ordinary diagnostic is this position's whole outcome, issued on the
-        // receiver completed through the steps before the rejected member. Like any member access,
-        // the receiver is a closed receiving site unless a catch protects its pending error.
-        let receiver = session.resolve_fragment(operand, ExpectedType::Infer, &value_mode)?;
-        let receiver = complete_retained_postfix_steps(receiver, steps, session)?.into_value()?;
-        if !session.typed_errors_are_protected() {
-            let services = session.session_services();
-            validate_completed_typed_errors(services.expression_builder.view_owned(receiver)?)?;
-        }
-        let receiver_type_id = {
-            let services = session.session_services();
-            services
-                .expression_builder
-                .view_owned(receiver)?
-                .require_single(ValueReceiverContext::ReceiverBase)?
-        };
-        let services = session.session_services();
-        return Err(unknown_member_diagnostic(
-            receiver_type_id,
-            occurrence.member_name,
-            occurrence.member_span,
-            occurrence.next_token,
-            services.context,
-            services.type_interner,
-            services.path_fork,
-        ));
-    }
-
-    let value = session.resolve_fragment(operand, expected, &value_mode)?;
-    let value = match complete_retained_postfix_steps(value, steps, session)? {
-        CompletedExpression::NeverCall(call) => return Ok(CompletedExpression::NeverCall(call)),
-        CompletedExpression::Value(value) => value,
+    let expected = if invalid_member.is_some() {
+        ExpectedType::Infer
+    } else {
+        expected
     };
-    if matches!(suffix, DeferredExpressionSuffix::None) {
-        return Ok(CompletedExpression::Value(value));
-    }
-    let services = session.session_services();
-    apply_completed_handling_suffix(
-        value,
-        suffix,
-        services.context,
-        services.type_interner,
-        services.expression_builder,
-    )
-    .map(CompletedExpression::Value)
+    let value = match session.resolve_fragment(operand, expected, &value_mode) {
+        Ok(value) => value,
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                NumericPostfixFrame::Operand {
+                    steps,
+                    suffix,
+                    invalid_member,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        Err(error) => return Err(error),
+    };
+    complete_postfix_chain(value, steps.into_iter(), suffix, invalid_member, session)
 }
 
-/// Complete every retained postfix step on one already-completed receiver value.
-pub(crate) fn complete_retained_postfix_steps<
+/// Owned progress at the exact interrupted postfix boundary.
+pub(crate) enum NumericPostfixFrame {
+    Operand {
+        steps: Vec<RetainedPostfixStep>,
+        suffix: DeferredExpressionSuffix,
+        invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+    },
+    Step {
+        steps: std::vec::IntoIter<RetainedPostfixStep>,
+        suffix: DeferredExpressionSuffix,
+        invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+        receiver_call: bool,
+    },
+    Builtin(BuiltinProgress),
+}
+
+pub(crate) fn resume_retained_operand_continuation<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
 >(
-    mut value: OwnedExpr,
-    steps: Vec<RetainedPostfixStep>,
+    frame: NumericPostfixFrame,
     session: &mut S,
 ) -> Result<CompletedExpression, ExpressionParseError> {
-    let mut steps = steps.into_iter().peekable();
+    match frame {
+        NumericPostfixFrame::Operand {
+            steps,
+            suffix,
+            invalid_member,
+        } => {
+            let value = match session.resume_fragment() {
+                Ok(value) => value,
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                        NumericPostfixFrame::Operand {
+                            steps,
+                            suffix,
+                            invalid_member,
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            };
+            complete_postfix_chain(value, steps.into_iter(), suffix, invalid_member, session)
+        }
+        NumericPostfixFrame::Step {
+            steps,
+            suffix,
+            invalid_member,
+            receiver_call,
+        } => {
+            let child = session
+                .session_services()
+                .context
+                .directive_frame()
+                .ok_or_else(DirectiveFrame::wrong_owner)?;
+            let result = match (receiver_call, child) {
+                (true, DirectiveFrame::NumericReceiver(frame)) => {
+                    resume_deferred_receiver_call(*frame, session)
+                }
+                (false, DirectiveFrame::NumericPostfix(frame)) => {
+                    resume_retained_operand_continuation(*frame, session)
+                }
+                _ => return Err(DirectiveFrame::wrong_owner().into()),
+            };
+            let completed = match result {
+                Ok(value) => value,
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                        NumericPostfixFrame::Step {
+                            steps,
+                            suffix,
+                            invalid_member,
+                            receiver_call,
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            };
+            continue_postfix_chain(completed, steps, suffix, invalid_member, session)
+        }
+        NumericPostfixFrame::Builtin(progress) => {
+            complete_builtin_progress(progress, session, true).map(CompletedExpression::Value)
+        }
+    }
+}
+
+fn complete_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    mut value: OwnedExpr,
+    mut steps: std::vec::IntoIter<RetainedPostfixStep>,
+    suffix: DeferredExpressionSuffix,
+    invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+    session: &mut S,
+) -> Result<CompletedExpression, ExpressionParseError> {
     while let Some(step) = steps.next() {
         // A value still carrying an unhandled typed producer cannot receive a further step. The
         // ready lane rejects it at this closed receiving site, on the producer's own span. A catch
@@ -1683,16 +1744,20 @@ pub(crate) fn complete_retained_postfix_steps<
                 .view_owned(value)?
                 .require_single(ValueReceiverContext::ReceiverBase)?;
         }
-        value = match step {
+        let receiver_call = matches!(&step, RetainedPostfixStep::Method(_));
+        let completed = match step {
             RetainedPostfixStep::Field(field) => {
                 let services = session.session_services();
-                complete_retained_field_step(value, field, services.expression_builder)?
+                complete_retained_field_step(value, field, services.expression_builder)
+                    .map(CompletedExpression::Value)
             }
             RetainedPostfixStep::DeclaredField(field) => {
-                complete_retained_declared_field_step(value, field, session)?
+                complete_retained_declared_field_step(value, field, session)
+                    .map(CompletedExpression::Value)
             }
             RetainedPostfixStep::Builtin(step) => {
-                complete_retained_builtin_step(value, *step, session)?
+                complete_retained_builtin_step(value, *step, session)
+                    .map(CompletedExpression::Value)
             }
             RetainedPostfixStep::Method(call) => {
                 let DeferredCallReceiver::Chained = call.receiver else {
@@ -1706,22 +1771,109 @@ pub(crate) fn complete_retained_postfix_steps<
                 let mut call = *call;
                 call.receiver = DeferredCallReceiver::Ready(value.id());
                 let completion = call.completion();
-                match complete_deferred_receiver_call(call, session, completion)? {
-                    CompletedExpression::Value(value) => value,
-                    CompletedExpression::NeverCall(call) => {
-                        if steps.peek().is_some() {
-                            crate::compiler_bug!(
-                                CompilerStage::AstConstruction,
-                                "a retained Never method was followed by another postfix step"
-                            );
-                        }
-                        return Ok(CompletedExpression::NeverCall(call));
-                    }
-                }
+                complete_deferred_receiver_call(call, session, completion)
             }
         };
+        value = match completed {
+            Ok(CompletedExpression::Value(value)) => value,
+            Ok(CompletedExpression::NeverCall(call)) => {
+                if steps.len() != 0 {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "a retained Never method was followed by another postfix step"
+                    );
+                }
+                return continue_postfix_chain(
+                    CompletedExpression::NeverCall(call),
+                    steps,
+                    suffix,
+                    invalid_member,
+                    session,
+                );
+            }
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                    NumericPostfixFrame::Step {
+                        steps,
+                        suffix,
+                        invalid_member,
+                        receiver_call,
+                    },
+                )));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error),
+        };
     }
-    Ok(CompletedExpression::Value(value))
+    finish_postfix_chain(value, suffix, invalid_member, session)
+}
+
+fn continue_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    completed: CompletedExpression,
+    steps: std::vec::IntoIter<RetainedPostfixStep>,
+    suffix: DeferredExpressionSuffix,
+    invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+    session: &mut S,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    match completed {
+        CompletedExpression::Value(value) => {
+            complete_postfix_chain(value, steps, suffix, invalid_member, session)
+        }
+        CompletedExpression::NeverCall(call) => {
+            if steps.len() != 0 {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "a retained Never method was followed by another postfix step"
+                );
+            }
+            if invalid_member.is_some() {
+                return CompletedExpression::NeverCall(call)
+                    .into_value()
+                    .map(CompletedExpression::Value);
+            }
+            Ok(CompletedExpression::NeverCall(call))
+        }
+    }
+}
+
+fn finish_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    value: OwnedExpr,
+    suffix: DeferredExpressionSuffix,
+    invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
+    session: &mut S,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    if let Some(occurrence) = invalid_member {
+        if !session.typed_errors_are_protected() {
+            let services = session.session_services();
+            validate_completed_typed_errors(services.expression_builder.view_owned(value)?)?;
+        }
+        let services = session.session_services();
+        let receiver_type_id = services
+            .expression_builder
+            .view_owned(value)?
+            .require_single(ValueReceiverContext::ReceiverBase)?;
+        return Err(unknown_member_diagnostic(
+            receiver_type_id,
+            occurrence.member_name,
+            occurrence.member_span,
+            occurrence.next_token,
+            services.context,
+            services.type_interner,
+            services.path_fork,
+        ));
+    }
+    if matches!(suffix, DeferredExpressionSuffix::None) {
+        return Ok(CompletedExpression::Value(value));
+    }
+    let services = session.session_services();
+    apply_completed_handling_suffix(
+        value,
+        suffix,
+        services.context,
+        services.type_interner,
+        services.expression_builder,
+    )
+    .map(CompletedExpression::Value)
 }
 
 /// Rebuild one retained collection builtin member on its completed receiver value.
@@ -1737,71 +1889,178 @@ fn complete_retained_builtin_step<'env, S: DeferredExpressionCompletion<'env> + 
     step: RetainedBuiltinStep,
     session: &mut S,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let slots = Vec::with_capacity(step.expected_argument_shapes.len());
+    let progress = BuiltinProgress {
+        value,
+        step,
+        slots,
+        remaining_arguments: None,
+        completed_arguments: Vec::new(),
+        success_settled: false,
+        waiting: BuiltinWait::None,
+    };
+    complete_builtin_progress(progress, session, false)
+}
+
+#[derive(Clone, Copy)]
+enum BuiltinWait {
+    None,
+    Slot,
+    Argument,
+    Success,
+}
+
+/// The exact slot, argument prefix and operation still owned by a suspended builtin.
+pub(crate) struct BuiltinProgress {
+    value: OwnedExpr,
+    step: RetainedBuiltinStep,
+    slots: Vec<ExpectedParameterType>,
+    remaining_arguments: Option<std::vec::IntoIter<DeferredCallArgument>>,
+    completed_arguments: Vec<CallArgument<OwnedExpr>>,
+    success_settled: bool,
+    waiting: BuiltinWait,
+}
+
+fn complete_builtin_progress<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    mut progress: BuiltinProgress,
+    session: &mut S,
+    resume: bool,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    macro_rules! retain_wait {
+        ($result:expr, $waiting:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    progress.waiting = $waiting;
+                    wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                        NumericPostfixFrame::Builtin(progress),
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+    }
+
+    if resume {
+        match progress.waiting {
+            BuiltinWait::Slot => {
+                retain_wait!(
+                    session.resume_settle_forward_producers(
+                        progress.step.expected_argument_shapes[progress.slots.len()]
+                    ),
+                    BuiltinWait::Slot
+                );
+                let shape = progress.step.expected_argument_shapes[progress.slots.len()];
+                let services = session.session_services();
+                progress
+                    .slots
+                    .push(ExpectedParameterType::Known(materialise_builtin_shape(
+                        services.context,
+                        services.type_interner,
+                        shape,
+                    )?));
+            }
+            BuiltinWait::Argument => {
+                let argument = retain_wait!(session.resume_call_argument(), BuiltinWait::Argument);
+                progress.completed_arguments.push(argument);
+            }
+            BuiltinWait::Success => {
+                let shape = progress
+                    .step
+                    .success_shape
+                    .ok_or_else(DirectiveFrame::wrong_owner)?;
+                retain_wait!(
+                    session.resume_settle_forward_producers(shape),
+                    BuiltinWait::Success
+                );
+                progress.success_settled = true;
+            }
+            BuiltinWait::None => return Err(DirectiveFrame::wrong_owner().into()),
+        }
+        progress.waiting = BuiltinWait::None;
+    }
+
+    while progress.slots.len() < progress.step.expected_argument_shapes.len() {
+        let shape = progress.step.expected_argument_shapes[progress.slots.len()];
+        retain_wait!(session.settle_forward_producers(shape), BuiltinWait::Slot);
+        let services = session.session_services();
+        progress
+            .slots
+            .push(ExpectedParameterType::Known(materialise_builtin_shape(
+                services.context,
+                services.type_interner,
+                shape,
+            )?));
+    }
+
+    if progress.remaining_arguments.is_none() {
+        let arguments = std::mem::replace(
+            &mut progress.step.arguments,
+            ParsedCallArguments::Retained(Vec::new()),
+        );
+        match arguments {
+            ParsedCallArguments::Ready(arguments) => {
+                let services = session.session_services();
+                progress.completed_arguments = arguments
+                    .into_iter()
+                    .map(|argument| argument.map_value(|id| services.expression_builder.own(id)))
+                    .collect();
+                progress.remaining_arguments = Some(Vec::new().into_iter());
+            }
+            ParsedCallArguments::Retained(arguments) => {
+                progress.remaining_arguments = Some(arguments.into_iter())
+            }
+        }
+    }
+
+    while let Some(mut argument) = progress
+        .remaining_arguments
+        .as_mut()
+        .and_then(Iterator::next)
+    {
+        if let DeferredCallArgument::Retained { shape, expression } = &mut argument
+            && let Some(ExpectedParameterType::Known(type_id)) = shape
+                .parameter_slot
+                .and_then(|slot| progress.slots.get(slot.index()))
+        {
+            expression.expected = expected_type_for_resolved_parameter(
+                *type_id,
+                session.session_services().type_interner.environment(),
+            );
+        }
+        let argument = retain_wait!(
+            session.complete_call_argument(argument),
+            BuiltinWait::Argument
+        );
+        progress.completed_arguments.push(argument);
+    }
+
+    if !progress.success_settled
+        && let Some(shape) = progress.step.success_shape
+    {
+        retain_wait!(
+            session.settle_forward_producers(shape),
+            BuiltinWait::Success
+        );
+    }
+
+    let BuiltinProgress {
+        value,
+        step,
+        slots,
+        completed_arguments: arguments,
+        ..
+    } = progress;
     let RetainedBuiltinStep {
         kind,
         member_name,
         member_span,
-        arguments,
-        expected_argument_shapes,
         success_shape,
         error_return_type_id,
         authored_handling,
+        ..
     } = step;
-
-    // Parameter slots materialise before retained arguments finish. Each slot first completes the
-    // pending forward producers connected to its class, so its type is final. A retained literal
-    // then completes against it instead of defaulting early.
-    let slots = {
-        let mut slots = Vec::with_capacity(expected_argument_shapes.len());
-        for shape in expected_argument_shapes.iter() {
-            session.settle_forward_producers(*shape)?;
-            let services = session.session_services();
-            slots.push(ExpectedParameterType::Known(materialise_builtin_shape(
-                services.context,
-                services.type_interner,
-                *shape,
-            )?));
-        }
-        slots
-    };
-
-    // Retained arguments finish against their routed slot, so validation sees concrete leaves.
-    // Ready arguments re-enter the issuing expression owner.
-    let arguments = match arguments {
-        ParsedCallArguments::Ready(arguments) => {
-            let services = session.session_services();
-            arguments
-                .into_iter()
-                .map(|argument| argument.map_value(|id| services.expression_builder.own(id)))
-                .collect()
-        }
-        ParsedCallArguments::Retained(arguments) => {
-            let mut completed_arguments = Vec::with_capacity(arguments.len());
-            for mut argument in arguments {
-                if let DeferredCallArgument::Retained { shape, expression } = &mut argument {
-                    // Excess arguments have no slot; arity validation reports them.
-                    if let Some(ExpectedParameterType::Known(type_id)) = shape
-                        .parameter_slot
-                        .and_then(|slot| slots.get(slot.index()))
-                    {
-                        expression.expected = expected_type_for_resolved_parameter(
-                            *type_id,
-                            session.session_services().type_interner.environment(),
-                        );
-                    }
-                }
-                completed_arguments.push(session.complete_call_argument(argument)?);
-            }
-            completed_arguments
-        }
-    };
-
-    // The success slot materialises only after its connected producers settle, as the parameter
-    // slots do, so a forward result fixes its class before any default applies.
-    if let Some(success_shape) = success_shape {
-        session.settle_forward_producers(success_shape)?;
-    }
-
     let expression = {
         let services = session.session_services();
         // Ready and retained arguments validate through the same owner, so no argument skips the

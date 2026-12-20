@@ -557,6 +557,14 @@ fn reports_circular_dependencies() {
         .expect_err("cycle should fail dependency sorting"),
     );
 
+    assert_eq!(
+        diagnosed_reports(&boundary)
+            .iter()
+            .filter(|(_, diagnostic)| diagnostic.family_view::<CircularDependencyView>().is_some())
+            .count(),
+        1,
+        "the same cycle must be reported only once"
+    );
     let mut cycle_path_scratch = Vec::new();
     let (report, cycle_diagnostic, cycle_facts) = diagnosed_reports(&boundary)
         .iter()
@@ -585,6 +593,42 @@ fn reports_circular_dependencies() {
         Some(actual_span),
         cycle_header_name_span,
         "cycle diagnostics must retain the exact owning header name span"
+    );
+}
+
+#[test]
+fn reports_independent_cycles_after_a_shared_ancestor() {
+    let (headers, mut string_table, mut path_fork) = parse_module_headers(
+        &[
+            ("src/main.moth", "[: [\"cycles\"]]\n"),
+            (
+                "src/a.moth",
+                "@b middle\n@d other\nfirst #= middle + other\n",
+            ),
+            ("src/b.moth", "@c last\nmiddle #= last\n"),
+            ("src/c.moth", "@b middle\nlast #= middle\n"),
+            ("src/d.moth", "@e final_value\nother #= final_value\n"),
+            ("src/e.moth", "@d other\nfinal_value #= other\n"),
+        ],
+        "src/main.moth",
+    );
+    let boundary = diagnosed_result(
+        resolve_module_dependencies(
+            headers,
+            &ContentSourceTargets::empty(),
+            &mut string_table,
+            &mut path_fork,
+        )
+        .expect_err("both cycles should fail dependency sorting"),
+    );
+
+    assert_eq!(
+        diagnosed_reports(&boundary)
+            .iter()
+            .filter(|(_, diagnostic)| diagnostic.family_view::<CircularDependencyView>().is_some())
+            .count(),
+        2,
+        "each independent cycle must retain one diagnostic"
     );
 }
 

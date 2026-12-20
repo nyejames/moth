@@ -3,6 +3,108 @@
 use super::*;
 
 #[test]
+fn slot_default_catch_executes_only_selected_handler_locals() {
+    let source = "rows #[[I32]] = [[1]]\n\
+        render #{-> [I32]:\n\
+            value ~= 1\n\
+            output = [[:[value][if true:[from = rows.get(0) catch { inner = divide(0)\n\
+            then [inner] }]]]:]\n\
+            return output\n\
+        }\n\
+        divide #{n I32 -> I32: return 1 // n}\n\
+        page #[I32] = render()\nresult = page\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 1]);
+
+    let with_local = source
+        .replace("get(0)", "get(9)")
+        .replace("inner = divide(0)", "inner I32 = divide(1)")
+        .replace("then [inner]", "then make_row(inner)");
+    let with_local = format!("make_row #{{n I32 -> [I32]: return [n + 1]}}\n{with_local}");
+    let (ast, _, _) = parse_single_file_ast(&with_local);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &with_local),
+        &[1, 2],
+    );
+
+    let numeric = with_local.replace("inner I32", "inner #I32").replace(
+        "then make_row(inner)",
+        "extra = 1\n    then [inner + extra]",
+    );
+    let (ast, _, _) = parse_single_file_ast(&numeric);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &numeric),
+        &[1, 2],
+    );
+
+    let selected = source.replace("rows.get(0)", "rows.get(9)");
+    let failure = parse_single_file_ast_diagnostic(&selected);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    let explicit = source.replace("inner = divide(0)", "inner #= divide(0)");
+    let failure = parse_single_file_ast_diagnostic(&explicit);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    // The handler runs before the body, so it cannot write the body's ready or pending locals.
+    for (outside, write, marker) in [
+        (
+            "outside ~I32 = 0",
+            "~outside = 9\n    inner = 2",
+            "outside = 9",
+        ),
+        ("outside ~= 0", "~outside = 9\n    inner = 2", "outside = 9"),
+        (
+            "outside ~I32 = 0",
+            "~outside, inner = pair()",
+            "outside, inner",
+        ),
+        (
+            "outside ~I32 = 0",
+            "inner, ~outside = pair()",
+            "outside = pair",
+        ),
+    ] {
+        let write = format!("pair #{{-> I32, I32: return 9, 2}}\n{selected}")
+            .replace("value ~= 1", &format!("{outside}\n    value ~= 1"))
+            .replace("inner = divide(0)", write);
+        let failure = parse_single_file_ast_diagnostic(&write);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &write, marker, 7);
+    }
+}
+
+#[test]
+fn slot_default_cannot_return_from_enclosing_function() {
+    let source = "rows #[[I32]] = [[1]]\n\
+        render #{-> [I32]:\n\
+            value ~= 1\n\
+            output = [[:[value][if true:[from = rows.get(9) catch { return [2] }]]]:]\n\
+            return output\n\
+        }\n\
+        result #[I32] = render()\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0042",
+        Some("invalid_control_flow_statement.return_outside_function"),
+    );
+}
+
+#[test]
 fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
     let source = "divide #{n I32 -> I32: return 6 // n}\n\
         guard #[I32] = [:[if from ready:[7]]]\n\

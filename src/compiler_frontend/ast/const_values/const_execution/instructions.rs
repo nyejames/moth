@@ -7,7 +7,7 @@
 //!      together leaves `mod.rs` as the module map and executable-preparation entry point.
 //! MUST NOT: execute instructions, decide eligibility or own expression semantics.
 
-use super::{ConstBodyRejection, labels};
+use super::ConstBodyRejection;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, DeclarationValue, LoopBindings, MultiBindTarget, NodeKind, RangeLoopSpec,
 };
@@ -152,13 +152,11 @@ pub(super) fn compile_initializer(
     span: Option<SourceSpan>,
     expressions: &AstExpressionBuilder,
 ) -> Result<Rc<[ConstInstruction]>, ConstBodyRejection> {
-    let Some(body) = (BodyCompiler { expressions }).value_block_body(expression)? else {
-        return reject(labels::VALUE_EXPRESSION, span);
+    let kind = match (BodyCompiler { expressions }).value_block_body(expression)? {
+        Some(body) => value_block(body, ValueReceiver::Return),
+        None => ConstInstructionKind::Return(vec![expression]),
     };
-    Ok(Rc::from([ConstInstruction {
-        kind: value_block(body, ValueReceiver::Return),
-        span,
-    }]))
+    Ok(Rc::from([ConstInstruction { kind, span }]))
 }
 
 /// Compile one catch handler body, treating its `then` values as the handler result.

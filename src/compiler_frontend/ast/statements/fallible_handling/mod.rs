@@ -24,7 +24,8 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 pub(crate) use catch_handler::{
     CatchHandlerFrame, DeferredCatchHandler, FallibleSuccessContract, InlineCatchHandlerFrame,
-    complete_deferred_catch_handler, constrain_protected_by_fallbacks, raw_protected_result_shape,
+    NumericCatchFrame, complete_deferred_catch_handler, constrain_protected_by_fallbacks,
+    raw_protected_result_shape, resume_deferred_catch_handler,
 };
 /// In-crate lowering tests build catch shapes directly, so the wrapper stays reachable to them.
 #[cfg(test)]

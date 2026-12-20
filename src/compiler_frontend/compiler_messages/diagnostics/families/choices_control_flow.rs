@@ -584,7 +584,6 @@ unit_code! {
         ConstWorkLimitExceeded = 25,
         ConstMemoryLimitExceeded = 26,
         ConstHardSafetyLimitExceeded = 27,
-        ConstCallInConstBodyDirective = 30,
     }
 }
 

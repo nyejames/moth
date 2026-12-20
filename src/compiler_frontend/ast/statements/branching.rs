@@ -18,7 +18,8 @@ use crate::compiler_frontend::ast::generic_functions::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredExpressionCompletion,
-    DeferredIf, DeferredMatch, DeferredMatchArm, NumericContinuation, StatementExpression,
+    DeferredIf, DeferredMatch, DeferredMatchArm, NumericContinuation, PendingOptionPattern,
+    StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::{
     ParsedBody, parse_function_body_statements,
@@ -41,8 +42,9 @@ use crate::compiler_frontend::ast::statements::match_headers::{
     ParsedMatchArmHeader, parse_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
-    MatchArm, MatchSubject, ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
-    finish_pending_option_pattern, finish_retained_pattern,
+    MatchArm, MatchPattern, MatchSubject, RelationalPatternOp,
+    ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
+    finish_pending_option_pattern, finish_retained_pattern, wrap_option_present_value,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ActiveValueProductionTarget;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -57,6 +59,7 @@ use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, DiagnosticBag, InvalidControlFlowStatementReason, InvalidMatchArmReason,
     SourceScopeConstruct, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
@@ -1056,122 +1059,374 @@ pub(crate) fn resume_deferred_match<'env>(
         span,
         scope: _,
     } = deferred;
-
-    let scrutinee = completion.resolve_statement_expression(scrutinee)?;
-    let subject_type = {
-        let services = completion.session_services();
-        let subject_view = services.expression_builder.view_owned(scrutinee)?;
-        subject_view.require_single(ValueReceiverContext::MatchScrutinee)?
-    };
-
-    // Parse-time coverage already reported every pattern whose value existed then. A retained
-    // pattern's exact scalar only exists after the subject selection above, so the duplicate rule
-    // runs here over exactly those arms, in authored order.
-    let mut resumed_coverage = MatchArmCoverageTracker::default();
-
-    let mut resolved_arms = Vec::with_capacity(arms.len());
-    for arm in arms {
-        let DeferredMatchArm {
-            pattern,
-            guard,
-            body,
-        } = arm;
-        let pattern_was_retained = matches!(&pattern, DeferredArmPattern::Retained(_));
-
-        let pattern = match pattern {
-            DeferredArmPattern::Ready(pattern) => {
-                // A pattern authored before the subject resolved still needs its authored
-                // compatibility check against the subject's selected exact type.
-                let services = completion.session_services();
-                ensure_pattern_compatible_with_subject(
-                    &pattern,
-                    subject_type,
-                    services.type_interner.environment(),
-                )?;
-                pattern
-            }
-            DeferredArmPattern::PendingChoice(pending) => {
-                // The selected instance now supplies concrete common and payload field types.
-                let services = completion.session_services();
-                finish_pending_choice_pattern(
-                    pending,
-                    subject_type,
-                    services.type_interner.environment(),
-                )?
-            }
-            DeferredArmPattern::PendingOption(pending) => {
-                // The optional's inner type is selected now, so a retained value or capture takes
-                // its numeric type from the selected subject.
-                finish_pending_option_pattern(pending, subject_type, completion)?
-            }
-            DeferredArmPattern::Retained(retained) => {
-                // A pattern value is typed by the match subject, which is only selected now.
-                let value = completion.resolve_fragment(
-                    retained.value.items,
-                    ExpectedType::NumericLiteral(subject_type),
-                    &retained.value.value_mode,
-                )?;
-                let services = completion.session_services();
-                let value_view = services.expression_builder.view_owned(value)?;
-                finish_retained_pattern(retained.relational, value_view)?
-            }
-        };
-
-        let guard = match guard {
-            Some(guard) => {
-                let guard = completion.resolve_statement_expression(guard)?;
-                let services = completion.session_services();
-                let guard_view = services.expression_builder.view_owned(guard)?;
-                ensure_match_guard_condition(guard_view, services.type_interner.environment())?;
-                Some(guard)
-            }
-            None => None,
-        };
-
-        if pattern_was_retained {
-            // Choice-variant dedupe and option facts were decided at parse; only the literal
-            // duplicate rule needs the materialised value.
-            let services = completion.session_services();
-            let coverage =
-                resumed_coverage.record_arm(&pattern, guard.is_some(), None, services.const_values);
-            if coverage.unreachable {
-                let services = completion.session_services();
-                services
-                    .context
-                    .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
-            }
-        }
-
-        let body = match body_receiver {
-            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body)?,
-            DeferredMatchBodyReceiver::Own(expectations) => {
-                completion.resolve_deferred_body_with_expectations(body, expectations)?
-            }
-        };
-        resolved_arms.push(MatchArm {
-            pattern,
-            guard: guard.map(OwnedExpr::id),
-            body,
-        });
-    }
-
-    let default = match default {
-        Some(body) => Some(match body_receiver {
-            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body)?,
-            DeferredMatchBodyReceiver::Own(expectations) => {
-                completion.resolve_deferred_body_with_expectations(body, expectations)?
-            }
-        }),
-        None => None,
-    };
-
-    Ok(ResumedMatchBlock {
-        scrutinee: scrutinee.id(),
-        arms: resolved_arms,
+    let frame = NumericMatchFrame {
+        arms: arms.into_iter(),
         default,
         exhaustiveness,
         span,
-    })
+        resolved_arms: Vec::new(),
+        coverage: MatchArmCoverageTracker::default(),
+        phase: NumericMatchPhase::Subject,
+    };
+    let result = completion.resolve_statement_expression(scrutinee);
+    let progress = continue_match_result(frame, result, body_receiver, completion)?;
+    drive_match(progress, body_receiver, completion)
+}
+
+/// Only the unfinished position and already completed authored arms survive a wait.
+pub(crate) struct NumericMatchFrame {
+    arms: std::vec::IntoIter<DeferredMatchArm>,
+    default: Option<DeferredBody>,
+    exhaustiveness: MatchExhaustiveness,
+    span: Option<SourceSpan>,
+    resolved_arms: Vec<MatchArm>,
+    coverage: MatchArmCoverageTracker,
+    phase: NumericMatchPhase,
+}
+
+struct PendingArm {
+    scrutinee: OwnedExpr,
+    subject_type: TypeId,
+    pattern: MatchPattern,
+    body: DeferredBody,
+    retained: bool,
+}
+
+enum NumericMatchPhase {
+    Subject,
+    Pattern {
+        scrutinee: OwnedExpr,
+        subject_type: TypeId,
+        relational: Option<RelationalPatternOp>,
+        option_inner: Option<TypeId>,
+        guard: Option<StatementExpression>,
+        body: DeferredBody,
+        retained: bool,
+    },
+    Guard(PendingArm),
+    Body {
+        scrutinee: OwnedExpr,
+        subject_type: TypeId,
+        pattern: MatchPattern,
+        guard: Option<OwnedExpr>,
+    },
+    Default {
+        scrutinee: OwnedExpr,
+    },
+}
+
+pub(crate) fn continue_deferred_match<'env>(
+    frame: NumericMatchFrame,
+    body_receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<ResumedMatchBlock, ExpressionParseError> {
+    let progress = match &frame.phase {
+        NumericMatchPhase::Subject | NumericMatchPhase::Guard(_) => {
+            let result = completion.resume_template_operand();
+            continue_match_result(frame, result, body_receiver, completion)
+        }
+        NumericMatchPhase::Pattern { .. } => {
+            let result = completion.resume_fragment();
+            continue_match_result(frame, result, body_receiver, completion)
+        }
+        NumericMatchPhase::Body { .. } | NumericMatchPhase::Default { .. } => {
+            let result = match body_receiver {
+                DeferredMatchBodyReceiver::Inherit => completion.resume_deferred_body(),
+                DeferredMatchBodyReceiver::Own(expectations) => {
+                    completion.resume_deferred_body_with_expectations(expectations)
+                }
+            };
+            continue_match_body(frame, result)
+        }
+    }?;
+    drive_match(progress, body_receiver, completion)
+}
+
+#[allow(
+    clippy::large_enum_variant,
+    reason = "move the in-flight match between arms without a heap allocation per arm"
+)]
+enum MatchProgress {
+    Next(NumericMatchFrame, OwnedExpr, TypeId),
+    Finished(ResumedMatchBlock),
+}
+
+fn drive_match<'env>(
+    mut progress: MatchProgress,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<ResumedMatchBlock, ExpressionParseError> {
+    loop {
+        match progress {
+            MatchProgress::Next(frame, scrutinee, subject_type) => {
+                progress = advance_match(frame, scrutinee, subject_type, receiver, completion)?;
+            }
+            MatchProgress::Finished(result) => return Ok(result),
+        }
+    }
+}
+
+fn retain_match<T>(
+    result: Result<T, ExpressionParseError>,
+    frame: NumericMatchFrame,
+) -> Result<(T, NumericMatchFrame), ExpressionParseError> {
+    match result {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::NumericMatch(Box::new(frame)));
+            Err(ExpressionParseError::DirectiveOperand(wait))
+        }
+        result => Ok((result?, frame)),
+    }
+}
+
+fn continue_match_result<'env>(
+    frame: NumericMatchFrame,
+    result: Result<OwnedExpr, ExpressionParseError>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let (value, mut frame) = retain_match(result, frame)?;
+    match std::mem::replace(&mut frame.phase, NumericMatchPhase::Subject) {
+        NumericMatchPhase::Subject => {
+            let subject_type = completion
+                .session_services()
+                .expression_builder
+                .view_owned(value)?
+                .require_single(ValueReceiverContext::MatchScrutinee)?;
+            Ok(MatchProgress::Next(frame, value, subject_type))
+        }
+        NumericMatchPhase::Pattern {
+            scrutinee,
+            subject_type,
+            relational,
+            option_inner,
+            guard,
+            body,
+            retained,
+        } => {
+            let services = completion.session_services();
+            let pattern = finish_retained_pattern(
+                relational,
+                services.expression_builder.view_owned(value)?,
+            )?;
+            let pattern = if let Some(inner) = option_inner {
+                wrap_option_present_value(pattern, inner, services.type_interner.environment())?
+            } else {
+                pattern
+            };
+            finish_match_pattern(
+                frame,
+                PendingArm {
+                    scrutinee,
+                    subject_type,
+                    pattern,
+                    body,
+                    retained,
+                },
+                guard,
+                receiver,
+                completion,
+            )
+        }
+        NumericMatchPhase::Guard(arm) => {
+            let services = completion.session_services();
+            ensure_match_guard_condition(
+                services.expression_builder.view_owned(value)?,
+                services.type_interner.environment(),
+            )?;
+            finish_match_guard(frame, arm, Some(value), receiver, completion)
+        }
+        _ => Err(DirectiveFrame::wrong_owner().into()),
+    }
+}
+
+fn advance_match<'env>(
+    mut frame: NumericMatchFrame,
+    scrutinee: OwnedExpr,
+    subject_type: TypeId,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    if let Some(DeferredMatchArm {
+        pattern,
+        guard,
+        body,
+    }) = frame.arms.next()
+    {
+        let retained = matches!(&pattern, DeferredArmPattern::Retained(_));
+        let (draft, option_inner) = match pattern {
+            DeferredArmPattern::Retained(draft) => (draft, None),
+            DeferredArmPattern::PendingOption(PendingOptionPattern::RetainedValue(draft)) => {
+                let inner = completion
+                    .session_services()
+                    .type_interner
+                    .environment()
+                    .option_inner_type(subject_type)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "pending option arm finished against a non-option subject",
+                        )
+                    })?;
+                (draft, Some(inner))
+            }
+            other => {
+                let pattern = match other {
+                    DeferredArmPattern::Ready(pattern) => pattern,
+                    DeferredArmPattern::PendingChoice(pending) => finish_pending_choice_pattern(
+                        pending,
+                        subject_type,
+                        completion.session_services().type_interner.environment(),
+                    )?,
+                    DeferredArmPattern::PendingOption(pending) => {
+                        finish_pending_option_pattern(pending, subject_type, completion)?
+                    }
+                    DeferredArmPattern::Retained(_) => {
+                        return Err(DirectiveFrame::wrong_owner().into());
+                    }
+                };
+                return finish_match_pattern(
+                    frame,
+                    PendingArm {
+                        scrutinee,
+                        subject_type,
+                        pattern,
+                        body,
+                        retained,
+                    },
+                    guard,
+                    receiver,
+                    completion,
+                );
+            }
+        };
+        let expected = ExpectedType::NumericLiteral(option_inner.unwrap_or(subject_type));
+        let result =
+            completion.resolve_fragment(draft.value.items, expected, &draft.value.value_mode);
+        frame.phase = NumericMatchPhase::Pattern {
+            scrutinee,
+            subject_type,
+            relational: draft.relational,
+            option_inner,
+            guard,
+            body,
+            retained,
+        };
+        continue_match_result(frame, result, receiver, completion)
+    } else if let Some(body) = frame.default.take() {
+        let result = match receiver {
+            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body),
+            DeferredMatchBodyReceiver::Own(expectations) => {
+                completion.resolve_deferred_body_with_expectations(body, expectations)
+            }
+        };
+        frame.phase = NumericMatchPhase::Default { scrutinee };
+        continue_match_body(frame, result)
+    } else {
+        Ok(MatchProgress::Finished(ResumedMatchBlock {
+            scrutinee: scrutinee.id(),
+            arms: frame.resolved_arms,
+            default: None,
+            exhaustiveness: frame.exhaustiveness,
+            span: frame.span,
+        }))
+    }
+}
+
+fn finish_match_pattern<'env>(
+    mut frame: NumericMatchFrame,
+    arm: PendingArm,
+    guard: Option<StatementExpression>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let services = completion.session_services();
+    ensure_pattern_compatible_with_subject(
+        &arm.pattern,
+        arm.subject_type,
+        services.type_interner.environment(),
+    )?;
+    if let Some(guard) = guard {
+        let result = completion.resolve_statement_expression(guard);
+        frame.phase = NumericMatchPhase::Guard(arm);
+        continue_match_result(frame, result, receiver, completion)
+    } else {
+        finish_match_guard(frame, arm, None, receiver, completion)
+    }
+}
+
+fn finish_match_guard<'env>(
+    mut frame: NumericMatchFrame,
+    arm: PendingArm,
+    guard: Option<OwnedExpr>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let PendingArm {
+        scrutinee,
+        subject_type,
+        pattern,
+        body,
+        retained,
+    } = arm;
+    if retained {
+        let services = completion.session_services();
+        if frame
+            .coverage
+            .record_arm(&pattern, guard.is_some(), None, services.const_values)
+            .unreachable
+        {
+            services
+                .context
+                .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
+        }
+    }
+    let result = match receiver {
+        DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body),
+        DeferredMatchBodyReceiver::Own(expectations) => {
+            completion.resolve_deferred_body_with_expectations(body, expectations)
+        }
+    };
+    frame.phase = NumericMatchPhase::Body {
+        scrutinee,
+        subject_type,
+        pattern,
+        guard,
+    };
+    continue_match_body(frame, result)
+}
+
+fn continue_match_body(
+    frame: NumericMatchFrame,
+    result: Result<Vec<AstNode>, ExpressionParseError>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let (body, mut frame) = retain_match(result, frame)?;
+    match std::mem::replace(&mut frame.phase, NumericMatchPhase::Subject) {
+        NumericMatchPhase::Body {
+            scrutinee,
+            subject_type,
+            pattern,
+            guard,
+        } => {
+            frame.resolved_arms.push(MatchArm {
+                pattern,
+                guard: guard.map(OwnedExpr::id),
+                body,
+            });
+            Ok(MatchProgress::Next(frame, scrutinee, subject_type))
+        }
+        NumericMatchPhase::Default { scrutinee } => {
+            Ok(MatchProgress::Finished(ResumedMatchBlock {
+                scrutinee: scrutinee.id(),
+                arms: frame.resolved_arms,
+                default: Some(body),
+                exhaustiveness: frame.exhaustiveness,
+                span: frame.span,
+            }))
+        }
+        _ => Err(DirectiveFrame::wrong_owner().into()),
+    }
 }
 
 pub(crate) fn consume_decision_open(

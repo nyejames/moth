@@ -1116,6 +1116,78 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
     );
 }
 
+#[test]
+fn pending_receiver_cycle_limits_active_suffix_in_order() {
+    use super::scope_context::ConstSignatureDependencyContext;
+    use crate::compiler_frontend::datatypes::ReceiverKey;
+    use crate::compiler_frontend::headers::RequiredDependency;
+    use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
+    use rustc_hash::FxHashMap;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let scope = empty_scope(&mut paths, &mut strings);
+    let method = paths
+        .try_intern_portable_path("method", &mut strings)
+        .expect("method path fits");
+    let method_name = strings.intern("method");
+    let receiver = ReceiverKey::Custom(scope);
+    let mut span_builder = ExtendedSpanBuilder::new();
+    let spans: Vec<_> = (0..24)
+        .map(|index| {
+            SourceSpan::new(
+                SourceId::from_index(1),
+                LocalSpan::exact(index * 4, 1, &mut span_builder).expect("span fits"),
+            )
+        })
+        .collect();
+    let active: Vec<_> = (0..22)
+        .map(|index| {
+            let path = paths
+                .try_intern_portable_path(&format!("active_{index}"), &mut strings)
+                .expect("active path fits");
+            (path, Some(spans[index]))
+        })
+        .collect();
+    let mut prerequisites = FxHashMap::default();
+    prerequisites.insert(
+        method,
+        vec![RequiredDependency {
+            path: active[1].0,
+            site: Some(spans[23]),
+        }],
+    );
+    let signatures = EarlyConstFunctionSignatures::default();
+    {
+        let mut preparation = signatures.borrow_mut();
+        preparation
+            .pending_receivers
+            .insert((receiver.clone(), method_name), (method, Some(spans[22])));
+        preparation.declaration_schedule = Some(ConstSignatureDependencyContext {
+            prerequisites: Rc::new(prerequisites),
+            active,
+        });
+    }
+    let context = ScopeContext::new_for_tests(
+        ContextKind::Function,
+        scope,
+        Rc::new(TopLevelDeclarationTable::new(vec![], &paths)),
+        Arc::new(ExternalPackageRegistry::new()),
+        0,
+    )
+    .with_early_const_function_signatures(signatures);
+
+    let diagnostic = context
+        .pending_const_receiver_diagnostic(&receiver, method_name, Some(spans[23]))
+        .expect("pending receiver should diagnose the cycle");
+    assert_eq!(diagnostic.primary_span(), Some(spans[1]));
+    assert_eq!(diagnostic.label_count(), 17);
+    for (index, span) in spans[2..18].iter().enumerate() {
+        assert_eq!(diagnostic.label_span(index), Some(*span));
+    }
+    assert_eq!(diagnostic.label_span(16), Some(spans[22]));
+}
+
 /// A scope's early const signature table is one live shared map, not a per-scope snapshot.
 ///
 /// WHAT: builds many child scopes from one context before inserting a callable row, then reads

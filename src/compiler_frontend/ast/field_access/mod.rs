@@ -26,14 +26,16 @@ pub(crate) use parse_chain::{
     reference_expression_from_declaration,
 };
 pub(crate) use receiver_calls::{
-    DeferredCallReceiver, DeferredReceiverCall, complete_deferred_receiver_call,
+    DeferredCallReceiver, DeferredReceiverCall, NumericReceiverFrame,
+    complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 pub(crate) use retained_postfix::{
-    GenericSuccessSlots, RetainedMemberTarget, RetainedOperandContinuation, RetainedOperandInput,
-    RetainedOperandResult, RetainedPostfixStep, RetainedTerminalCall,
+    GenericSuccessSlots, NumericPostfixFrame, RetainedMemberTarget, RetainedOperandContinuation,
+    RetainedOperandInput, RetainedOperandResult, RetainedPostfixStep, RetainedTerminalCall,
     complete_retained_operand_continuation, grouped_evaluation_expected,
-    retain_operand_call_propagation, retain_operand_handling_suffix,
-    retain_pending_operand_member_access, retained_member_is_mutable_place, retained_member_target,
+    resume_retained_operand_continuation, retain_operand_call_propagation,
+    retain_operand_handling_suffix, retain_pending_operand_member_access,
+    retained_member_is_mutable_place, retained_member_target,
     retained_operand_numeric_origin_shape, retained_operand_result, retained_operand_result_shape,
     retained_terminal_call,
 };
