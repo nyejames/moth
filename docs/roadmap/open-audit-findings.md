@@ -331,26 +331,7 @@ None.
 
 ## Accepted
 
-- [AUD-0217-F01: Preserve the importing Moth site on JS naming failures](./audits/open_audits/AUD-0217-names-regions-diagnostics.md#aud-0217-f01-preserve-the-importing-moth-site-on-js-naming-failures)
-  - `Diagnostics` | `contract.naming_regions_entry`
-- [AUD-0217-F02: Render correct placement guidance for `$region` and `$runtime`](./audits/open_audits/AUD-0217-names-regions-diagnostics.md#aud-0217-f02-render-correct-placement-guidance-for-region-and-runtime)
-  - `Diagnostics` | `contract.naming_regions_entry`
-- [AUD-0218-F01: Reuse prepared runtime fragment directive runs](./audits/open_audits/AUD-0218-names-regions-performance.md#aud-0218-f01-reuse-prepared-runtime-fragment-directive-runs)
-  - `Performance` | `contract.naming_regions_entry`
-- [AUD-0219-F01: Retain prepared entry directive attachments instead of recapturing them](./audits/open_audits/AUD-0219-names-regions-redundancy.md#aud-0219-f01-retain-prepared-entry-directive-attachments-instead-of-recapturing-them)
-  - `Redundancy` | `contract.naming_regions_entry`
-- [AUD-0219-F02: Remove the orphaned per-file preparation warning pipeline](./audits/open_audits/AUD-0219-names-regions-redundancy.md#aud-0219-f02-remove-the-orphaned-per-file-preparation-warning-pipeline)
-  - `Redundancy` | `contract.naming_regions_entry`
-- [AUD-0220-F01: Exercise region rejection through actual declaration headers](./audits/open_audits/AUD-0220-names-regions-tests.md#aud-0220-f01-exercise-region-rejection-through-actual-declaration-headers)
-  - `Tests` | `contract.naming_regions_entry`
-- [AUD-0220-F02: Test anonymous placement in a declaration rather than standalone syntax](./audits/open_audits/AUD-0220-names-regions-tests.md#aud-0220-f02-test-anonymous-placement-in-a-declaration-rather-than-standalone-syntax)
-  - `Tests` | `contract.naming_regions_entry`
-- [AUD-0221-F01: Make runtime fragment selection explicit at header dispatch](./audits/open_audits/AUD-0221-names-regions-style.md#aud-0221-f01-make-runtime-fragment-selection-explicit-at-header-dispatch)
-  - `Style` | `contract.naming_regions_entry`
-- [AUD-0222-F01: Explain runtime fragments’ same-iteration dispatch](./audits/open_audits/AUD-0222-names-regions-comments.md#aud-0222-f01-explain-runtime-fragments-same-iteration-dispatch)
-  - `Comments` | `contract.naming_regions_entry`
-- [AUD-0223-F01: Remove retired tilde syntax from current fragment support](./audits/open_audits/AUD-0223-names-regions-documentation.md#aud-0223-f01-remove-retired-tilde-syntax-from-current-fragment-support)
-  - `Documentation` | `contract.naming_regions_entry`
+None.
 
 ## In progress
 

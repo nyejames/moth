@@ -1,6 +1,6 @@
 # AUD-0220: Naming and regions — Tests
 
-- State: `complete`
+- State: `closed`
 - Kind: `Tests`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0220-F01: Exercise region rejection through actual declaration headers
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **Evidence:** `src/compiler_frontend/ast/statements/tests/declared_regions_tests.rs:76–84` embeds callable, type and trait targets inside `run_test`. These reach statement dispatch, not `headers/file_parser.rs:339` and `:883–890`, where declaration attachment is independently rejected. `TRAIT trait {}` is not the accepted trait declaration syntax. The integration region cases cover scopes and anonymous labels, not declaration attachment.
@@ -34,7 +34,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0220-F02: Test anonymous placement in a declaration rather than standalone syntax
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **Evidence:** `src/compiler_frontend/ast/statements/tests/declared_regions_tests.rs:102–106` tests `into _` as an entire loop-body statement. The declared-region contract defines placement inside a binding declaration. The standalone token reaches generic unexpected-statement rejection regardless of whether declaration parsing improperly accepts anonymous placement. The anonymous integration fixture instead tests `$region _`.
@@ -50,3 +50,9 @@ Naming diagnostics cover category-specific failures, Unicode, authored spans and
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. Root declaration targets and both authored placement spellings now exercise their intended rejection sites.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.

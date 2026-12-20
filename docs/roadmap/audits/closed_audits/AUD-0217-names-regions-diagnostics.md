@@ -1,6 +1,6 @@
 # AUD-0217: Naming and regions — Diagnostics
 
-- State: `complete`
+- State: `closed`
 - Kind: `Diagnostics`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0217-F01: Preserve the importing Moth site on JS naming failures
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 **Evidence:** `src/projects/html_project/external_js/js_import_provider.rs:494–511` constructs `MOTH-RULE-0021` and `MOTH-RULE-0039` and immediately continues, dropping `import_span`. Both naming schemas have empty label lists. The neighbouring external-module path retains `ExternalImportSite`. Build-system design, External JavaScript, explicitly requires the importing request as a related site.
@@ -36,7 +36,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0217-F02: Render correct placement guidance for `$region` and `$runtime`
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Diagnostics`
 
 **Evidence:** `src/compiler_frontend/style_directives/builtins.rs:128–137` registers both names as source modifiers. `ast/templates/template_head_parser/head_parser.rs:2243–2251` rejects source modifiers with `WrongContext`. `compiler_messages/render/mod.rs:605–644` has no corresponding cases for either new name in `WrongContext` or `DanglingModifier`. The former fallback says “Template directive 'runtime' can only appear in a template head, not in source code.” The latter directs users towards an eligible declaration or dependency clause. Neither is an eligible target for these modifiers.
@@ -54,3 +54,9 @@ Category-specific naming failures now use error severity and the correct convent
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. JS naming failures retain the Moth import site. Placement guidance distinguishes region statements and runtime entry fragments from declaration modifiers.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.

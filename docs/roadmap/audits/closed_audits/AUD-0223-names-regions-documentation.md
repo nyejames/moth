@@ -1,6 +1,6 @@
 # AUD-0223: Naming and regions — Documentation
 
-- State: `complete`
+- State: `closed`
 - Kind: `Documentation`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0223-F01: Remove retired tilde syntax from current fragment support
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 
 **Evidence:** `docs/docs/progress/@entry.moth:25-35` now describes the `$runtime` migration without the earlier-grammar qualification, but the Supported “Source directives” row at line 657 still says “explicit tilde-marked templates are runtime fragments.” The existing rendered `docs/_release/docs/progress/index.html:1170` displays this instruction. Phase 12.5 and `docs/docs/project-structure/entry-runtime-and-fragments.mtf:52-72` require the preceding parameterless `$runtime` directive.
@@ -43,3 +43,9 @@ The revised naming and lexical inventory agrees with category-based validation, 
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. The support matrix and generated progress page describe preceding-line `$runtime` instead of the removed tilde prefix.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.

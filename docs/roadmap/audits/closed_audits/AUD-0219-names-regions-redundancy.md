@@ -1,6 +1,6 @@
 # AUD-0219: Naming and regions — Redundancy
 
-- State: `complete`
+- State: `closed`
 - Kind: `Redundancy`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0219-F01: Retain prepared entry directive attachments instead of recapturing them
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 **Evidence and priority:** P2. `src/compiler_frontend/headers/file_parser.rs:541-556,649-658` resolves and validates the directive run, but passes only its starting token index to `handle_runtime_bracket_fragment`. `record_pending_run_for_statement` similarly discards parsed annotations. `headers/file_state.rs:247-264` publishes a token sequence with an empty directive list. `style_directives/source.rs:688-705,853-1008` then looks up the same directives and recaptures operands, duplicates, separators and line boundaries. The new `RegionLabel` remapping in `headers/types.rs:1232-1236` and rebinding in `style_directives/source.rs:123-127` cannot receive a published region annotation: `header_accepts_source_directive` rejects it, and executable runs retain only tokens.
@@ -36,7 +36,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0219-F02: Remove the orphaned per-file preparation warning pipeline
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 
 **Evidence and priority:** P2. `src/compiler_frontend/headers/file_parser.rs:845-850,1065-1070` removes the last header warning sink. `headers/file_state.rs:37,72,230,286-292` still constructs and transports an always-empty bag through success and rejection. `headers/parse_file_headers.rs:216-231`, `headers/types.rs:1886,2063,2196,2955` and `src/build_system/create_project_modules/module_preparation.rs:943-971,1308-1321,1459-1478` still validate, remap, detach and aggregate it. The changed `src/build_system/tests/module_preparation_tests.rs:2413-2420,2494-2506` explicitly acknowledges the missing producer and injects CSS warnings into preparation state and completed chunks.
@@ -54,3 +54,9 @@ The shared lexical inventory now owns `into`; channel highlighting and executabl
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. The entry cursor consumes prepared annotations. Preparation no longer transports a never-produced warning bag; AST warnings move directly to their consumers.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.

@@ -1,6 +1,6 @@
 # AUD-0222: Naming and regions — Comments
 
-- State: `complete`
+- State: `closed`
 - Kind: `Comments`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0222-F01: Explain runtime fragments’ same-iteration dispatch
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Comments`
 
 **Evidence:** `src/compiler_frontend/ast/statements/body_dispatch.rs:543-545,593-624` says the iteration after attachment parses the annotated statement. `style_directives/source.rs:657-663` likewise says the caller re-enters ordinary dispatch. The new runtime branch instead parses and pushes the fragment immediately, deliberately leaving `directive_just_attached` false. `headers/top_level_classifier.rs:16-17` also describes `DirectBracketFragment` as bare although `headers/file_parser.rs:543-558,648-665` now routes both forms through it.
@@ -43,3 +43,9 @@ Naming comments no longer promise warnings or uppercase constants. The scanner e
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. Dispatch now explains immediate fragment emission, ordinary re-entry and the corresponding constraint boundary.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.

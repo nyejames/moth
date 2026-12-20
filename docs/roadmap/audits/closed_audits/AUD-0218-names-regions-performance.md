@@ -1,6 +1,6 @@
 # AUD-0218: Naming and regions — Performance
 
-- State: `complete`
+- State: `closed`
 - Kind: `Performance`
 - Area: `contract.naming_regions_entry` - Phase 12 classified naming and aliases, lexical inventory and Math, JS annotations, source-directive attachment, region refusals, runtime entry fragments and migrated callers.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0218-F01: Reuse prepared runtime fragment directive runs
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 
 - **Evidence:** `src/compiler_frontend/headers/file_parser.rs:648–657` passes only the run's start index to `handle_runtime_bracket_fragment`. Preparation has already collected typed annotations and validated their attachment, but `file_state.rs:248–265` retains only the token sequence for the start body. `ast/statements/body_dispatch.rs:558–577` calls `parse_statement_source_directive_run`, which reconstructs the annotation vector, resolves directive names again and rescans any `$todo` expression through `style_directives/source.rs:907–946`.
@@ -40,3 +40,9 @@ Classified aliases use existing resolved identities. Region labels avoid express
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `c40c09102e`. Entry headers retain and move typed runs rather than recapturing their operands. Static comparison: 3 runtime runs on speed-test and 96 three-modifier runs on the stacked input eliminate 3 and 288 repeated captures respectively; they retain that many prepared annotations until consumption, plus one range per run. Three debug CLI checks per input gave median peak RSS 487,997,440 → 488,161,280 and 36,700,160 → 36,732,928 bytes respectively. Process RSS is not an isolated allocation metric. No speed claim.
+
+`cargo test -p moth --lib` with affected filters passed 1,375 tests. `just validate` passed 10,361 Rust and 4,452 project outcomes plus docs. `just test-honesty-audit` reported no open hard or integrity findings. `moth build docs --release` produced 95 files; the rendered progress row names `$runtime`.
