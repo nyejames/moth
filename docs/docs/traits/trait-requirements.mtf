@@ -1,6 +1,16 @@
-Trait requirements describe the method shapes a conforming type must provide. The receiver is always `This` or `~This`.
+### Field requirements
 
-### Receiver syntax
+Write a field name followed by its concrete type, as in `position Position`.
+It must be a common field present on every value of the type. Even identical
+payload fields on every variant cannot supply it. The field type must
+match exactly after substitution and alias resolution. A callback-shaped
+head describes a method, so a callback field cannot be required directly.
+A field requirement has no default, access marker, `This` placeholder or
+execution constraint. The actual field can have a storage default.
+Ordinary access rules govern reading, writing and borrowing. Neither
+a getter nor a computed property provides storage.
+
+### Method receivers
 
 [codeblock, $code "moth":
     RESETTABLE = {
@@ -15,8 +25,8 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 
 ### Exact trait requirement contract
 
-- Requirement receivers use `This` or `~This`.
-- Head-only braces enclose each requirement's parameters and return contract.
+- Method receivers use `This` or `~This`.
+- Head-only braces enclose each method requirement's parameters and return contract.
 - A callback parameter uses its own nested head-only signature.
 - Lowercase `this` is source-method syntax and invalid in a requirement.
 - Bare `This` and `~This` are valid only as the first receiver parameter.
@@ -27,11 +37,32 @@ Trait requirements describe the method shapes a conforming type must provide. Th
 - Composed `This` forms such as `This?`, `["[This]"]` and `Box of This` are rejected.
 - `This` is trait-local and invalid outside trait declarations.
 - Requirements have no body.
-- Parameter names are not part of the later conformance shape.
+- Parameter names bind named calls through the requirement. The selected method can use different names.
+- A callback stored in a field cannot supply a method. A callback parameter retains its nested access, retention and guarantee contract.
 - Parameter access modes, types, return types and return channels are part of the shape.
 - The whole return contract is part of the shape. A requirement declared
   `-> !` matches only another `-> !` contract. An ordinary return contract
   does not match Never, and Never does not match an ordinary return.
+
+### Execution guarantees
+
+A `must` constraint before the members applies to each required method.
+A method head can add its own constraints. The two sets combine. A field
+never receives an execution guarantee. A constrained trait needs at least
+one method.
+
+[codeblock, $code "moth":
+    SAFE_LABEL = {
+        must NOT_FAIL,
+        text String,
+        display {This -> String},
+    }
+]
+
+Moth must prove the guarantee for the selected method. A caller cannot
+rely on extra guarantees absent from its limit. A supplied callback must
+meet the guarantees its receiver requires. An implementation cannot demand
+more from a callback than the requirement promises.
 
 ### Multiple requirements
 

@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Design draft | None | Trusted per-callable evidence and validated scalar-parametric binding instances | Trace one scalar implementation through import, validation and execution |
+| Accepted, queued | None | Trusted per-callable evidence and validated scalar-parametric binding instances | Trace one scalar implementation through import, validation and execution |
 
 Deliver one shared annotation meaning, separate host parsers and real file-backed implementations. Ship `min`, `max`, `clamp` and `abs` using the existing generic binding contract. Keep other Math functions and constants on their existing contracts. This work precedes general mixed-target compilation and needs no managed aggregate ABI.
 
@@ -12,8 +12,8 @@ Follow `AGENTS.md`, the compiler and build authorities, the [binding reference](
 
 - [ ] Confirm exact scalar typing, closed families, concrete canonical binding instances, explicit adapter selection, failure and provenance summaries, approved implementation registration and head-only annotation grammar. Reuse the source and binding limit owner. A file can implement a registered mapping but cannot create parametric privileges.
 - [ ] Record the activation tree and toolchain locally. Inventory ordinary JS behaviour, Core Math callers, ABI adapters, parser and helper tests and target capabilities. Map each assertion to its successor. Establish equivalent baseline workloads and a separate new scalar WAT workload.
-- [ ] Demonstrate a memory-independent path from an ordinary Moth dependency through the HTML builder to a validated executable scalar export. Establish the supported carrier matrix before expanding it. No dependency on later mixed-Wasm scheduling.
-- [ ] Publish the approved host and Math contracts with current support kept separate. Recheck the permanent `Numeric and generic extensions` boundary and keep the optional catch advisory independent.
+- [ ] Trace the HTML builder lifecycle and identify where to instantiate a memory-independent scalar export. Phase 2 must demonstrate execution from an ordinary dependency. Establish the supported carrier matrix before expanding it. No dependency on later mixed-Wasm scheduling.
+- [ ] Verify the accepted host and Math contracts with current support kept separate. Recheck the permanent `Numeric and generic extensions` boundary and keep the optional catch advisory independent.
 
 ## 1. File-backed JS/WAT authoring
 
@@ -101,7 +101,7 @@ The scalar WAT path must execute in an existing supported host lane. Preparing a
 
 Prefer existing Wasm external-call/module integration when available. If the scheduled mixed backend is not yet available, implement the narrow HTML binding-asset route: a validated scalar WAT module is assembled to a Wasm asset, instantiated through builder-owned glue before its synchronous exports are used and connected through concrete adapters. This is foreign module consumption, not automatic partitioning of arbitrary Moth functions. Reuse existing runtime lifecycle and artifact owners rather than adding a second page bootstrap.
 
-Trusted Core WAT helpers use the existing compatible lowerer/import route. Unsupported physical target/profile combinations remain diagnosed and recorded for later backend work. The plan does not require every Core instance to lower in both targets when its required representation or error ABI is absent.
+Trusted Core WAT helpers use the same validated asset path or an existing compatible lowerer/import route. Unsupported physical target/profile combinations remain diagnosed and recorded for later backend work. The plan does not require every Core instance to lower in both targets when its required representation or error ABI is absent.
 
 No temporary always-JS implementation may satisfy a WAT execution test. Assert that the Wasm asset/export actually executes. Nor may this plan claim that JS-hosted WAT consumption implements general Moth mixed-target lowering.
 

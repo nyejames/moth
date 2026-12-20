@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Design draft | None | Approved syntax, structural matching and trusted binding evidence | Check explicit and anonymous parameter identity through a facade |
+| Accepted, queued | None | Structural matching and trusted binding evidence | Check explicit and anonymous parameter identity through a facade |
 
 Deliver file-private generic declarations, direct trait inputs, closed numeric limits, bounded inference and the semantic contract for scalar-parametric bindings. Keep the public Math migration and file providers downstream. Prove the binding contract with test registrations using available target paths. No temporary public API or duplicate Math implementation.
 
@@ -36,7 +36,7 @@ Consume these capabilities when they are delivered at activation:
 
 Consume any delivered trusted Core constant evaluator without constructing another evaluator. Adding evaluation of arbitrary Moth, JavaScript or WAT source is outside this plan.
 
-The [generic declarations](../../docs/generics/generic-declarations.mtf) and [trait limits](../../docs/traits/generic-trait-bounds.mtf) currently describe an earlier destination. Before activation transfer the approved changes to the authorities. Keep normal anonymous construction, hidden-child identity, numeric, memory, visibility and selection rules.
+Follow [generic declarations](../../docs/generics/generic-declarations.mtf) and [trait limits](../../docs/traits/generic-trait-bounds.mtf). Require the structural matcher, applied-type checks, public operation signatures, builtin conversion diagnostics and cross-module selections before activation. Preserve ordinary anonymous construction, hidden-child identity, numeric, memory, visibility and selection rules.
 
 ### 1.2 Global implementation constraints
 
@@ -66,7 +66,7 @@ Every code-bearing slice ends with the repository Slice review. Structured audit
 
 ## 2. Decisions
 
-| ID | Draft contract | Delivery and primary acceptance |
+| ID | Accepted contract | Delivery and primary acceptance |
 |---|---|---|
 | G01 | Numeric generic eligibility is explicit at every visibility. The body validates the authored limit and never infers or narrows it. | Phases 2/3, L03-L04, P08 |
 | G02 | Use compiler-owned numeric families, not user-defined operator traits or per-operator conformance. | Phases 3/6, L01-L02, B05 |
@@ -81,6 +81,7 @@ Every code-bearing slice ends with the repository Slice review. Structured audit
 | G11 | Custom Types use an explicit ordered list: `Pair of First, Second = (...)` or `Maybe of Item = (: ...)`. | Phases 2/5, N01-N05, N14-N16 |
 | G12 | A generic constructor needs an explicitly applied receiving type. Argument-only generic construction is removed. `of` stays in type positions, not function-call type arguments. | Phase 5, N06-N13 |
 | G13 | Conditional generic error signatures, general effect-polymorphism and generic error-presence directives remain outside scope. | Phases 4/6, B13 |
+| G14 | Each required direct trait input of an ordinary free function creates a fresh slot. Use named generics for equality and results. | Phase 2, T01-T06 |
 
 The family names are `NUMERIC`, `INTEGER`, `SIGNED_INTEGER`, `FLOAT`, `DEC`, `INT_16_PLUS`, `INT_32_PLUS` and `FLOAT_32_PLUS`.
 
@@ -222,7 +223,7 @@ A body may refer to parameters established by its signature in local annotations
 
 Return-only parameters remain possible where an immediate concrete receiving context can solve them under Section 5. A limit alone never chooses their type. A generic error parameter preserves the existing explicit error-slot rules and does not make the presence of that slot conditional.
 
-Ordinary source traits continue to use their established `This` and method requirements. This plan does not add generic traits, generic trait methods, defaults, associated types, associated constants or blanket conformance.
+Ordinary source traits continue to use common fields and method requirements with `This`. This plan does not add generic traits, generic trait methods, defaults, associated types, associated constants or blanket conformance.
 
 ### 3.5 Generic Custom Types
 
@@ -366,7 +367,7 @@ choose {
 
 Two different printable types can call `render_pair`. The inputs and result of `choose` share one exact concrete type. Do not unify anonymous slots by trait identity. A body cannot name a synthetic parameter. Use a named generic for relationships, local annotations or nested shapes.
 
-V1 permits only required, direct inputs of ordinary free functions, shared or mutable. Reject direct trait names as success or error results, fields, nested types, callback or trait requirement parameters, additional receiver method parameters, const or foreign inputs and defaulted slots. Numeric families and `{}` still need named declarations. Empty callback signatures keep their ordinary meaning.
+V1 permits only required, direct inputs of ordinary free functions, shared or mutable. Reject direct trait names as success or error results, fields, nested types, callback or trait requirement parameters, additional receiver method parameters, const or foreign inputs and defaulted slots. Numeric families and `{}` still need named declarations. A core cast trait is a valid direct limit. A user-defined trait with an identical method list confers only the declared operation. A core conversion additionally requires the conversion policy and failure checks. Empty callback signatures keep their ordinary meaning.
 
 A named result-only parameter still requires a concrete receiving context. A bare trait result would leave unclear who chooses the type. V1 introduces neither opaque results nor runtime trait values. Diagnose a linked result by suggesting a shared named generic. Suggest a concrete type or declared variants when the function chooses what to return.
 
@@ -717,7 +718,7 @@ The frontend syntax/identity/inference cutover touches many fixtures. Phases 1 t
 
 | Phase | Deliverable |
 |---|---|
-| 0 | Activation, authority publication and baseline inventory |
+| 0 | Activation, authority checks and baseline inventory |
 | 1 | Reusable declaration shells, exact-case names and file-local scope |
 | 2 | Owner-local generic identity, explicit nominal `of` and public projection |
 | 3 | Numeric-family operator and literal validation |
@@ -728,9 +729,9 @@ The frontend syntax/identity/inference cutover touches many fixtures. Phases 1 t
 
 ### Phase 0 - activate and establish the authoritative baseline
 
-**Consumes:** the serial activation decision, delivered structural matching and approved generic contracts.
+**Consumes:** the queued prerequisites, delivered structural matching and approved generic contracts.
 
-**Produces:** one isolated implementation tree, permanent approved contracts, an owner/test ledger and an evidence baseline.
+**Produces:** one isolated implementation tree, verified contracts, an owner/test ledger and an evidence baseline.
 - [ ] Read the current repository rules and routed authorities. Verify that the prerequisite capabilities are actually delivered at activation, distinguishing accepted design from implementation status.
 - [ ] Establish the working-tree, branch, toolchain and effective feature/parallelism configuration. Preserve unrelated uncommitted work and accepted earlier checkpoints. Record the activation revision in untracked working notes.
 - [ ] At activation, confirm the foreign-binding trust foundation is available and mark the existing roadmap entry active in place.
@@ -884,7 +885,7 @@ Migrate existing generic syntax to explicit reusable declarations without weaken
 
 A fixture that previously succeeded through argument-only nominal inference changes in two ways. Preserve its original constructor, field, default, ownership or backend assertion using an explicit applied receiver, then add or identify a negative case for the now-rejected inference form. Replacing a whole successful construction test with a syntax rejection loses its previous coverage.
 
-Old simultaneous-bound declarations are rejected. Preserve distinct operations through separate helpers or a named trait listing the required methods. Check implication in both directions. Do not synthesise combinations or weaken the tested contract.
+Old simultaneous-bound declarations are rejected. Preserve distinct operations through separate helpers or a named trait listing the required fields and methods. Check implication in both directions. Do not synthesise combinations or weaken the tested contract.
 
 Keep tests for traits, `is` comparisons, Boolean `and`, concrete type aliases and ordinary compile-time `#` declarations that are unrelated to the removed generic syntax. A word search is a locator, not permission for a global replacement.
 
@@ -925,7 +926,7 @@ Group related matrix rows under a clear primary contract. Secondary coverage is 
 
 The matrix records required outcomes, not a count of new fixtures. Each row needs a primary owner and disposition in the coverage ledger. Example function names below stand for real declarations with the shown signatures, not new builtins. New source examples use the syntax in Sections 3 and 4.
 
-### Direct parameter acceptance
+### 10.0 Direct parameter acceptance
 
 | ID | Case | Required result |
 |---|---|---|
@@ -964,7 +965,7 @@ The matrix records required outcomes, not a count of new fixtures. Each row need
 | D22 | Generic declarations in `@mod.moth`, `@package.moth` and ordinary source files | Admit the metadata without root runtime activity or leaked generic symbols. A value binding in a facade still fails the runtime placement check |
 | D23 | Moth and MON identifiers `type`, `Type`, `TYPE`, `_type`, `any`, `Any`, `_ANY` and `ANY` | Apply ordinary naming and shadowing. Neither language reserves `ANY` as a builtin |
 | D24 | `A = {}`, a comment-only head, `Marker = ()`, an empty callback signature and `ANY = {show {This}}` | First two declare unrestricted generics, then a nominal type, a callback and an ordinary nonempty trait. No marker classification by case |
-| D25 | Local and imported functions using `Item = {}` with a scalar, collection and named type containing hidden children. Also import a function whose signature uses both `Item` and a separate `Convertible` declared with `Convertible = CASTABLE_TO_STRING` | Preserve exact types. Require evidence only for the cast trait and reject a missing conformance. Reject a standalone hidden argument |
+| D25 | Local and imported functions using `Item = {}` with a scalar, collection and named type containing hidden children. Also import a function whose signature uses both `Item` and a separate `Convertible` declared with `Convertible = CASTABLE_TO_STRING` | Preserve exact types. Require evidence only for the cast trait and reject missing conversion evidence. Reject a standalone hidden argument |
 | D26 | Forward a trait or numeric parameter to an unrestricted slot and reverse the direction | Only the first direction succeeds without extra guarantees |
 
 ### 10.2 Public contracts and cross-package ownership
@@ -1092,7 +1093,7 @@ Beyond the named rows, preserve these properties wherever the new paths touch th
 
 ## 11. Required documentation and roadmap edits
 
-- [ ] Update the V1 preview in the Traits guide and progress matrix at this cutover. Show two independent direct arguments, one linked named result and an excluded bare return. Distinguish unsupported positions from accepted syntax awaiting implementation. Verify the same restrictions in Basic and Advanced examples, diagnostics, the cheatsheet and editor samples.
+- [ ] Verify the Traits guide and record measured support in the progress matrix at this cutover. Show two independent direct arguments, one linked named result and an excluded bare return. Distinguish unsupported positions from accepted syntax awaiting implementation. Verify the same restrictions in Basic and Advanced examples, diagnostics, the cheatsheet and editor samples.
 
 ### 11.1 Permanent semantic and architecture owners
 

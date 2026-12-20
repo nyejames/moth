@@ -67,8 +67,8 @@ valid in structurally determined categories. These checks use Unicode
 character properties rather than imposing an ASCII-only identifier policy.
 
 Compile-time evaluation and declaration category are separate. `#` does not
-make a name type-like or permit uppercase value constants. In `Item = ANY`,
-the right side resolves to a trait, so `Item` names a reusable generic.
+make a name type-like or permit uppercase value constants. In `Item = {}`,
+the right side gives an empty requirement list, so `Item` names a reusable generic.
 A value on the right keeps its ordinary binding rules.
 See @../generics/#generic-declarations (Generic declarations).
 
@@ -100,9 +100,8 @@ therefore reserves `when`, `When` and `_WHEN` in both Moth and MON.
 named `On`. A helper called `select` can take a parameter named `type`.
 A Custom Type can be named `Type`.
 
-Moth predefines the exact trait name `ANY` through name lookup. It cannot
-be shadowed. Names such as `any`, `Any` and `_ANY` remain available in
-their usual categories. MON permits all four spellings.
+`ANY`, `any`, `Any` and `_ANY` follow ordinary naming rules. MON permits
+all four spellings.
 
 Lexical validity and source declaration-category naming are separate checks.
 MON shares the lexical and reserved-name rules only. Its data labels,

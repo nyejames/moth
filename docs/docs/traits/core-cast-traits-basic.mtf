@@ -10,14 +10,12 @@ example, a label can supply its text whenever a cast asks for a string.
         return this.text
     }
 
-    Label must CASTABLE_TO_STRING
-
     label = Label("Settings")
     caption String = cast label
 ]
 
-The annotation on `caption` sets the target. The method supplies the text
-and the `must` declaration tells Moth to use that method for this conversion.
+The annotation on `caption` sets the target. Moth recognises the shared
+`to_string` method by its name and exact signature.
 Here the cast always succeeds and `caption` holds `"Settings"`.
 
 A conversion that can fail uses the fallible trait for its target. The

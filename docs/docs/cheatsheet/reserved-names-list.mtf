@@ -30,7 +30,7 @@ All spellings of `Dec` followed by ASCII digits are reserved, even invalid types
 ### Special names
 
 - `Error` - builtin error type.
-- `ANY` - builtin trait for every eligible generic argument. Moth protects only this exact name. `any` and `Any` stay available. MON accepts all three.
+- `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` - exact execution constraint names.
 - `NUMERIC`, `INTEGER`, `SIGNED_INTEGER`, `FLOAT`, `DEC`, `INT_16_PLUS`, `INT_32_PLUS` and `FLOAT_32_PLUS` - exact @../generics/#generic-limits (numeric limits). The shared decimal reservation still applies.
 - `Config` - reserved name under the shared lexical policy, including `config` and leading-underscore forms.
 - `io` - prelude namespace for `@core/io`.

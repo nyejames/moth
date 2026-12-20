@@ -199,7 +199,7 @@ For `T = [I32]` the first row stores two integer collections. For `T = String` (
 The same generic function can duplicate the characters of one text or the elements of a list of texts.
 
 ```moth
-Item = ANY
+Item = {}
 
 duplicate {
     items [Item] -> [Item]
@@ -696,7 +696,7 @@ Inspect the intended result of each bracketed expression. Check ordinary express
 | Empty map | `map [String = I32] = [=]` | Key and value types required |
 | Implicit wrapper chain | `[outer:[inner:Body]]` | Preserve routing and control scope |
 
-Preserve `.length()` on collections and the `.length` property on maps. Update Moth type and value spellings in signatures, defaults, casts, traits, generics, Custom Types, configuration and resources. Preserve explicit copies and access markers. No implicit element expansion or text formatting belongs in ordinary head items.
+Use `.length()` for both collections and maps. The structural trait migration owns the map change. Update Moth type and value spellings in signatures, defaults, casts, traits, generics, Custom Types, configuration and resources. Preserve explicit copies and access markers. No implicit element expansion or text formatting belongs in ordinary head items.
 
 ### 28. Migrate implicit wrapper chains carefully
 

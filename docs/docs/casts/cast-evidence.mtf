@@ -1,7 +1,7 @@
 Moth checks whether the source and target types support a conversion before
 lowering the program. Builtin types have a fixed set of conversions. A
 named Custom Type can supply its own conversion to one of the supported
-targets by declaring conformance to a core cast trait.
+targets by providing the matching receiver method.
 
 ### Builtin evidence
 
@@ -13,9 +13,9 @@ conversion's contract. Builtin conversions also cover `Byte` and the
 
 ### Source-authored evidence
 
-A same-file named Custom Type can supply an infallible or fallible method.
-A generic named Custom Type can declare the conversion for the whole
-constructor. The method needs explicit conformance. An infallible method
+Define the receiver method in the same file as the named Custom Type.
+Moth checks its exact signature after substitution for each application
+of a generic type. An infallible method
 must handle any inferred failure before it escapes. A fallible method
 declares a builtin `Error!` slot.
 
@@ -28,8 +28,6 @@ declares a builtin `Error!` slot.
         return cast this.text
     }
 
-    Digits must TRY_CASTABLE_TO_I32
-
     count I32 = cast Digits("42") catch then 0
 ]
 
@@ -40,7 +38,7 @@ its caller can recover with an ordinary `catch`.
 
 @../traits/#core-cast-traits (Core cast traits) lists all fifteen targets
 and the required method signatures. The compiler owns those trait names.
-Use them without an import. A type can claim only one of the two traits
+Use them without an import. A type can meet only one of the two contracts
 for a given target. The traits provide source conversions to those
 targets only.
 
@@ -55,5 +53,4 @@ targets only.
 - implicit conversion selected from distant context
 
 See @./#cast-targets (Cast targets) for builtin conversion exactness and
-@../traits/#trait-incompatibility (Trait incompatibility) for conflicting
-trait implementations.
+@../traits/#conversion-conflicts (Conversion conflicts) for overlapping methods.

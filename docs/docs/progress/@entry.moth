@@ -34,7 +34,7 @@ listed = sync_navigation(sidebar_id)!
     for types and variants, and UPPER_CASE for traits. Aliases follow the
     resolved declaration category. MON has no category casing rules.
     Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
-    and the release of `type` as a name come later. The V1 draft uses
+    and the release of `type` as a name come later. The accepted design uses
     `Item = {}` for an unrestricted generic.
     Channel execution, closure execution and declared regions have their own rows.
 
@@ -391,15 +391,23 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
             [: Partial]
             [: Broad declaration, conformance, visibility, generic-bound receiver-call, trait-name rejection, core cast trait metadata covering all eleven fixed numeric targets, incompatibility metadata, public API leak and diagnostics coverage.]
             [: Frontend static semantics]
-            [: Traits use [$html:<code>NAME = { ... }</code>] with comma-separated requirements or an empty marker body. Conformance and incompatibility retain [$html:<code>must</code>]. Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. Accepted incomplete work covers static non-method requirements, additional compiler-owned builtin conformance families and a broader standard trait taxonomy that remains static.]
+            [: Traits use [$html:<code>NAME = { ... }</code>] with comma-separated requirements or an empty marker body. Conformance and incompatibility retain [$html:<code>must</code>]. Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. These Alpha rules precede structural matching.]
         ]
 
         [data:
-            [: Structural traits and direct inputs]
-            [: Design preview]
-            [: Alpha tests cover the explicit model in the Traits row.]
+            [: Structural traits]
+            [: Accepted, not implemented]
+            [: Alpha tests cover explicit conformance in the Traits row.]
             [: No target support yet]
-            [$md: The @../traits/ (V1 preview) proposes exact common fields and public methods, including builtin operations. Maps would use `length()` instead of Alpha's `length` property. No payload-only fields, marker traits, explicit claims or runtime trait values. Custom methods inherit no builtin effects. An explicit cast needs one matching conversion per target. Signature conflicts are checked at declaration or type application. Generic effects are checked at materialisation. Direct trait syntax covers independent required free-function inputs only. Use named generics for linked types. Direct results, error slots, fields, nested types, callbacks, trait requirements, defaulted, const, foreign and additional method parameters are outside V1.]
+            [$md: The @../traits/ (V1 design) checks exact common fields and public methods per applied type. Maps will use `length()` instead of Alpha's `length` property. No payload-only fields, marker traits, explicit claims, user-defined incompatibilities or runtime trait values. Public builtin operations qualify. Custom methods inherit no builtin effects. For each source and target the compiler will reject competing core conversions and identify both methods, even without a cast. Signature conflicts are checked at declaration or type application. Generic effects are checked at materialisation.]
+        ]
+
+        [data:
+            [: Reusable generics and direct trait inputs]
+            [: Accepted, not implemented]
+            [$md: Alpha uses declaration-local `type` parameters.]
+            [: No target support yet]
+            [$md: @../generics/ (Reusable declarations) follow structural matching. `Item = {}` accepts every eligible argument. Each direct trait input introduces an independent parameter. V1 permits only required shared or mutable inputs of ordinary free functions. Use named generics for linked types. Direct numeric or empty limits, results, error slots, fields, nested types, callbacks, trait requirements, defaulted, const, foreign and additional method parameters are outside V1.]
         ]
 
         [data:

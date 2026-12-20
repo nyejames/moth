@@ -175,10 +175,10 @@ key. A failed insertion retains nothing. The normal last-use rules apply.
 - infallible
 - removes every entry
 
-`length`:
+`length()`:
 
-- shared read-only property
-- no parentheses
+- shared method
+- no arguments
 - returns `I32`
 - cannot be assigned
 
@@ -196,7 +196,7 @@ key. A failed insertion retains nothing. The normal last-use rules apply.
         then 0
     }
 
-    count = scores.length
+    count = scores.length()
     ~scores.clear()
 ]
 

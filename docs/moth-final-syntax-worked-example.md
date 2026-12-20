@@ -85,8 +85,6 @@ summary {
     return [:[this.id]. [this.title] - [state_text] - [person] - [attention]]
 }
 
-Task must SUMMARY
-
 Item = SUMMARY
 
 summaries {

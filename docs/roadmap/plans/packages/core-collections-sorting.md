@@ -107,7 +107,7 @@ Use the delivered mixed-backend owners rather than preserving any path named onl
 The declaration-like contract is:
 
 ```moth
-T = ANY
+T = {}
 
 sort {
     this ~[T],
@@ -117,7 +117,7 @@ sort {
 ```
 
 This compiler-owned member checks the concrete element ordering separately.
-`ANY` alone provides no ordering guarantee. The same
+`{}` alone provides no ordering guarantee. The same
 member is available on fixed `[N T]` collections. A fixed collection sorts only its logical occupied
 range and keeps its capacity.
 
@@ -238,14 +238,14 @@ Sorting moves values without arithmetic or rerounding. The arithmetic owner
 still handles per-operation F16 completion.
 
 Initial ineligible types include `Bool`, Custom Types, options, collections, maps,
-external opaque types and generic parameters limited only by `ANY`.
+external opaque types and generic parameters limited only by `{}`.
 
 A mutable `String` is a `[Char]` and can sort its individual characters. A `[String]`
 cannot sort its strings because Moth defines no natural text ordering.
 Do not silently pick UTF-8 byte, Unicode scalar, locale or JavaScript code-unit order.
 
 A generic body may call `sort` only when the compiler can prove a natural order under the accepted
-generic contract. `T = ANY` guarantees no ordering. V1 has no trait for natural ordering.
+generic contract. `T = {}` guarantees no ordering. V1 has no trait for natural ordering.
 A later static ordering design may remove this restriction.
 
 The unsupported-element diagnostic carries the semantic element `TypeId`, the `sort` operation and
@@ -522,7 +522,7 @@ Create one complete backend-neutral sort operation and its analysis facts.
 - [ ] Add one target-independent natural-order query over semantic `TypeId`.
 - [ ] Reuse delivered numeric, Byte and Char comparison semantics and normalise transparent aliases.
 - [ ] Admit required scalar types and reject unsupported types with one typed diagnostic family.
-- [ ] Reject `sort` on elements declared with `T = ANY` without adding an ordering trait.
+- [ ] Reject `sort` on elements declared with `T = {}` without adding an ordering trait.
 - [ ] Carry collection shape, element type, order and source policy in typed AST.
 - [ ] Add or extend the single HIR representation chosen in Phase 0.
 - [ ] Add HIR validation, display, remap, side-table and debug handling.

@@ -2,7 +2,7 @@
 
 ## Role and authority
 
-`@core/math` is the portable Core package for F64-only scalar mathematics: trigonometry, logarithms,
+`@core/math` is the portable Core package for scalar mathematics: trigonometry, logarithms,
 exponentials, roots, rounding and bounded selection.
 
 Canonical source semantics belong to `docs/docs/packages/core/math/` and the canonical numeric,
@@ -19,7 +19,7 @@ an explicit dependency clause.
 STATUS: the accepted scalar expansion is delivered. The main roadmap controls when package work resumes.
 CURRENT_SLICE: exact F64-only API migration delivered through shared numeric/binding owners
 BLOCKERS: Math folding needs an accepted compile-time F64 precision and numeric-failure contract
-NEXT_ACTION: consume the coordinated lowercase constant-name cutover, retaining coverage and finite-boundary ownership, then later generic/precision work and Wasm Math delivery through their owners
+NEXT_ACTION: preserve the constants and finite guards through the four-function generic cutover, then verify remaining Wasm coverage
 ```
 
 Math was activated ahead of `@core/random`, `@core/time` and the queued `@core/text` v1 slice because
@@ -74,8 +74,12 @@ validation, valid returned Error identity, code 304 and documented builtin
 Error! recovery versus fatal-guard delivery. Authored safety catch does not
 manufacture recoverable failure or catch a fatal guard.
 
-F16/F32 overloads, generic Math, Math constant evaluation and Wasm lowerings
-remain deferred. A cast wrapper around F64 adds no native lower-precision Math
+The file-backed provider work owns generic `min`, `max`, `clamp` and `abs`
+over `NUMERIC`, following scalar-parametric registration. All four preserve
+one exact input type. Only `abs` declares `Error!`, including for unsigned,
+float and Dec instances. Cover signed minimum overflow and migrate every
+caller. Keep all other functions and constants on their F64 contracts.
+Per-width overloads and general Math constant evaluation remain deferred. A cast wrapper around F64 adds no native lower-precision Math
 support. Wasm scalar arithmetic alone does not implement these helpers.
 
 ## Implementation notes
@@ -95,15 +99,15 @@ boundary: `__moth_float_validate` in `src/backends/js/runtime/numeric.rs` return
 failure mode. A builtin `Error!` enclosing function recovers through that channel. A function
 without that compatible route and a custom fallible channel use the fatal integrity guard.
 
-Never add a Math-specific finite guard, and never add `Error!` to a Math signature: that would change
-the accepted contract from "infallible signature with a shared boundary" to "fallible package".
+Keep the shared finite guard. The later `abs` error slot belongs to signed
+minimum overflow. Do not add a recoverable error slot to model a finite guard.
 
 ### Target support
 
 `src/backends/external_package_validation.rs` rejects the first reachable external call without a
 lowering for the selected target, with `MOTH-RULE-0058`. Math relies on that path; an unreachable
-Math call in a Wasm build stays legal. A Wasm lowering is future work and needs its own accepted
-numerical contract, not a transliteration of the JS expressions.
+Math call in a Wasm build stays legal. Keep scalar WAT assets distinct from general Wasm lowering.
+Test the actual execution route for each supported instance.
 
 ### Constant evaluation boundary
 
@@ -210,7 +214,7 @@ Every other approximating sample is a bounded comparison.
 
 - A Wasm lowering set, owned by the mixed-backend work and requiring an accepted numerical contract rather than a JS transliteration.
 - Compile-time folding once the Core const-eval prerequisite and a precision contract exist.
-- Preserve delivered exact F64 constants, rounding and shared finite-boundary coverage. Other fixed widths and Dec do not extend the F64-only API or replace its function-specific rounding rules. F16/F32 and generic Math stay deferred to later precision and type-parametric Core binding work.
+- Preserve delivered exact F64 constants, rounding and shared finite-boundary coverage through the four-function generic cutover. Additional generic functions require a separate design.
 - `ExternalConstantDef::data_type` is registered but never read by production code, so a constant's
   declared ABI type is unenforced: mutating `PI`'s type survives the whole suite. Either the field
   gains a consumer in the constant path or it should go; the owner is the external-package registry,

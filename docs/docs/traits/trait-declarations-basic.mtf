@@ -1,6 +1,4 @@
-A trait names a behaviour that a type can promise to provide.
-
-### A trait with one requirement
+A trait names the fields and methods a function needs.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
@@ -8,18 +6,6 @@ A trait names a behaviour that a type can promise to provide.
     }
 ]
 
-This says: any type that claims to be `DISPLAY_TEXT` must provide a `display` method that returns a `String`.
-
-The `=` connects the trait name to its requirements. Requirements use head-only
-braces and are separated by commas. A trailing comma is allowed. Trait names
-use `UPPER_CASE`.
-
-### A marker trait
-
-[codeblock, $code "moth":
-    SERIALIZABLE = {}
-]
-
-A marker trait has no methods. A type still needs to declare conformance
-with `must`. The builtin `ANY` is the sole exception. Every eligible
-generic argument satisfies it automatically.
+Any eligible type with a matching `display` method can meet this requirement.
+Use commas between requirements. A trait needs at least one member.
+`Item = {}` declares a generic that requires no members.

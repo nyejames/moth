@@ -1,49 +1,25 @@
-A conformance declaration states that a type implements one or more traits. Matching method shapes alone are not conformance.
+Moth checks a trait when a limit needs it. It first determines the type
+from the arguments and receiving context. It then compares the requirements
+with the members available on that type. The two declarations can belong
+to independent packages. No claim, import of the trait by the type author
+or registration at the call site is needed.
 
-### Conformance syntax
+### Exact matching
 
-[codeblock, $code "moth":
-    Label = (
-        text String,
-    )
+- Match each common field by name and canonical type.
+- Match each required runtime method by name, receiver access, ordered
+  argument types and access, ordered successes and final error channel.
+  Substitute the checked type for `This`. A Never result matches only Never.
+- Respect nested callback contracts and prove the required execution
+  guarantees. A const method cannot supply a runtime requirement.
+- Extra members are allowed. A method cannot replace a field or vice versa.
+  See @#trait-requirements (Trait requirements).
 
-    display {
-        this Label -> String
-    :
-        return this.text
-    }
-
-    Label must DISPLAY_TEXT
-]
-
-### Exact conformance contract
-
-- User-defined traits require explicit conformance, including marker traits.
-- Moth supplies `ANY` automatically. A declaration such as `Label must ANY`
-  is invalid.
-- A conformance declaration is top-level.
-- It is bodyless.
-- The declaration occupies its own line.
-- Several traits may be listed with commas.
-- Every requirement must resolve to a method with exact:
-  - receiver mutability
-  - non-receiver parameter access mode
-  - parameter types
-  - return types
-  - return channels
-  - whole return contract, so `-> !` matches only `-> !`
-- Parameter names do not affect conformance.
-- Accepted user-authored targets are same-file named Custom Types and aligned generic constructors.
-- Rejected targets include builtins, imported types, dependency package types, external opaque types and nominal types declared in another file.
-- Canonical evidence travels with values of the target type, so a generic call need not name the target type or the trait.
-- Conformance does not independently bind receiver methods.
-- Concrete values use the receiver methods carried by their type.
-- Specialise-by-concrete-instance conformance is outside scope.
-
-Conformance belongs to the whole named type. Variants and hidden anonymous
-children are not independent conformance targets. A named type can contain
-anonymous children without losing its own method or conformance boundary.
-See @../custom-types/#receiver-methods (Receiver methods).
+A method belongs to its named Custom Type in the defining file. A value
+carries its available receiver surface across imports and re-exports.
+The caller need not bind the type or trait name. A private helper retained
+only for generated code adds no public operation. A trait cannot attach
+methods to a foreign type. Use a local wrapper when adapting another API.
 
 Implicit numeric failure cannot secretly widen a trait requirement or generic
 conformance. The requirement's declared typed error slot stays exact. A private
@@ -54,46 +30,49 @@ propagation does not add an unlisted trait return channel.
 See @../functions/#returns-and-multiple-values (Returns and multiple values)
 for the contract.
 
-### Multiple traits
+### Each application stands on its own
 
 [codeblock, $code "moth":
-    Label must DISPLAY_TEXT, SERIALIZABLE
-]
+    Item = {}
+    Box of Item = (value Item)
 
-### Aligned generic constructor conformance
-
-A generic type declared in the same file may declare conformance. The trait requirements use `This`. The source implementation uses the concrete receiver type and lowercase `this`.
-
-[codeblock, $code "moth":
-    A = ANY
-    Box of A = (
-        value A,
-    )
-
-    DISPLAY_TEXT = {
-        display {This -> String},
-    }
-
-    display {
-        this Box of A -> String
+    get {
+        this Box of Item -> Item
     :
-        return [: box]
+        return this.value
     }
 
-    Box must DISPLAY_TEXT
+    TEXT_BOX = {
+        value String,
+        get {This -> String},
+    }
 ]
 
-### Rejected targets
+`Box of String` meets both requirements. `Box of I32` meets neither.
+The declaration of `Box` is valid in both cases. A generic body with
+unrestricted `Item` cannot assume that `Box of Item` meets `TEXT_BOX`.
+Methods still align with their whole constructor. You cannot add an
+implementation just for `Box of String`.
 
-[codeblock, $code "moth":
-    -- Error: builtin types cannot declare user-authored conformance
-    I32 must CASTABLE_TO_STRING
-]
+### Builtin receivers
 
-Use a local wrapper Custom Type when adapting a value owned by another file or package.
+A public builtin method can meet an ordinary requirement. For example,
+`length {This -> I32}` accepts maps, strings, growable and fixed collections
+and matching user methods. A field called `length` does not qualify.
+Growable `push` has no error slot. Fixed-capacity `push` has `Error!`.
+These signatures cannot substitute for each other.
 
-### Concepts related to conformance
+Each selected operation keeps its own access, failure and retention rules.
+A view returned by `get` can still prevent a conflicting write. A user
+method called `clear` gets no special storage or cleanup behaviour.
+Compiler-internal operations are opaque and cannot meet a requirement
+or be implemented by declaring a method with the same name.
 
-- For trait declarations see @#trait-declarations (Trait declarations).
-- For generic limits see @#generic-trait-bounds (Generic trait limits).
-- For receiver methods see @../custom-types/#receiver-methods (Receiver methods).
+### Preserving intent
+
+Two ordinary traits may overlap completely. Adding another matching trait
+never takes a capability away. Use distinct Custom Types for units or
+roles that must stay separate. A function requiring `ScreenPosition`
+rejects `WorldPosition` even when both have `x` and `y` fields. An alias
+keeps the original identity. See @#conversion-conflicts (Conversion
+conflicts) for the builtin rule that keeps a cast unambiguous.

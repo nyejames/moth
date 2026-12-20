@@ -4,13 +4,13 @@ caller uses the function. Neither a body nor its callers can narrow a limit.
 
 ### The unrestricted limit
 
-`Item = ANY` accepts every type already eligible as a generic argument.
+`Item = {}` accepts every type already eligible as a generic argument.
 You can receive an `Item`, use it in local annotations, store it in a
 generic Custom Type, return it or forward it to another function whose
-limit it satisfies. Every more specific limit implies `ANY`. The reverse
+limit it satisfies. Every more specific limit implies `{}`. The reverse
 doesn't hold.
 
-`ANY` promises no arithmetic, comparison, field access, formatting, IO,
+`{}` promises no arithmetic, comparison, field access, formatting, IO,
 copyability or methods. It adds no dynamic type or runtime conversion.
 A standalone hidden anonymous value still cannot serve as an arbitrary
 generic argument. A named type containing such a child remains eligible.
@@ -18,8 +18,8 @@ See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 
 ### Trait limits
 
-An ordinary trait limit such as `Textual = DISPLAY_TEXT` permits calls to
-the trait's required methods. Only the declared requirements count, even
+An ordinary trait limit such as `Textual = DISPLAY_TEXT` permits access to
+the trait's required fields and calls to its required methods. Only the declared requirements count, even
 when every known implementation happens to provide another method.
 See @../traits/#generic-trait-bounds (Generic trait limits).
 
@@ -141,7 +141,7 @@ can still overflow at the selected width.
 
 Moth materialises the literal directly at the selected type, with the usual
 rounding and range checks. Already typed bindings and constants keep their
-types. `ANY` cannot supply numeric context. See
+types. `{}` cannot supply numeric context. See
 @../numbers/#numeric-literals (Numeric literals).
 
 ### Other restrictions

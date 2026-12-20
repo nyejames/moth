@@ -1,4 +1,4 @@
-Choose a limit that covers the operations in your function. `ANY` lets
+Choose a limit that covers the operations in your function. `{}` lets
 you accept, store and return a value without knowing anything about its
 methods or fields.
 
@@ -18,7 +18,7 @@ methods or fields.
 
 Both arguments use the same `Number`, so both have the same concrete type.
 `NUMERIC` allows addition for that pair. Checked addition can still fail.
-Using `ANY` here would be an error because some types have no `+` operation.
+Using `{}` here would be an error because some types have no `+` operation.
 
 ### Calling a method
 
