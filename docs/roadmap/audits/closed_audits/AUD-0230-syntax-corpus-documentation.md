@@ -1,6 +1,6 @@
 # AUD-0230: Syntax corpus — Documentation
 
-- State: `complete`
+- State: `closed`
 - Kind: `Documentation`
 - Area: `contract.syntax_corpus` - Phase 13 source and codec retirement, executable examples, benchmark root, empty receiver and capacity cases, template and text output, progress and corpus ledger.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0230-F01: Record semantic retirements that change the protected assertion
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 
 **Priority:** P2. **Location:** `docs/roadmap/evidence/syntax-corpus.md:22–27`.
@@ -43,3 +43,9 @@ Both progress corrections agree with type interning and callback deferral. The r
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `6d8a7123bf`. The ledger distinguishes an empty Bool conditional from non-exhaustive selection and preserves the folded-graph guard effect order.
+
+`cargo fmt --all --check`, the two codec tests by name, `cargo test -p moth --lib mon_syntax_parity` (33), the three affected HTML development cases and `just ci-gate-docs` passed.

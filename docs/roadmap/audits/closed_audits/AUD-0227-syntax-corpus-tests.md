@@ -1,6 +1,6 @@
 # AUD-0227: Syntax corpus — Tests
 
-- State: `complete`
+- State: `closed`
 - Kind: `Tests`
 - Area: `contract.syntax_corpus` - Phase 13 source and codec retirement, executable examples, benchmark root, empty receiver and capacity cases, template and text output, progress and corpus ledger.
 - Coverage: `complete`
@@ -23,7 +23,7 @@ Checked prior coverage, open findings and the bug queue against the active coord
 
 ### AUD-0227-F01: Protect literal braces inside quoted MON data
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Tests`
 
 **Priority:** P2. **Confidence:** 0.95.
@@ -43,3 +43,9 @@ The new retirement cases distinguish authored rejection sites from valid neighbo
 ## Limitations
 
 Static inspection of changed handoffs using the baseline checks above. No independent build, measurement or claims about excluded areas.
+
+## Resolution and verification
+
+Accepted after triage and corrected at `6d8a7123bf`. Quoted list and map braces survive source and codec comparisons and exact writer round trips. Unquoted braces still fail at the opener.
+
+`cargo fmt --all --check`, the two codec tests by name, `cargo test -p moth --lib mon_syntax_parity` (33), the three affected HTML development cases and `just ci-gate-docs` passed.
